@@ -20,8 +20,8 @@ From that plain-Git tree—with **zero database**, **zero vendor lock-in**, and 
 Clone the starter repository, install dependencies, and start the local museum server:
 
 ```bash
-git clone https://github.com/spirit-protocol/sol27-starter.git
-cd sol27-starter
+git clone https://github.com/spirit-protocol/sol27.git
+cd sol27
 npm install
 npm run dev
 ```

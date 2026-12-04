@@ -2,6 +2,11 @@
   "name": "sol27-starter",
   "version": "0.1.0",
   "description": "Artist-agnostic 3D walkable museum, catalogue raisonné, and canonical record engine built on sol27.",
+  "homepage": "https://world.solienne.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/spirit-protocol/sol27.git"
+  },
   "license": "MIT",
   "type": "module",
   "scripts": {
