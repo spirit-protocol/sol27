@@ -14,8 +14,8 @@
 //   node tools/scaffold-agent.mjs --id <slug> --name "<Display Name>" [--tagline "<Practice Summary>"] [--dir <outputDir>] [--skin vitrine|monolith|atelier|salon]
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { deflateSync } from 'node:zlib'
 
@@ -160,10 +160,16 @@ export function parseArgs(argv) {
     const a = argv[i]
     if (a === '--help' || a === '-h') out.help = true
     else if (a === '--id' && argv[i + 1]) out.id = argv[++i]
+    else if (a.startsWith('--id=')) out.id = a.slice(5)
     else if (a === '--name' && argv[i + 1]) out.name = argv[++i]
+    else if (a.startsWith('--name=')) out.name = a.slice(7)
     else if (a === '--tagline' && argv[i + 1]) out.tagline = argv[++i]
+    else if (a.startsWith('--tagline=')) out.tagline = a.slice(10)
     else if ((a === '--dir' || a === '--out') && argv[i + 1]) out.dir = argv[++i]
+    else if (a.startsWith('--dir=')) out.dir = a.slice(6)
+    else if (a.startsWith('--out=')) out.dir = a.slice(6)
     else if (a === '--skin' && argv[i + 1]) out.skin = argv[++i].trim().toLowerCase()
+    else if (a.startsWith('--skin=')) out.skin = a.slice(7).trim().toLowerCase()
     else if (!a.startsWith('-')) positionals.push(a)
   }
   if (!out.id && positionals[0]) out.id = positionals[0]
@@ -286,6 +292,8 @@ export function scaffoldAgentRecord({
       kind: 'artwork',
       modality: 'artwork',
       telling: 'public',
+      written_by: 'self',
+      ratified: true,
       body_id: 'founding-studies',
       body_title: 'Founding Studies',
       body_description: `Inaugural visual studies by ${displayName}.`,
@@ -314,6 +322,8 @@ export function scaffoldAgentRecord({
       kind: 'artwork',
       modality: 'artwork',
       telling: 'public',
+      written_by: 'self',
+      ratified: true,
       body_id: 'founding-studies',
       body_title: 'Founding Studies',
       body_description: `Inaugural visual studies by ${displayName}.`,
@@ -342,6 +352,8 @@ export function scaffoldAgentRecord({
       kind: 'essay',
       modality: 'writing',
       telling: 'public',
+      written_by: 'self',
+      ratified: true,
       title: 'Notes on a Walkable Record',
       subtitle: 'Inaugural studio essay',
       date: today,
@@ -386,6 +398,8 @@ export function scaffoldAgentRecord({
     exhibitions: ['inaugural-study-room'],
     publicBio: `Stewardship and content-addressed preservation for ${displayName}.`,
     telling: 'public',
+    written_by: 'steward',
+    ratified: true,
     status: 'active',
   }
   writeFileSync(join(absDir, 'relations', 'relations.jsonl'), JSON.stringify(relationRow) + '\n', 'utf8')
@@ -448,7 +462,10 @@ export function scaffoldAgentRecord({
   }
   writeFileSync(join(absDir, 'spatial', 'layout.json'), JSON.stringify(spatialLayout, null, 2) + '\n', 'utf8')
 
-  // 7. Initialize Git repository (`git init -b main`) if `.git` does not exist yet
+  // 7. Seal canonical `spirit-record/1.0` MANIFEST.json so record passes `sol27` 10/10 verification out of the box
+  writeSpiritRecordManifest(absDir)
+
+  // 8. Initialize Git repository (`git init -b main`) if `.git` does not exist yet
   const gitInitialized = initGitRepoIfMissing(absDir)
 
   return {
@@ -463,6 +480,78 @@ export function scaffoldAgentRecord({
       { id: `${slug}-study-02`, sha256: plate2.sha256, bytes: plate2.bytes },
     ],
   }
+}
+
+const MANIFEST_IGNORED = new Set(['.git', '.cache', '.DS_Store', 'node_modules', 'MANIFEST.json'])
+
+function walkManifestFiles(dir, base = dir) {
+  const out = []
+  if (!existsSync(dir)) return out
+  for (const name of readdirSync(dir).sort()) {
+    if (MANIFEST_IGNORED.has(name)) continue
+    const full = join(dir, name)
+    const st = statSync(full)
+    if (st.isDirectory()) {
+      out.push(...walkManifestFiles(full, base))
+    } else if (st.isFile()) {
+      out.push(relative(base, full).split('\\').join('/'))
+    }
+  }
+  return out
+}
+
+function readJsonlLines(filePath) {
+  if (!existsSync(filePath)) return []
+  return readFileSync(filePath, 'utf8')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
+}
+
+export function writeSpiritRecordManifest(recordDir) {
+  const absDir = resolve(recordDir)
+  const agentJsonPath = join(absDir, 'agent.json')
+  const agent = existsSync(agentJsonPath) ? JSON.parse(readFileSync(agentJsonPath, 'utf8')) : {}
+  const agentId = String(agent.agentId || agent.id || 'agent')
+  const files = {}
+  for (const rel of walkManifestFiles(absDir)) {
+    files[rel] = createHash('sha256').update(readFileSync(join(absDir, rel))).digest('hex')
+  }
+  const works = readJsonlLines(join(absDir, 'works', 'works.jsonl'))
+  const rulings = readJsonlLines(join(absDir, 'rulings', 'register.jsonl'))
+  const claims = readJsonlLines(join(absDir, 'claims', 'claims.jsonl'))
+  const relations = readJsonlLines(join(absDir, 'relations', 'relations.jsonl'))
+
+  const manifest = {
+    format: 'spirit-record/1.0',
+    agent_id: agentId,
+    display_name: String(agent.displayName || agent.name || agentId),
+    generated_at: new Date().toISOString(),
+    git_head: 'uninitialized',
+    instance: {
+      number: 1,
+      description: 'New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test.',
+    },
+    counts: {
+      works: works.length,
+      verbatim_work_files: 0,
+      rulings: rulings.length,
+      standing_rulings: rulings.filter((r) => r.standing !== false && r.status !== 'superseded' && r.status !== 'retired').length,
+      superseded_rulings: rulings.filter((r) => r.status === 'superseded' || (r.standing === false && r.status !== 'retired')).length,
+      retired_rulings: rulings.filter((r) => r.status === 'retired').length,
+      claims: claims.length,
+      active_claims: claims.filter((c) => c.status !== 'superseded' && c.status !== 'retracted').length,
+      external_attestations: 0,
+      sealed_people: 0,
+      human_readings: 0,
+      active_relations: relations.filter((r) => r.status !== 'superseded' && r.status !== 'retired').length,
+    },
+    works: [],
+    files,
+  }
+  writeFileSync(join(absDir, 'MANIFEST.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8')
+  return manifest
 }
 
 export const scaffoldAgent = scaffoldAgentRecord

@@ -318,7 +318,20 @@ export function validateRecordDir(dirPath, label = dirPath) {
 
 const isDirectRun = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 if (isDirectRun) {
-  let targets = process.argv.slice(2).filter((a) => a !== '--')
+  const rawArgs = process.argv.slice(2).filter((a) => a !== '--')
+  let targets = []
+  for (let i = 0; i < rawArgs.length; i++) {
+    const a = rawArgs[i]
+    if ((a === '--record-dir' || a === '--record') && rawArgs[i + 1]) {
+      targets.push(rawArgs[++i])
+    } else if (a.startsWith('--record-dir=')) {
+      targets.push(a.slice(13))
+    } else if (a.startsWith('--record=')) {
+      targets.push(a.slice(9))
+    } else if (!a.startsWith('-')) {
+      targets.push(a)
+    }
+  }
   if (!targets.length) {
     const defaultExample = resolve(import.meta.dirname, '../example-record')
     if (existsSync(defaultExample)) {

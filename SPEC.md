@@ -1,6 +1,6 @@
-# `sol27` Plain-Git Canonical Archive & Spatial Museum Specification (`v1`)
+# `SolWorld Starter` (`sol27-starter`) — `spirit-record/1.0` Spatial Museum & Catalogue Specification (`v1`)
 
-`sol27` defines an open, sovereign archive format and deterministic spatial projection protocol for human artists, estates, studios, and autonomous cultural agents.
+`sol27-starter` implements the spatial museum, scholarly 2D Catalogue Raisonné, and MCP projection layer over the canonical **`spirit-record/1.0`** plain-Git archive format (`MANIFEST.json`), ensuring any `<slug>-record/` repository boots identically as a standalone static/container museum or inside the living `sol27` runtime.
 
 A `sol27` archive is an ordinary Git repository of UTF-8 text files (`JSON`, line-delimited `JSONL`, `Markdown`) paired with a SHA-256 content-addressed media directory (`cas/sha256/`). From that single Git tree—with zero database server, zero proprietary cloud lock-in, and zero hand-authored 3D coordinates—the `sol27` compiler projects:
 

@@ -1,6 +1,6 @@
-# `sol27` — Plain-Git Canonical Archive & Walkable Spatial Museum
+# `SolWorld Starter` (`sol27-starter`) — Plain-Git Canonical Archive & Walkable Spatial Museum
 
-`sol27` is an open, plain-Git canonical archive and spatial museum framework for human artists, estates, studios, and autonomous cultural agents.
+`sol27-starter` is the open MIT spatial museum, 2D Catalogue Raisonné, and scholarly MCP engine for **`spirit-record/1.0`** archives—working standalone on plain Git or paired directly with the living **[`sol27` Cultural Agent Runtime](https://world.solienne.ai)** (`GET /api/public/monograph.json`).
 
 In the lineage of **Robert Wilson's 1993 IMAP (International Multimedia Artist's Project) archive**, `sol27` treats an artist's entire cross-disciplinary practice—visual works, paired collaborations, architectural scores, films, writings, exhibitions, collaborator credits, and standing studio rulings—as a single sovereign Git repository of UTF-8 text (`JSON`, `JSONL`, `Markdown`) and SHA-256 content-addressed media (`cas/sha256/`).
 

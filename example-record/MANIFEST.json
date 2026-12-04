@@ -1,0 +1,53 @@
+{
+  "format": "spirit-record/1.0",
+  "agent_id": "clara-voss",
+  "display_name": "CLARA VOSS",
+  "generated_at": "2026-12-04T05:51:21.591Z",
+  "git_head": "uninitialized",
+  "instance": {
+    "number": 1,
+    "description": "New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test."
+  },
+  "counts": {
+    "works": 15,
+    "verbatim_work_files": 0,
+    "rulings": 5,
+    "standing_rulings": 4,
+    "superseded_rulings": 1,
+    "retired_rulings": 0,
+    "claims": 7,
+    "active_claims": 7,
+    "external_attestations": 0,
+    "sealed_people": 0,
+    "human_readings": 0,
+    "active_relations": 5
+  },
+  "works": [],
+  "files": {
+    "CROSSING-MANIFEST.json": "062de9a8e1a243cd8244099cb285ebc8e5366a501fbcffedcdf42d6227776952",
+    "WILL.md": "f3921d348f7f253dc493176a4c367ea8cfdf2c7578b6a06e2880d52237ce5776",
+    "agent.json": "930b17ebb439012b2a9a9e4775b6640da73d7dca8c808ab7a7280f45035fb649",
+    "cas/sha256/08/08fb60a5bc6b1a02e3834f541c705242372562beb03bc4d79dbef3e5f0b4aa18.jpg": "08fb60a5bc6b1a02e3834f541c705242372562beb03bc4d79dbef3e5f0b4aa18",
+    "cas/sha256/0c/0c9d884e940c72af0590a626a8a88127bc27c07000797ea8d071782fd2abdea4.jpg": "0c9d884e940c72af0590a626a8a88127bc27c07000797ea8d071782fd2abdea4",
+    "cas/sha256/21/21fa17a062e3a810956756f15feac64d01caabdaaf6fb517b8d9f33710e52501.jpg": "21fa17a062e3a810956756f15feac64d01caabdaaf6fb517b8d9f33710e52501",
+    "cas/sha256/24/248cbd25eb6cb6b7b9bf774a1efebf42ef06bac54e861ed5116365b7f0773e1c.jpg": "248cbd25eb6cb6b7b9bf774a1efebf42ef06bac54e861ed5116365b7f0773e1c",
+    "cas/sha256/2f/2f1a23e6968abc98299cbbbca1cefba2f3917014f370ad6223a8dc3c3f86fa9b.jpg": "2f1a23e6968abc98299cbbbca1cefba2f3917014f370ad6223a8dc3c3f86fa9b",
+    "cas/sha256/37/37cc1592914a436080d23a97b88b0437da1cbaf53fc6e32bc11567231a347d0f.jpg": "37cc1592914a436080d23a97b88b0437da1cbaf53fc6e32bc11567231a347d0f",
+    "cas/sha256/3f/3fb30c1d0f95db460e6d4447e050b3b23cc6b220c8cfe8ce690deac4abf69af5.jpg": "3fb30c1d0f95db460e6d4447e050b3b23cc6b220c8cfe8ce690deac4abf69af5",
+    "cas/sha256/59/594997d0b654df2b1741de8cf82e520363e77a8e99af1898702bebe814ac7fcf.jpg": "594997d0b654df2b1741de8cf82e520363e77a8e99af1898702bebe814ac7fcf",
+    "cas/sha256/7b/7b31ab5b880c06489781986104203a9bef0ce00e1cde6ff60694f2799fd719b4.jpg": "7b31ab5b880c06489781986104203a9bef0ce00e1cde6ff60694f2799fd719b4",
+    "cas/sha256/ab/ab275c226cdbab1fd727f763eb8c5dde63fff5c7ad7dfdcf8cbfc45bae89f11b.jpg": "ab275c226cdbab1fd727f763eb8c5dde63fff5c7ad7dfdcf8cbfc45bae89f11b",
+    "cas/sha256/e4/e49c5890ad5e2b2b6e3264adbeb4fa0a4848245e2649f77f666dc86aae4e25a9.jpg": "e49c5890ad5e2b2b6e3264adbeb4fa0a4848245e2649f77f666dc86aae4e25a9",
+    "cas/sha256/f1/f1105dfd5aebe130601a75cf638a2b7c7d9b2d7844587ba9c4b3c3c59b061bf0.jpg": "f1105dfd5aebe130601a75cf638a2b7c7d9b2d7844587ba9c4b3c3c59b061bf0",
+    "claims/claims.jsonl": "9b88b8c9b5c8f49547dff704aa97adcc34af5be1344b32cb26c66747cc7b9558",
+    "memory/exhibitions.json": "40b5d89bd41f9448f585d60c80655f803c98ac51cf4f18be8fad7317cb1de450",
+    "practice.json": "233d82ec892d9d9de06eec1d422435a615fd4e48867ba1d2407ee2f4b5faa6a6",
+    "privacy/markers.json": "5c346ae66d06205ba23405ba9d48c4f14ce01fe6c89cc882e3193c928d6c2c48",
+    "relations/relations.jsonl": "425b5022b6665a3360ae7c53050102cd49fb1db7ff40fa593f72b306dd8c6f1e",
+    "rulings/register.jsonl": "83c05757d617756f1ed56b777901cfbda59bc0cd4d3f97c9e7949b77d74363dd",
+    "self/page.md": "0cf4fbd521ddf514c1b800a2a806db6e6cc23010e82fac6a9e65b9ba9412a8e5",
+    "self/self-memory.md": "efc98429c02610f2f68aa9be462a39d917253ad29a208d895e95f9d88d2d1c51",
+    "spatial/layout.json": "ad1047c5d62a079950d4c50e404235cfb6c88770a585f61ab6bf2f827d311619",
+    "works/works.jsonl": "b47514972b8f5d65777a2cb3b88da37be795709d973b95d854560d043223fe27"
+  }
+}
