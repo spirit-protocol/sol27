@@ -181,3 +181,117 @@ test('5-minute quickstart: npm run scaffold generates a valid plain-Git record t
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('Live public feed auto-sync: parses dates/titles, writes SHA-256 CAS, enforces embargo/privacy/host fences, and is idempotent', async () => {
+  const { parseFeedDate, parseFeedTitle, syncLiveFeed } = await import('../tools/sync-live-feed.mjs')
+
+  assert.equal(parseFeedTitle('CLARA VOSS — LIGHT THRESHOLD (#42)', 42, 'CLARA VOSS'), 'LIGHT THRESHOLD')
+  assert.equal(parseFeedDate('DEC 4 2026', '2025-07-01'), '2026-12-04')
+  assert.equal(parseFeedDate('JUN 15 2025', '2025-07-01'), null, 'pre-cutoff dates must be rejected')
+
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-live-feed-'))
+  try {
+    const recDir = join(tmp, 'artist-record')
+    execFileSync(
+      process.execPath,
+      [
+        join(ROOT, 'tools/scaffold-agent.mjs'),
+        '--id', 'nora-hale',
+        '--name', 'Nora Hale',
+        '--dir', recDir,
+      ],
+      { encoding: 'utf8' },
+    )
+    // Add an embargoed exhibition to verify dynamic embargo enforcement in live feed sync
+    writeFileSync(
+      join(recDir, 'memory', 'exhibitions.json'),
+      JSON.stringify({
+        EXHIBITIONS: [
+          { id: 'exh-held', title: 'Secret Kunsthalle Preview', venue: 'Kunsthalle X', public: false, embargo: true },
+        ],
+      }, null, 2),
+    )
+
+    const fakePng = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(320, 0x55),
+    ])
+    const mockFetch = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => fakePng.buffer.slice(fakePng.byteOffset, fakePng.byteOffset + fakePng.byteLength),
+    })
+
+    const feedItems = [
+      {
+        edition: 101,
+        name: 'NORA HALE — NORTHERN WINDOW (#101)',
+        body: 'Morning refraction across frosted acrylic.',
+        date: 'DEC 4 2026',
+        imageUrl: 'https://cdn.norahale.example/editions/101.png',
+      },
+      {
+        edition: 102,
+        name: 'NORA HALE — EMBARGOED PREVIEW (#102)',
+        body: 'Notes from Secret Kunsthalle Preview installation.',
+        date: 'DEC 4 2026',
+        imageUrl: 'https://cdn.norahale.example/editions/102.png',
+      },
+      {
+        edition: 103,
+        name: 'NORA HALE — PRIVATE NOTE (#103)',
+        body: 'This stays_with:curator only.',
+        date: 'DEC 4 2026',
+        imageUrl: 'https://cdn.norahale.example/editions/103.png',
+      },
+      {
+        edition: 104,
+        name: 'NORA HALE — UNTRUSTED HOST (#104)',
+        body: 'Should not download from disallowed host.',
+        date: 'DEC 4 2026',
+        imageUrl: 'https://evil.example/104.png',
+      },
+    ]
+
+    const first = await syncLiveFeed({
+      recordDir: recDir,
+      casDir: join(recDir, 'cas', 'sha256'),
+      apiUrl: 'https://norahale.example/api/editions',
+      allowHosts: ['cdn.norahale.example'],
+      cutoff: '2025-07-01',
+      itemsOverride: feedItems,
+      fetchImpl: mockFetch,
+      transcode: false,
+    })
+
+    assert.equal(first.addedCount, 1)
+    assert.equal(first.latestEdition, 101)
+    assert.equal(first.addedItems[0].title, 'NORTHERN WINDOW')
+    assert.equal(existsSync(join(recDir, 'cas', 'sha256', first.casWritten[0].relPath)), true)
+    assert.deepEqual(
+      first.skipped.map((s) => s.reason),
+      ['privacy_fence:embargoed_venue', 'privacy_fence:private_scope', 'disallowed_image_host'],
+    )
+
+    // Idempotent second run skips already-ingested edition #101 -> addedCount === 0
+    const second = await syncLiveFeed({
+      recordDir: recDir,
+      casDir: join(recDir, 'cas', 'sha256'),
+      apiUrl: 'https://norahale.example/api/editions',
+      allowHosts: ['cdn.norahale.example'],
+      cutoff: '2025-07-01',
+      itemsOverride: feedItems,
+      fetchImpl: mockFetch,
+      transcode: false,
+    })
+    assert.equal(second.addedCount, 0)
+    assert.equal(second.latestEdition, 101)
+
+    // Updated record still compiles cleanly with zero leaks
+    const compiled = loadGitAgentRecord(recDir, { publicOnly: true })
+    assert.ok((compiled.texts ?? []).some((t) => /NORTHERN WINDOW/.test(t.title ?? '')))
+    assert.doesNotMatch(JSON.stringify(compiled), /Secret Kunsthalle Preview|stays_with:curator/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})

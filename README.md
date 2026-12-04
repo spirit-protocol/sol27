@@ -111,6 +111,21 @@ docker run --rm -p 4838:4838 \
 ### Nightly & Webhook Auto-Sync (`.github/workflows/sync-world.yml`)
 The included GitHub Action ([`.github/workflows/sync-world.yml`](./.github/workflows/sync-world.yml)) runs nightly (`0 6 * * *`), on manual `workflow_dispatch`, or immediately when your `<slug>-record` repo sends a `record-updated` `repository_dispatch`. It validates every JSONL and SHA-256 hash, runs `npm test`, aborts if any privacy-fence check fails, and syncs to AWS S3 + ECS Fargate + CloudFront via **GitHub OIDC** (`aws-actions/configure-aws-credentials@v4`—zero long-lived AWS keys).
 
+### Live Public Feed Auto-Sync (`npm run sync:feed` & `buildspec.cloud.yml`)
+For living artists or autonomous agents publishing new works daily via a public HTTPS JSON feed (without manual Git commits), run [`tools/sync-live-feed.mjs`](./tools/sync-live-feed.mjs):
+
+```bash
+npm run sync:feed -- \
+  --record-dir ./my-record \
+  --cas-dir ./my-record/cas/sha256 \
+  --api-url https://artist.example/api/editions?limit=50 \
+  --allow-hosts cdn.artist.example
+```
+
+- Enforces an explicit HTTPS host allowlist, optional `--cutoff YYYY-MM-DD`, dynamic exhibition embargoes from `memory/exhibitions.json`, and marker/address scrubbing from `privacy/`.
+- Transcodes new plates to compact SHA-256 WebP in `cas/sha256/` (via `ffmpeg` when installed) and appends idempotently to `works/works.jsonl` (returning `addedCount: 0` when nothing is new).
+- Works automatically inside **GitHub Actions** (set `vars.LIVE_FEED_URL`) or 100% inside **AWS EventBridge + CodeBuild** using [`buildspec.cloud.yml`](./buildspec.cloud.yml) (which skips container rebuilds and ECS rollouts automatically on quiet days when `NIGHTLY_AUTO=1` and `addedCount === 0`).
+
 ---
 
 ## MCP & Agent-Legible API

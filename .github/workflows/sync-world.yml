@@ -68,6 +68,22 @@ jobs:
             npm install --no-audit --no-fund
           fi
 
+      - name: Ingest newly published works from optional live public JSON feed
+        if: ${{ vars.LIVE_FEED_URL != '' }}
+        working-directory: engine
+        env:
+          SOL27_RECORD_DIR: ${{ steps.resolve-record.outputs.record_dir }}
+          LIVE_FEED_URL: ${{ vars.LIVE_FEED_URL }}
+          LIVE_FEED_ALLOW_HOSTS: ${{ vars.LIVE_FEED_ALLOW_HOSTS || '' }}
+          LIVE_FEED_CUTOFF: ${{ vars.LIVE_FEED_CUTOFF || '1970-01-01' }}
+        run: |
+          npm run sync:feed -- \
+            --record-dir "${SOL27_RECORD_DIR}" \
+            --cas-dir "${SOL27_RECORD_DIR}/cas/sha256" \
+            --api-url "${LIVE_FEED_URL}" \
+            --allow-hosts "${LIVE_FEED_ALLOW_HOSTS}" \
+            --cutoff "${LIVE_FEED_CUTOFF}"
+
       - name: Validate canonical plain-Git record & SHA-256 CAS integrity
         working-directory: engine
         env:

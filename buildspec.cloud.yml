@@ -1,0 +1,85 @@
+# AWS CodeBuild + EventBridge Daily Auto-Sync Template for sol27.
+#
+# Pair with an EventBridge schedule rule (e.g. `cron(0 16 * * ? *)`) passing
+# `NIGHTLY_AUTO=1` so your deployed museum automatically ingests new works from
+# a public JSON feed, persists SHA-256 CAS plates back to S3, rolls ECS Fargate,
+# and invalidates CloudFront — skipping container rebuilds on quiet days.
+#
+# Required CodeBuild environment variables:
+#   DATA_BUCKET            S3 bucket holding your snapshot & CAS
+#   SNAPSHOT_PREFIX        e.g. snapshots/my-artist/latest
+#   ECR_REGISTRY           <account>.dkr.ecr.<region>.amazonaws.com
+#   ECR_URI                <account>.dkr.ecr.<region>.amazonaws.com/<repo>
+# Optional environment variables:
+#   LIVE_FEED_URL          HTTPS public JSON feed of published works/editions
+#   LIVE_FEED_ALLOW_HOSTS  Comma-separated allowlisted CDN hosts for feed images
+#   LIVE_FEED_CUTOFF       Optional YYYY-MM-DD lower bound (default: 1970-01-01)
+#   ECS_CLUSTER            ECS cluster name to force-roll after push
+#   ECS_SERVICE            ECS service name to force-roll after push
+#   CF_DIST_ID             CloudFront distribution ID to invalidate
+#   NIGHTLY_AUTO           Set to "1" by EventBridge to skip rebuilds when 0 items added
+version: 0.2
+phases:
+  pre_build:
+    commands:
+      - mkdir -p cloud-data/record cloud-data/cas/sha256
+      - aws s3 sync "s3://${DATA_BUCKET}/${SNAPSHOT_PREFIX}/record" cloud-data/record --only-show-errors
+      - aws s3 sync "s3://${DATA_BUCKET}/cas/sha256" cloud-data/cas/sha256 --only-show-errors
+      - |
+        if [ -n "${LIVE_FEED_URL:-}" ]; then
+          node tools/sync-live-feed.mjs \
+            --record-dir cloud-data/record \
+            --cas-dir cloud-data/cas/sha256 \
+            --api-url "${LIVE_FEED_URL}" \
+            --allow-hosts "${LIVE_FEED_ALLOW_HOSTS:-}" \
+            --cutoff "${LIVE_FEED_CUTOFF:-1970-01-01}" \
+            --summary-out /tmp/feed-sync-summary.json
+          ADDED=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/tmp/feed-sync-summary.json","utf8")).addedCount || 0)')
+          echo "Live feed sync complete: added=${ADDED} nightly=${NIGHTLY_AUTO:-0}"
+          if [ "${ADDED}" -gt 0 ]; then
+            aws s3 sync cloud-data/cas/sha256 "s3://${DATA_BUCKET}/cas/sha256" \
+              --size-only --cache-control "public, max-age=31536000, immutable" --only-show-errors
+            aws s3 cp cloud-data/record/works/works.jsonl \
+              "s3://${DATA_BUCKET}/${SNAPSHOT_PREFIX}/record/works/works.jsonl" \
+              --content-type application/x-ndjson --only-show-errors
+          elif [ "${NIGHTLY_AUTO:-0}" = "1" ]; then
+            echo "NIGHTLY_AUTO=1 and 0 new items — skipping container rebuild & rollout."
+            touch /tmp/skip_build
+          fi
+        fi
+      - |
+        if [ ! -f /tmp/skip_build ]; then
+          aws ecr get-login-password --region "${AWS_DEFAULT_REGION}" | docker login --username AWS --password-stdin "${ECR_REGISTRY}"
+        fi
+  build:
+    commands:
+      - |
+        if [ -f /tmp/skip_build ]; then
+          echo "Skipping build phase (no new content)."
+          exit 0
+        fi
+        docker build --build-arg INSTALL_SHARP=1 -t sol27-base:latest .
+        rm -f .dockerignore
+        cat > Dockerfile.cloud <<'DOCKEREOF'
+        FROM sol27-base:latest
+        USER root
+        COPY --chown=node:node cloud-data/record/ /data/record/
+        COPY --chown=node:node cloud-data/cas/sha256/ /data/cas/sha256/
+        USER node
+        DOCKEREOF
+        docker build -f Dockerfile.cloud -t "${ECR_URI}:latest" .
+  post_build:
+    commands:
+      - |
+        if [ -f /tmp/skip_build ]; then
+          echo "Skipping post_build rollout (no new content)."
+          exit 0
+        fi
+        docker push "${ECR_URI}:latest"
+        if [ -n "${ECS_CLUSTER:-}" ] && [ -n "${ECS_SERVICE:-}" ]; then
+          aws ecs update-service --cluster "${ECS_CLUSTER}" --service "${ECS_SERVICE}" --force-new-deployment --region "${AWS_DEFAULT_REGION}" >/dev/null
+          aws ecs wait services-stable --cluster "${ECS_CLUSTER}" --services "${ECS_SERVICE}" --region "${AWS_DEFAULT_REGION}"
+        fi
+        if [ -n "${CF_DIST_ID:-}" ]; then
+          aws cloudfront create-invalidation --distribution-id "${CF_DIST_ID}" --paths "/*" >/dev/null
+        fi
