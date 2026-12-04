@@ -1,0 +1,25 @@
+{
+  "name": "sol27-starter",
+  "version": "0.1.0",
+  "description": "Artist-agnostic 3D walkable museum, catalogue raisonné, and canonical record engine built on sol27.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "validate": "node record/validate.mjs",
+    "scaffold": "node tools/scaffold-agent.mjs",
+    "export:cloud": "node tools/export-cloud-snapshot.mjs",
+    "export:static": "node tools/export-static-bundle.mjs",
+    "walk-packet": "node tools/export-agent-walk-packet.mjs",
+    "mcp": "node mcp-server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@sparkjsdev/spark": "2.4.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.1"
+  }
+}

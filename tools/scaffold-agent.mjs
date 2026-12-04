@@ -1,0 +1,490 @@
+#!/usr/bin/env node
+// sol27 Agent Record Scaffolder CLI (`npm run scaffold`).
+//
+// Scaffolds a complete, ready-to-boot plain-Git `<slug>-record/` directory with:
+//   - agent.json, practice.json, CROSSING-MANIFEST.json, WILL.md
+//   - self/page.md
+//   - works/works.jsonl (2 starter artworks + 1 starter essay wired to real SHA-256 PNGs)
+//   - cas/sha256/<p2>/<sha256>.png (pure Node zlib + CRC32 PNG encoder — zero external binaries)
+//   - memory/exhibitions.json, relations/relations.jsonl, rulings/register.jsonl, claims/claims.jsonl
+//   - spatial/layout.json (declarative cultural-agent.spatial/v1)
+//   - Initializes `git init -b main` if `.git` does not exist yet.
+//
+// Usage:
+//   node tools/scaffold-agent.mjs --id <slug> --name "<Display Name>" [--tagline "<Practice Summary>"] [--dir <outputDir>] [--skin vitrine|monolith|atelier|salon]
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { deflateSync } from 'node:zlib'
+
+const ALLOWED_SKINS = new Set(['vitrine', 'monolith', 'atelier', 'salon', 'monochrome', 'linen', 'slate', 'obsidian'])
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1)
+    }
+    table[n] = c >>> 0
+  }
+  return table
+})()
+
+function crc32(buf) {
+  let c = 0xffffffff
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
+  }
+  return (c ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii')
+  const lenBuf = Buffer.alloc(4)
+  lenBuf.writeUInt32BE(data.length, 0)
+  const crcInput = Buffer.concat([typeBuf, data])
+  const crcBuf = Buffer.alloc(4)
+  crcBuf.writeUInt32BE(crc32(crcInput), 0)
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf])
+}
+
+/**
+ * Pure Node RGBA PNG encoder (zero external binaries).
+ */
+export function encodePngRgba(width, height, pixelFn) {
+  const stride = width * 4 + 1
+  const raw = Buffer.alloc(stride * height)
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * stride
+    raw[rowOffset] = 0 // filter type 0 (None)
+    for (let x = 0; x < width; x++) {
+      const [r, g, b, a = 255] = pixelFn(x, y, width, height)
+      const px = rowOffset + 1 + x * 4
+      raw[px] = r & 0xff
+      raw[px + 1] = g & 0xff
+      raw[px + 2] = b & 0xff
+      raw[px + 3] = a & 0xff
+    }
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 6 // RGBA
+  ihdr[10] = 0
+  ihdr[11] = 0
+  ihdr[12] = 0
+
+  const compressed = deflateSync(raw, { level: 6 })
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+  return Buffer.concat([
+    signature,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', compressed),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+function generateStudyPng(variant = 1, size = 256) {
+  const buf = encodePngRgba(size, size, (x, y, w, h) => {
+    const nx = x / (w - 1)
+    const ny = y / (h - 1)
+    const margin = Math.min(nx, 1 - nx, ny, 1 - ny)
+    if (margin < 0.055) return [242, 240, 234, 255] // archival paper mat
+    if (margin < 0.064) return [42, 41, 39, 255] // crisp inner rule
+
+    if (variant === 1) {
+      // Plate I: Architectural threshold study (monochrome tonal bands + luminous aperture)
+      const dx = nx - 0.5
+      const dy = ny - 0.48
+      const dist = Math.sqrt(dx * dx + dy * dy)
+      if (Math.abs(dx) < 0.14 && ny > 0.24 && ny < 0.76) {
+        const glow = Math.round(228 - Math.abs(ny - 0.5) * 90)
+        return [glow, glow - 3, glow - 8, 255]
+      }
+      const tone = Math.max(22, Math.min(210, Math.round(44 + dist * 165 + Math.sin(ny * 24) * 6)))
+      return [tone, tone, Math.max(20, tone - 3), 255]
+    }
+
+    // Plate II: Paired horizon & proportion grid
+    const gridLine = (Math.abs((nx * 6) % 1) < 0.018) || (Math.abs((ny * 6) % 1) < 0.018)
+    if (gridLine) return [68, 66, 62, 255]
+    const upper = ny < 0.52
+    const base = upper
+      ? Math.round(212 - ny * 110)
+      : Math.round(52 + (ny - 0.52) * 85)
+    return [base, Math.max(24, base - 4), Math.max(22, base - 9), 255]
+  })
+  const sha256 = createHash('sha256').update(buf).digest('hex')
+  return { buf, sha256, bytes: buf.length, width: size, height: size, mime: 'image/png' }
+}
+
+function slugifyId(raw) {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '') || 'artist'
+}
+
+export function printUsage() {
+  console.log(`Usage: node tools/scaffold-agent.mjs --id <slug> --name "<Display Name>" [options]
+
+Scaffolds a complete, ready-to-boot plain-Git <slug>-record/ directory for sol27.
+
+Options:
+  --id <slug>              URL-safe artist or agent slug (e.g. "aria-studio")
+  --name "<Display Name>"  Artist or cultural agent display name
+  --tagline "<Summary>"    One-line practice summary (optional)
+  --dir <outputDir>        Target directory (default: ./<slug>-record)
+  --skin <skin>            Gallery skin: vitrine | monolith | atelier | salon (default: vitrine)
+  -h, --help               Show this help message and exit
+`)
+}
+
+export function parseArgs(argv) {
+  const out = {
+    id: '',
+    name: '',
+    tagline: '',
+    dir: '',
+    skin: 'vitrine',
+    help: false,
+  }
+  const positionals = []
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--help' || a === '-h') out.help = true
+    else if (a === '--id' && argv[i + 1]) out.id = argv[++i]
+    else if (a === '--name' && argv[i + 1]) out.name = argv[++i]
+    else if (a === '--tagline' && argv[i + 1]) out.tagline = argv[++i]
+    else if ((a === '--dir' || a === '--out') && argv[i + 1]) out.dir = argv[++i]
+    else if (a === '--skin' && argv[i + 1]) out.skin = argv[++i].trim().toLowerCase()
+    else if (!a.startsWith('-')) positionals.push(a)
+  }
+  if (!out.id && positionals[0]) out.id = positionals[0]
+  if (!out.name && positionals[1]) out.name = positionals[1]
+  return out
+}
+
+function initGitRepoIfMissing(absDir) {
+  if (existsSync(join(absDir, '.git'))) return false
+  try {
+    execFileSync('git', ['init', '-b', 'main'], { cwd: absDir, stdio: 'ignore' })
+    return true
+  } catch {
+    try {
+      execFileSync('git', ['init'], { cwd: absDir, stdio: 'ignore' })
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+/**
+ * Scaffold a complete plain-Git `<slug>-record/` directory on disk.
+ */
+export function scaffoldAgentRecord({
+  id,
+  name,
+  tagline = '',
+  dir = '',
+  skin = 'vitrine',
+  imageSize = 256,
+  today = new Date().toISOString().slice(0, 10),
+} = {}) {
+  const slug = slugifyId(id || name)
+  const displayName = String(name || slug.toUpperCase()).trim()
+  const chosenSkin = ALLOWED_SKINS.has(String(skin).toLowerCase()) ? String(skin).toLowerCase() : 'vitrine'
+  const practiceSummary = String(
+    tagline || `${displayName} — visual studies, studio writing, and canonical record.`,
+  ).trim()
+  const absDir = resolve(dir || `${slug}-record`)
+  const year = today.slice(0, 4)
+
+  for (const sub of ['self', 'works', 'memory', 'relations', 'rulings', 'claims', 'spatial']) {
+    mkdirSync(join(absDir, sub), { recursive: true })
+  }
+
+  // 1. Generate 2 real SHA-256 PNG artworks into cas/sha256/<p2>/<sha256>.png
+  const plate1 = generateStudyPng(1, imageSize)
+  const plate2 = generateStudyPng(2, imageSize)
+  for (const plate of [plate1, plate2]) {
+    const p2Dir = join(absDir, 'cas', 'sha256', plate.sha256.slice(0, 2))
+    mkdirSync(p2Dir, { recursive: true })
+    writeFileSync(join(p2Dir, `${plate.sha256}.png`), plate.buf)
+  }
+
+  // 2. Write self/page.md + WILL.md
+  const selfPageMd = [
+    `# ${displayName}`,
+    '',
+    practiceSummary,
+    '',
+    '## Studio Statement',
+    '',
+    `This archive is compiled directly from ${displayName}'s plain-Git record. Every work, essay, exhibition, and standing ruling carries its date, source, and cryptographic media digest so nothing has to be maintained twice.`,
+    '',
+  ].join('\n')
+  writeFileSync(join(absDir, 'self', 'page.md'), selfPageMd, 'utf8')
+  const selfPageSha = createHash('sha256').update(selfPageMd, 'utf8').digest('hex')
+
+  const willMd = [
+    `# WILL — ${displayName}`,
+    '',
+    `Initialized: ${today}`,
+    '',
+    '1. **Public Record Integrity:** Only explicitly public works (`telling: "public"`), `self/page.md`, and ratified public rulings enter the public spatial museum.',
+    '2. **Append-Only Revisions:** Corrections sit beside earlier statements and never silently overwrite the historical record.',
+    '3. **Content-Addressed Media:** All primary visual works resolve by SHA-256 digest.',
+    '',
+  ].join('\n')
+  writeFileSync(join(absDir, 'WILL.md'), willMd, 'utf8')
+
+  // 3. Write agent.json, practice.json, CROSSING-MANIFEST.json
+  const agentJson = {
+    schema: 'cultural-agent.agent/v1',
+    agentId: slug,
+    displayName,
+    practiceSummary,
+    inceptionDate: today,
+    skin: chosenSkin,
+    welcomeIntro: practiceSummary,
+  }
+  writeFileSync(join(absDir, 'agent.json'), JSON.stringify(agentJson, null, 2) + '\n', 'utf8')
+
+  const practiceJson = {
+    schema: 'cultural-agent.practice/v1',
+    tagline: practiceSummary,
+    mediums: ['Archival pigment print', 'Digital architectural study', 'Studio essay'],
+    mediaHosts: [],
+  }
+  writeFileSync(join(absDir, 'practice.json'), JSON.stringify(practiceJson, null, 2) + '\n', 'utf8')
+
+  const crossingManifest = {
+    schema: 'cultural-agent.crossing/v1',
+    agent: slug,
+    crossed_at: today,
+    self_files: {
+      'self/page.md': {
+        sha256: selfPageSha,
+        bytes: Buffer.byteLength(selfPageMd, 'utf8'),
+      },
+    },
+  }
+  writeFileSync(join(absDir, 'CROSSING-MANIFEST.json'), JSON.stringify(crossingManifest, null, 2) + '\n', 'utf8')
+
+  // 4. Write works/works.jsonl (2 artworks + 1 essay)
+  const workRows = [
+    {
+      id: `${slug}-study-01`,
+      kind: 'artwork',
+      modality: 'artwork',
+      telling: 'public',
+      body_id: 'founding-studies',
+      body_title: 'Founding Studies',
+      body_description: `Inaugural visual studies by ${displayName}.`,
+      title: 'Threshold Study I',
+      subtitle: 'Inaugural architectural plate',
+      date: today,
+      medium: 'Archival pigment print from content-addressed PNG',
+      dimensions: '40 × 40 cm',
+      note: 'First plate in the Founding Studies series, examining light across an interior threshold.',
+      exhibitions: ['inaugural-study-room'],
+      relations: ['rel-studio-archive'],
+      assets: [
+        {
+          role: 'primary',
+          sha256: plate1.sha256,
+          mime: 'image/png',
+          bytes: plate1.bytes,
+          width: plate1.width,
+          height: plate1.height,
+          epistemic_source: 'photographed',
+        },
+      ],
+    },
+    {
+      id: `${slug}-study-02`,
+      kind: 'artwork',
+      modality: 'artwork',
+      telling: 'public',
+      body_id: 'founding-studies',
+      body_title: 'Founding Studies',
+      body_description: `Inaugural visual studies by ${displayName}.`,
+      title: 'Proportion Grid II',
+      subtitle: 'Horizon & measure study',
+      date: today,
+      medium: 'Archival pigment print from content-addressed PNG',
+      dimensions: '40 × 40 cm',
+      note: 'Second plate in the Founding Studies series, pairing measured grid intervals with tonal ground.',
+      exhibitions: ['inaugural-study-room'],
+      relations: ['rel-studio-archive'],
+      assets: [
+        {
+          role: 'primary',
+          sha256: plate2.sha256,
+          mime: 'image/png',
+          bytes: plate2.bytes,
+          width: plate2.width,
+          height: plate2.height,
+          epistemic_source: 'photographed',
+        },
+      ],
+    },
+    {
+      id: `${slug}-essay-01`,
+      kind: 'essay',
+      modality: 'writing',
+      telling: 'public',
+      title: 'Notes on a Walkable Record',
+      subtitle: 'Inaugural studio essay',
+      date: today,
+      text: `A catalogue raisonné and a spatial exhibition should not be two separate systems that drift apart over time.\n\nBy keeping works, writings, exhibitions, relationships, and standing rulings in one plain-Git record, every wall label in the 3D museum and every entry in the 2D print catalogue derives from the same verified source.`,
+    },
+  ]
+  writeFileSync(
+    join(absDir, 'works', 'works.jsonl'),
+    workRows.map((r) => JSON.stringify(r)).join('\n') + '\n',
+    'utf8',
+  )
+
+  // 5. Write memory/exhibitions.json, relations/relations.jsonl, rulings/register.jsonl, claims/claims.jsonl
+  const exhibitionsJson = {
+    EXHIBITIONS: [
+      {
+        id: 'inaugural-study-room',
+        slug: 'inaugural-study-room',
+        title: `${displayName} · Inaugural Study Room`,
+        role: 'solo',
+        public: true,
+        telling: 'public',
+        venue: 'Open Studio Gallery',
+        city: 'Web',
+        country: '',
+        opens: today,
+        dates: today,
+        description: `Opening presentation of ${displayName}'s founding studies and studio notes.`,
+        onView: ['Threshold Study I', 'Proportion Grid II'],
+      },
+    ],
+  }
+  writeFileSync(join(absDir, 'memory', 'exhibitions.json'), JSON.stringify(exhibitionsJson, null, 2) + '\n', 'utf8')
+
+  const relationRow = {
+    id: 'rel-studio-archive',
+    entityType: 'institution',
+    displayName: 'Open Studio Archive',
+    role: 'Archival steward',
+    roles: ['Archival steward'],
+    works: [`${slug}-study-01`, `${slug}-study-02`],
+    exhibitions: ['inaugural-study-room'],
+    publicBio: `Stewardship and content-addressed preservation for ${displayName}.`,
+    telling: 'public',
+    status: 'active',
+  }
+  writeFileSync(join(absDir, 'relations', 'relations.jsonl'), JSON.stringify(relationRow) + '\n', 'utf8')
+
+  const rulingRow = {
+    id: 'ruling-001',
+    ref: '001',
+    date: today,
+    public: true,
+    telling: 'public',
+    standing: true,
+    written_by: 'self',
+    ratified: true,
+    decided_by: slug,
+    source: 'rulings/register.jsonl',
+    fact: 'Provenance and append-only revision: Every public work carries SHA-256 media integrity and explicit epistemic provenance; subsequent corrections sit beside prior statements rather than overwriting them.',
+  }
+  writeFileSync(join(absDir, 'rulings', 'register.jsonl'), JSON.stringify(rulingRow) + '\n', 'utf8')
+
+  const claimRow = {
+    claim_id: 'claim-001',
+    subject: slug,
+    attribute: 'practice_summary',
+    value: practiceSummary,
+    status: 'settled',
+    telling: 'public',
+    author_kind: 'self',
+    source: 'self/page.md',
+    ts_recorded: today,
+  }
+  writeFileSync(join(absDir, 'claims', 'claims.jsonl'), JSON.stringify(claimRow) + '\n', 'utf8')
+
+  // 6. Write declarative spatial/layout.json (cultural-agent.spatial/v1)
+  const spatialLayout = {
+    schemaVersion: 'cultural-agent.spatial/v1',
+    skin: chosenSkin,
+    wingOrder: ['works-primary', 'practice-hall', 'reading-room'],
+    roomTitles: {
+      'works-primary': 'Founding Studies',
+      'practice-hall': 'Studio Writing',
+      'reading-room': 'Self & Rulings',
+    },
+    welcomeIntro: practiceSummary,
+    guideNotes: {
+      'works-primary': {
+        era: year,
+        summary: `Inaugural visual studies by ${displayName}, hung from content-addressed SHA-256 PNG plates.`,
+      },
+      'practice-hall': {
+        era: year,
+        summary: `Essays, manifestos, and studio notes authored alongside ${displayName}'s visual work.`,
+      },
+      'reading-room': {
+        era: year,
+        summary: `Public artist statement and standing archival rulings held by ${displayName}.`,
+      },
+    },
+    ratifiedBy: slug,
+    ratifiedAt: today,
+  }
+  writeFileSync(join(absDir, 'spatial', 'layout.json'), JSON.stringify(spatialLayout, null, 2) + '\n', 'utf8')
+
+  // 7. Initialize Git repository (`git init -b main`) if `.git` does not exist yet
+  const gitInitialized = initGitRepoIfMissing(absDir)
+
+  return {
+    recordDir: absDir,
+    agentId: slug,
+    displayName,
+    tagline: practiceSummary,
+    skin: chosenSkin,
+    gitInitialized,
+    casAssets: [
+      { id: `${slug}-study-01`, sha256: plate1.sha256, bytes: plate1.bytes },
+      { id: `${slug}-study-02`, sha256: plate2.sha256, bytes: plate2.bytes },
+    ],
+  }
+}
+
+export const scaffoldAgent = scaffoldAgentRecord
+
+const isDirectRun = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+if (isDirectRun) {
+  const args = parseArgs(process.argv.slice(2))
+  if (args.help) {
+    printUsage()
+    process.exit(0)
+  }
+  if (!args.id && !args.name) {
+    printUsage()
+    process.exit(2)
+  }
+  const res = scaffoldAgentRecord({
+    id: args.id || args.name,
+    name: args.name || args.id,
+    tagline: args.tagline,
+    dir: args.dir,
+    skin: args.skin,
+  })
+  console.log(`PASS scaffolded ${res.recordDir} (agent=${res.agentId}, skin=${res.skin}, cas=${res.casAssets.length} PNGs)`)
+  console.log(`Next steps:\n  node record/validate.mjs "${res.recordDir}"\n  node server.mjs --record-dir "${res.recordDir}"`)
+}

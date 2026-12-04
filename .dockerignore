@@ -1,0 +1,34 @@
+# Dependencies & VCS
+node_modules
+.git
+.gitignore
+
+# Local state, tests, docs, and media artifacts
+test/
+docs/
+var/
+.DS_Store
+*.log
+*.spz
+*.glb
+*.png
+*.jpg
+!og-preview.jpg
+*.jpeg
+*.webp
+*.mp4
+*.m4a
+!audio-guide/**
+!example-record/**
+viewing-room*.local.json
+!cloud-data/**
+
+# Local dev / capture / CLI scaffolding scripts (not required in container runtime)
+README.md
+SPEC.md
+record/*.json
+tools/export-agent-walk-packet.mjs
+tools/export-cloud-snapshot.mjs
+tools/export-static-bundle.mjs
+tools/scaffold-agent.mjs
+tools/deploy-aws-static.sh

@@ -1,0 +1,107 @@
+{
+  "EXHIBITIONS": [
+    {
+      "id": "kunsthalle-basel-2025",
+      "title": "Light Holds the Room",
+      "venue": "Kunsthalle Basel",
+      "city": "Basel",
+      "country": "Switzerland",
+      "role": "solo",
+      "kind": "exhibition",
+      "curator": "Dr. Lukas Meier",
+      "opens": "2025-05-15",
+      "closes": "2025-08-17",
+      "dates": "15 May – 17 Aug 2025",
+      "public": true,
+      "image": "sha256:594997d0b654df2b1741de8cf82e520363e77a8e99af1898702bebe814ac7fcf",
+      "premise": "Four architectural light chambers calibrated to seasonal solar altitude across the upper skylight halls.",
+      "description": "Clara Voss's solo institutional debut presenting Light Chambers I–IV and the Rhine Footbridge paired threshold diptych under natural skylight apertures at Kunsthalle Basel.",
+      "onView": [
+        "North Oculus at Civil Dawn",
+        "Clerestory Meridian II",
+        "Travertine Slit (Winter Solstice)",
+        "Vault Grazing, Hour Seven",
+        "Threshold Study I — Rhine Footbridge"
+      ],
+      "publicFacts": [
+        "Installed across Upper Skylight Hall II with unmediated natural daylight.",
+        "Accompanied by the first public reading of Against Ornamental Shadow."
+      ]
+    },
+    {
+      "id": "venice-sound-pavilion-2026",
+      "title": "Listening Thresholds",
+      "venue": "Venice Sound Pavilion",
+      "city": "Venice",
+      "country": "Italy",
+      "role": "group",
+      "kind": "exhibition",
+      "curator": "Elena Rostova",
+      "opens": "2026-05-09",
+      "closes": "2026-09-27",
+      "dates": "9 May – 27 Sep 2026",
+      "public": true,
+      "image": "sha256:248cbd25eb6cb6b7b9bf774a1efebf42ef06bac54e861ed5116365b7f0773e1c",
+      "premise": "Graphic acoustic scores and paired architectural thresholds staged beside live brass reed resonators.",
+      "description": "Curated group exhibition by Elena Rostova bringing together Clara Voss's paired Threshold Studies and graphic Score Drawings alongside daily sunset acoustic realizations.",
+      "onView": [
+        "Threshold Study I — Rhine Footbridge",
+        "Threshold Study II — Lagoon Cistern",
+        "Threshold Study III — Basalt Sill",
+        "Threshold Study IV — Equinox Lintel",
+        "Score for Forty-Four Brass Reeds and Daylight",
+        "Score for Sub-Bass Plinth and Dusk Decay"
+      ],
+      "publicFacts": [
+        "Curated by Elena Rostova with acoustic architecture by Tomasz Nowak.",
+        "Daily dusk realizations of the forty-four brass reed score."
+      ]
+    },
+    {
+      "id": "presence-chamber-2026",
+      "title": "Presence Chamber",
+      "venue": "Museum Haus Konstruktiv",
+      "city": "Zürich",
+      "country": "Switzerland",
+      "kind": "encounter",
+      "role": "solo",
+      "opens": "2026-10-08",
+      "closes": "2026-12-20",
+      "dates": "8 Oct – 20 Dec 2026",
+      "public": true,
+      "physicalSpec": "60 × 60 × 5 cm brushed anodized aluminum frame · frosted quartz diffuser",
+      "premise": "Sit before the backlit frame to converse with the archive.",
+      "description": "A live, talking dialogic installation housed in a 60 × 60 × 5 cm brushed anodized aluminum frame with a frosted quartz diffuser. Sit before the backlit frame to converse with the archive.",
+      "href": "/encounter",
+      "liveEndpoint": {
+        "url": "https://example.org/clara-voss/encounter",
+        "protocol": "web-frame",
+        "status": "live"
+      },
+      "image": "sha256:2f1a23e6968abc98299cbbbca1cefba2f3917014f370ad6223a8dc3c3f86fa9b",
+      "onView": [
+        "Presence Chamber (live dialogic quartz frame)"
+      ],
+      "publicFacts": [
+        "60 × 60 × 5 cm brushed anodized aluminum frame · frosted quartz diffuser.",
+        "Single-bench acoustic alcove calibrated to a 4.8-second decay."
+      ]
+    },
+    {
+      "id": "unannounced-tokyo-2027",
+      "title": "Tokyo Light Pavilion",
+      "venue": "Mori Art Space",
+      "city": "Tokyo",
+      "country": "Japan",
+      "role": "solo",
+      "kind": "exhibition",
+      "opens": "2027-04-15",
+      "closes": "2027-08-30",
+      "dates": "15 Apr – 30 Aug 2027",
+      "public": false,
+      "embargo": true,
+      "premise": "Embargoed 2027 architectural pavilion commission.",
+      "description": "Unannounced solo commission at Mori Art Space held strictly under embargo until public press release."
+    }
+  ]
+}

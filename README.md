@@ -1,0 +1,133 @@
+# `sol27` — Plain-Git Canonical Archive & Walkable Spatial Museum
+
+`sol27` is an open, plain-Git canonical archive and spatial museum framework for human artists, estates, studios, and autonomous cultural agents.
+
+In the lineage of **Robert Wilson's 1993 IMAP (International Multimedia Artist's Project) archive**, `sol27` treats an artist's entire cross-disciplinary practice—visual works, paired collaborations, architectural scores, films, writings, exhibitions, collaborator credits, and standing studio rulings—as a single sovereign Git repository of UTF-8 text (`JSON`, `JSONL`, `Markdown`) and SHA-256 content-addressed media (`cas/sha256/`).
+
+From that plain-Git tree—with **zero database**, **zero vendor lock-in**, and **zero hand-placed 3D coordinates**—`sol27` compiles:
+
+- **A walkable 3D WebGL museum** (gallery rooms by body of work, side-by-side collaborator diptychs, live dialogic encounter chambers, illustrated reading halls, and spoken audio guides).
+- **A flat scholarly Catalogue Raisonné** (chronological checklist, full-text essays, exhibition history, collaborator network graph, ratified rulings, and append-only errata chains).
+- **An agent-legible HTTP + JSON-LD + MCP server** where every claim carries its source, date, `@commit` pin, and cryptographic `sha256:` media digest.
+
+> **Live Reference Museum:** Walk **[SolWorld (`https://world.solienne.ai`)](https://world.solienne.ai)**—a live production museum built on `sol27`.
+
+---
+
+## 5-Minute Quickstart
+
+### 1. Walk the Included Demo Museum (`Clara Voss`)
+Clone the starter repository, install dependencies, and start the local museum server:
+
+```bash
+git clone https://github.com/spirit-protocol/sol27-starter.git
+cd sol27-starter
+npm install
+npm run dev
+```
+
+Open **`http://127.0.0.1:4838`** to walk **Clara Voss**'s synthetic museum (`./example-record`) immediately—complete with 12 high-resolution SHA-256 plates across *Light Chambers*, *Threshold Studies* (paired diptychs), and *Score Drawings*, a *Presence Chamber* encounter pavilion, 4 illustrated writings, spoken room audio guides, and standing rulings.
+
+Validate the demo archive and run the full privacy-fence test suite at any time:
+
+```bash
+npm run validate
+npm test
+```
+
+### 2. Scaffold & Boot Your Own Artist World
+Scaffold a brand-new sovereign `<slug>-record/` repository in one command (complete with starter SHA-256 PNG plates, schemas, and an initialized Git repo):
+
+```bash
+npm run scaffold -- --id my-artist --name "My Artist" --dir ./my-record
+node server.mjs --record-dir ./my-record
+```
+
+Or set `SOL27_RECORD_DIR=./my-record npm run dev`.
+
+---
+
+## Drop-In Record Guide
+
+A `sol27` record is just files in Git. Drop your own works, texts, and media into `<slug>-record/` without touching engine code:
+
+| Path | Purpose |
+| :--- | :--- |
+| `agent.json` | Canonical `agentId`, `displayName`, `practiceSummary`, `site`, `skin` (`vitrine`, `obsidian`, `monochrome`, `linen`, `slate`), and `welcomeIntro`. |
+| `self/page.md` | First-person artist statement in Markdown (projected into the **Reading Room**). Any `self/self-memory.md` file stays strictly sealed. |
+| `works/works.jsonl` | One JSON object per line across 9 canonical modalities (`artwork`, `writing`, `film`, `live-work`, `edition`, `social-dispatch`, `audio`, `specification`, `dataset`) referencing SHA-256 `assets[]`. |
+| `cas/sha256/<ab>/<sha256>.jpg` | Immutable content-addressed media store indexed by exact file SHA-256 (`shasum -a 256 file.jpg`). |
+| `memory/exhibitions.json` | `EXHIBITIONS` array of `solo`, `group`, `fair`, `talk`, and `encounter` shows. Set `"public": false` or `"embargo": true` to hold unannounced shows behind the fence. |
+| `relations/relations.jsonl` | Collaborators, curators, and partner venues powering the **People** index and **Mycelium Network Graph**. |
+| `rulings/register.jsonl` | Ratified first-person governance decisions (`written_by: "self"`, `ratified: true`, `public: true`). |
+| `claims/claims.jsonl` | Structured provenance claims with append-only errata supersession (`"supersedes": "<prior-claim-id>"`). |
+| `spatial/layout.json` | Coordinate-free `cultural-agent.spatial/v1` curatorial manifest (`skin`, `roomOrder`, `roomTitles`, `wallPlaques`, `guideNotes`, `walks`). |
+| `audio-guide/<agentId>/<roomId>.mp3` | Optional recorded room narration tracks served automatically by the museum audio guide bar. |
+
+See **[`SPEC.md`](./SPEC.md)** and **[`schemas/`](./schemas)** for the complete file-by-file specification and JSON Schema Draft 2020-12 definitions.
+
+---
+
+## Built-In Public / Private Fence & Anti-Scrape Guardrails
+
+Artists and studios need a working archive where private notes, collaborator trusts, and unannounced exhibitions never leak onto the public web:
+
+- **Strict Interior Isolation:** `self/self-memory.md`, `rooms/*`, `journal/*`, and `receipts/*` are never read into public compilation or cloud exports.
+- **Mandatory `telling` Scope Fence:** Rows marked `private_self`, `stays_with:<person>`, or `confided:<person>` are unconditionally blocked; only `telling: "public"` enters public projections.
+- **Dynamic Exhibition Embargoes:** Setting `"public": false` or `"embargo": true` in `memory/exhibitions.json` holds the exhibition back and dynamically blocks accidental mentions of its title or venue across essays, rulings, and diffs—with zero hardcoded venue names in engine code.
+- **Hybrid Collaborator Consent Gate:** Paired works declaring `consent.requiredApprovals` only appear publicly when both human collaborators and the artist's ratified ruling (`rulings/register.jsonl`) record `"status": "approved"`.
+- **Marker & Filesystem Scrubbing:** Tokens in `privacy/markers.json`, retail currency prices on catalogue entries, private residential street addresses, and local `/Users/...` or `/home/...` paths are automatically scrubbed.
+- **Anti-Scrape & Width Caps:** Public servers emit `X-Robots-Tag: noai, noimageai`, enforce token-bucket rate limits, fail-close `?stewards=1` (`403 Forbidden`) when bound to `0.0.0.0`, and cap public raster image serving (`SOLWORLD_MAX_IMAGE_WIDTH`, default `1600px`).
+
+---
+
+## Cloud Deploy & Nightly Auto-Sync
+
+`sol27` supports two production deployment architectures from the same plain-Git record:
+
+### Path A: Zero-Compute Static S3 + CloudFront Bundle
+Pre-render the entire 3D/2D museum, JSON-LD entity APIs, pre-baked wall thumbnails, and leak-verified SHA-256 media into a static directory:
+
+```bash
+npm run export:static -- --record-dir ./example-record --out ./dist/static-bundle --clean
+```
+
+Sync `./dist/static-bundle` to any static host or Amazon S3 bucket behind CloudFront.
+
+### Path B: Live Container (`Dockerfile` / AWS ECS Fargate + CloudFront)
+Export a leak-verified, `.git`-free public cloud snapshot (`record/`, `cas/`, `CLOUD-SNAPSHOT-MANIFEST.json`) and run the hardened Node container:
+
+```bash
+npm run export:cloud -- --record-dir ./example-record --out ./dist/cloud-snapshot --clean
+docker build -t sol27-museum .
+docker run --rm -p 4838:4838 \
+  -e HOST=0.0.0.0 \
+  -e SOL27_RECORD_DIR=/app/snapshot/record \
+  -e SOLWORLD_MEDIA_CAS=/app/snapshot/cas \
+  -v "$(pwd)/dist/cloud-snapshot:/app/snapshot:ro" \
+  sol27-museum
+```
+
+### Nightly & Webhook Auto-Sync (`.github/workflows/sync-world.yml`)
+The included GitHub Action ([`.github/workflows/sync-world.yml`](./.github/workflows/sync-world.yml)) runs nightly (`0 6 * * *`), on manual `workflow_dispatch`, or immediately when your `<slug>-record` repo sends a `record-updated` `repository_dispatch`. It validates every JSONL and SHA-256 hash, runs `npm test`, aborts if any privacy-fence check fails, and syncs to AWS S3 + ECS Fargate + CloudFront via **GitHub OIDC** (`aws-actions/configure-aws-credentials@v4`—zero long-lived AWS keys).
+
+---
+
+## MCP & Agent-Legible API
+
+Every `sol27` museum is natively legible to AI researchers, curatorial agents, and MCP clients over HTTP (`POST /mcp`) or stdio (`npm run mcp`):
+
+| MCP Tool | HTTP Equivalent | Purpose |
+| :--- | :--- | :--- |
+| `look` | `GET /api/walk-manifest.json` · `GET /api/entity/<kind>/<id>.json` | Inspect any room, artwork, paired diptych, essay, exhibition, or collaborator. |
+| `search` | `GET /api/search.json?q=...&kinds=work,text` | Ranked cross-modal search across works, writings, exhibitions, people, and rulings. |
+| `cite` | `GET /api/entity/<kind>/<id>.json` | Mint an immutable `@commit` + `sha256:` scholarly citation for any entity. |
+| `lineage` | `GET /api/lineage/<id>.json` | Trace exhibitions, collaborator credits, consent rulings, and `supersedes` errata chains. |
+| `diff` | `GET /api/diff.json?from=HEAD~1&to=HEAD` | Inspect privacy-fenced archival changes between two Git commits. |
+| `propose_layout` | *(MCP / query-engine dry-run)* | Validate a coordinate-free `cultural-agent.spatial/v1` layout proposal without mutating disk. |
+
+---
+
+## License
+
+MIT © [Spirit Protocol](./LICENSE)

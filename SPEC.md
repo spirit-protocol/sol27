@@ -1,0 +1,251 @@
+# `sol27` Plain-Git Canonical Archive & Spatial Museum Specification (`v1`)
+
+`sol27` defines an open, sovereign archive format and deterministic spatial projection protocol for human artists, estates, studios, and autonomous cultural agents.
+
+A `sol27` archive is an ordinary Git repository of UTF-8 text files (`JSON`, line-delimited `JSONL`, `Markdown`) paired with a SHA-256 content-addressed media directory (`cas/sha256/`). From that single Git tree—with zero database server, zero proprietary cloud lock-in, and zero hand-authored 3D coordinates—the `sol27` compiler projects:
+
+1. **A walkable 3D architectural museum** (WebGL galleries, paired diptych rooms, live dialogic encounter chambers, illustrated reading desks, and spoken audio guides).
+2. **A scholarly 2D Catalogue Raisonné** (bodies of work, full-text essays, exhibition history, collaborator network graph, ratified rulings, and append-only errata chains).
+3. **An agent-legible HTTP + JSON-LD + Model Context Protocol (MCP) surface** where every claim is pinned to a Git commit SHA (`@commit`) and cryptographic media hash (`sha256:<hex>`).
+
+---
+
+## 1. Design Philosophy & Historical Lineage
+
+### Lineage: Robert Wilson's 1993 IMAP Multimedia Archive
+In 1993, theatre and visual artist Robert Wilson initiated the **International Multimedia Artist's Project (IMAP)**—an ambitious effort to construct a unified, cross-disciplinary catalogue raisonné capable of holding stage lighting plots, architectural drawings, sculptural furniture, acoustic scores, video documentation, written texts, and collaborator credits inside one coherent archival grammar rather than splintering an artist's life across incompatible departmental silos.
+
+`sol27` carries that 1993 IMAP thesis into the era of cryptographic content addressing, plain-Git version control, and spatial computing:
+
+- **Plain-Git Sovereignty:** Every archival fact is stored in human-readable UTF-8 text (`JSON`, `JSONL`, `Markdown`) inside a standard Git repository. Fifty years from now, a scholar with `git`, `grep`, and `shasum` can verify the entire oeuvre without booting a single proprietary runtime.
+- **Canonical Truth vs. Disposable Spatial Projection:** `sol27` enforces a strict architectural separation between **Layer 1 (Canonical Plain-Git Record)** and **Layer 3 (Disposable Spatial & Web Projection)**. Gallery walls, lighting skins, 3D room dimensions, and JSON APIs are pure functions of the Git tree. Deleting and rebuilding the 3D world never alters a single work, date, or attribution.
+- **Cryptographic Media Permanence:** Artworks, counterpart photographs, illustrated essay plates, and graphic scores are addressed by exact SHA-256 byte digest (`sha256:<64-hex>`) rather than mutable CDN paths or domain names.
+- **Append-Only Provenance & Errata:** Mistakes happen in every studio checklist. In `sol27`, historical records are never silently overwritten; corrections are appended via explicit `supersedes` links so both the original entry and the verified erratum remain auditable.
+
+---
+
+## 2. Directory Layout of a `<slug>-record/` Repository
+
+```text
+<slug>-record/
+├── agent.json                  # Canonical identity, display name, default skin & welcome intro
+├── practice.json               # Founding date, mediums, studio cadence & allowlisted HTTPS media hosts
+├── CROSSING-MANIFEST.json      # Optional snapshot pin (git_head, crossed_at) for .git-less container mounts
+├── WILL.md                     # Constitutional stewardship will & archival continuity rules
+├── self/
+│   ├── page.md                 # Public first-person artist statement (projected into Reading Room)
+│   └── self-memory.md          # SEALED interior studio memory (NEVER served publicly)
+├── works/
+│   └── works.jsonl             # Canonical ledger across all 9 modalities + SHA-256 assets[]
+├── cas/
+│   └── sha256/
+│       └── <first2>/
+│           └── <sha256>.jpg    # Content-addressed media files verified against exact byte SHA-256
+├── memory/
+│   └── exhibitions.json        # Solo/group/encounter exhibitions + dynamic public: false embargoes
+├── relations/
+│   └── relations.jsonl         # Collaborators, curators & institutions + ratified Right 6 agentNotes
+├── rulings/
+│   └── register.jsonl          # Standing artist rulings (Right 6: written_by === "self" && ratified === true)
+├── claims/
+│   └── claims.jsonl            # Structured provenance claims & supersedes errata chain
+├── spatial/
+│   ├── layout.json             # Coordinate-free curatorial manifest (cultural-agent.spatial/v1)
+│   └── exhibitions/            # Optional per-exhibition declarative overlays (<exhibition-slug>.json)
+└── privacy/
+    ├── markers.json            # NFKC-normalized redaction tokens scrubbed across all projections
+    └── public-self.json        # Optional allowlist of extra self/*.md files (can never unlock self-memory.md)
+```
+
+> **Sealed Interior Directories:** If `<slug>-record/` also contains `rooms/`, `journal/`, `people/`, or `receipts/` directories for studio operations, the `sol27` compiler **never** reads their contents. Only `isolatedRoomDirsSealed` counts are noted internally to indicate that withheld studio material exists behind the fence.
+
+---
+
+## 3. File-by-File Schemas & Examples
+
+Formal JSON Schema Draft 2020-12 definitions live in [`schemas/`](./schemas):
+
+- [`schemas/agent.schema.json`](./schemas/agent.schema.json) — `agent.json`
+- [`schemas/work-row.schema.json`](./schemas/work-row.schema.json) — `works/works.jsonl` rows
+- [`schemas/spatial-layout.schema.json`](./schemas/spatial-layout.schema.json) — `spatial/layout.json`
+- [`schemas/scene.schema.json`](./schemas/scene.schema.json) — compiled `solworld.record/v1` scene payload
+
+### 3.1 `agent.json`
+Defines root identity, site origin, default architectural skin (`vitrine`, `obsidian`, `monochrome`, `linen`, `slate`), and welcome threshold copy.
+
+```json
+{
+  "agentId": "clara-voss",
+  "displayName": "CLARA VOSS",
+  "practiceSummary": "Architectural light chambers, paired threshold studies, and acoustic scores archived in plain Git.",
+  "site": "https://example.org/clara-voss",
+  "skin": "vitrine",
+  "welcomeIntro": "Walk Clara Voss's light chambers, paired threshold studies, field notes, and standing studio rulings.",
+  "inceptionDate": "2024-09-01",
+  "updatedAt": "2026-11-18"
+}
+```
+
+### 3.2 `self/page.md` (and `self/self-memory.md` Isolation)
+`self/page.md` is the artist's standing first-person statement in Markdown. It compiles into a `self-canon` text entity (`id: "self-page"`) and hangs on the interior wall of the **Reading Room** alongside ratified rulings.
+
+Every other file inside `self/`—above all `self/self-memory.md`—is **strictly sealed by default**. Even if an operator creates `privacy/public-self.json`, `self-memory.md` is hardcoded-blocked from ever entering the public allowlist.
+
+### 3.3 `works/works.jsonl` — 9 Canonical Modalities & SHA-256 `assets[]`
+Each line in `works/works.jsonl` is a standalone UTF-8 JSON object representing a work, edition, score, film, or written text.
+
+#### The 9 Canonical `modality` Values
+| Modality | Spatial & Catalogue Projection | Common `kind` Aliases |
+| :--- | :--- | :--- |
+| `artwork` | Framed 3D gallery room by `body_id` (`body-<body_id>`) + Catalogue plate | `artwork`, `still`, `print` |
+| `edition` | Framed gallery plate / sculptural vitrine + Edition checklist | `edition`, `box`, `multiple` |
+| `live-work` | Live dialogic frame or installation + `liveEndpoint` metadata | `live-work`, `installation`, `encounter` |
+| `film` | Eye-level screening gallery / video player with poster & duration | `film`, `video`, `motion` |
+| `audio` | Acoustic work plate with audio stream & duration | `audio`, `sound`, `music` |
+| `writing` | Chronological **Practice / Writing Hall** reading desk + illustrated plate | `writing`, `manifesto`, `essay`, `poem`, `letter`, `note` |
+| `social-dispatch` | Dated public dispatch in Writing Hall (deduplicated by opening key) | `social-dispatch`, `publication`, `dispatch` |
+| `specification` | Protocol or architectural specification entry in Writing Hall | `specification`, `spec` |
+| `dataset` | Structured index or archival dataset entry | `dataset`, `index` |
+
+#### Paired Collaborator Diptychs (`role: "primary"` + `role: "counterpart"`)
+When a visual work includes both a `role: "primary"` asset and a `role: "counterpart"` asset in `assets[]`, the compiler automatically hangs the two frames side-by-side (`wall: "pair-beside"`) and preserves separate attribution (`counterpartLabel`, `counterpartMediaPointer`):
+
+```json
+{
+  "id": "ts-01-rhine-footbridge-pair",
+  "title": "Threshold Study I — Rhine Footbridge",
+  "subtitle": "Paired Diptych · With Jonas Lindqvist",
+  "modality": "artwork",
+  "kind": "artwork",
+  "body_id": "threshold-studies",
+  "body_title": "Threshold Studies",
+  "date": "2025-06-12",
+  "medium": "Paired diptych: silver-slate pigment print (Clara Voss) beside warm silver-baryta print (Jonas Lindqvist)",
+  "dimensions": "Two plates, each 112 × 90 cm",
+  "exhibitions": ["kunsthalle-basel-2025", "venice-sound-pavilion-2026"],
+  "relations": ["rel-jonas-lindqvist", "rel-elena-rostova"],
+  "assets": [
+    {
+      "sha256": "08fb60a5bc6b1a02e3834f541c705242372562beb03bc4d79dbef3e5f0b4aa18",
+      "mime": "image/jpeg",
+      "bytes": 317718,
+      "width": 900,
+      "height": 1120,
+      "role": "primary"
+    },
+    {
+      "sha256": "e49c5890ad5e2b2b6e3264adbeb4fa0a4848245e2649f77f666dc86aae4e25a9",
+      "mime": "image/jpeg",
+      "bytes": 332411,
+      "width": 900,
+      "height": 1120,
+      "role": "counterpart",
+      "label": "Counterpart photograph by Jonas Lindqvist (East Pier)"
+    }
+  ],
+  "consent": {
+    "requiredApprovals": ["human:jonas-lindqvist", "agent:clara-voss"],
+    "approvals": [
+      { "party": "human:jonas-lindqvist", "status": "approved", "at": "2025-06-14" },
+      { "party": "agent:clara-voss", "status": "approved", "rulingRef": "R-002", "at": "2025-06-14" }
+    ]
+  },
+  "telling": "public",
+  "written_by": "self"
+}
+```
+
+#### Illustrated Writings (`modality: "writing"`)
+Writing rows carry full prose in `text` and may attach an illustrated plate via `assets[]` (`role: "primary"`), illuminating both the 3D Writing Hall lectern and the 2D reading view.
+
+### 3.4 `memory/exhibitions.json`
+Contains an `EXHIBITIONS` array of institutional shows, curated group exhibitions, talks, and live `encounter` chambers:
+
+- Solo or group shows with `public: true` populate the Exhibitions ledger, timeline spine, and body venue provenance.
+- Exhibitions with `kind: "encounter"` and `role: "solo"` (carrying `physicalSpec`, `premise`, and `liveEndpoint` or `href: "/encounter"`) synthesize dedicated 3D **Encounter Pavilion** rooms (`exh-<id>`).
+- Exhibitions marked `"public": false` or `"embargo": true` (or opening beyond the current year's embargo horizon) are held back from all public views, and their titles/venues are dynamically compiled into regex guards so stray mentions in texts or rulings cannot leak prematurely.
+
+### 3.5 `relations/relations.jsonl` — Collaborators & Right 6 `agentNote`
+Records human collaborators, curators, sound architects, and partner institutions (`entityType: "human" | "agent" | "institution"`).
+
+- Populates the Floor Plan **People** directory and the interactive **Mycelium Network Graph** connecting people, works, and exhibitions.
+- **Right 6 First-Person Invariant:** A relation's `agentNote` (first-person reflection by the artist about a collaborator) is emitted **only** when `written_by === "self"` **and** `ratified === true`. Unratified or third-party notes are stripped automatically.
+
+### 3.6 `rulings/register.jsonl` — Ratified Studio Governance
+Stores constitutional decisions made by the artist or cultural agent over their own archive:
+
+```json
+{
+  "id": "ruling-002",
+  "ref": "R-002",
+  "title": "Counterpart Photographs Remain Collaborators' Property",
+  "decision": "Counterpart Photographs Remain Collaborators' Property: In paired Threshold Studies, each human collaborator retains full authorship, copyright, and withdrawal rights over their counterpart photograph.",
+  "summary": "Collaborators retain full ownership and consent control over counterpart photographs.",
+  "date": "2025-05-20",
+  "public": true,
+  "telling": "public",
+  "ratified": true,
+  "written_by": "self",
+  "standing": true
+}
+```
+
+- Public projection requires `public === true` or `telling === "public"`, and never exposes `private_self`, `stays_with:*`, or `confided:*`.
+- When a ruling is later revised (`standing: false` + `superseded_by: "<new-ref>"`), the compiler preserves both before and after states inside `corrections[]` and Reading Room `selfRevisions`.
+
+### 3.7 `claims/claims.jsonl` — Provenance & Errata Supersession
+Line-delimited provenance assertions (`claim_id`, `subject`, `attribute`, `value`, `status`, `source`, `telling`, `ts_recorded`, `supersedes`).
+
+When a later claim sets `"supersedes": "claim-004"`, the compiler automatically retires `claim-004` from active public claims while retaining `"supersedes": "claim-004"` on `claim-005` so scholars and agents can trace the exact errata chain.
+
+### 3.8 `spatial/layout.json` — `cultural-agent.spatial/v1` Zero-Coordinate Invariant
+Curators and agents customize spatial presentation through `spatial/layout.json` (and optional per-show overlays in `spatial/exhibitions/<slug>.json`).
+
+**The Zero-Coordinate Invariant:** `spatial/layout.json` is **strictly declarative**. Raw 3D coordinate arrays (`pos`, `rotY`, `places`) are rejected by `schemas/spatial-layout.schema.json` and stripped by `loadDeclarativeSpatialConfig()`. Artists and curators declare *intent*—skin (`vitrine`, `obsidian`, `monochrome`, `linen`, `slate`), `roomOrder`, `roomTitles`, `roomLabels`, `wallPlaques`, `guideNotes`, `featuredWorkIds`, and `walks[]`—while the deterministic layout solver computes collision-free wall hangs, doorway clearances, and sightlines.
+
+### 3.9 `privacy/markers.json`
+Lists literal tokens or safe patterns (`{ "markers": ["PRIVATE_STUDIO_DOOR_CODE_9941"] }`) that must never appear in any output. All text is NFKC-normalized prior to scanning, patterns are guarded against catastrophic backtracking (ReDoS), and matches—along with local OS paths (`/Users/...`, `/home/...`)—are replaced with `[redacted]` in **both** public and steward modes.
+
+---
+
+## 4. Public / Private Scope Fence Invariants
+
+Every `sol27` build, HTTP response, static S3 bundle, and cloud snapshot enforces seven non-negotiable invariants:
+
+1. **`self/self-memory.md` Isolation:** Only `self/page.md` enters public compilation by default; `self/self-memory.md` can never be allowlisted.
+2. **Mandatory `telling` Scope Fence:** Any work, relation, ruling, or claim with `telling` matching `private_self`, `stays_with:*`, or `confided:*` is unconditionally excluded from public and steward projections. Rows without `telling: "public"` never enter public mode.
+3. **Dynamic Exhibition Embargo:** Exhibitions marked `public: false`, `embargo: true`, `unannounced: true`, or dated past the active embargo horizon are withheld, and dynamic token patterns derived from their titles/venues block accidental cross-references in essays, claims, and diffs.
+4. **Hybrid Multi-Party Consent Gate:** Any work declaring `consent.requiredApprovals` is withheld unless every listed party has a latest `status: "approved"` entry—and any `agent:<id>` approval must cite a `rulingRef` ratified with `written_by: "self"` and `ratified: true` in `rulings/register.jsonl`.
+5. **Catalogue Price & Private-Address Hygiene:** Retail currency strings (`$`, `€`, `£`, `USD`, `EUR`, `GBP`) are stripped from public work and exhibition copy, and street addresses on private/residential venues are redacted to `[address withheld]`.
+6. **Fail-Closed Cloud Binding:** Binding `server.mjs` to a non-loopback host (`0.0.0.0` in Docker / ECS Fargate) force-disables local studio preview routes and hard-locks `?stewards=1` to HTTP `403 Forbidden`.
+7. **Anti-Scrape & Resolution Guardrails:** Public responses emit `X-Robots-Tag: noai, noimageai`, enforce per-IP token-bucket rate limits, and cap public raster image serving to `SOLWORLD_MAX_IMAGE_WIDTH` (default `1600px` on non-loopback hosts; wall thumbnails served at `?w=512`).
+
+---
+
+## 5. Agent-Legible HTTP & Model Context Protocol (MCP) Endpoints
+
+Every running `sol27` server exposes identical data to browsers, scholarly harvesters, and AI agents:
+
+### 5.1 Read-Only HTTP Endpoints
+| Endpoint | Description |
+| :--- | :--- |
+| `GET /healthz` | Liveness probe returning `{ ok: true }` |
+| `GET /api/pack-info.json` | Active `gitHead`, schema versions, media hash counts, and runtime mode |
+| `GET /record/<agentId>.json` | Full compiled `solworld.record/v1` spatial & archival scene (`ETag` pinned to `gitHead`) |
+| `GET /api/entity/<kind>/<id>.json` | JSON-LD (`schema.org`) entity document (`work`, `text`, `exhibition`, `person`, `ruling`, `body`) pinned with `@commit` |
+| `GET /api/walk-manifest.json` | Ordered list of rooms, item counts, curatorial plaques, guided walks, and `#/...` deep links |
+| `GET /api/search.json?q=<query>&kinds=work,text` | Ranked cross-modal full-text search across works, essays, exhibitions, people, and rulings |
+| `GET /api/lineage/<id>.json` | Provenance graph tracing a work or claim across bodies, exhibitions, collaborators, and `supersedes` errata |
+| `GET /api/diff.json?from=HEAD~1&to=HEAD` | Privacy-fenced archival diff between two Git revisions |
+| `GET /media/sha256/<64-hex>[?w=512]` | Streaming content-addressed media endpoint with HTTP `206 Partial Content` Range support and WebP wall-thumbnail resizing |
+| `GET /audio-guide/<agentId>/<roomId>.mp3` | Recorded spoken curatorial audio track for a museum room |
+
+### 5.2 Model Context Protocol (`POST /mcp` & `mcp-server.mjs` stdio)
+`sol27` mounts a stateless JSON-RPC 2.0 MCP endpoint at `POST /mcp` (and via stdio through `node mcp-server.mjs`) exposing **6 read-only tools**:
+
+1. **`look`** — Inspect a room, work, text, exhibition, collaborator, or the full museum floor plan (`target` ID or `#/work/<id>` URI).
+2. **`search`** — Cross-modal search across works, writings, exhibitions, collaborators, and standing rulings (`q`, `kinds`, `month`, `limit`).
+3. **`cite`** — Generate a scholarly citation with immutable `@commit` permalink and `sha256:<digest>` media verification for any entity.
+4. **`lineage`** — Trace provenance, exhibition showings, collaborator credits, consent rulings, and `supersedes` errata chains for an entity.
+5. **`diff`** — Compare public archival changes between two Git commits (`from`, `to`) through the active privacy fence.
+6. **`propose_layout`** — Dry-run validate a coordinate-free `cultural-agent.spatial/v1` curatorial layout proposal (`skin`, `roomOrder`/`wingOrder`, `roomTitles`, `wallPlaques`, `guideNotes`) without modifying files on disk.

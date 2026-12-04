@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>sol27 · Walkable Archive &amp; Museum</title>
+<meta name="description" content="Walkable 3D museum, catalogue raisonné, and canonical record viewer for artists and cultural agents. Built on sol27.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="sol27 · Walkable Archive &amp; Museum">
+<meta property="og:description" content="Walkable 3D museum, catalogue raisonné, and canonical record viewer for artists and cultural agents. Built on sol27.">
+<meta property="og:image" content="./og-preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:site_name" content="sol27">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="sol27 · Walkable Archive &amp; Museum">
+<meta name="twitter:description" content="Walkable 3D museum, catalogue raisonné, and canonical record viewer for artists and cultural agents. Built on sol27.">
+<meta name="twitter:image" content="./og-preview.jpg">
+<script type="importmap">
+{ "imports": { "three": "./three/build/three.module.js", "three/addons/": "./three/examples/jsm/", "@sparkjsdev/spark": "./spark/spark.module.js" } }
+</script>
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<div id="veil"><div id="boot-status" role="status" aria-live="polite">Loading archive…</div></div>
+<div id="name"></div>
+<div id="hint"></div>
+
+<header id="hud" aria-label="Archive controls">
+  <div class="hud-left">
+    <span id="hud-agent">sol27</span>
+    <span id="hud-place"></span>
+    <span id="hud-studio-badge" class="hud-studio-badge" style="display:none" title="Local loopback Studio Preview — local drafts visible (never shown on public cloud)">STUDIO PREVIEW · LOCAL DRAFTS VISIBLE</span>
+  </div>
+  <div class="hud-right">
+    <button id="btn-map" class="hud-primary" title="Bird's-Eye World Map [B]">Map</button>
+    <button id="btn-search" title="Search Everything [/]">Search</button>
+    <button id="btn-archive" title="Browse Studio Archive [V]" style="display:none">Studio Archive</button>
+    <button id="btn-encounter" class="hud-live" title="Live Encounter [E]" style="display:none"><i class="live-dot" aria-hidden="true"></i>Talk Live</button>
+    <button id="btn-agent" title="Switch Cultural Agent [A]" style="display:none">Switch Agent [A]</button>
+    <button id="btn-guide" title="Guided Tour &amp; Audio Commentary [T]">Guide: Off</button>
+    <div class="hud-more-wrap">
+      <button id="btn-more" aria-haspopup="menu" aria-expanded="false" title="More Views &amp; Share">More ▾</button>
+      <div id="hud-more-menu" role="menu" aria-label="Additional views and tools">
+        <button id="btn-more-search" class="hud-mobile-only" role="menuitem" title="Search Everything [/]">Search</button>
+        <button id="btn-more-archive" class="hud-mobile-only" role="menuitem" title="Browse Studio Archive [V]" style="display:none">Studio Archive</button>
+        <button id="btn-welcome" role="menuitem" title="Open Welcome &amp; Guided Walk intro">Welcome &amp; Tour</button>
+        <button id="btn-card" role="menuitem" title="Switch to 2D Room View">2D Room View</button>
+        <button id="btn-flat" role="menuitem" title="Full Catalogue, CV &amp; Writings [F]">Full Catalogue</button>
+        <button id="btn-mycelium" role="menuitem" title="Visual Network Graph [M]">Network Graph</button>
+        <button id="btn-curator" role="menuitem" title="Hide interface controls [C]">Hide Controls</button>
+        <button id="btn-share" role="menuitem" title="Copy shareable link to this room">Copy Link</button>
+        <button id="btn-threads" role="menuitem" title="Authorship Threads [L]" style="display:none">Authorship Threads</button>
+        <a id="hud-colophon-link" class="hud-colophon-link" href="https://github.com/spirit-protocol/sol27" target="_blank" rel="noopener noreferrer" role="menuitem">Built on sol27 →</a>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div id="ep-legend" aria-label="Spatial provenance legend">
+  <span><i class="dot photo"></i>Photographed</span>
+  <span><i class="dot plan"></i>Plan / Rendering</span>
+  <span><i class="dot inferred"></i>Reconstructed Layout</span>
+  <span><i class="dot corr"></i>Revision Note</span>
+</div>
+<div id="pillar-bar" aria-label="Mute a contributor pillar"></div>
+
+<div id="reticle-label" aria-live="polite"></div>
+
+<section id="screeningdock" aria-label="Viewing room controls"></section>
+<section id="campus-axis-bar" aria-label="Floor plan view"></section>
+
+<button type="button" id="btn-date-filter" class="date-filter-pill" aria-label="Filter entries by date">Filter by date</button>
+
+<section id="timebar" aria-label="Date filter">
+  <div class="tb-top">
+    <span class="tb-title">Viewing as of</span>
+    <strong id="tb-date"></strong>
+    <span id="tb-summary"></span>
+    <button type="button" id="tb-clear" class="tb-clear">Show all</button>
+  </div>
+  <div id="tb-stops" class="tb-stops"></div>
+</section>
+
+<nav id="places" aria-label="Rooms"></nav>
+
+<div id="guide-bar" aria-live="polite" hidden></div>
+
+<section id="walkview" aria-label="Guided exhibition walk"></section>
+<section id="cardview" aria-label="2D Room View"></section>
+<section id="screeningroom" aria-label="Viewing room"></section>
+<section id="encountermodal" role="dialog" aria-modal="true" aria-label="Live Encounter"></section>
+<section id="campusmap" role="dialog" aria-modal="true" aria-label="Floor plan and directory"></section>
+<section id="searchoverlay" role="dialog" aria-modal="true" aria-label="Unified corpus search"></section>
+<aside id="inspector" role="dialog" aria-modal="true" aria-label="Object provenance inspector"></aside>
+<section id="mycelium" role="dialog" aria-modal="true" aria-label="Network Graph"></section>
+<section id="flatview" role="dialog" aria-modal="true" aria-label="Full Catalogue"></section>
+<section id="archivedrawer" role="dialog" aria-modal="true" aria-label="Studio Archive"></section>
+<div id="welcome-card" role="dialog" aria-modal="true" aria-label="Welcome" hidden></div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

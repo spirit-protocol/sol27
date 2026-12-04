@@ -1,0 +1,151 @@
+name: Sync World Snapshot
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      record_ref:
+        description: 'Branch or commit SHA of the <slug>-record repository to sync'
+        required: false
+        default: 'main'
+  repository_dispatch:
+    types: [record-updated]
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: sol27-sync-world
+  cancel-in-progress: false
+
+jobs:
+  validate-and-sync:
+    name: Validate Plain-Git Record & Sync Cloud Snapshot
+    runs-on: ubuntu-latest
+    env:
+      NODE_VERSION: '22'
+      SNAPSHOT_DIR: './dist/cloud-snapshot'
+    steps:
+      - name: Checkout sol27 engine
+        uses: actions/checkout@v4
+        with:
+          path: engine
+
+      - name: Checkout artist <slug>-record repository (when configured)
+        if: ${{ vars.RECORD_REPO != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.RECORD_REPO }}
+          ref: ${{ inputs.record_ref || github.event.client_payload.ref || 'main' }}
+          token: ${{ secrets.RECORD_REPO_READ_TOKEN || github.token }}
+          path: artist-record
+
+      - name: Resolve active record directory
+        id: resolve-record
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ vars.RECORD_REPO }}" && -d "${GITHUB_WORKSPACE}/artist-record" ]]; then
+            echo "record_dir=${GITHUB_WORKSPACE}/artist-record" >> "${GITHUB_OUTPUT}"
+          else
+            echo "record_dir=${GITHUB_WORKSPACE}/engine/example-record" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: engine/package-lock.json
+
+      - name: Install dependencies
+        working-directory: engine
+        run: |
+          if [[ -f package-lock.json ]]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Validate canonical plain-Git record & SHA-256 CAS integrity
+        working-directory: engine
+        env:
+          SOL27_RECORD_DIR: ${{ steps.resolve-record.outputs.record_dir }}
+        run: npm run validate -- "${SOL27_RECORD_DIR}"
+
+      - name: Run privacy-fence, schema & compiler test suite
+        working-directory: engine
+        run: npm test
+
+      - name: Export leak-verified public cloud snapshot (abort on any privacy-fence failure)
+        working-directory: engine
+        env:
+          SOL27_RECORD_DIR: ${{ steps.resolve-record.outputs.record_dir }}
+        run: |
+          set -euo pipefail
+          npm run export:cloud -- --record-dir "${SOL27_RECORD_DIR}" --out "${SNAPSHOT_DIR}" --clean
+
+          # Defense-in-depth post-export gate: abort immediately if sealed files or private scopes exist
+          if [[ ! -f "${SNAPSHOT_DIR}/CLOUD-SNAPSHOT-MANIFEST.json" ]]; then
+            echo "::error::Missing CLOUD-SNAPSHOT-MANIFEST.json — aborting sync."
+            exit 1
+          fi
+          if [[ -e "${SNAPSHOT_DIR}/record/self/self-memory.md" ]]; then
+            echo "::error::Privacy fence violation: self/self-memory.md present in cloud snapshot!"
+            exit 1
+          fi
+          if grep -R -E "stays_with:|confided:|private_self|PRIVATE STUDIO MEMORY" "${SNAPSHOT_DIR}/record" >/dev/null 2>&1; then
+            echo "::error::Privacy fence violation: private scope token detected in snapshot!"
+            exit 1
+          fi
+
+      - name: Configure AWS credentials via GitHub OIDC (zero long-lived keys)
+        if: ${{ vars.AWS_ROLE_ARN != '' && vars.AWS_S3_SNAPSHOT_BUCKET != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Sync verified snapshot & immutable CAS media to Amazon S3
+        if: ${{ vars.AWS_ROLE_ARN != '' && vars.AWS_S3_SNAPSHOT_BUCKET != '' }}
+        working-directory: engine
+        env:
+          S3_BUCKET: ${{ vars.AWS_S3_SNAPSHOT_BUCKET }}
+          S3_PREFIX: ${{ vars.AWS_S3_SNAPSHOT_PREFIX || 'world-snapshot' }}
+        run: |
+          set -euo pipefail
+          # 1. Upload immutable SHA-256 content-addressed media first so zero broken pointers occur during rollout
+          if [[ -d "${SNAPSHOT_DIR}/cas" ]]; then
+            aws s3 sync "${SNAPSHOT_DIR}/cas" "s3://${S3_BUCKET}/${S3_PREFIX}/cas" \
+              --cache-control "public, max-age=31536000, immutable" \
+              --size-only
+          fi
+
+          # 2. Sync public-fenced record files and snapshot manifest
+          aws s3 sync "${SNAPSHOT_DIR}/record" "s3://${S3_BUCKET}/${S3_PREFIX}/record" \
+            --cache-control "public, max-age=60, stale-while-revalidate=300" \
+            --delete
+          aws s3 cp "${SNAPSHOT_DIR}/CLOUD-SNAPSHOT-MANIFEST.json" \
+            "s3://${S3_BUCKET}/${S3_PREFIX}/CLOUD-SNAPSHOT-MANIFEST.json" \
+            --cache-control "no-cache, must-revalidate"
+
+      - name: Roll ECS Fargate service & invalidate CloudFront edge cache
+        if: ${{ vars.AWS_ROLE_ARN != '' && vars.AWS_S3_SNAPSHOT_BUCKET != '' }}
+        env:
+          ECS_CLUSTER: ${{ vars.AWS_ECS_CLUSTER }}
+          ECS_SERVICE: ${{ vars.AWS_ECS_SERVICE }}
+          CF_DIST_ID: ${{ vars.AWS_CLOUDFRONT_DISTRIBUTION_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${ECS_CLUSTER}" && -n "${ECS_SERVICE}" ]]; then
+            aws ecs update-service \
+              --cluster "${ECS_CLUSTER}" \
+              --service "${ECS_SERVICE}" \
+              --force-new-deployment >/dev/null
+          fi
+          if [[ -n "${CF_DIST_ID}" ]]; then
+            aws cloudfront create-invalidation \
+              --distribution-id "${CF_DIST_ID}" \
+              --paths "/record/*" "/api/*" "/index.html" "/og-preview.jpg" >/dev/null
+          fi

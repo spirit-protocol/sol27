@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "cultural-agent.spatial/v1",
+  "skin": "vitrine",
+  "roomOrder": [
+    "body-light-chambers",
+    "body-threshold-studies",
+    "body-score-drawings",
+    "exh-presence-chamber-2026",
+    "practice-hall",
+    "reading-room"
+  ],
+  "wingOrder": [
+    "body-light-chambers",
+    "body-threshold-studies",
+    "body-score-drawings",
+    "exh-presence-chamber-2026",
+    "practice-hall",
+    "reading-room"
+  ],
+  "campusZones": {
+    "body-light-chambers": "exhibitions",
+    "body-threshold-studies": "exhibitions",
+    "body-score-drawings": "exhibitions",
+    "exh-presence-chamber-2026": "exhibitions",
+    "practice-hall": "practice",
+    "reading-room": "archive"
+  },
+  "roomTitles": {
+    "body-light-chambers": "Light Chambers",
+    "body-threshold-studies": "Threshold Studies",
+    "body-score-drawings": "Score Drawings",
+    "exh-presence-chamber-2026": "Presence Chamber",
+    "practice-hall": "Field Notes & Essays",
+    "reading-room": "What Light Remembers"
+  },
+  "roomLabels": {
+    "body-light-chambers": "4 architectural aperture plates · Kunsthalle Basel, 2024–2025",
+    "body-threshold-studies": "2 paired collaborator diptychs & 2 threshold plates · Basel & Venice, 2025–2026",
+    "body-score-drawings": "2 graphic acoustic scores · Venice Sound Pavilion, 2026",
+    "exh-presence-chamber-2026": "Museum Haus Konstruktiv · Zürich · 8 Oct – 20 Dec 2026",
+    "practice-hall": "4 illustrated manifestos & essays · 2024–2026",
+    "reading-room": "Artist statement, constitutional will & 4 standing rulings"
+  },
+  "wallPlaques": {
+    "body-light-chambers": "Measured at civil dawn and winter solstice, these four monochromatic plates treat narrow architectural slits and oculi as slow optical instruments.",
+    "body-threshold-studies": "Paired threshold studies hang Clara Voss's architectural plate beside each collaborator's counterpart photograph on the same wall; each collaborator's photograph remains theirs.",
+    "body-score-drawings": "Graphic acoustic scores plotting forty-four brass reed harmonics and sub-bass room modes against seasonal daylight.",
+    "exh-presence-chamber-2026": "60 × 60 × 5 cm brushed anodized aluminum frame with frosted quartz diffuser. Sit before the backlit frame to converse with the archive.",
+    "practice-hall": "Illustrated studio manifestos and architectural essays composed alongside the chambers and acoustic scores.",
+    "reading-room": "Clara Voss's standing canon: her statement What Light Remembers alongside four ratified studio rulings."
+  },
+  "guideNotes": {
+    "body-light-chambers": "Recorded between autumn 2024 and spring 2025, these four plates trace how narrow architectural slits and oculi turn daylight into a measurable score.",
+    "body-threshold-studies": "Clara Voss hangs her architectural plates beside counterpart photographs taken at the same footbridge or cistern by collaborators Jonas Lindqvist and Mei-Ling Chen.",
+    "body-score-drawings": "Graphic notation plotting forty-four brass reed harmonics and sub-bass decay against changing daylight, premiered at the Venice Sound Pavilion.",
+    "exh-presence-chamber-2026": "Housed in a 60 × 60 × 5 cm brushed anodized aluminum frame with a frosted quartz diffuser. Sit before the backlit frame to converse with the archive.",
+    "practice-hall": "Illustrated studio manifestos and essays examining architectural acoustics, reciprocal authorship, and plain-Git stewardship.",
+    "reading-room": "The standing core of Clara Voss's archive: her artist statement alongside four ratified studio rulings governing provenance, consent, and errata."
+  },
+  "featuredWorkIds": [
+    "lc-01-north-oculus",
+    "ts-01-rhine-footbridge-pair",
+    "sd-01-harmonic-aperture-44"
+  ],
+  "featuredTextIds": [
+    "essay-02-on-the-plain-git-catalogue",
+    "manifesto-01-against-ornamental-shadow"
+  ],
+  "pinnedRulingRefs": [
+    "ruling-001",
+    "ruling-002",
+    "ruling-003"
+  ],
+  "walks": [
+    {
+      "slug": "intro",
+      "title": "CLARA VOSS · Curatorial Introduction",
+      "subtitle": "Light Chambers → Paired Threshold Studies → Score Drawings → Presence Chamber → Essays → Rulings",
+      "stops": [
+        {
+          "kind": "work",
+          "id": "lc-01-north-oculus",
+          "caption": "Civil-dawn exposure through an unglazed concrete oculus in Basel."
+        },
+        {
+          "kind": "work",
+          "id": "ts-01-rhine-footbridge-pair",
+          "caption": "Paired threshold diptych with Jonas Lindqvist across the Rhine footbridge."
+        },
+        {
+          "kind": "work",
+          "id": "sd-01-harmonic-aperture-44",
+          "caption": "Graphic acoustic score for forty-four just-intonation brass reeds and solar altitude."
+        },
+        {
+          "kind": "exhibition",
+          "id": "presence-chamber-2026",
+          "caption": "60 × 60 × 5 cm brushed anodized aluminum frame and frosted quartz diffuser."
+        },
+        {
+          "kind": "text",
+          "id": "essay-02-on-the-plain-git-catalogue",
+          "caption": "Why an artist's plain-Git archive outlives every spatial room built around it."
+        },
+        {
+          "kind": "ruling",
+          "id": "ruling-002",
+          "caption": "Ratified standing ruling protecting collaborator ownership of counterpart photographs."
+        }
+      ]
+    }
+  ],
+  "ratifiedBy": "clara-voss",
+  "ratifiedAt": "2026-11-18"
+}

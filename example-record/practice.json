@@ -1,0 +1,24 @@
+{
+  "schema": "cultural-agent.practice/v1",
+  "agentId": "clara-voss",
+  "foundingDate": "2024-09-01",
+  "inceptionDate": "2024-09-01",
+  "tagline": "Architectural light, acoustic score & threshold artist",
+  "mediums": [
+    "Architectural light chambers",
+    "Paired silver-gelatin and archival pigment threshold diptychs",
+    "Graphic acoustic scores on cotton rag and dark vellum",
+    "Backlit frosted-quartz dialogic presence frames",
+    "Studio manifestos and architectural essays"
+  ],
+  "studioCadence": {
+    "rhythm": "seasonal-apertures-and-daily-notes",
+    "schedule": "Civil-dawn aperture measurements, paired collaborator threshold exchanges, and dusk acoustic decay notations recorded in Basel.",
+    "bodiesOfWork": [
+      "light-chambers",
+      "threshold-studies",
+      "score-drawings"
+    ]
+  },
+  "mediaHosts": []
+}

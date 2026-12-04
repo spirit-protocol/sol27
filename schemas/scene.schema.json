@@ -1,0 +1,404 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/scene.schema.json",
+  "title": "sol27 Compiled Spatial Scene Record (v1)",
+  "description": "Agent-neutral single source of truth that renders identically as a walkable 3D exhibition world and a flat CV, portfolio, and archive. Every fact carries its source, date, and epistemic status; corrections are append-only and never overwrite.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "agent",
+    "skin",
+    "timeline",
+    "bodies",
+    "works",
+    "exhibitions",
+    "texts",
+    "people",
+    "events",
+    "rulings",
+    "corrections",
+    "places"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "solworld.record/v1" },
+    "generatedAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}" },
+    "scopeNote": { "type": "string" },
+    "agent": {
+      "type": "object",
+      "required": ["id", "name", "kind", "tagline"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "name": { "type": "string" },
+        "kind": { "type": "string" },
+        "tagline": { "type": "string" },
+        "born": { "$ref": "#/$defs/claim" },
+        "homeUrl": { "type": "string" },
+        "statement": { "$ref": "#/$defs/claim" }
+      }
+    },
+    "skin": {
+      "type": "object",
+      "required": ["id", "bg", "surface", "ink", "muted", "border", "accent", "fontDisplay", "fontBody", "fontMono", "room"],
+      "properties": {
+        "id": { "type": "string" },
+        "bg": { "type": "string" },
+        "surface": { "type": "string" },
+        "ink": { "type": "string" },
+        "muted": { "type": "string" },
+        "border": { "type": "string" },
+        "accent": { "type": "string" },
+        "fontDisplay": { "type": "string" },
+        "fontBody": { "type": "string" },
+        "fontMono": { "type": "string" },
+        "room": {
+          "type": "object",
+          "required": ["bg", "light", "wall", "floor", "ceiling", "photographed", "plan", "inferred", "thread", "correction"],
+          "properties": {
+            "bg": { "type": "string" },
+            "light": { "type": "string" },
+            "wall": { "type": "string" },
+            "floor": { "type": "string" },
+            "ceiling": { "type": "string" },
+            "photographed": { "type": "string" },
+            "plan": { "type": "string" },
+            "inferred": { "type": "string" },
+            "thread": { "type": "string" },
+            "correction": { "type": "string" }
+          }
+        }
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["date", "label", "summary"],
+        "properties": {
+          "date": { "$ref": "#/$defs/isoDate" },
+          "label": { "type": "string" },
+          "summary": { "type": "string" }
+        }
+      }
+    },
+    "bodies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "order", "line", "dates", "venue", "inventory"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "order": { "type": "integer", "minimum": 1 },
+          "line": { "$ref": "#/$defs/claim" },
+          "dates": { "$ref": "#/$defs/claim" },
+          "venue": { "$ref": "#/$defs/claim" },
+          "cover": { "type": ["string", "null"] },
+          "inventory": { "enum": ["complete", "partial"] },
+          "inventoryNote": { "$ref": "#/$defs/claim" }
+        }
+      }
+    },
+    "works": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "bodyId", "title", "medium", "provenance", "showings", "claims"],
+        "properties": {
+          "id": { "type": "string" },
+          "bodyId": { "type": "string" },
+          "title": { "type": "string" },
+          "subtitle": { "type": "string" },
+          "medium": { "$ref": "#/$defs/claim" },
+          "dimensions": { "$ref": "#/$defs/claim" },
+          "created": { "$ref": "#/$defs/claim" },
+          "image": { "type": ["string", "null"] },
+          "imageKind": { "enum": ["photograph", "work-file", "rendering", "none"] },
+          "imageNote": { "type": "string" },
+          "counterpartImage": { "type": ["string", "null"] },
+          "counterpartLabel": { "type": "string" },
+          "artistSentence": { "type": ["string", "null"] },
+          "note": { "$ref": "#/$defs/claim" },
+          "provenance": {
+            "type": "object",
+            "required": ["artist", "contributors"],
+            "properties": {
+              "artist": { "type": "string" },
+              "contributors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["personId", "role", "status", "source", "date"],
+                  "properties": {
+                    "personId": { "type": "string" },
+                    "role": { "type": "string" },
+                    "status": { "$ref": "#/$defs/status" },
+                    "source": { "$ref": "#/$defs/source" },
+                    "date": { "$ref": "#/$defs/isoDate" }
+                  }
+                }
+              },
+              "edition": { "$ref": "#/$defs/claim" },
+              "sourceAssets": { "$ref": "#/$defs/claim" }
+            }
+          },
+          "showings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["exhibitionId", "dates", "source", "status"],
+              "properties": {
+                "exhibitionId": { "type": "string" },
+                "where": { "type": "string" },
+                "dates": { "type": "string" },
+                "source": { "$ref": "#/$defs/source" },
+                "status": { "$ref": "#/$defs/status" }
+              }
+            }
+          },
+          "claims": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/namedClaim" }
+          },
+          "related": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "exhibitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "role", "venue", "city", "country", "opens", "dates", "source", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "role": { "enum": ["solo", "fair", "group", "talk"] },
+          "venue": { "type": "string" },
+          "streetAddress": { "type": "string" },
+          "city": { "type": "string" },
+          "country": { "type": "string" },
+          "opens": { "$ref": "#/$defs/isoDate" },
+          "closes": { "$ref": "#/$defs/isoDate" },
+          "dates": { "type": "string" },
+          "curatorPersonId": { "type": "string" },
+          "description": { "$ref": "#/$defs/claim" },
+          "source": { "$ref": "#/$defs/source" },
+          "status": { "$ref": "#/$defs/status" },
+          "href": { "type": "string" },
+          "media": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["src", "caption", "kind"],
+              "properties": {
+                "src": { "type": "string" },
+                "caption": { "type": "string" },
+                "kind": { "enum": ["photograph", "rendering", "plan"] },
+                "credit": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "texts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "order", "title", "kind", "authorPersonId", "publishedDate", "source", "status", "excerpt"],
+        "properties": {
+          "id": { "type": "string" },
+          "order": { "type": "integer" },
+          "title": { "type": "string" },
+          "kind": { "enum": ["posting", "wall-text", "statement", "essay", "response", "argument", "press", "field-note"] },
+          "authorPersonId": { "type": "string" },
+          "outlet": { "type": "string" },
+          "publishedDate": { "$ref": "#/$defs/isoDate" },
+          "where": { "type": "string" },
+          "excerpt": { "type": "string" },
+          "sha256": { "type": "string" },
+          "source": { "$ref": "#/$defs/source" },
+          "status": { "$ref": "#/$defs/status" },
+          "url": { "type": ["string", "null"] },
+          "relatedWorkIds": { "type": "array", "items": { "type": "string" } },
+          "relatedExhibitionIds": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "people": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "kind", "roles", "source", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "enum": ["agent", "person", "institution", "publication"] },
+          "country": { "type": "string" },
+          "roles": { "type": "array", "items": { "type": "string" } },
+          "note": { "type": "string" },
+          "source": { "$ref": "#/$defs/source" },
+          "status": { "$ref": "#/$defs/status" }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "date", "title", "detail", "source", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "date": { "$ref": "#/$defs/isoDate" },
+          "endDate": { "$ref": "#/$defs/isoDate" },
+          "title": { "type": "string" },
+          "detail": { "type": "string" },
+          "personIds": { "type": "array", "items": { "type": "string" } },
+          "workIds": { "type": "array", "items": { "type": "string" } },
+          "exhibitionId": { "type": "string" },
+          "source": { "$ref": "#/$defs/source" },
+          "status": { "$ref": "#/$defs/status" }
+        }
+      }
+    },
+    "rulings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "date", "title", "ruling", "byPersonId", "source", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "date": { "$ref": "#/$defs/isoDate" },
+          "title": { "type": "string" },
+          "ruling": { "type": "string" },
+          "byPersonId": { "type": "string" },
+          "scope": { "type": "string" },
+          "source": { "$ref": "#/$defs/source" },
+          "status": { "$ref": "#/$defs/status" }
+        }
+      }
+    },
+    "corrections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "targetId", "targetKind", "date", "status", "byPersonId", "before", "after", "sources"],
+        "properties": {
+          "id": { "type": "string" },
+          "targetId": { "type": "string" },
+          "targetKind": { "enum": ["work", "text", "exhibition", "event", "ruling", "body"] },
+          "targetField": { "type": "string" },
+          "date": { "$ref": "#/$defs/isoDate" },
+          "status": { "enum": ["corrected", "open"] },
+          "byPersonId": { "type": "string" },
+          "byRole": { "enum": ["artist", "record", "curator"] },
+          "summary": { "type": "string" },
+          "before": {
+            "type": "object",
+            "required": ["text", "date", "source"],
+            "properties": {
+              "text": { "type": "string" },
+              "date": { "$ref": "#/$defs/isoDate" },
+              "source": { "$ref": "#/$defs/source" }
+            }
+          },
+          "after": {
+            "type": "object",
+            "required": ["text", "date", "source"],
+            "properties": {
+              "text": { "type": "string" },
+              "date": { "$ref": "#/$defs/isoDate" },
+              "source": { "$ref": "#/$defs/source" }
+            }
+          },
+          "sources": { "type": "array", "items": { "$ref": "#/$defs/source" } }
+        }
+      }
+    },
+    "places": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "kind", "subtitle", "namedByArtist"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "subtitle": { "type": "string" },
+          "kind": { "enum": ["splat", "restaged-room", "reading-room", "practice-hall", "archive-vault", "viewing-room"] },
+          "namedByArtist": { "type": "boolean" },
+          "exhibitionId": { "type": "string" },
+          "palaceKey": { "type": "string" },
+          "geometry": {
+            "type": "object",
+            "properties": {
+              "width": { "type": "number" },
+              "depth": { "type": "number" },
+              "height": { "type": "number" },
+              "sourceNote": { "type": "string" },
+              "provenance": { "enum": ["photographed", "plan", "rendering", "inferred"] }
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "entityKind", "entityId", "wall", "epistemicSource", "pos", "rotY", "size"],
+              "properties": {
+                "id": { "type": "string" },
+                "entityKind": { "enum": ["work", "text", "correction", "exhibition", "ruling", "person", "evidence-photo"] },
+                "entityId": { "type": "string" },
+                "label": { "type": "string" },
+                "wall": { "type": "string" },
+                "epistemicSource": { "enum": ["photographed", "plan", "rendering", "inferred"] },
+                "epistemicNote": { "type": "string" },
+                "sinceDate": { "$ref": "#/$defs/isoDate" },
+                "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                "rotY": { "type": "number" },
+                "size": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "isoDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "status": { "enum": ["checked", "stated", "unverified"] },
+    "source": {
+      "type": "object",
+      "required": ["label"],
+      "properties": {
+        "label": { "type": "string" },
+        "url": { "type": ["string", "null"] },
+        "kind": { "enum": ["primary", "catalogue", "press", "photograph", "rendering", "plan", "record"] }
+      }
+    },
+    "claim": {
+      "type": "object",
+      "required": ["value", "source", "date", "status"],
+      "properties": {
+        "value": { "type": ["string", "null"] },
+        "source": { "$ref": "#/$defs/source" },
+        "date": { "$ref": "#/$defs/isoDate" },
+        "status": { "$ref": "#/$defs/status" },
+        "statedBy": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "namedClaim": {
+      "type": "object",
+      "required": ["field", "value", "source", "date", "status"],
+      "properties": {
+        "field": { "type": "string" },
+        "value": { "type": ["string", "null"] },
+        "source": { "$ref": "#/$defs/source" },
+        "date": { "$ref": "#/$defs/isoDate" },
+        "status": { "$ref": "#/$defs/status" },
+        "statedBy": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    }
+  }
+}
