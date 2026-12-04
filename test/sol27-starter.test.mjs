@@ -287,10 +287,15 @@ test('Live public feed auto-sync: parses dates/titles, writes SHA-256 CAS, enfor
     assert.equal(second.addedCount, 0)
     assert.equal(second.latestEdition, 101)
 
-    // Updated record still compiles cleanly with zero leaks
-    const compiled = loadGitAgentRecord(recDir, { publicOnly: true })
-    assert.ok((compiled.texts ?? []).some((t) => /NORTHERN WINDOW/.test(t.title ?? '')))
-    assert.doesNotMatch(JSON.stringify(compiled), /Secret Kunsthalle Preview|stays_with:curator/)
+    // Updated record still compiles & validates cleanly with zero leaks
+    const built = loadGitAgentRecord({
+      recordDir: recDir,
+      casDir: join(recDir, 'cas', 'sha256'),
+      includeStewards: false,
+    })
+    assert.equal(built.validation.ok, true, built.validation.errors.join('; '))
+    assert.ok((built.rec.texts ?? []).some((t) => /NORTHERN WINDOW/.test(t.title ?? '')))
+    assert.doesNotMatch(JSON.stringify(built.rec), /Secret Kunsthalle Preview|stays_with:curator/)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
