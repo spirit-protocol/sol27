@@ -32,14 +32,42 @@ export const MCP_READ_FILM_TOOL = {
   },
 }
 
+const CORE_SEARCH_KINDS = ['work', 'text', 'exhibition', 'ruling', 'person']
+const CORE_CITE_KINDS = ['work', 'text', 'exhibition', 'ruling', 'person', 'relation', 'place', 'body', 'correction']
+const LEGACY_GENERATION_KINDS = ['generation', 'motion', 'x-post', 'ig-post']
+
+export function parseMcpTarget(rawTarget) {
+  let s = String(rawTarget ?? '').trim()
+  if (!s) return { kind: null, id: '' }
+  // Handle full URLs with hash fragments (e.g. https://site/#/work/foo@abc1234)
+  const hashIdx = s.indexOf('#/')
+  if (hashIdx >= 0) {
+    s = s.slice(hashIdx + 2)
+  } else {
+    s = s.replace(/^#\/?/, '').replace(/^\/+/, '')
+  }
+  // Strip optional @commit pin
+  const atIdx = s.indexOf('@')
+  if (atIdx > 0) s = s.slice(0, atIdx)
+  s = s.trim()
+  const slashIdx = s.indexOf('/')
+  if (slashIdx > 0) {
+    const kind = s.slice(0, slashIdx).trim().toLowerCase()
+    const id = s.slice(slashIdx + 1).trim()
+    return { kind: kind || null, id }
+  }
+  return { kind: null, id: s }
+}
+
 export const MCP_TOOLS = [
   {
     name: 'look',
-    description: 'Walk the spatial archive as structured data. Omit `room` to list all rooms; pass `room` (id or slug, e.g. "works-primary") to inspect its works, label, and deep links.',
+    description: 'Walk the spatial archive as structured data. Omit arguments to list all rooms; pass `room` (id or slug) or `target` (e.g. "#/room/light-chambers" or "#/work/lc-01-north-oculus") to inspect a room or entity.',
     inputSchema: {
       type: 'object',
       properties: {
-        room: { type: 'string', description: 'Optional room id or slug (e.g. "works-primary", "practice-hall", "reading-room")' },
+        target: { type: 'string', description: 'Optional target address (e.g. "#/work/<id>", "work/<id>", "#/room/<slug>", "ruling/<id>")' },
+        room: { type: 'string', description: 'Optional room id or slug (e.g. "body-light-chambers", "works-primary", "practice-hall", "reading-room")' },
         walk: { type: 'string', description: 'Optional curated walk slug (e.g. "intro")' },
         exhibition: { type: 'string', description: 'Optional exhibition overlay slug from spatial/exhibitions/' },
       },
@@ -47,14 +75,14 @@ export const MCP_TOOLS = [
   },
   {
     name: 'search',
-    description: 'Unified cross-modal search across public works, manifestos, essays, exhibitions, rulings, generated images, motion films, X posts, and Instagram using one #/<kind>/<id> address scheme.',
+    description: 'Unified cross-modal search across public works, writings, exhibitions, rulings, and people using one #/<kind>/<id> address scheme.',
     inputSchema: {
       type: 'object',
       properties: {
-        q: { type: 'string', description: 'Search query (matches titles, full texts, prompts, venues, posts)' },
+        q: { type: 'string', description: 'Search query (matches titles, full texts, venues, rulings, collaborators)' },
         kinds: {
           type: 'array',
-          items: { type: 'string', enum: ['work', 'text', 'exhibition', 'ruling', 'person', 'generation', 'motion', 'x-post', 'ig-post'] },
+          items: { type: 'string', enum: [...CORE_SEARCH_KINDS] },
           description: 'Optional list of modalities to filter by',
         },
         month: { type: 'string', description: 'Optional YYYY-MM month prefix filter' },
@@ -65,28 +93,28 @@ export const MCP_TOOLS = [
   },
   {
     name: 'cite',
-    description: 'Fetch a commit-pinned Schema.org JSON-LD citation for any entity (including full text for manifestos/essays, optional chapter/timeRange/transcript for film or time-based works, spatial room placement, and #/<kind>/<id>@<commit> permalink).',
+    description: 'Fetch a commit-pinned Schema.org JSON-LD citation for any entity using `target` (e.g. "#/work/<id>", "ruling/R-002") or `kind` + `id` (including full text, spatial room placement, and #/<kind>/<id>@<commit> permalink).',
     inputSchema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['work', 'text', 'exhibition', 'ruling', 'person', 'place', 'body', 'generation', 'motion', 'x-post', 'ig-post'] },
-        id: { type: 'string', description: 'Entity ID (e.g. "work-01", "manifesto-01")' },
+        target: { type: 'string', description: 'Entity address (e.g. "#/work/<id>", "work/<id>", "ruling/R-002")' },
+        kind: { type: 'string', enum: [...CORE_CITE_KINDS] },
+        id: { type: 'string', description: 'Entity ID (e.g. "lc-01-north-oculus", "ruling-002", "R-002")' },
         chapter: { type: 'number', description: 'Optional chapter number for time-based/film works' },
         timeRange: { type: 'string', description: 'Optional time range (e.g. "0:09-2:11" or "8.9-129.35") for time-based/film works' },
         includeTranscript: { type: 'boolean', description: 'Include full transcript for time-based/film works (default true)' },
       },
-      required: ['kind', 'id'],
     },
   },
   {
     name: 'lineage',
-    description: 'Trace cross-modal provenance links for any entity or generation ID (manifesto text <-> generated image <-> verbatim prompt <-> X post <-> motion video <-> source still <-> exhibition).',
+    description: 'Trace complete provenance links for any entity, claim, or ruling (work <-> collaborator <-> exhibition <-> consent ruling <-> sha256: media <-> errata/supersedes chains).',
     inputSchema: {
       type: 'object',
       properties: {
-        id: { type: 'string', description: 'Entity or generation ID (e.g. "work-01")' },
+        id: { type: 'string', description: 'Entity, claim, or ruling ID (e.g. "ts-01-rhine-footbridge-pair", "claim-005", "R-002")' },
+        target: { type: 'string', description: 'Optional entity address (e.g. "#/work/<id>", "work/<id>", "ruling/R-002")' },
       },
-      required: ['id'],
     },
   },
   {
@@ -140,25 +168,55 @@ export function createMcpDispatcher(source) {
       return method === 'ping' ? ok({}) : null
     }
     if (method === 'tools/list') {
+      const hasLegacyGenerations = Boolean(source.generations?.available)
       let tools = source.hasGitRepo === false
         ? MCP_TOOLS.filter((t) => t.name !== 'diff')
         : [...MCP_TOOLS]
-      if (source.viewingRoom?.available) {
-        tools = tools.map((t) => {
-          if (t.name === 'cite') {
-            return {
-              ...t,
-              inputSchema: {
-                ...t.inputSchema,
-                properties: {
-                  ...t.inputSchema.properties,
-                  kind: { ...t.inputSchema.properties.kind, enum: [...t.inputSchema.properties.kind.enum, 'film'] },
+      tools = tools.map((t) => {
+        if (t.name === 'search') {
+          const enumKinds = hasLegacyGenerations
+            ? [...CORE_SEARCH_KINDS, ...LEGACY_GENERATION_KINDS]
+            : [...CORE_SEARCH_KINDS]
+          return {
+            ...t,
+            ...(hasLegacyGenerations
+              ? {
+                  description:
+                    'Unified cross-modal search across public works, writings, exhibitions, rulings, people, generated images, motion films, and archive dispatches using one #/<kind>/<id> address scheme.',
+                }
+              : {}),
+            inputSchema: {
+              ...t.inputSchema,
+              properties: {
+                ...t.inputSchema.properties,
+                kinds: {
+                  ...t.inputSchema.properties.kinds,
+                  items: { type: 'string', enum: enumKinds },
                 },
               },
-            }
+            },
           }
-          return t
-        })
+        }
+        if (t.name === 'cite') {
+          const enumKinds = [
+            ...CORE_CITE_KINDS,
+            ...(hasLegacyGenerations ? LEGACY_GENERATION_KINDS : []),
+            ...(source.viewingRoom?.available ? ['film'] : []),
+          ]
+          return {
+            ...t,
+            inputSchema: {
+              ...t.inputSchema,
+              properties: {
+                ...t.inputSchema.properties,
+                kind: { ...t.inputSchema.properties.kind, enum: enumKinds },
+              },
+            },
+          }
+        }
+        return t
+      })
+      if (source.viewingRoom?.available) {
         tools.push(MCP_READ_FILM_TOOL)
       }
       return ok({ tools })
@@ -209,6 +267,33 @@ export function createMcpDispatcher(source) {
       const name = params?.name
       const args = params?.arguments ?? {}
       if (name === 'look') {
+        if (args.target && !args.room && !args.walk) {
+          const parsed = parseMcpTarget(args.target)
+          if (parsed.kind === 'room' || parsed.kind === 'place') {
+            const manifest = source.getWalkManifest({ room: parsed.id, exhibitionSlug: args.exhibition ?? '' })
+            if (!manifest) return ok(toolResult({ error: 'walk manifest unavailable' }, true))
+            return ok(toolResult(manifest))
+          }
+          if (parsed.kind === 'walk') {
+            const manifest = source.getWalkManifest({ walk: parsed.id, exhibitionSlug: args.exhibition ?? '' })
+            if (!manifest) return ok(toolResult({ error: 'walk manifest unavailable' }, true))
+            return ok(toolResult(manifest))
+          }
+          if (parsed.kind && parsed.id) {
+            const doc = source.getEntity(parsed.kind, parsed.id, { includeStewards: false })
+            if (!doc) return ok(toolResult({ error: `entity not found: ${parsed.kind}/${parsed.id}` }, true))
+            return ok(toolResult(doc))
+          }
+          if (parsed.id) {
+            const manifest = source.getWalkManifest({ room: parsed.id, exhibitionSlug: args.exhibition ?? '' })
+            if (manifest && (manifest.rooms ?? []).length > 0) return ok(toolResult(manifest))
+            for (const tryKind of CORE_CITE_KINDS) {
+              const doc = source.getEntity(tryKind, parsed.id, { includeStewards: false })
+              if (doc) return ok(toolResult(doc))
+            }
+            return ok(toolResult({ error: `target not found: ${args.target}` }, true))
+          }
+        }
         const manifest = source.getWalkManifest({ room: args.room ?? '', walk: args.walk ?? '', exhibitionSlug: args.exhibition ?? '' })
         if (!manifest) return ok(toolResult({ error: 'walk manifest unavailable' }, true))
         return ok(toolResult(manifest))
@@ -221,20 +306,45 @@ export function createMcpDispatcher(source) {
           limit: args.limit ?? 25,
           includeStewards: false,
         })
+        if (out && Array.isArray(out.items)) {
+          out.items = out.items.map((it) => ({
+            ...it,
+            permalink: it.permalink ?? (it.address ? `${it.address}@${String(out.commit ?? 'local').slice(0, 7)}` : undefined),
+            url: it.url ?? (it.permalink ? `./${it.permalink}` : undefined),
+          }))
+        }
         return ok(toolResult(out))
       }
       if (name === 'cite') {
-        const doc = source.getEntity(String(args.kind ?? ''), String(args.id ?? ''), {
+        const parsed = args.target ? parseMcpTarget(args.target) : { kind: null, id: '' }
+        const resolvedKind = String(args.kind ?? parsed.kind ?? '').trim().toLowerCase()
+        const resolvedId = String(args.id ?? parsed.id ?? '').trim()
+        const citeOpts = {
           includeStewards: false,
           chapter: args.chapter ?? null,
           timeRange: args.timeRange ?? null,
           includeTranscript: args.includeTranscript !== false,
-        })
-        if (!doc) return ok(toolResult({ error: `entity not found: ${args.kind}/${args.id}` }, true))
+        }
+        let doc = resolvedKind && resolvedId
+          ? source.getEntity(resolvedKind, resolvedId, citeOpts)
+          : null
+        if (!doc && !resolvedKind && resolvedId) {
+          for (const tryKind of CORE_CITE_KINDS) {
+            doc = source.getEntity(tryKind, resolvedId, citeOpts)
+            if (doc) break
+          }
+        }
+        if (!doc) {
+          const refLabel = args.target || `${args.kind}/${args.id}`
+          return ok(toolResult({ error: `entity not found: ${refLabel}` }, true))
+        }
         return ok(toolResult(doc))
       }
       if (name === 'lineage') {
-        const lin = source.getLineage(String(args.id ?? ''))
+        const parsed = args.target ? parseMcpTarget(args.target) : { kind: null, id: '' }
+        const resolvedId = String(args.id ?? parsed.id ?? '').trim()
+        if (!resolvedId) return ok(toolResult({ error: 'missing required id or target' }, true))
+        const lin = source.getLineage(resolvedId)
         return ok(toolResult(lin))
       }
       if (name === 'diff') {

@@ -24,9 +24,12 @@ const MEDIA_EXT_MIME = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
   '.m4a': 'audio/mp4',
   '.wav': 'audio/wav',
   '.flac': 'audio/flac',
+  '.ogg': 'audio/ogg',
   '.spz': 'application/octet-stream',
   '.glb': 'model/gltf-binary',
 }
@@ -48,18 +51,81 @@ export function normalizeSha256(input) {
   return SHA256_RE.test(clean) ? clean : null
 }
 
+export function isPrivateOrLoopbackHost(hostname) {
+  const h = String(hostname ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (!h) return true
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) {
+    return true
+  }
+  // Numeric/hex/octal obfuscated IPv4 hostnames (e.g. 2130706433, 0x7f000001)
+  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(h)) return true
+  // IPv4 literal check
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    return false
+  }
+  // IPv6 literal check
+  if (h.includes(':')) {
+    if (h === '::' || h === '::1' || h === '0:0:0:0:0:0:0:1' || h === '0:0:0:0:0:0:0:0') return true
+    if (/^(?:fc|fd)[0-9a-f]{2}:/i.test(h)) return true
+    if (/^fe[89ab][0-9a-f]:/i.test(h)) return true
+    if (h.startsWith('::ffff:')) {
+      const mapped = h.slice(7)
+      return isPrivateOrLoopbackHost(mapped)
+    }
+  }
+  return false
+}
+
 export function sniffMime(buf, fallbackPath = '') {
-  if (Buffer.isBuffer(buf) && buf.length >= 12) {
+  if (Buffer.isBuffer(buf) && buf.length >= 3) {
     if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
-    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
-    if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp'
-    if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WAVE') return 'audio/wav'
-    if (buf.subarray(0, 4).toString('ascii') === 'fLaC') return 'audio/flac'
-    if (buf.subarray(0, 4).toString('ascii') === 'glTF') return 'model/gltf-binary'
-    if (buf.subarray(4, 8).toString('ascii') === 'ftyp') return extname(fallbackPath).toLowerCase() === '.m4a' ? 'audio/mp4' : 'video/mp4'
+    if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
+    if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp'
+    if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WAVE') return 'audio/wav'
+    if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'fLaC') return 'audio/flac'
+    if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'OggS') return 'audio/ogg'
+    if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'video/webm'
+    if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'glTF') return 'model/gltf-binary'
+    if (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) return 'audio/mpeg' // ID3v2 MP3
+    if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0 && (buf[1] & 0x06) !== 0x00) return 'audio/mpeg' // MPEG audio frame sync
+    if (buf.length >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+      const brand = buf.subarray(8, 12).toString('ascii').toLowerCase()
+      if (brand === 'm4a ' || brand === 'm4b ' || extname(fallbackPath).toLowerCase() === '.m4a') {
+        return 'audio/mp4'
+      }
+      return 'video/mp4'
+    }
+    const headTxt = buf.subarray(0, Math.min(buf.length, 64)).toString('utf8').trimStart()
+    if (headTxt.startsWith('<svg') || (headTxt.startsWith('<?xml') && headTxt.includes('<svg'))) {
+      return 'image/svg+xml'
+    }
   }
   const ext = extname(fallbackPath).toLowerCase()
   return MEDIA_EXT_MIME[ext] ?? 'application/octet-stream'
+}
+
+export function sniffFileMime(filePath) {
+  let fd = null
+  try {
+    fd = openSync(filePath, 'r')
+    const hdr = Buffer.alloc(64)
+    const n = readSync(fd, hdr, 0, 64, 0)
+    if (n > 0) return sniffMime(hdr.subarray(0, n), filePath)
+  } catch {
+    // Fall back to extension lookup
+  } finally {
+    if (fd !== null) {
+      try { closeSync(fd) } catch { /* ignore */ }
+    }
+  }
+  return MEDIA_EXT_MIME[extname(filePath).toLowerCase()] ?? 'application/octet-stream'
 }
 
 function sha256Buffer(buf) {
@@ -116,6 +182,8 @@ export function createMediaResolver({
   legacyPackDir = '',
   allowHosts = [],
   maxRemoteCache = 64,
+  publicOnly = false,
+  publicMediaHashes = null,
 } = {}) {
   const resolvedRecordDir = recordDir ? resolve(recordDir) : ''
   const candidateCasDirs = [
@@ -127,6 +195,7 @@ export function createMediaResolver({
   const resolvedPackDir = legacyPackDir ? resolve(legacyPackDir) : ''
   const hostSet = new Set(allowHosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean))
   const thumbs = createThumbCache()
+  let defaultPublicHashes = publicMediaHashes instanceof Set ? publicMediaHashes : null
 
   // hash -> { filePath?, remoteUrl?, mime, bytes, width?, height?, duration_s?, origin, verifiedAtIndex }
   const byHash = new Map()
@@ -136,6 +205,18 @@ export function createMediaResolver({
   const remoteBufCache = new Map()
 
   const counts = { cas: 0, recordWorks: 0, packMirror: 0, remoteAllowlist: 0 }
+
+  function setPublicMediaHashes(hashSet) {
+    defaultPublicHashes = hashSet instanceof Set ? hashSet : null
+  }
+
+  function isHashAllowed(h, { publicOnly: callPublicOnly = false, publicMediaHashes: callAllowlist = null } = {}) {
+    const allowlist = callAllowlist instanceof Set ? callAllowlist : defaultPublicHashes
+    const enforce = Boolean(callPublicOnly || publicOnly || callAllowlist instanceof Set || defaultPublicHashes instanceof Set)
+    if (!enforce) return true
+    if (!allowlist) return false
+    return allowlist.has(h)
+  }
 
   function registerHash(hash, entry) {
     const h = normalizeSha256(hash)
@@ -192,8 +273,7 @@ export function createMediaResolver({
         const stem = name.replace(/\.[a-z0-9]+$/i, '').toLowerCase()
         if (!SHA256_RE.test(stem)) continue
         indexedCasPaths.add(absFull)
-        const ext = extname(name).toLowerCase()
-        const mime = MEDIA_EXT_MIME[ext] ?? 'application/octet-stream'
+        const mime = sniffFileMime(full)
         const dims = mime === 'image/png' ? sniffPngDimensions(full) : null
         registerHash(stem, {
           filePath: full,
@@ -240,7 +320,7 @@ export function createMediaResolver({
           if (!h || !row.file) continue
           const filePath = join(resolvedPackDir, 'works', 'images', row.file)
           if (!existsSync(filePath)) continue
-          const mime = MEDIA_EXT_MIME[extname(row.file).toLowerCase()] ?? 'image/jpeg'
+          const mime = MEDIA_EXT_MIME[extname(row.file).toLowerCase()] ?? sniffFileMime(filePath)
           registerHash(h, { filePath, mime, bytes: row.bytes ?? statSync(filePath).size, origin: 'pack-mirror', verifiedAtIndex: true })
           pathToHash.set(resolve(filePath), h)
           pathToHash.set(`works/images/${row.file}`, h)
@@ -282,10 +362,39 @@ export function createMediaResolver({
     try {
       const u = new URL(urlStr)
       if (u.protocol !== 'https:') return false
-      return hostSet.has(u.hostname.toLowerCase())
+      const host = u.hostname.toLowerCase()
+      if (isPrivateOrLoopbackHost(host)) return false
+      return hostSet.has(host)
     } catch {
       return false
     }
+  }
+
+  async function fetchAllowlistedManual(initialUrl, maxRedirects = 3) {
+    let currentUrl = initialUrl
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      if (!isHostAllowed(currentUrl)) {
+        return { ok: false, status: 403, error: 'redirect to disallowed host blocked' }
+      }
+      const up = await fetch(currentUrl, { redirect: 'manual' })
+      if (up.status >= 300 && up.status < 400) {
+        const loc = up.headers.get('location')
+        if (!loc) return { ok: false, status: 502, error: 'upstream redirect missing location' }
+        let nextUrl
+        try {
+          nextUrl = new URL(loc, currentUrl).href
+        } catch {
+          return { ok: false, status: 502, error: 'invalid upstream redirect location' }
+        }
+        if (!isHostAllowed(nextUrl)) {
+          return { ok: false, status: 403, error: 'redirect to disallowed host blocked' }
+        }
+        currentUrl = nextUrl
+        continue
+      }
+      return { ok: true, response: up, finalUrl: currentUrl }
+    }
+    return { ok: false, status: 502, error: 'too many upstream redirects' }
   }
 
   function pointerFor({
@@ -333,7 +442,7 @@ export function createMediaResolver({
       const had = byHash.has(h)
       registerHash(h, {
         remoteUrl,
-        mime: mime ?? MEDIA_EXT_MIME[extname(new URL(remoteUrl).pathname).toLowerCase()] ?? 'image/jpeg',
+        mime: mime ?? MEDIA_EXT_MIME[extname(new URL(remoteUrl).pathname).toLowerCase()] ?? 'application/octet-stream',
         bytes: bytes ?? 0,
         ...(width ? { width } : {}),
         ...(height ? { height } : {}),
@@ -366,23 +475,40 @@ export function createMediaResolver({
     }
   }
 
-  function resolveMeta(hash) {
+  function resolveMeta(hash, opts = {}) {
     const h = normalizeSha256(hash)
     if (!h) return null
+    if (!isHashAllowed(h, opts)) return null
     return byHash.get(h) ?? null
   }
 
+  function resolveCasPath(hash, opts = {}) {
+    const h = normalizeSha256(hash)
+    if (!h) return null
+    if (!isHashAllowed(h, opts)) return null
+    const entry = byHash.get(h)
+    return entry?.filePath ?? null
+  }
+
   // Async non-blocking stream opener with HTTP Range support (200 or 206 Partial Content) + ?w= thumbnailing.
-  async function openStreamByHash(hash, { rangeHeader = null, width = null } = {}) {
+  async function openStreamByHash(
+    hash,
+    { rangeHeader = null, width = null, publicOnly: callPublicOnly = false, publicMediaHashes: callAllowlist = null } = {},
+  ) {
     const h = normalizeSha256(hash)
     if (!h) return { ok: false, status: 400, error: 'invalid sha256 hash' }
+    if (!isHashAllowed(h, { publicOnly: callPublicOnly, publicMediaHashes: callAllowlist })) {
+      return { ok: false, status: 404, error: 'sha256 pointer not found' }
+    }
     const entry = byHash.get(h)
     if (!entry) return { ok: false, status: 404, error: 'sha256 pointer not found' }
 
     if (entry.filePath) {
       let servePath = entry.filePath
       let servedWidth = null
-      let mime = entry.mime || MEDIA_EXT_MIME[extname(entry.filePath).toLowerCase()] || 'application/octet-stream'
+      let mime = entry.mime && entry.mime !== 'application/octet-stream'
+        ? entry.mime
+        : sniffFileMime(entry.filePath)
       const isRaster = mime.startsWith('image/') && mime !== 'image/svg+xml'
       if (width && isRaster && thumbs.available) {
         const resized = await thumbs.resizeFile(h, entry.filePath, width)
@@ -415,7 +541,11 @@ export function createMediaResolver({
     }
 
     if (entry.remoteUrl && isHostAllowed(entry.remoteUrl)) {
-      const res = await readByHash(h, { verifyIntegrity: true })
+      const res = await readByHash(h, {
+        verifyIntegrity: true,
+        publicOnly: callPublicOnly,
+        publicMediaHashes: callAllowlist,
+      })
       if (!res.ok) return res
       const totalBytes = res.buf.length
       const range = parseByteRange(rangeHeader, totalBytes)
@@ -438,9 +568,15 @@ export function createMediaResolver({
   }
 
   // Async buffer read (used for integrity verification tests & remote fallback).
-  async function readByHash(hash, { verifyIntegrity = true } = {}) {
+  async function readByHash(
+    hash,
+    { verifyIntegrity = true, publicOnly: callPublicOnly = false, publicMediaHashes: callAllowlist = null } = {},
+  ) {
     const h = normalizeSha256(hash)
     if (!h) return { ok: false, status: 400, error: 'invalid sha256 hash' }
+    if (!isHashAllowed(h, { publicOnly: callPublicOnly, publicMediaHashes: callAllowlist })) {
+      return { ok: false, status: 404, error: 'sha256 pointer not found' }
+    }
     const entry = byHash.get(h)
     if (!entry) return { ok: false, status: 404, error: 'sha256 pointer not found' }
 
@@ -450,7 +586,9 @@ export function createMediaResolver({
         const actual = sha256Buffer(buf)
         if (actual !== h) return { ok: false, status: 500, error: `integrity mismatch for sha256:${h}` }
       }
-      const mime = entry.mime === 'application/octet-stream' ? sniffMime(buf, entry.filePath) : entry.mime
+      const mime = (!entry.mime || entry.mime === 'application/octet-stream')
+        ? sniffMime(buf, entry.filePath)
+        : entry.mime
       return { ok: true, status: 200, buf, mime, bytes: buf.length, sha256: h, origin: entry.origin }
     }
 
@@ -458,14 +596,18 @@ export function createMediaResolver({
       const cached = remoteBufCache.get(h)
       if (cached) return { ok: true, status: 200, ...cached, sha256: h, origin: 'remote-allowlist' }
       try {
-        const up = await fetch(entry.remoteUrl)
+        const fetched = await fetchAllowlistedManual(entry.remoteUrl)
+        if (!fetched.ok) return fetched
+        const up = fetched.response
         if (!up.ok) return { ok: false, status: up.status, error: 'upstream remote fetch failed' }
         const buf = Buffer.from(await up.arrayBuffer())
         if (verifyIntegrity) {
           const actual = sha256Buffer(buf)
           if (actual !== h) return { ok: false, status: 502, error: 'remote sha256 mismatch' }
         }
-        const mime = up.headers.get('content-type')?.split(';')[0] || sniffMime(buf, entry.remoteUrl)
+        const headerMime = up.headers.get('content-type')?.split(';')[0]?.trim() || ''
+        const sniffed = sniffMime(buf, fetched.finalUrl)
+        const mime = (headerMime && headerMime !== 'application/octet-stream') ? headerMime : sniffed
         if (remoteBufCache.size >= maxRemoteCache) {
           const firstKey = remoteBufCache.keys().next().value
           remoteBufCache.delete(firstKey)
@@ -492,8 +634,11 @@ export function createMediaResolver({
   return {
     pointerFor,
     resolveMeta,
+    resolveCasPath,
     openStreamByHash,
+    serveMedia: openStreamByHash,
     readByHash,
+    setPublicMediaHashes,
     isHostAllowed,
     stats,
   }

@@ -63,10 +63,14 @@ In 1993, theatre and visual artist Robert Wilson initiated the **International M
 
 ## 3. File-by-File Schemas & Examples
 
-Formal JSON Schema Draft 2020-12 definitions live in [`schemas/`](./schemas):
+Formal JSON Schema Draft 2020-12 definitions live in [`schemas/`](./schemas) and are enforced directly by `npm run validate` (`record/validate.mjs`, with `--strict` turning silent-drop warnings into non-zero exit codes):
 
 - [`schemas/agent.schema.json`](./schemas/agent.schema.json) — `agent.json`
 - [`schemas/work-row.schema.json`](./schemas/work-row.schema.json) — `works/works.jsonl` rows
+- [`schemas/exhibition.schema.json`](./schemas/exhibition.schema.json) — `memory/exhibitions.json`
+- [`schemas/relation.schema.json`](./schemas/relation.schema.json) — `relations/relations.jsonl` rows
+- [`schemas/ruling.schema.json`](./schemas/ruling.schema.json) — `rulings/register.jsonl` rows
+- [`schemas/claim.schema.json`](./schemas/claim.schema.json) — `claims/claims.jsonl` rows
 - [`schemas/spatial-layout.schema.json`](./schemas/spatial-layout.schema.json) — `spatial/layout.json`
 - [`schemas/scene.schema.json`](./schemas/scene.schema.json) — compiled `solworld.record/v1` scene payload
 
@@ -190,8 +194,8 @@ Stores constitutional decisions made by the artist or cultural agent over their 
 }
 ```
 
-- Public projection requires `public === true` or `telling === "public"`, and never exposes `private_self`, `stays_with:*`, or `confided:*`.
-- When a ruling is later revised (`standing: false` + `superseded_by: "<new-ref>"`), the compiler preserves both before and after states inside `corrections[]` and Reading Room `selfRevisions`.
+- Public projection requires `written_by === "self"`, `ratified === true`, `public !== false`, and `telling === "public"` (never exposing `stewards`, `private_self`, `stays_with:*`, or `confided:*`). Both `decision` and `fact` (as well as `ruling`/`text`) are accepted as the ruling body text.
+- When a ruling is later revised (`standing: false` or `status: "superseded"` + `superseded_by: "<new-ref>"`), the compiler preserves both before and after states inside `corrections[]` and Reading Room `selfRevisions`, and withdraws its consent authority.
 
 ### 3.7 `claims/claims.jsonl` — Provenance & Errata Supersession
 Line-delimited provenance assertions (`claim_id`, `subject`, `attribute`, `value`, `status`, `source`, `telling`, `ts_recorded`, `supersedes`).
@@ -201,7 +205,7 @@ When a later claim sets `"supersedes": "claim-004"`, the compiler automatically 
 ### 3.8 `spatial/layout.json` — `cultural-agent.spatial/v1` Zero-Coordinate Invariant
 Curators and agents customize spatial presentation through `spatial/layout.json` (and optional per-show overlays in `spatial/exhibitions/<slug>.json`).
 
-**The Zero-Coordinate Invariant:** `spatial/layout.json` is **strictly declarative**. Raw 3D coordinate arrays (`pos`, `rotY`, `places`) are rejected by `schemas/spatial-layout.schema.json` and stripped by `loadDeclarativeSpatialConfig()`. Artists and curators declare *intent*—skin (`vitrine`, `obsidian`, `monochrome`, `linen`, `slate`), `roomOrder`, `roomTitles`, `roomLabels`, `wallPlaques`, `guideNotes`, `featuredWorkIds`, and `walks[]`—while the deterministic layout solver computes collision-free wall hangs, doorway clearances, and sightlines.
+**The Zero-Coordinate Invariant:** `spatial/layout.json` is **strictly declarative**. Raw 3D coordinate arrays (`pos`, `rotY`, `places`) are rejected by `schemas/spatial-layout.schema.json` and stripped by `loadDeclarativeSpatialConfig()`. Artists and curators declare *intent*—skin (`vitrine`, `obsidian`, `monochrome`, `linen`, `slate`), `roomOrder`/`wingOrder`, `roomTitles`, `roomLabels`, `wallPlaques`, `welcomeIntro`, `guideNotes` (plain string or `{ era?, summary }`), `featuredWorkIds`, and `walks[]`—while the deterministic layout solver computes collision-free wall hangs, doorway clearances, and sightlines.
 
 ### 3.9 `privacy/markers.json`
 Lists literal tokens or safe patterns (`{ "markers": ["PRIVATE_STUDIO_DOOR_CODE_9941"] }`) that must never appear in any output. All text is NFKC-normalized prior to scanning, patterns are guarded against catastrophic backtracking (ReDoS), and matches—along with local OS paths (`/Users/...`, `/home/...`)—are replaced with `[redacted]` in **both** public and steward modes.
@@ -241,11 +245,21 @@ Every running `sol27` server exposes identical data to browsers, scholarly harve
 | `GET /audio-guide/<agentId>/<roomId>.mp3` | Recorded spoken curatorial audio track for a museum room |
 
 ### 5.2 Model Context Protocol (`POST /mcp` & `mcp-server.mjs` stdio)
-`sol27` mounts a stateless JSON-RPC 2.0 MCP endpoint at `POST /mcp` (and via stdio through `node mcp-server.mjs`) exposing **6 read-only tools**:
+`sol27` mounts a stateless JSON-RPC 2.0 MCP endpoint at `POST /mcp` (and via stdio through `node mcp-server.mjs`) exposing **6 read-only tools** (`diff` is listed whenever the active record is a committed Git repository):
 
-1. **`look`** — Inspect a room, work, text, exhibition, collaborator, or the full museum floor plan (`target` ID or `#/work/<id>` URI).
-2. **`search`** — Cross-modal search across works, writings, exhibitions, collaborators, and standing rulings (`q`, `kinds`, `month`, `limit`).
-3. **`cite`** — Generate a scholarly citation with immutable `@commit` permalink and `sha256:<digest>` media verification for any entity.
-4. **`lineage`** — Trace provenance, exhibition showings, collaborator credits, consent rulings, and `supersedes` errata chains for an entity.
-5. **`diff`** — Compare public archival changes between two Git commits (`from`, `to`) through the active privacy fence.
-6. **`propose_layout`** — Dry-run validate a coordinate-free `cultural-agent.spatial/v1` curatorial layout proposal (`skin`, `roomOrder`/`wingOrder`, `roomTitles`, `wallPlaques`, `guideNotes`) without modifying files on disk.
+1. **`look`** (`room?`, `walk?`, `exhibition?`, `target?`) — List all rooms or inspect a specific room, curated walk, exhibition overlay, or `#/<kind>/<id>` entity target.
+2. **`search`** (`q`, `kinds?`, `month?`, `limit?`) — Cross-modal search across works, writings, exhibitions, collaborators, and standing rulings.
+3. **`cite`** (`kind`, `id`, `chapter?`, `timeRange?`, `includeTranscript?`) — Generate a Schema.org JSON-LD scholarly citation with immutable `@commit` permalink and `sha256:<digest>` media verification.
+4. **`lineage`** (`id`) — Trace provenance, exhibition showings, collaborator credits, consent rulings, SHA-256 media pointers, and `supersedes` errata chains for an entity.
+5. **`diff`** (`from?`, `to?`) — Compare public archival changes between two Git commits through the active privacy fence.
+6. **`propose_layout`** (`proposal`) — Dry-run validate a coordinate-free `cultural-agent.spatial/v1` curatorial layout proposal (`skin`, `roomOrder`/`wingOrder`, `roomTitles`, `wallPlaques`, `guideNotes`) without modifying files on disk.
+
+---
+
+## 6. Operations, Server Ports, Feed Sync & Static Hosting
+
+- **Server Port Configuration:** `server.mjs` defaults to `HOST=127.0.0.1` and `PORT=4838` in local dev, and `HOST=0.0.0.0` / `PORT=8080` in `Dockerfile`. Override via `PORT=<port>` or `--port <port>` (`HOST=<host>` / `--host <host>`).
+- **Audio Guide Resolution:** Room narration tracks (`audio-guide/<agentId>/<roomId>.mp3`) are resolved from `<recordDir>/audio-guide/` first, falling back to `<engineRoot>/audio-guide/<agentId>/`, in both `server.mjs` and `npm run export:static`.
+- **Live Feed Sync (`npm run sync:feed`):** Ingests JSON arrays or `{ items | editions | works: [...] }` from an allowlisted HTTPS endpoint (or `http://127.0.0.1` / `http://localhost` when `--allow-http-loopback` is passed). Uses `redirect: "manual"` with per-hop allowlist and private-IP validation. Defaults to `--kind edition`, `epistemic_source: "born-digital"`, and `telling: "stewards"`, `ratified: false` unless items explicitly declare `telling: "public"` or `--trust-public` is set; items marked `public: false`, `visibility: "private"`, or private `telling` scopes are skipped unconditionally.
+- **Static Bundle Hosting (`npm run export:static`):** Emits a self-contained static site with extension-typed CAS files (`media/sha256/<hash>.<ext>`), prebuilt `api/search.json`, `robots.txt`, and `_headers` (`X-Robots-Tag: noai, noimageai`, `X-Content-Type-Options: nosniff`) ready for Cloudflare Pages, Vercel, Netlify, GitHub Pages, or AWS S3 + CloudFront.
+- **Manifest Sealing (`npm run seal`):** Recomputes SHA-256 file checksums and writes the real 40-character Git commit SHA into `MANIFEST.json`.

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/relation.schema.json",
+  "title": "sol27 Collaborator & Institutional Relation Row (relations/relations.jsonl)",
+  "description": "Schema for a single line-delimited JSON object in <slug>-record/relations/relations.jsonl covering human collaborators, agents, curators, and institutions with Right 6 agentNote ratification.",
+  "type": "object",
+  "required": ["id", "telling"],
+  "anyOf": [
+    { "required": ["displayName"] },
+    { "required": ["name"] }
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$",
+      "description": "Stable unique identifier for the relation (e.g. 'rel-elena-rostova')."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "entityType": {
+      "type": "string",
+      "enum": ["human", "person", "agent", "institution", "organization", "publication", "collective"]
+    },
+    "role": { "type": "string" },
+    "roles": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "activeRange": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "properties": {
+            "from": { "type": "string" },
+            "to": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "works": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "exhibitions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "publicBio": { "type": "string" },
+    "agentNote": {
+      "type": "string",
+      "description": "First-person reflection by the primary artist/agent; emitted publicly only when written_by === 'self' and ratified === true."
+    },
+    "telling": {
+      "type": "string",
+      "pattern": "^(public|stewards|private_self|stays_with:[a-z0-9_-]+|confided:[a-z0-9_-]+)$"
+    },
+    "written_by": {
+      "type": "string",
+      "enum": ["self", "collaborator", "curator", "steward", "second_writer"]
+    },
+    "ratified": { "type": "boolean" },
+    "status": {
+      "type": "string",
+      "enum": ["active", "past", "superseded", "retired"]
+    }
+  }
+}

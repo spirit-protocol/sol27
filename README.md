@@ -1,6 +1,6 @@
 # `SolWorld Starter` (`sol27-starter`) — Plain-Git Canonical Archive & Walkable Spatial Museum
 
-`sol27-starter` is the open MIT spatial museum, 2D Catalogue Raisonné, and scholarly MCP engine for **`spirit-record/1.0`** archives—working standalone on plain Git or paired directly with the living **[`sol27` Cultural Agent Runtime](https://world.solienne.ai)** (`GET /api/public/monograph.json`).
+`sol27-starter` is the open MIT spatial museum, 2D Catalogue Raisonné, and scholarly MCP engine for **`spirit-record/1.0`** archives—working standalone on plain Git or paired directly with the living **[`sol27` Cultural Agent Runtime](https://world.solienne.ai)**.
 
 In the lineage of **Robert Wilson's 1993 IMAP (International Multimedia Artist's Project) archive**, `sol27` treats an artist's entire cross-disciplinary practice—visual works, paired collaborations, architectural scores, films, writings, exhibitions, collaborator credits, and standing studio rulings—as a single sovereign Git repository of UTF-8 text (`JSON`, `JSONL`, `Markdown`) and SHA-256 content-addressed media (`cas/sha256/`).
 
@@ -26,24 +26,33 @@ npm install
 npm run dev
 ```
 
-Open **`http://127.0.0.1:4838`** to walk **Clara Voss**'s synthetic museum (`./example-record`) immediately—complete with 12 high-resolution SHA-256 plates across *Light Chambers*, *Threshold Studies* (paired diptychs), and *Score Drawings*, a *Presence Chamber* encounter pavilion, 4 illustrated writings, spoken room audio guides, and standing rulings.
+Open **`http://127.0.0.1:4838`** to walk **Clara Voss**'s synthetic museum (`./example-record`) immediately—complete with 12 high-resolution SHA-256 plates across *Light Chambers*, *Threshold Studies* (paired diptychs), and *Score Drawings*, a *Presence Chamber* archive pavilion, 4 illustrated writings, spoken room audio guides, and standing rulings.
 
-Validate the demo archive and run the full privacy-fence test suite at any time:
+If port `4838` is already in use, override the port via `PORT` or `--port`:
+
+```bash
+PORT=4840 npm run dev
+# or
+node server.mjs --port 4840 --record-dir ./example-record
+```
+
+Validate the demo archive (schemas, SHA-256 CAS digests, and silent-drop warnings) and run the full privacy-fence test suite at any time:
 
 ```bash
 npm run validate
+npm run validate -- --strict
 npm test
 ```
 
 ### 2. Scaffold & Boot Your Own Artist World
-Scaffold a brand-new sovereign `<slug>-record/` repository in one command (complete with starter SHA-256 PNG plates, schemas, and an initialized Git repo):
+Scaffold a brand-new sovereign `<slug>-record/` repository in one command (complete with starter SHA-256 PNG plates, schemas, an initial Git commit, and a sealed `MANIFEST.json` pinned to that commit SHA):
 
 ```bash
-npm run scaffold -- --id my-artist --name "My Artist" --dir ./my-record
+npm run scaffold -- --id my-artist --name "My Artist" --skin vitrine --dir ./my-record
 node server.mjs --record-dir ./my-record
 ```
 
-Or set `SOL27_RECORD_DIR=./my-record npm run dev`.
+Allowed `--skin` values: `vitrine`, `obsidian`, `monochrome`, `linen`, `slate`. Re-seal `MANIFEST.json` after making new commits with `npm run seal -- ./my-record`, or start the server with `SOL27_RECORD_DIR=./my-record npm run dev`.
 
 ---
 
@@ -85,34 +94,51 @@ Artists and studios need a working archive where private notes, collaborator tru
 
 `sol27` supports two production deployment architectures from the same plain-Git record:
 
-### Path A: Zero-Compute Static S3 + CloudFront Bundle
-Pre-render the entire 3D/2D museum, JSON-LD entity APIs, pre-baked wall thumbnails, and leak-verified SHA-256 media into a static directory:
+### Path A: Zero-Compute Static Bundle (Cloudflare Pages, Vercel, Netlify, GitHub Pages, or AWS S3)
+Pre-render the entire 3D/2D museum, JSON-LD entity APIs, prebuilt `api/search.json`, pre-baked wall thumbnails, `robots.txt`, `_headers` (`X-Robots-Tag: noai, noimageai`), and leak-verified SHA-256 media with canonical file extensions (`media/sha256/<hash>.<ext>`) into a static directory:
 
 ```bash
 npm run export:static -- --record-dir ./example-record --out ./dist/static-bundle --clean
 ```
 
-Sync `./dist/static-bundle` to any static host or Amazon S3 bucket behind CloudFront.
+Deploy `./dist/static-bundle` to any static host with accurate `Content-Type` headers under `X-Content-Type-Options: nosniff`:
+
+```bash
+# Cloudflare Pages (honors _headers automatically)
+npx wrangler pages deploy ./dist/static-bundle --project-name my-museum
+
+# Vercel
+npx vercel --prod ./dist/static-bundle
+
+# Netlify (honors _headers automatically)
+npx netlify deploy --prod --dir=./dist/static-bundle
+
+# GitHub Pages (upload ./dist/static-bundle via actions/upload-pages-artifact)
+# AWS S3 + CloudFront
+./tools/deploy-aws-static.sh --bundle ./dist/static-bundle --bucket my-sol27-museum --apply
+```
 
 ### Path B: Live Container (`Dockerfile` / AWS ECS Fargate + CloudFront)
-Export a leak-verified, `.git`-free public cloud snapshot (`record/`, `cas/`, `CLOUD-SNAPSHOT-MANIFEST.json`) and run the hardened Node container:
+Export a leak-verified, `.git`-free public cloud snapshot (`record/`, `cas/`, `CLOUD-SNAPSHOT-MANIFEST.json`) and run the hardened Node container (listens on `PORT=8080` inside the container):
 
 ```bash
 npm run export:cloud -- --record-dir ./example-record --out ./dist/cloud-snapshot --clean
 docker build -t sol27-museum .
-docker run --rm -p 4838:4838 \
+docker run --rm -p 8080:8080 \
   -e HOST=0.0.0.0 \
   -e SOL27_RECORD_DIR=/app/snapshot/record \
-  -e SOLWORLD_MEDIA_CAS=/app/snapshot/cas \
+  -e SOLWORLD_MEDIA_CAS=/app/snapshot/cas/sha256 \
   -v "$(pwd)/dist/cloud-snapshot:/app/snapshot:ro" \
   sol27-museum
 ```
 
+Open **`http://127.0.0.1:8080`**.
+
 ### Nightly & Webhook Auto-Sync (`.github/workflows/sync-world.yml`)
-The included GitHub Action ([`.github/workflows/sync-world.yml`](./.github/workflows/sync-world.yml)) runs nightly (`0 6 * * *`), on manual `workflow_dispatch`, or immediately when your `<slug>-record` repo sends a `record-updated` `repository_dispatch`. It validates every JSONL and SHA-256 hash, runs `npm test`, aborts if any privacy-fence check fails, and syncs to AWS S3 + ECS Fargate + CloudFront via **GitHub OIDC** (`aws-actions/configure-aws-credentials@v4`—zero long-lived AWS keys).
+The included GitHub Action ([`.github/workflows/sync-world.yml`](./.github/workflows/sync-world.yml)) runs nightly (`0 6 * * *`), on manual `workflow_dispatch`, or immediately when your `<slug>-record` repo sends a `record-updated` `repository_dispatch`. It refuses to deploy to production when `vars.RECORD_REPO` is unset, validates every schema and SHA-256 hash, runs `npm test`, commits newly synced feed works back to `RECORD_REPO` so Git remains canonical, aborts if any privacy-fence check fails, and deploys via **GitHub OIDC** (`aws-actions/configure-aws-credentials@v4`—zero long-lived AWS keys).
 
 ### Live Public Feed Auto-Sync (`npm run sync:feed` & `buildspec.cloud.yml`)
-For living artists or autonomous agents publishing new works daily via a public HTTPS JSON feed (without manual Git commits), run [`tools/sync-live-feed.mjs`](./tools/sync-live-feed.mjs):
+For living artists or autonomous agents publishing new works daily via a public HTTPS JSON feed, run [`tools/sync-live-feed.mjs`](./tools/sync-live-feed.mjs):
 
 ```bash
 npm run sync:feed -- \
@@ -122,9 +148,28 @@ npm run sync:feed -- \
   --allow-hosts cdn.artist.example
 ```
 
-- Enforces an explicit HTTPS host allowlist, optional `--cutoff YYYY-MM-DD`, dynamic exhibition embargoes from `memory/exhibitions.json`, and marker/address scrubbing from `privacy/`.
-- Transcodes new plates to compact SHA-256 WebP in `cas/sha256/` (via `ffmpeg` when installed) and appends idempotently to `works/works.jsonl` (returning `addedCount: 0` when nothing is new).
-- Works automatically inside **GitHub Actions** (set `vars.LIVE_FEED_URL`) or 100% inside **AWS EventBridge + CodeBuild** using [`buildspec.cloud.yml`](./buildspec.cloud.yml) (which skips container rebuilds and ECS rollouts automatically on quiet days when `NIGHTLY_AUTO=1` and `addedCount === 0`).
+**Expected feed JSON shape** (array or `{ items | editions | works: [...] }`):
+
+```json
+{
+  "items": [
+    {
+      "id": "edition-101",
+      "edition": 101,
+      "title": "Northern Window",
+      "date": "2026-12-04",
+      "imageUrl": "https://cdn.artist.example/editions/101.png",
+      "body": "Optional text or visual-only if omitted.",
+      "telling": "public"
+    }
+  ]
+}
+```
+
+- **Fail-closed privacy defaults:** Source items marked `public: false`, `visibility: "private"`, or private `telling` scopes are skipped unconditionally. Items without explicit `telling: "public"` import as `telling: "stewards"`, `ratified: false` unless `--trust-public` is passed.
+- **SSRF & redirect protection:** Both feed JSON and media fetches use `redirect: "manual"`, re-validating every redirect hop against `--allow-hosts` and blocking private/loopback IPs. For local mock-feed testing on `http://127.0.0.1` or `http://localhost`, pass `--allow-http-loopback`.
+- **Schema-valid ingestion:** Defaults to `--kind edition`, supports visual-only items without `body`, scrubs prices/markers/street addresses across all string fields, writes SHA-256 plates into `cas/sha256/` with `epistemic_source: "born-digital"`, and appends idempotently to `works/works.jsonl`.
+- Works automatically inside **GitHub Actions** (commits new works back to `RECORD_REPO`) or inside **AWS EventBridge + CodeBuild** using [`buildspec.cloud.yml`](./buildspec.cloud.yml) (validates & tests before building, aligns S3 CAS under `$SNAPSHOT_PREFIX/cas`, and skips rebuilds on quiet days when `NIGHTLY_AUTO=1` and `addedCount === 0`).
 
 ---
 
@@ -132,14 +177,14 @@ npm run sync:feed -- \
 
 Every `sol27` museum is natively legible to AI researchers, curatorial agents, and MCP clients over HTTP (`POST /mcp`) or stdio (`npm run mcp`):
 
-| MCP Tool | HTTP Equivalent | Purpose |
-| :--- | :--- | :--- |
-| `look` | `GET /api/walk-manifest.json` · `GET /api/entity/<kind>/<id>.json` | Inspect any room, artwork, paired diptych, essay, exhibition, or collaborator. |
-| `search` | `GET /api/search.json?q=...&kinds=work,text` | Ranked cross-modal search across works, writings, exhibitions, people, and rulings. |
-| `cite` | `GET /api/entity/<kind>/<id>.json` | Mint an immutable `@commit` + `sha256:` scholarly citation for any entity. |
-| `lineage` | `GET /api/lineage/<id>.json` | Trace exhibitions, collaborator credits, consent rulings, and `supersedes` errata chains. |
-| `diff` | `GET /api/diff.json?from=HEAD~1&to=HEAD` | Inspect privacy-fenced archival changes between two Git commits. |
-| `propose_layout` | *(MCP / query-engine dry-run)* | Validate a coordinate-free `cultural-agent.spatial/v1` layout proposal without mutating disk. |
+| MCP Tool | Arguments | HTTP Equivalent | Purpose |
+| :--- | :--- | :--- | :--- |
+| `look` | `room?`, `walk?`, `exhibition?`, `target?` | `GET /api/walk-manifest.json` · `GET /api/entity/<kind>/<id>.json` | List all rooms or inspect a specific room, curated walk, exhibition overlay, or entity target. |
+| `search` | `q`, `kinds?`, `month?`, `limit?` | `GET /api/search.json?q=...&kinds=work,text` | Ranked cross-modal search across works, writings, exhibitions, people, and rulings. |
+| `cite` | `kind`, `id`, `chapter?`, `timeRange?`, `includeTranscript?` | `GET /api/entity/<kind>/<id>.json` | Mint an immutable `@commit` + `sha256:` Schema.org JSON-LD citation for any entity. |
+| `lineage` | `id` | `GET /api/lineage/<id>.json` | Trace exhibitions, collaborator credits, consent rulings, SHA-256 media pointers, and `supersedes` errata chains. |
+| `diff` | `from?`, `to?` | `GET /api/diff.json?from=HEAD~1&to=HEAD` | Inspect privacy-fenced archival changes between two Git commits (listed when the record has a committed `.git` repo). |
+| `propose_layout` | `proposal` | *(MCP / query-engine dry-run)* | Validate a coordinate-free `cultural-agent.spatial/v1` layout proposal without mutating disk. |
 
 ---
 

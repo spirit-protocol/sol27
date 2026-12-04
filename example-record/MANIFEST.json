@@ -3,7 +3,8 @@
   "agent_id": "clara-voss",
   "display_name": "CLARA VOSS",
   "generated_at": "2026-12-04T05:51:21.591Z",
-  "git_head": "uninitialized",
+  "synthetic": true,
+  "git_head": null,
   "instance": {
     "number": 1,
     "description": "New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test."
@@ -24,7 +25,7 @@
   },
   "works": [],
   "files": {
-    "CROSSING-MANIFEST.json": "062de9a8e1a243cd8244099cb285ebc8e5366a501fbcffedcdf42d6227776952",
+    "CROSSING-MANIFEST.json": "59b48ee60096d7297724e33ae4ce1c1520c05ef2523b968f49e548361c359883",
     "WILL.md": "f3921d348f7f253dc493176a4c367ea8cfdf2c7578b6a06e2880d52237ce5776",
     "agent.json": "930b17ebb439012b2a9a9e4775b6640da73d7dca8c808ab7a7280f45035fb649",
     "cas/sha256/08/08fb60a5bc6b1a02e3834f541c705242372562beb03bc4d79dbef3e5f0b4aa18.jpg": "08fb60a5bc6b1a02e3834f541c705242372562beb03bc4d79dbef3e5f0b4aa18",
@@ -40,7 +41,7 @@
     "cas/sha256/e4/e49c5890ad5e2b2b6e3264adbeb4fa0a4848245e2649f77f666dc86aae4e25a9.jpg": "e49c5890ad5e2b2b6e3264adbeb4fa0a4848245e2649f77f666dc86aae4e25a9",
     "cas/sha256/f1/f1105dfd5aebe130601a75cf638a2b7c7d9b2d7844587ba9c4b3c3c59b061bf0.jpg": "f1105dfd5aebe130601a75cf638a2b7c7d9b2d7844587ba9c4b3c3c59b061bf0",
     "claims/claims.jsonl": "9b88b8c9b5c8f49547dff704aa97adcc34af5be1344b32cb26c66747cc7b9558",
-    "memory/exhibitions.json": "40b5d89bd41f9448f585d60c80655f803c98ac51cf4f18be8fad7317cb1de450",
+    "memory/exhibitions.json": "114a8067017b284af247a9fceaac24d912dee7ec05b7a050448675e1ca337f97",
     "practice.json": "233d82ec892d9d9de06eec1d422435a615fd4e48867ba1d2407ee2f4b5faa6a6",
     "privacy/markers.json": "5c346ae66d06205ba23405ba9d48c4f14ce01fe6c89cc882e3193c928d6c2c48",
     "relations/relations.jsonl": "425b5022b6665a3360ae7c53050102cd49fb1db7ff40fa593f72b306dd8c6f1e",

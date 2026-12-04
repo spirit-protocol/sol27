@@ -15,6 +15,7 @@ import { gzipSync } from 'node:zlib'
 import { extname, join, normalize } from 'node:path'
 import { createSpatialRecordSource } from '../tools/record-adapter.mjs'
 import { isValidSha256 } from '../tools/media-resolver.mjs'
+import { loadPrivacyPatterns, scrubStreetAddress, scrubText } from '../tools/record/privacy-fence.mjs'
 import { clampThumbWidth } from '../tools/thumb.mjs'
 import { createMcpDispatcher } from '../mcp-server.mjs'
 
@@ -35,10 +36,74 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.m4a': 'audio/mp4',
   '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.flac': 'audio/flac',
+  '.ogg': 'audio/ogg',
   '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
 }
 
 const BULK_ENTITY_KINDS = new Set(['generation', 'motion', 'x-post', 'ig-post'])
+const HASH_EXTRACT_RE = /(?:sha256:|\/media\/(?:sha256|cas)\/|cas:)([a-f0-9]{64})/gi
+const BARE_HASH_RE = /^[a-f0-9]{64}$/i
+
+function addHashesFromValue(set, val) {
+  if (typeof val !== 'string' || !val) return
+  const trimmed = val.trim()
+  if (BARE_HASH_RE.test(trimmed)) {
+    set.add(trimmed.toLowerCase())
+    return
+  }
+  HASH_EXTRACT_RE.lastIndex = 0
+  let m
+  while ((m = HASH_EXTRACT_RE.exec(trimmed)) !== null) {
+    set.add(m[1].toLowerCase())
+  }
+}
+
+function collectHashesFromItem(set, item) {
+  if (!item || typeof item !== 'object') return
+  for (const key of [
+    'sha256',
+    'pointer',
+    'image',
+    'wallImage',
+    'thumbUrl',
+    'counterpartImage',
+    'videoUrl',
+    'audioUrl',
+    'posterUrl',
+    'frameImage',
+    'url',
+    'wallUrl',
+  ]) {
+    addHashesFromValue(set, item[key])
+  }
+  if (item.mediaPointer) collectHashesFromItem(set, item.mediaPointer)
+  if (item.counterpartMediaPointer) collectHashesFromItem(set, item.counterpartMediaPointer)
+  if (Array.isArray(item.assets)) {
+    for (const a of item.assets) collectHashesFromItem(set, a)
+  }
+}
+
+function collectPublicMediaHashes(rec) {
+  const hashes = new Set()
+  if (!rec || typeof rec !== 'object') return hashes
+  if (rec.agent) collectHashesFromItem(hashes, rec.agent)
+  for (const list of [rec.works, rec.texts, rec.exhibitions, rec.places]) {
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      collectHashesFromItem(hashes, item)
+      if (Array.isArray(item?.items)) {
+        for (const child of item.items) collectHashesFromItem(hashes, child)
+      }
+      if (Array.isArray(item?.films)) {
+        for (const film of item.films) collectHashesFromItem(hashes, film)
+      }
+    }
+  }
+  return hashes
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -120,9 +185,67 @@ export function createSpatialPackHandler(rawOptions = {}) {
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'strict-origin-when-cross-origin',
     'x-frame-options': 'SAMEORIGIN',
+    'x-robots-tag': 'noai, noimageai',
   }
   const GENERATIONS_ROBOTS_HEADER = {
-    'x-robots-tag': 'noindex, noimageindex, noarchive',
+    'x-robots-tag': 'noindex, noimageindex, noarchive, noai, noimageai',
+  }
+
+  let cachedPublicHashKey = null
+  let cachedPublicHashes = new Set()
+
+  function getPublicMediaHashes() {
+    const built = source.getRecord('', { includeStewards: false, source: 'git-record' })
+    const head = built?.sourceInfo?.gitHead ?? 'no-git'
+    const extraKeys = []
+    for (const [k, v] of extraAgentMap) {
+      if (!v.isAvailable || v.isAvailable()) {
+        const eb = v.getRecord(k, { includeStewards: false })
+        extraKeys.push(`${k}:${eb?.sourceInfo?.gitHead ?? 'none'}`)
+      }
+    }
+    const cacheKey = `${head}|${extraKeys.join(',')}`
+    if (cacheKey === cachedPublicHashKey) return cachedPublicHashes
+    const hashes = collectPublicMediaHashes(built?.rec)
+    for (const [k, v] of extraAgentMap) {
+      if (!v.isAvailable || v.isAvailable()) {
+        const eb = v.getRecord(k, { includeStewards: false })
+        for (const h of collectPublicMediaHashes(eb?.rec)) hashes.add(h)
+      }
+    }
+    cachedPublicHashKey = cacheKey
+    cachedPublicHashes = hashes
+    return hashes
+  }
+
+  const recordPrivacyPatterns = loadPrivacyPatterns(recordDir)
+
+  function sanitizeEntityDocForPublic(doc, kind) {
+    if (!doc || typeof doc !== 'object') return doc
+    const scrubFence = (val) => (typeof val === 'string' ? scrubStreetAddress(scrubText(val, recordPrivacyPatterns)) : val)
+    const scrubMarkersOnly = (val) => (typeof val === 'string' ? scrubText(val, recordPrivacyPatterns) : val)
+    const next = { ...doc }
+    if (kind === 'text') {
+      for (const k of ['text', 'description', 'excerpt', 'fullText', 'name', 'title', 'subtitle']) {
+        if (typeof next[k] === 'string') next[k] = scrubFence(next[k])
+      }
+      if (next.entity && typeof next.entity === 'object') {
+        const ent = { ...next.entity }
+        for (const k of ['fullText', 'excerpt', 'title', 'subtitle', 'note', 'description', 'text']) {
+          if (typeof ent[k] === 'string') ent[k] = scrubFence(ent[k])
+        }
+        next.entity = ent
+      }
+      return next
+    }
+    if (next.entity && typeof next.entity === 'object') {
+      const ent = { ...next.entity }
+      for (const k of ['note', 'publicBio', 'agentNote', 'fact', 'decision', 'summary', 'description']) {
+        if (typeof ent[k] === 'string') ent[k] = scrubMarkersOnly(ent[k])
+      }
+      next.entity = ent
+    }
+    return next
   }
 
   function resolveMaxCapWidth() {
@@ -467,6 +590,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
       }
       const outBuf = Buffer.from(JSON.stringify(resp))
       res.writeHead(200, {
+        ...SECURITY_HEADERS,
         'content-type': TYPES['.json'],
         'content-length': outBuf.length,
         'cache-control': 'no-store',
@@ -510,9 +634,15 @@ export function createSpatialPackHandler(rawOptions = {}) {
     }
     const audioGuideMatch = /^\/audio-guide\/([a-z0-9_-]+)\/([a-z0-9_-]+\.mp3)$/i.exec(pathname)
     if (audioGuideMatch) {
-      const agPath = join(palaceRoot, 'audio-guide', audioGuideMatch[1], audioGuideMatch[2])
+      const recordAgPath = recordDir
+        ? join(recordDir, 'audio-guide', audioGuideMatch[1], audioGuideMatch[2])
+        : ''
+      const palaceAgPath = join(palaceRoot, 'audio-guide', audioGuideMatch[1], audioGuideMatch[2])
+      const agPath = recordAgPath && existsSync(recordAgPath) && statSync(recordAgPath).isFile()
+        ? recordAgPath
+        : palaceAgPath
       if (!existsSync(agPath) || !statSync(agPath).isFile()) {
-        res.writeHead(404).end()
+        res.writeHead(404, SECURITY_HEADERS).end()
         return true
       }
       const st = statSync(agPath)
@@ -605,11 +735,12 @@ export function createSpatialPackHandler(rawOptions = {}) {
         return true
       }
       const targetSrc = sourceForAgent(url.searchParams.get('agent')) ?? source
-      const doc = targetSrc.getEntity(kind, entityId, { includeStewards: auth.includeStewards })
-      if (!doc) {
+      const rawDoc = targetSrc.getEntity(kind, entityId, { includeStewards: auth.includeStewards })
+      if (!rawDoc) {
         sendJson(req, res, { error: 'entity not found' }, { status: 404, headers: robotsHeaders })
         return true
       }
+      const doc = auth.includeStewards ? rawDoc : sanitizeEntityDocForPublic(rawDoc, kind)
       const etag = `"entity:${url.searchParams.get('agent') || 'primary'}:${kind}:${entityId}:${doc.commit ?? 'local'}:${auth.includeStewards ? 's' : 'p'}"`
       sendJson(req, res, doc, { etag, headers: robotsHeaders })
       return true
@@ -842,8 +973,16 @@ export function createSpatialPackHandler(rawOptions = {}) {
     const casImgMatch = /^\/media\/cas\/([a-f0-9]{64})$/i.exec(pathname)
     if (casImgMatch) {
       if (!checkGenImgRateLimit(req, res)) return true
+      const auth = await checkStewardsAuth(req, url, res)
+      if (!auth.ok) return true
       const hash = casImgMatch[1].toLowerCase()
-      if (!source.generations?.isKnownCasHash?.(hash) && !source.isPublicMediaHash(hash)) {
+      const publicHashes = getPublicMediaHashes()
+      const isAllowedCas = publicHashes.has(hash) || Boolean(source.generations?.isKnownCasHash?.(hash))
+      if (!auth.includeStewards && !isAllowedCas) {
+        sendJson(req, res, { error: 'cas asset not found' }, { status: 404, headers: GENERATIONS_ROBOTS_HEADER })
+        return true
+      }
+      if (!source.generations) {
         sendJson(req, res, { error: 'cas asset not found' }, { status: 404, headers: GENERATIONS_ROBOTS_HEADER })
         return true
       }
@@ -875,6 +1014,14 @@ export function createSpatialPackHandler(rawOptions = {}) {
     if (mediaMatch) {
       const hash = mediaMatch[1].toLowerCase()
       if (!isValidSha256(hash)) { sendJson(req, res, { error: 'invalid sha256 pointer' }, 400); return true }
+      const auth = await checkStewardsAuth(req, url, res)
+      if (!auth.ok) return true
+      const publicHashes = getPublicMediaHashes()
+      const isPublicKnown = publicHashes.has(hash) || Boolean(source.generations?.isKnownCasHash?.(hash))
+      if (!auth.includeStewards && !isPublicKnown) {
+        sendJson(req, res, { error: 'sha256 pointer not found' }, 404)
+        return true
+      }
       const rawW = url.searchParams.has('w') ? Number(url.searchParams.get('w')) : null
       const maxCap = resolveMaxCapWidth()
       const requestedWidth = Number.isFinite(rawW) && rawW > 0 ? clampThumbWidth(rawW) : null
@@ -889,7 +1036,15 @@ export function createSpatialPackHandler(rawOptions = {}) {
         const handled = await mediaHandler(req, res, { hash, width })
         if (handled !== false) return true
       }
-      const out = await source.openMediaStream(hash, { rangeHeader: req.headers.range ?? null, width })
+      const effectiveAllowlist = !auth.includeStewards
+        ? (publicHashes.has(hash) ? publicHashes : new Set([...publicHashes, hash]))
+        : null
+      const out = await source.openMediaStream(hash, {
+        rangeHeader: req.headers.range ?? null,
+        width,
+        publicOnly: !auth.includeStewards,
+        publicMediaHashes: effectiveAllowlist,
+      })
       if (!out.ok) {
         if (out.status === 416) {
           res.writeHead(416, { ...SECURITY_HEADERS, 'content-range': `bytes */${out.totalBytes}` }).end()
@@ -898,7 +1053,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
         sendJson(req, res, { error: out.error }, out.status)
         return true
       }
-      const isPublicAsset = source.isPublicMediaHash(out.sha256)
+      const isPublicAsset = isPublicKnown || source.isPublicMediaHash(out.sha256)
       const mediaCc = isPublicAsset ? 'public, max-age=31536000, immutable' : 'private, no-store'
       const etag = `"sha256:${out.sha256}${out.width ? `:w${out.width}` : ''}"`
       if (!req.headers.range && req.headers['if-none-match'] === etag) {

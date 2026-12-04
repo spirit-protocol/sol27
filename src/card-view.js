@@ -17,7 +17,7 @@ import {
 } from './record-store.js'
 import { getRoomGuide } from './guided-tour.js'
 
-const OTHER_ARTIST_OR_COLLECTOR_RE = /\b(other four artists|Harm van den Dorpel|Matt DesLauriers|Mika Ben Amar|Sarah Friend|Thomas Ruff|Yumo Wu|Nguyen Wahed|Licheng Ling|Alkan Avc[iı]o[gğ]lu|Jacopo Di Cera|Justin Aversano|Han Sungpil|Ni[eé]pce|Emma Kunz|Caravaggio|collected by|bought by|owned by|private collection of)\b/i
+const COLLECTOR_FACT_RE = /\b(collected by|bought by|owned by|private collection of)\b/i
 
 function formatAgentShortName(rawName) {
   const s = String(rawName ?? '').trim()
@@ -47,31 +47,43 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
     const cpSrc = w.counterpartWallImage ?? w.counterpartImage
     const sitterLine = (w.subtitle ?? w.counterpartLabel ?? '').replace(/^Pair\s+\d+\s*·\s*/i, '')
     const isVideo = Boolean(w.videoUrl)
+    const isAudio = Boolean(w.audioUrl)
     const isFilm = w.modality === 'film' || isVideo
     const durLabel = formatDuration(w.durationSec)
-    const playBadge = isVideo
-      ? `<span class="cv-play-badge" style="position:absolute;right:10px;bottom:10px;padding:4px 8px;border-radius:3px;background:rgba(10,11,14,0.86);border:1px solid rgba(255,255,255,0.28);color:#f4f4f2;font:600 10.5px/1 var(--font-mono);letter-spacing:.06em;backdrop-filter:blur(4px);">▶ ${esc(durLabel || 'Film')}</span>`
-      : ''
 
-    const mediaHtml = hasPair
-      ? `<div class="cv-pair">
-          <figure>
-            ${primarySrc ? `<img src="${esc(primarySrc)}" loading="lazy" decoding="async" alt="${esc(w.title)}" />` : `<div class="cv-empty-frame"><strong>${esc(w.title)}</strong><span>Documentation pending</span></div>`}
-          </figure>
-          <figure>
-            <img src="${esc(cpSrc)}" loading="lazy" decoding="async" alt="${esc(sitterLine || w.counterpartLabel || 'Counterpart')}" />
-          </figure>
-        </div>`
-      : primarySrc
-        ? `<div class="cv-single cv-thumb" style="position:relative;"><img src="${esc(primarySrc)}" loading="lazy" decoding="async" alt="${esc(w.title)}" />${playBadge}</div>`
-        : isVideo
-          ? `<div class="cv-empty-frame cv-thumb" style="position:relative;background:#0a0b0e;"><strong>${esc(w.title)}</strong><span>▶ ${esc(durLabel || 'Play film')}</span></div>`
-          : `<div class="cv-empty-frame"><strong>${esc(w.title)}</strong><span>Documentation pending</span></div>`
+    let mediaHtml = ''
+    if (isVideo) {
+      mediaHtml += `<div class="cv-video-wrap">
+        <video controls playsinline preload="metadata" ${primarySrc ? `poster="${esc(primarySrc)}"` : ''} src="${esc(w.videoUrl)}"></video>
+      </div>`
+    } else if (hasPair) {
+      mediaHtml += `<div class="cv-pair">
+        <figure>
+          ${primarySrc ? `<img src="${esc(primarySrc)}" loading="lazy" decoding="async" alt="${esc(w.title)}" />` : `<div class="cv-empty-frame"><strong>${esc(w.title)}</strong><span>Documentation pending</span></div>`}
+        </figure>
+        <figure>
+          <img src="${esc(cpSrc)}" loading="lazy" decoding="async" alt="${esc(sitterLine || w.counterpartLabel || 'Counterpart')}" />
+        </figure>
+      </div>`
+    } else if (primarySrc) {
+      mediaHtml += `<div class="cv-single cv-thumb" style="position:relative;"><img src="${esc(primarySrc)}" loading="lazy" decoding="async" alt="${esc(w.title)}" /></div>`
+    } else if (!isAudio) {
+      mediaHtml += `<div class="cv-empty-frame"><strong>${esc(w.title)}</strong><span>Documentation pending</span></div>`
+    }
+
+    if (isAudio) {
+      const standaloneCls = !isVideo && !hasPair && !primarySrc ? ' cv-audio-standalone' : ''
+      mediaHtml += `<div class="cv-audio-wrap${standaloneCls}">
+        <div class="cv-audio-meta"><span>Audio Recording${durLabel ? ` · ${esc(durLabel)}` : ''}</span></div>
+        <audio controls preload="metadata" src="${esc(w.audioUrl)}"></audio>
+      </div>`
+    }
 
     const dateVal = w.created?.value && w.created.value !== 'undated' ? formatDateHuman(w.created.value) : ''
-    const detailLine = [w.medium?.value, dateVal].filter(Boolean).join(' · ')
+    const detailLine = [w.medium?.value, durLabel, dateVal].filter(Boolean).join(' · ')
+    const cardClasses = ['cv-card', isFilm ? 'is-film' : '', isAudio ? 'is-audio' : ''].filter(Boolean).join(' ')
 
-    return `<article class="cv-card${isFilm ? ' is-film' : ''}" data-inspect-kind="work" data-inspect-id="${esc(w.id)}" tabindex="0" role="button">
+    return `<article class="${cardClasses}" data-inspect-kind="work" data-inspect-id="${esc(w.id)}" tabindex="0" role="button">
       ${mediaHtml}
       <div class="cv-card-meta">
         <h3>${esc(w.title)}</h3>
@@ -297,7 +309,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
           : []
     const publicFacts = rawFacts
       .map((x) => String(x ?? '').trim())
-      .filter((x) => x.length > 0 && !OTHER_ARTIST_OR_COLLECTOR_RE.test(x))
+      .filter((x) => x.length > 0 && !COLLECTOR_FACT_RE.test(x))
 
     const liveEndpoint = place.liveEndpoint ?? enc.liveEndpoint ?? null
     const rawHref =
@@ -450,6 +462,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
 
     const moreItemStyle = 'width:100%;text-align:left;padding:9px 12px;background:transparent;border:1px solid transparent;color:var(--ink);font:500 10.5px/1.1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer;white-space:nowrap;'
 
+    unloadMediaIn(el)
     el.innerHTML = `
       <div class="cv-shell">
         <header class="cv-head">
@@ -525,8 +538,12 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
     })
     el.querySelectorAll('[data-inspect-kind][data-inspect-id]').forEach((card) => {
       const openItem = () => onInspect?.(card.dataset.inspectKind, card.dataset.inspectId)
-      card.addEventListener('click', openItem)
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('audio, video, button, a')) return
+        openItem()
+      })
       card.addEventListener('keydown', (e) => {
+        if (e.target !== card) return
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem() }
       })
     })

@@ -228,6 +228,7 @@ test('Live public feed auto-sync: parses dates/titles, writes SHA-256 CAS, enfor
         name: 'NORA HALE — NORTHERN WINDOW (#101)',
         body: 'Morning refraction across frosted acrylic.',
         date: 'DEC 4 2026',
+        telling: 'public',
         imageUrl: 'https://cdn.norahale.example/editions/101.png',
       },
       {
@@ -235,6 +236,7 @@ test('Live public feed auto-sync: parses dates/titles, writes SHA-256 CAS, enfor
         name: 'NORA HALE — EMBARGOED PREVIEW (#102)',
         body: 'Notes from Secret Kunsthalle Preview installation.',
         date: 'DEC 4 2026',
+        telling: 'public',
         imageUrl: 'https://cdn.norahale.example/editions/102.png',
       },
       {
@@ -242,6 +244,7 @@ test('Live public feed auto-sync: parses dates/titles, writes SHA-256 CAS, enfor
         name: 'NORA HALE — PRIVATE NOTE (#103)',
         body: 'This stays_with:curator only.',
         date: 'DEC 4 2026',
+        telling: 'public',
         imageUrl: 'https://cdn.norahale.example/editions/103.png',
       },
       {
@@ -249,45 +252,91 @@ test('Live public feed auto-sync: parses dates/titles, writes SHA-256 CAS, enfor
         name: 'NORA HALE — UNTRUSTED HOST (#104)',
         body: 'Should not download from disallowed host.',
         date: 'DEC 4 2026',
+        telling: 'public',
         imageUrl: 'https://evil.example/104.png',
       },
+      {
+        edition: 105,
+        name: 'NORA HALE — SOURCE PRIVATE (#105)',
+        body: 'Marked private by upstream feed.',
+        date: 'DEC 4 2026',
+        public: false,
+        imageUrl: 'https://cdn.norahale.example/editions/105.png',
+      },
+      {
+        edition: 106,
+        name: 'NORA HALE — UNMARKED DEFAULT STEWARDS (#106)',
+        body: 'No explicit telling flag -> must default to stewards, not public.',
+        date: 'DEC 4 2026',
+        imageUrl: 'https://cdn.norahale.example/editions/106.png',
+      },
+      {
+        edition: 107,
+        name: 'NORA HALE — VISUAL ONLY (#107)',
+        date: 'DEC 4 2026',
+        telling: 'public',
+        imageUrl: 'https://cdn.norahale.example/editions/107.png',
+      },
+      {
+        edition: 108,
+        name: 'NORA HALE — SSRF REDIRECT (#108)',
+        body: 'Attempts 302 redirect to untrusted host.',
+        date: 'DEC 4 2026',
+        telling: 'public',
+        imageUrl: 'https://cdn.norahale.example/editions/108-redirect.png',
+      },
     ]
+
+    const smartFetch = async (url, opts) => {
+      if (String(url).includes('108-redirect')) {
+        assert.equal(opts?.redirect, 'manual', 'sync:feed must use redirect: manual')
+        return {
+          ok: false,
+          status: 302,
+          headers: new Headers({ location: 'https://evil.example/stolen.png' }),
+        }
+      }
+      return mockFetch(url, opts)
+    }
 
     const first = await syncLiveFeed({
       recordDir: recDir,
       casDir: join(recDir, 'cas', 'sha256'),
       apiUrl: 'https://norahale.example/api/editions',
       allowHosts: ['cdn.norahale.example'],
+      kind: 'manifesto',
       cutoff: '2025-07-01',
       itemsOverride: feedItems,
-      fetchImpl: mockFetch,
+      fetchImpl: smartFetch,
       transcode: false,
     })
 
-    assert.equal(first.addedCount, 1)
-    assert.equal(first.latestEdition, 101)
+    assert.equal(first.addedCount, 3, 'editions #101 (public), #106 (stewards default), #107 (visual-only) should sync')
+    assert.equal(first.latestEdition, 107)
     assert.equal(first.addedItems[0].title, 'NORTHERN WINDOW')
     assert.equal(existsSync(join(recDir, 'cas', 'sha256', first.casWritten[0].relPath)), true)
-    assert.deepEqual(
-      first.skipped.map((s) => s.reason),
-      ['privacy_fence:embargoed_venue', 'privacy_fence:private_scope', 'disallowed_image_host'],
-    )
+    assert.ok(first.skipped.some((s) => s.edition === 102 && s.reason === 'privacy_fence:embargoed_venue'))
+    assert.ok(first.skipped.some((s) => s.edition === 103 && s.reason === 'privacy_fence:private_scope'))
+    assert.ok(first.skipped.some((s) => s.edition === 104 && s.reason === 'disallowed_image_host'))
+    assert.ok(first.skipped.some((s) => s.edition === 105 && s.reason === 'privacy_fence:source_private'))
+    assert.ok(first.skipped.some((s) => s.edition === 108 && /redirect|disallowed/i.test(s.reason)))
 
-    // Idempotent second run skips already-ingested edition #101 -> addedCount === 0
+    // Idempotent second run skips already-ingested editions -> addedCount === 0
     const second = await syncLiveFeed({
       recordDir: recDir,
       casDir: join(recDir, 'cas', 'sha256'),
       apiUrl: 'https://norahale.example/api/editions',
       allowHosts: ['cdn.norahale.example'],
+      kind: 'manifesto',
       cutoff: '2025-07-01',
       itemsOverride: feedItems,
-      fetchImpl: mockFetch,
+      fetchImpl: smartFetch,
       transcode: false,
     })
     assert.equal(second.addedCount, 0)
-    assert.equal(second.latestEdition, 101)
+    assert.equal(second.latestEdition, 107)
 
-    // Updated record still compiles & validates cleanly with zero leaks
+    // Public compile shows #101 & #107, hides #106 (stewards default), zero embargo/private leaks
     const built = loadGitAgentRecord({
       recordDir: recDir,
       casDir: join(recDir, 'cas', 'sha256'),
@@ -295,7 +344,330 @@ test('Live public feed auto-sync: parses dates/titles, writes SHA-256 CAS, enfor
     })
     assert.equal(built.validation.ok, true, built.validation.errors.join('; '))
     assert.ok((built.rec.texts ?? []).some((t) => /NORTHERN WINDOW/.test(t.title ?? '')))
-    assert.doesNotMatch(JSON.stringify(built.rec), /Secret Kunsthalle Preview|stays_with:curator/)
+    assert.doesNotMatch(JSON.stringify(built.rec), /UNMARKED DEFAULT STEWARDS|Secret Kunsthalle Preview|stays_with:curator|SOURCE PRIVATE/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('Cold-audit P0/P1 regressions: CAS privacy gate, ratification/embargo/marker fences, cloud & static exports, CAS film/audio, provenance lineage, MCP target & retroactive diff', async () => {
+  const { createHash } = await import('node:crypto')
+  const { mkdirSync } = await import('node:fs')
+  const http = await import('node:http')
+  const { createSpatialRecordSource } = await import('../tools/record-adapter.mjs')
+  const { exportStaticBundle } = await import('../tools/export-static-bundle.mjs')
+  const { parseDurationSec } = await import('../tools/record/normalizers.mjs')
+
+  assert.equal(parseDurationSec('14m 22s'), 862)
+
+  // 1. Verify Clara Voss demo improvements (6 rooms, 4 illustrated writings, ERRATA >= 1, complete lineage, MCP target)
+  const claraBuilt = loadGitAgentRecord({
+    recordDir: EXAMPLE_RECORD,
+    casDir: join(EXAMPLE_RECORD, 'cas', 'sha256'),
+    includeStewards: false,
+  })
+  assert.equal(claraBuilt.validation.ok, true, claraBuilt.validation.errors.join('; '))
+  const claraRoomIds = claraBuilt.rec.places.map((p) => p.id)
+  assert.ok(claraRoomIds.includes('body-light-chambers'), 'Clara Voss Light Chambers room must exist')
+  assert.ok(claraRoomIds.includes('body-score-drawings'), 'Clara Voss Score Drawings room must exist')
+  assert.ok(claraBuilt.rec.corrections.length >= 1, 'Superseded claim-005 must populate rec.corrections[]')
+  const claraWritingsWithImg = claraBuilt.rec.texts.filter((t) => t.kind !== 'self-canon' && Boolean(t.image))
+  assert.ok(claraWritingsWithImg.length >= 4, `Expected >=4 illustrated writings on Clara Voss, got ${claraWritingsWithImg.length}`)
+
+  const claraSource = createSpatialRecordSource({
+    recordDir: EXAMPLE_RECORD,
+    casDir: join(EXAMPLE_RECORD, 'cas', 'sha256'),
+    publicOnly: true,
+  })
+  const pairLineage = claraSource.getLineage('ts-01-rhine-footbridge-pair')
+  assert.ok(pairLineage.recordLinks.some((l) => l.kind === 'ruling'), 'paired work lineage must include consent ruling')
+  assert.ok(pairLineage.recordLinks.some((l) => l.kind === 'person'), 'paired work lineage must include collaborator person')
+  const claimLineage = claraSource.getLineage('claim-005')
+  assert.ok(claimLineage.recordLinks.some((l) => l.id === 'claim-004'), 'claim-005 lineage must link superseded claim-004')
+
+  const claraMcp = createMcpDispatcher(claraSource)
+  const mcpTools = claraMcp.handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+  const searchTool = mcpTools.result.tools.find((t) => t.name === 'search')
+  assert.doesNotMatch(JSON.stringify(searchTool), /"x-post"|"ig-post"/, 'legacy x-post/ig-post must be hidden without legacyPack')
+  const lookTarget = claraMcp.handleRequest({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'look', arguments: { target: '#/work/ts-01-rhine-footbridge-pair' } },
+  })
+  assert.equal(Boolean(lookTarget.result?.isError), false)
+  const citeTarget = claraMcp.handleRequest({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'cite', arguments: { target: '#/work/ts-01-rhine-footbridge-pair' } },
+  })
+  assert.equal(Boolean(citeTarget.result?.isError), false)
+  assert.match(citeTarget.result.content[0].text, /ts-01-rhine-footbridge-pair/)
+
+  // 2. Full privacy, embargo, media, static/cloud export, and retroactive diff stress test
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-audit-p0-'))
+  try {
+    const recDir = join(tmp, 'duo-record')
+    execFileSync(
+      process.execPath,
+      [
+        join(ROOT, 'tools/scaffold-agent.mjs'),
+        '--id', 'lumen-duo',
+        '--name', 'Lumen Duo',
+        '--skin', 'obsidian',
+        '--dir', recDir,
+      ],
+      { encoding: 'utf8' },
+    )
+
+    // Verify real 40-char hex git commit from scaffold
+    const scaffoldManifest = JSON.parse(readFileSync(join(recDir, 'MANIFEST.json'), 'utf8'))
+    assert.match(scaffoldManifest.git_head, /^[0-9a-f]{40}$/, 'scaffold must create initial git commit with 40-char hex git_head')
+
+    const casDir = join(recDir, 'cas', 'sha256')
+    const writeCas = (buf, ext) => {
+      const hash = createHash('sha256').update(buf).digest('hex')
+      mkdirSync(join(casDir, hash.slice(0, 2)), { recursive: true })
+      writeFileSync(join(casDir, hash.slice(0, 2), `${hash}${ext}`), buf)
+      return { hash, bytes: buf.length }
+    }
+
+    const privJpg = writeCas(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 0x11)]), '.jpg')
+    const pubMp4 = writeCas(Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]), Buffer.alloc(300, 0x22)]), '.mp4')
+    const pubPoster = writeCas(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300, 0x33)]), '.png')
+    const pubMp3 = writeCas(Buffer.concat([Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00'), Buffer.alloc(300, 0x44)]), '.mp3')
+
+    // Privacy marker (including zero-width split test) + self/page residential address
+    mkdirSync(join(recDir, 'privacy'), { recursive: true })
+    writeFileSync(join(recDir, 'privacy', 'markers.json'), JSON.stringify({ patterns: ['STUDIO_ALARM_PIN_4419'] }))
+    writeFileSync(
+      join(recDir, 'self', 'page.md'),
+      '# Lumen Duo\n\nRecorded near 221B Baker Street and 14, Rue des Martyrs. Notes about STUDIO\u200B_ALARM_PIN_4419 and New Museum.\n',
+    )
+
+    // Exhibitions: 1 embargoed ("New Museum" + non-ASCII "Maison de la Poésie"), 1 announced 2027 public show, 1 public Kunsthalle Basel
+    writeFileSync(
+      join(recDir, 'memory', 'exhibitions.json'),
+      JSON.stringify({
+        EXHIBITIONS: [
+          { id: 'exh-held-nm', title: 'Unlit Archive', venue: 'New Museum', date: '2026-11-01', public: false, embargo: 'true' },
+          { id: 'exh-held-paris', title: 'Secret Salon', venue: 'Maison de la Poésie', date: '2026-12-01', public: false, embargo: true },
+          { id: 'exh-held-zh', title: 'Zurich Hold', venue: 'Kunsthalle Zurich', date: '2026-12-15', public: false, embargo: true },
+          { id: 'exh-venice-2027', title: 'Lagoon Soundings', venue: 'Kunsthalle Basel', date: '2027-05-12', public: true, embargo: false },
+        ],
+      }, null, 2),
+    )
+
+    // Rulings: 1 unratified steward ruling (must NOT publish), 1 stewards-telling ruling with public:true (must NOT publish),
+    // 1 embargo-mentioning ruling in title/decision (must NOT leak to cloud export!), 1 revoked consent ruling, 1 valid SPEC decision ruling
+    writeFileSync(
+      join(recDir, 'rulings', 'register.jsonl'),
+      [
+        JSON.stringify({ id: 'r-steward', ref: 'R-901', fact: 'Steward unratified draft', public: true, telling: 'public', ratified: false, written_by: 'steward', date: '2026-06-01' }),
+        JSON.stringify({ id: 'r-stewards-scope', ref: 'R-902', fact: 'Stewards-only ruling', public: true, telling: 'stewards', ratified: true, written_by: 'self', date: '2026-06-02' }),
+        JSON.stringify({ id: 'r-embargo-leak', ref: 'R-903', title: 'Launch Unlit Archive at Maison de la Poésie', decision: 'Hold until press day at New Museum', public: true, telling: 'public', ratified: true, written_by: 'self', date: '2026-06-03' }),
+        JSON.stringify({ id: 'r-revoked', ref: 'R-904', fact: 'Revoked pair consent', public: true, telling: 'public', ratified: true, written_by: 'self', standing: false, status: 'superseded', date: '2026-06-04' }),
+        JSON.stringify({ id: 'r-005', ref: 'R-005', decision: 'Keep audio master files uncompressed in plain Git.', public: true, telling: 'public', ratified: true, written_by: 'self', date: '2026-06-05' }),
+      ].join('\n') + '\n',
+    )
+
+    // Claims: marker inside `value` (previously leaked + crashed export:static)
+    writeFileSync(
+      join(recDir, 'claims', 'claims.jsonl'),
+      JSON.stringify({
+        id: 'claim-marker',
+        entityId: 'work-film-01',
+        field: 'note',
+        value: 'Keycode STUDIO_ALARM_PIN_4419 paid $25,000 at 142 Mercer Street',
+        telling: 'public',
+        date: '2026-07-01',
+      }) + '\n',
+    )
+
+    // Relations referencing private work + containing currency/address
+    writeFileSync(
+      join(recDir, 'relations', 'relations.jsonl'),
+      JSON.stringify({
+        id: 'rel-mira',
+        name: 'Mira Chen',
+        role: 'Sound Designer',
+        publicBio: 'Based at 422 Broome Street; commissioned for 450 CHF and ¥60,000.',
+        works: ['work-film-01', 'work-private-01', 'work-revoked-pair'],
+        telling: 'public',
+      }) + '\n',
+    )
+
+    // Works: public film, public audio, private_self work, public:false non-film work, revoked-consent pair, and a work we will withdraw in commit 2
+    const worksV1 = [
+      {
+        id: 'work-film-01',
+        kind: 'film',
+        body_id: 'cinema',
+        body_title: 'Cinema',
+        title: 'Tidal Score',
+        date: '2026-08-01',
+        medium: 'Single-channel 4K film',
+        duration: '14m 22s',
+        note: 'Sold for 1.200 € at 221B Baker Street, backup on /Volumes/Vault/master.mov',
+        assets: [
+          { role: 'video', sha256: pubMp4.hash, mime: 'video/mp4', bytes: pubMp4.bytes, duration_s: 862 },
+          { role: 'poster', sha256: pubPoster.hash, mime: 'image/png', bytes: pubPoster.bytes },
+        ],
+        telling: 'public',
+      },
+      {
+        id: 'work-audio-01',
+        kind: 'audio',
+        body_id: 'sound',
+        body_title: 'Sound',
+        title: 'Nocturne Lecture',
+        date: '2026-08-10',
+        medium: 'Stereo field recording',
+        assets: [{ role: 'audio', sha256: pubMp3.hash, mime: 'audio/mpeg', bytes: pubMp3.bytes, duration_s: 185 }],
+        telling: 'public',
+      },
+      {
+        id: 'work-private-01',
+        kind: 'artwork',
+        title: 'Private Studio Study',
+        date: '2026-08-12',
+        assets: [{ role: 'primary', sha256: privJpg.hash, mime: 'image/jpeg', bytes: privJpg.bytes }],
+        telling: 'private_self',
+      },
+      {
+        id: 'work-hidden-nonfilm',
+        kind: 'artwork',
+        title: 'Unpublished Sketch',
+        date: '2026-08-13',
+        public: false,
+        telling: 'public',
+      },
+      {
+        id: 'work-revoked-pair',
+        kind: 'artwork',
+        title: 'Revoked Pair Study',
+        date: '2026-08-14',
+        telling: 'public',
+        consent: {
+          requiredApprovals: ['human', 'agent'],
+          approvals: [
+            { party: 'human', status: 'approved', date: '2026-06-01' },
+            { party: 'agent', status: 'approved', rulingRef: 'R-904', date: '2026-06-04' },
+          ],
+        },
+      },
+      {
+        id: 'work-to-withdraw',
+        kind: 'artwork',
+        title: 'WITHDRAWN_SECRET_TITLE_XYZ',
+        date: '2026-08-15',
+        telling: 'public',
+      },
+    ]
+    writeFileSync(join(recDir, 'works', 'works.jsonl'), worksV1.map((w) => JSON.stringify(w)).join('\n') + '\n')
+
+    const gitRun = (...args) =>
+      execFileSync('git', ['-C', recDir, ...args], { encoding: 'utf8' }).trim()
+    gitRun('add', '-A')
+    gitRun('-c', 'user.name=test', '-c', 'user.email=test@sol27.local', 'commit', '-m', 'add v1 works')
+    const sha1 = gitRun('rev-parse', 'HEAD')
+
+    // Commit 2: withdraw `work-to-withdraw` to `private_self`
+    const worksV2 = worksV1.map((w) => (w.id === 'work-to-withdraw' ? { ...w, telling: 'private_self' } : w))
+    writeFileSync(join(recDir, 'works', 'works.jsonl'), worksV2.map((w) => JSON.stringify(w)).join('\n') + '\n')
+    gitRun('add', '-A')
+    gitRun('-c', 'user.name=test', '-c', 'user.email=test@sol27.local', 'commit', '-m', 'withdraw secret work')
+    const sha2 = gitRun('rev-parse', 'HEAD')
+
+    // Compile & verify every P0 invariant
+    const compiled = loadGitAgentRecord({ recordDir: recDir, casDir, includeStewards: false })
+    const compiledJson = JSON.stringify(compiled.rec)
+    assert.doesNotMatch(compiledJson, /STUDIO_ALARM_PIN_4419/, 'marker must not leak in claimsGraph.claims[].value or self/page')
+    assert.doesNotMatch(compiledJson, /Steward unratified draft|Stewards-only ruling/, 'unratified or stewards-scope rulings must not publish')
+    assert.doesNotMatch(compiledJson, /Unpublished Sketch|Revoked Pair Study|Private Studio Study|WITHDRAWN_SECRET_TITLE_XYZ/)
+    assert.doesNotMatch(compiledJson, /Maison de la Poésie|New Museum|221B Baker Street|14, Rue des Martyrs|422 Broome Street|142 Mercer Street|450 CHF|¥60,000|1\.200 €|\/Volumes\/Vault/)
+    assert.ok(compiled.rec.exhibitions.some((e) => e.id === 'exh-venice-2027' && e.venue === 'Kunsthalle Basel'), '2027 public show & Kunsthalle Basel must NOT be falsely dropped/redacted')
+    assert.ok(compiled.rec.rulings.some((r) => r.ref === 'R-005' && /uncompressed in plain Git/.test(r.ruling)), 'SPEC decision field must compile')
+
+    const filmW = compiled.rec.works.find((w) => w.id === 'work-film-01')
+    assert.ok(filmW?.videoUrl, 'film work must set videoUrl')
+    assert.ok(filmW?.image && !filmW.image.endsWith('.mp4'), 'film poster must populate work.image')
+    assert.equal(filmW?.durationSec, 862)
+
+    const audioW = compiled.rec.works.find((w) => w.id === 'work-audio-01')
+    assert.ok(audioW?.audioUrl, 'audio work must set audioUrl')
+    assert.equal(audioW?.medium?.value, 'Stereo field recording')
+
+    const mira = compiled.rec.people.find((p) => /Mira Chen/.test(p.name))
+    assert.ok(mira && !(mira.works ?? []).includes('work-private-01') && !(mira.works ?? []).includes('work-revoked-pair'), 'relations/people works must be filtered to compiled public works')
+
+    // Live HTTP server checks: private CAS 404, X-Robots-Tag, self-page entity scrub, AudioObject/VideoObject JSON-LD, retroactive diff
+    const source = createSpatialRecordSource({ recordDir: recDir, casDir, publicOnly: true })
+    const diff = source.getDiff(sha1, sha2)
+    assert.doesNotMatch(JSON.stringify(diff), /WITHDRAWN_SECRET_TITLE_XYZ/, 'withdrawn work title must NOT leak in retroactive /api/diff')
+
+    const audioEntity = source.getEntity('work', 'work-audio-01')
+    assert.equal(audioEntity['@type'], 'AudioObject')
+    const filmEntity = source.getEntity('work', 'work-film-01')
+    assert.equal(filmEntity['@type'], 'VideoObject')
+    const selfEntity = source.getEntity('text', 'self-page')
+    assert.doesNotMatch(JSON.stringify(selfEntity), /221B Baker Street|14, Rue des Martyrs|STUDIO_ALARM_PIN_4419/)
+
+    const { server: srv } = createSpatialPackServer({
+      rootDir: ROOT,
+      recordDir: recDir,
+      casDir,
+      publicOnly: true,
+      allowStewardsMode: false,
+    })
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+    const base = `http://127.0.0.1:${srv.address().port}`
+    try {
+      const privRes = await fetch(`${base}/media/sha256/${privJpg.hash}`)
+      assert.equal(privRes.status, 404, 'unreferenced private CAS hash must return 404')
+
+      const pubAudioRes = await fetch(`${base}/media/sha256/${pubMp3.hash}`)
+      assert.equal(pubAudioRes.status, 200)
+      assert.equal(pubAudioRes.headers.get('content-type'), 'audio/mpeg')
+      assert.match(pubAudioRes.headers.get('x-robots-tag') ?? '', /noai/i)
+
+      const selfEntRes = await fetch(`${base}/api/entity/text/self-page.json`)
+      assert.equal(selfEntRes.status, 200)
+      assert.match(selfEntRes.headers.get('x-robots-tag') ?? '', /noai/i)
+      assert.doesNotMatch(await selfEntRes.text(), /221B Baker Street|14, Rue des Martyrs/)
+    } finally {
+      await new Promise((r) => srv.close(r))
+    }
+
+    // Cloud snapshot export: embargo leak in rulings/register.jsonl MUST be scrubbed & pass fence, .mp3 kept as .mp3
+    const cloudOut = join(tmp, 'cloud-out')
+    const cloudRes = await exportCloudSnapshot({
+      recordDir: recDir,
+      casDir,
+      outDir: cloudOut,
+      clean: true,
+      precacheManifestos: false,
+    })
+    assert.equal(cloudRes.manifest.privacyFence.passed, true)
+    const exportedRulings = readFileSync(join(cloudOut, 'record', 'rulings', 'register.jsonl'), 'utf8')
+    assert.doesNotMatch(exportedRulings, /Maison de la Poésie|New Museum|Steward unratified|Stewards-only/)
+    assert.equal(existsSync(join(cloudOut, 'cas', 'sha256', pubMp3.hash.slice(0, 2), `${pubMp3.hash}.mp3`)), true, 'audio CAS must export with .mp3 extension, not .jpg')
+
+    // Static bundle export: succeeds (no crash on scrubbed claim markers), preserves media file extensions, writes robots.txt, _headers, api/search.json
+    const staticOut = join(tmp, 'static-out')
+    const staticRes = await exportStaticBundle({
+      palaceRoot: ROOT,
+      recordDir: recDir,
+      casDir,
+      outDir: staticOut,
+      clean: true,
+    })
+    assert.equal(existsSync(join(staticOut, 'robots.txt')), true)
+    assert.equal(existsSync(join(staticOut, '_headers')), true)
+    assert.equal(existsSync(join(staticOut, 'api', 'search.json')), true)
+    assert.equal(existsSync(join(staticOut, 'media', 'sha256', `${pubMp3.hash}.mp3`)), true, 'static bundle media must carry canonical extension for nosniff hosts')
+    assert.match(readFileSync(join(staticOut, '_headers'), 'utf8'), /X-Robots-Tag:\s*noai,\s*noimageai/i)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

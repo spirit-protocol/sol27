@@ -28,7 +28,12 @@ const BASE_KIND_TABS = [
 ]
 
 function humanKindPill(kind, item = null, store = null) {
-  if (kind === 'work') return item?.videoUrl ? 'Film' : 'Artwork'
+  if (kind === 'work') {
+    const recWork = store?.get?.('work', item?.id)
+    if (item?.videoUrl || recWork?.videoUrl || recWork?.modality === 'film') return 'Film'
+    if (item?.audioUrl || recWork?.audioUrl || recWork?.modality === 'audio') return 'Audio'
+    return 'Artwork'
+  }
   if (kind === 'text') {
     const recText = store?.get?.('text', item?.id)
     if (recText?.subkind === 'correspondence') return 'Correspondence'
@@ -48,13 +53,67 @@ function humanKindPill(kind, item = null, store = null) {
   return 'Entry'
 }
 
-export function createSearchOverlay(el, { getStore, isStaticBundle, onSelectRecordEntity, onWalkToEntity, onSelectArchiveEntity, onClose }) {
+export function createSearchOverlay(el, { getStore, isStaticBundle, hasGenerations: hasGenerationsOpt, getGenSummary, onSelectRecordEntity, onWalkToEntity, onSelectArchiveEntity, onClose }) {
   let q = ''
   let activeKind = 'all'
   let lastData = null
   let lastAllSnapshot = { key: '', counts: null, total: 0 }
   let timer = null
   let reqToken = 0
+  let genSummaryKnown = false
+  let genSummaryAvailable = false
+  let genSummaryPromise = null
+
+  function ensureGenSummary() {
+    if (genSummaryKnown || typeof hasGenerationsOpt === 'function' || typeof getGenSummary === 'function') {
+      genSummaryKnown = true
+      return
+    }
+    if (isStaticBundle?.()) {
+      genSummaryKnown = true
+      genSummaryAvailable = false
+      return
+    }
+    if (genSummaryPromise) return
+    genSummaryPromise = fetch('./api/generations/summary.json', { cache: 'no-cache' })
+      .then((r) => (r.ok ? r.json() : { available: false }))
+      .then((d) => {
+        genSummaryKnown = true
+        genSummaryAvailable = Boolean(d?.available)
+        if (el.classList.contains('open')) renderResults()
+      })
+      .catch(() => {
+        genSummaryKnown = true
+        genSummaryAvailable = false
+      })
+  }
+
+  function hasLegacyGenerations(store, counts) {
+    if (typeof hasGenerationsOpt === 'function') return Boolean(hasGenerationsOpt())
+    if (typeof getGenSummary === 'function') return Boolean(getGenSummary()?.available)
+    if (typeof lastData?.hasGenerations === 'boolean') return lastData.hasGenerations
+    if (genSummaryKnown) return genSummaryAvailable
+    if ((store?.raw?.places ?? []).some((p) => p.kind === 'archive-vault')) return true
+    if (typeof document !== 'undefined') {
+      const archiveBtn = document.getElementById('btn-archive')
+      if (archiveBtn && archiveBtn.style.display !== 'none') return true
+    }
+    if ((counts?.generation ?? 0) > 0 || (counts?.['x-post'] ?? 0) > 0 || (counts?.['ig-post'] ?? 0) > 0) return true
+    return false
+  }
+
+  function countMatchingFilmWorks(store) {
+    if (!store?.raw?.works?.length) return 0
+    const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const match = (s) => !terms.length || terms.every((t) => String(s ?? '').toLowerCase().includes(t))
+    let n = 0
+    for (const w of store.raw.works) {
+      if (w.modality !== 'film' && !w.videoUrl) continue
+      const hay = [w.id, w.title, w.subtitle, w.bodyId, w.medium?.value, w.note?.value, w.spokenLine].join(' ')
+      if (match(hay)) n++
+    }
+    return n
+  }
 
   function searchLocalWitnessAndForecasts(store) {
     if (!store?.raw) return { witness: [], forecastIssue: [] }
@@ -146,12 +205,16 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, onSelectReco
       }
     }
 
+    let filmWorkHits = 0
     for (const w of rec.works ?? []) {
       const hay = [w.id, w.title, w.subtitle, w.bodyId, w.medium?.value, w.note?.value, w.spokenLine].join(' ')
       if (!match(hay)) continue
       const isFilmWork = w.modality === 'film' || Boolean(w.videoUrl)
       counts.work++
-      if (isFilmWork) counts.motion++
+      if (isFilmWork) {
+        filmWorkHits++
+        counts.film++
+      }
       if (want('work') || (isFilmWork && (want('film') || want('motion')))) {
         const pl = store.placementByEntity?.get(w.id)
         items.push({
@@ -164,6 +227,7 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, onSelectReco
           snippet: w.spokenLine ?? w.note?.value ?? w.medium?.value ?? '',
           thumbUrl: w.wallImage ?? w.image ?? null,
           videoUrl: w.videoUrl ?? null,
+          audioUrl: w.audioUrl ?? null,
           placeId: pl?.placeId ?? null,
         })
       }
@@ -253,17 +317,17 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, onSelectReco
     if (want('witness')) items.push(...extra.witness)
     if (want('forecastIssue')) items.push(...extra.forecastIssue)
 
-    // Avoid double-counting film works in `total` (counted under both `work` and `motion` in client mode)
+    // Avoid double-counting film works in `total` (counted under both `work` and `film` in client mode)
     const total =
       counts.work +
       counts.text +
       counts.exhibition +
       counts.person +
       counts.ruling +
-      counts.film +
+      Math.max(0, counts.film - filmWorkHits) +
       counts.witness +
       counts.forecastIssue
-    return { total, counts, items: items.slice(0, 48) }
+    return { total, counts, items: items.slice(0, 48), _clientMode: true }
   }
 
   async function runSearch() {
@@ -332,8 +396,8 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, onSelectReco
             }
           }
           items = items.slice(0, 48)
-        } else if (activeKind === 'film,motion') {
-          // Also include catalogued Forecast Reel works matching the query alongside archive motion/viewing-room films
+        } else if (activeKind === 'film,motion' || activeKind === 'film') {
+          // Also include catalogued film works matching the query alongside archive motion/viewing-room films
           const seenIds = new Set(items.map((x) => String(x.id).replace(/^film[_-]/, '')))
           const localFilms = runClientSearch().items.filter((x) => x.kind === 'work' && (x.videoUrl || store?.get?.('work', x.id)?.modality === 'film'))
           for (const fw of localFilms) {
@@ -376,20 +440,37 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, onSelectReco
     const store = getStore?.()
     const counts = lastData?.counts ?? {}
     const allTotal = lastData?.total ?? 0
+    const hasGen = hasLegacyGenerations(store, counts)
+    const hasCatalogFilmWorks = (store?.raw?.works ?? []).some((w) => w.modality === 'film' || Boolean(w.videoUrl))
+    const hasViewingRoomFilms = (store?.raw?.places ?? []).some(
+      (p) => p.kind === 'viewing-room' && !p.unlisted && (p.films?.length ?? 0) > 0,
+    )
+    const hasFilms = hasGen || hasCatalogFilmWorks || hasViewingRoomFilms || (counts.film ?? 0) > 0
 
-    const visibleTabs = BASE_KIND_TABS.filter(([k]) => {
-      if (k === 'witness') return (store?.raw?.witness?.length ?? 0) > 0 || (counts.witness ?? 0) > 0
-      if (k === 'forecastIssue') return (store?.raw?.forecastIssues?.length ?? 0) > 0 || (counts.forecastIssue ?? 0) > 0
-      if (k === 'ruling') return (store?.raw?.rulings?.length ?? 0) > 0 || (counts.ruling ?? 0) > 0
-      return true
-    })
+    const visibleTabs = BASE_KIND_TABS
+      .map(([k, label]) => (k === 'film,motion' && !hasGen ? ['film', label] : [k, label]))
+      .filter(([k]) => {
+        if (k === 'generation' || k === 'x-post' || k === 'ig-post') return hasGen
+        if (k === 'film' || k === 'film,motion') return hasFilms
+        if (k === 'witness') return (store?.raw?.witness?.length ?? 0) > 0 || (counts.witness ?? 0) > 0
+        if (k === 'forecastIssue') return (store?.raw?.forecastIssues?.length ?? 0) > 0 || (counts.forecastIssue ?? 0) > 0
+        if (k === 'ruling') return (store?.raw?.rulings?.length ?? 0) > 0 || (counts.ruling ?? 0) > 0
+        return true
+      })
 
+    if (!visibleTabs.some(([k]) => k === activeKind)) {
+      activeKind = 'all'
+    }
+
+    const filmWorkMatches = !hasGen && !lastData?._clientMode ? countMatchingFilmWorks(store) : 0
     tabsEl.innerHTML = visibleTabs.map(([k, label]) => {
       const n = k === 'all'
         ? allTotal
         : k === 'film,motion'
           ? (counts.film ?? 0) + (counts.motion ?? 0)
-          : (counts[k] ?? 0)
+          : k === 'film'
+            ? (counts.film ?? 0) + filmWorkMatches
+            : (counts[k] ?? 0)
       const isOn = activeKind === k
       return `<button type="button" role="tab" aria-selected="${isOn ? 'true' : 'false'}" class="${isOn ? 'on' : ''}" data-so-kind="${k}">${esc(label)} <span>${n.toLocaleString()}</span></button>`
     }).join('')
@@ -400,10 +481,18 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, onSelectReco
       })
     })
 
+    const inp = el.querySelector('#so-input')
+    const searchScopeLabel = hasGen
+      ? 'Search works, essays, films, people, and Studio Archive'
+      : 'Search works, writings, exhibitions, people, and rulings'
+    if (inp) {
+      inp.placeholder = `${searchScopeLabel}…`
+      inp.setAttribute('aria-label', searchScopeLabel)
+    }
     if (metaEl) {
       metaEl.textContent = q.trim()
         ? `${allTotal.toLocaleString()} matches`
-        : `${allTotal.toLocaleString()} items · Search works, essays, films, people, and Studio Archive`
+        : `${allTotal.toLocaleString()} items · ${searchScopeLabel}`
     }
 
     const items = lastData?.items ?? []
@@ -505,6 +594,7 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, onSelectReco
 
   function open(initialQuery = null) {
     ensureShell()
+    ensureGenSummary()
     if (initialQuery !== null) q = String(initialQuery)
     const inp = el.querySelector('#so-input')
     if (inp) inp.value = q

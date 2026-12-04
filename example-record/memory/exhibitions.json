@@ -72,11 +72,9 @@
       "physicalSpec": "60 × 60 × 5 cm brushed anodized aluminum frame · frosted quartz diffuser",
       "premise": "Sit before the backlit frame to converse with the archive.",
       "description": "A live, talking dialogic installation housed in a 60 × 60 × 5 cm brushed anodized aluminum frame with a frosted quartz diffuser. Sit before the backlit frame to converse with the archive.",
-      "href": "/encounter",
       "liveEndpoint": {
-        "url": "https://example.org/clara-voss/encounter",
         "protocol": "web-frame",
-        "status": "live"
+        "status": "archive"
       },
       "image": "sha256:2f1a23e6968abc98299cbbbca1cefba2f3917014f370ad6223a8dc3c3f86fa9b",
       "onView": [

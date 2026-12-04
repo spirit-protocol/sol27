@@ -15,8 +15,15 @@ const EXT_MIME = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.weba': 'audio/webm',
   '.m4a': 'audio/mp4',
   '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.flac': 'audio/flac',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.ogv': 'video/ogg',
 }
 
 export const WORK_MODALITIES = Object.freeze([
@@ -114,13 +121,31 @@ export function parseCasSha256(str) {
 }
 
 export function sniffMime(buf, hint = '') {
-  if (Buffer.isBuffer(buf) && buf.length >= 12) {
+  const ext = extname(String(hint ?? '')).toLowerCase()
+  if (Buffer.isBuffer(buf) && buf.length >= 3) {
     if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
-    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
-    if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp'
-    if (buf.subarray(4, 8).toString('ascii') === 'ftyp') return 'video/mp4'
+    if (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) return 'audio/mpeg'
+    if (buf[0] === 0xff && (buf[1] === 0xfb || buf[1] === 0xf3 || buf[1] === 0xf2)) return 'audio/mpeg'
   }
-  return EXT_MIME[extname(String(hint ?? '')).toLowerCase()] ?? 'image/jpeg'
+  if (Buffer.isBuffer(buf) && buf.length >= 4) {
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
+    if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+      return ext === '.weba' ? 'audio/webm' : 'video/webm'
+    }
+    const four = buf.subarray(0, 4).toString('ascii')
+    if (four === 'OggS') return ext === '.ogv' ? 'video/ogg' : 'audio/ogg'
+    if (four === 'fLaC') return 'audio/flac'
+  }
+  if (Buffer.isBuffer(buf) && buf.length >= 12) {
+    const four = buf.subarray(0, 4).toString('ascii')
+    const eightToTwelve = buf.subarray(8, 12).toString('ascii')
+    if (four === 'RIFF' && eightToTwelve === 'WEBP') return 'image/webp'
+    if (four === 'RIFF' && eightToTwelve === 'WAVE') return 'audio/wav'
+    if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+      return ext === '.m4a' ? 'audio/mp4' : 'video/mp4'
+    }
+  }
+  return EXT_MIME[ext] ?? 'application/octet-stream'
 }
 
 export function slugify(s, fallback = 'item') {
@@ -179,9 +204,38 @@ export function formatShortMonthYear(iso) {
 }
 
 export function parseDurationSec(raw) {
-  if (Number.isFinite(Number(raw)) && Number(raw) > 0) return Number(raw)
-  const m = /(\d+(?:\.\d+)?)\s*s\b/i.exec(String(raw ?? ''))
-  return m ? Number(m[1]) : null
+  if (raw === null || raw === undefined || raw === '') return null
+  if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? raw : null
+  const s = String(raw).trim()
+  if (!s) return null
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    const n = Number(s)
+    return Number.isFinite(n) && n > 0 ? n : null
+  }
+  // HH:MM:SS or MM:SS (with optional fractional seconds)
+  const colon = /\b(\d{1,3}):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?\b/.exec(s)
+  if (colon) {
+    let total
+    if (colon[3] !== undefined) {
+      total = Number(colon[1]) * 3600 + Number(colon[2]) * 60 + Number(colon[3])
+    } else {
+      total = Number(colon[1]) * 60 + Number(colon[2])
+    }
+    return Number.isFinite(total) && total > 0 ? Math.round(total * 1000) / 1000 : null
+  }
+  // Compound units: "1h 14m 22s", "14m 22s", "3 min 15 sec", "45s" (avoiding cm/mm/gsm)
+  let total = 0
+  let matched = false
+  const hMatch = /(?:^|[^a-zA-Z])(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b/i.exec(s)
+  if (hMatch) { total += Number(hMatch[1]) * 3600; matched = true }
+  const mMatch = /(?:^|[^a-zA-Z])(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)\b/i.exec(s)
+  if (mMatch) { total += Number(mMatch[1]) * 60; matched = true }
+  const sMatch = /(?:^|[^a-zA-Z])(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)\b/i.exec(s)
+  if (sMatch) { total += Number(sMatch[1]); matched = true }
+  if (matched && Number.isFinite(total) && total > 0) {
+    return Math.round(total * 1000) / 1000
+  }
+  return null
 }
 
 /**

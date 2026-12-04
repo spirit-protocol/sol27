@@ -3,19 +3,200 @@
 //
 // Usage:
 //   node record/validate.mjs                           # validates ./example-record by default
-//   node record/validate.mjs <agent-record-dir>        # checks agent.json, JSONLs, SHA-256 CAS digests, and compiled scene
+//   node record/validate.mjs [--strict] <record-dir>   # checks schemas, JSONLs, SHA-256 CAS digests, warnings, and compiled scene
 //   node record/validate.mjs <compiled-scene.json>     # validates a compiled solworld.record/v1 JSON file
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { loadGitAgentRecord } from '../tools/record/universal-compiler.mjs'
+import {
+  buildEmbargoedVenuePatterns,
+  isEmbargoedExhibition,
+  PRIVATE_SCOPE_RE,
+} from '../tools/record/privacy-fence.mjs'
+import { slugify } from '../tools/record/normalizers.mjs'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const SHA256_RE = /^[a-f0-9]{64}$/
+const GIT_SHA_RE = /^[a-f0-9]{40}$/i
 const STATUSES = new Set(['checked', 'stated', 'unverified'])
-const EPISTEMIC = new Set(['photographed', 'plan', 'rendering', 'inferred'])
+const EPISTEMIC = new Set(['photographed', 'born-digital', 'plan', 'rendering', 'inferred'])
 const CURRENCY_RE = /(?:[$€£]\s?\d|\b(?:USD|EUR|GBP)\s?\d)/i
+const SCHEMAS_DIR = resolve(import.meta.dirname, '../schemas')
+
+const schemaCache = new Map()
+
+function loadSchema(fileName) {
+  if (schemaCache.has(fileName)) return schemaCache.get(fileName)
+  const full = join(SCHEMAS_DIR, fileName)
+  if (!existsSync(full)) return null
+  const parsed = JSON.parse(readFileSync(full, 'utf8'))
+  schemaCache.set(fileName, parsed)
+  return parsed
+}
+
+function resolveRef(rootSchema, ref) {
+  if (typeof ref !== 'string' || !ref.startsWith('#/')) return null
+  const parts = ref.slice(2).split('/')
+  let cur = rootSchema
+  for (const part of parts) {
+    if (!cur || typeof cur !== 'object' || !(part in cur)) return null
+    cur = cur[part]
+  }
+  return cur
+}
+
+function matchesJsonType(val, expected) {
+  if (expected === 'null') return val === null
+  if (expected === 'array') return Array.isArray(val)
+  if (expected === 'object') return val !== null && typeof val === 'object' && !Array.isArray(val)
+  if (expected === 'integer') return typeof val === 'number' && Number.isInteger(val)
+  if (expected === 'number') return typeof val === 'number' && Number.isFinite(val)
+  return typeof val === expected
+}
+
+/**
+ * Zero-dependency JSON Schema Draft 2020-12 subset validator covering all keywords
+ * used across `schemas/*.schema.json`.
+ */
+export function validateAgainstSchema(value, schema, { rootSchema = schema, path = '$' } = {}) {
+  const errors = []
+  if (schema === true || schema === undefined || schema === null) return errors
+  if (schema === false) {
+    errors.push(`${path}: property is forbidden`)
+    return errors
+  }
+
+  if (schema.$ref) {
+    const target = resolveRef(rootSchema, schema.$ref)
+    if (!target) {
+      errors.push(`${path}: unresolved $ref '${schema.$ref}'`)
+      return errors
+    }
+    return validateAgainstSchema(value, target, { rootSchema, path })
+  }
+
+  if ('const' in schema) {
+    if (JSON.stringify(value) !== JSON.stringify(schema.const)) {
+      errors.push(`${path}: must equal ${JSON.stringify(schema.const)} (got ${JSON.stringify(value)})`)
+    }
+  }
+
+  if (Array.isArray(schema.enum)) {
+    const matched = schema.enum.some((e) => JSON.stringify(e) === JSON.stringify(value))
+    if (!matched) {
+      errors.push(`${path}: must be one of [${schema.enum.join(', ')}] (got ${JSON.stringify(value)})`)
+    }
+  }
+
+  if (schema.type !== undefined) {
+    const allowed = Array.isArray(schema.type) ? schema.type : [schema.type]
+    if (!allowed.some((t) => matchesJsonType(value, t))) {
+      errors.push(`${path}: expected type ${allowed.join('|')} (got ${value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value})`)
+      return errors
+    }
+  }
+
+  if (typeof value === 'string') {
+    if (typeof schema.minLength === 'number' && value.length < schema.minLength) {
+      errors.push(`${path}: must be at least ${schema.minLength} character(s)`)
+    }
+    if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) {
+      errors.push(`${path}: must be at most ${schema.maxLength} characters (got ${value.length})`)
+    }
+    if (typeof schema.pattern === 'string') {
+      const re = new RegExp(schema.pattern)
+      if (!re.test(value)) {
+        errors.push(`${path}: value ${JSON.stringify(value)} does not match pattern /${schema.pattern}/`)
+      }
+    }
+    if (schema.format === 'uri') {
+      try {
+        new URL(value)
+      } catch {
+        errors.push(`${path}: invalid URI ${JSON.stringify(value)}`)
+      }
+    }
+  }
+
+  if (typeof value === 'number') {
+    if (typeof schema.minimum === 'number' && value < schema.minimum) {
+      errors.push(`${path}: must be >= ${schema.minimum}`)
+    }
+    if (typeof schema.exclusiveMinimum === 'number' && value <= schema.exclusiveMinimum) {
+      errors.push(`${path}: must be > ${schema.exclusiveMinimum}`)
+    }
+  }
+
+  if (Array.isArray(value)) {
+    if (typeof schema.minItems === 'number' && value.length < schema.minItems) {
+      errors.push(`${path}: must contain at least ${schema.minItems} item(s)`)
+    }
+    if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) {
+      errors.push(`${path}: must contain at most ${schema.maxItems} item(s)`)
+    }
+    if (schema.uniqueItems) {
+      const seen = new Set()
+      for (const item of value) {
+        const k = JSON.stringify(item)
+        if (seen.has(k)) {
+          errors.push(`${path}: duplicate item ${k} (uniqueItems required)`)
+          break
+        }
+        seen.add(k)
+      }
+    }
+    if (schema.items) {
+      for (let i = 0; i < value.length; i++) {
+        errors.push(...validateAgainstSchema(value[i], schema.items, { rootSchema, path: `${path}[${i}]` }))
+      }
+    }
+  }
+
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    if (Array.isArray(schema.required)) {
+      for (const reqKey of schema.required) {
+        if (!(reqKey in value) || value[reqKey] === undefined) {
+          errors.push(`${path}: missing required property '${reqKey}'`)
+        }
+      }
+    }
+    const props = schema.properties && typeof schema.properties === 'object' ? schema.properties : {}
+    for (const [k, v] of Object.entries(value)) {
+      if (v === undefined) continue
+      if (Object.prototype.hasOwnProperty.call(props, k)) {
+        errors.push(...validateAgainstSchema(v, props[k], { rootSchema, path: `${path}.${k}` }))
+      } else if (schema.additionalProperties === false) {
+        errors.push(`${path}.${k}: unknown property (additionalProperties not allowed)`)
+      } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
+        errors.push(...validateAgainstSchema(v, schema.additionalProperties, { rootSchema, path: `${path}.${k}` }))
+      }
+    }
+  }
+
+  if (Array.isArray(schema.oneOf)) {
+    const branchResults = schema.oneOf.map((branch) => validateAgainstSchema(value, branch, { rootSchema, path }))
+    const passed = branchResults.filter((r) => r.length === 0).length
+    if (passed !== 1) {
+      const hint = passed === 0
+        ? branchResults.map((r) => r[0]).filter(Boolean).slice(0, 2).join(' OR ')
+        : `matched ${passed} schemas instead of exactly 1`
+      errors.push(`${path}: value failed oneOf (${hint})`)
+    }
+  }
+
+  if (Array.isArray(schema.anyOf)) {
+    const branchResults = schema.anyOf.map((branch) => validateAgainstSchema(value, branch, { rootSchema, path }))
+    const passed = branchResults.some((r) => r.length === 0)
+    if (!passed) {
+      const hint = branchResults.map((r) => r[0]).filter(Boolean).slice(0, 2).join(' OR ')
+      errors.push(`${path}: value failed anyOf (${hint})`)
+    }
+  }
+
+  return errors
+}
 
 export function validateRecord(rec, label = 'record') {
   const errors = []
@@ -127,6 +308,7 @@ export function validateRecord(rec, label = 'record') {
   return {
     ok: errors.length === 0,
     errors,
+    warnings: [],
     counts: Object.fromEntries(Object.entries(ids).map(([k, s]) => [k, s.size])),
   }
 }
@@ -178,22 +360,129 @@ function indexLocalCasFiles(absDir) {
   return byHash
 }
 
+function resolveGitDirCommit(absDir) {
+  let gitDir = join(absDir, '.git')
+  if (!existsSync(gitDir)) return { hasGit: false, commit: null }
+  try {
+    if (statSync(gitDir).isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, 'utf8'))
+      if (!m) return { hasGit: true, commit: null }
+      gitDir = resolve(absDir, m[1].trim())
+    }
+    const headPath = join(gitDir, 'HEAD')
+    if (!existsSync(headPath)) return { hasGit: true, commit: null }
+    const headRaw = readFileSync(headPath, 'utf8').trim()
+    if (GIT_SHA_RE.test(headRaw)) return { hasGit: true, commit: headRaw.toLowerCase() }
+    if (headRaw.startsWith('ref:')) {
+      const refName = headRaw.slice(4).trim()
+      const refPath = join(gitDir, refName)
+      if (existsSync(refPath)) {
+        const sha = readFileSync(refPath, 'utf8').trim()
+        return { hasGit: true, commit: GIT_SHA_RE.test(sha) ? sha.toLowerCase() : null }
+      }
+      const packed = join(gitDir, 'packed-refs')
+      if (existsSync(packed)) {
+        for (const line of readFileSync(packed, 'utf8').split('\n')) {
+          if (!line || line.startsWith('#') || line.startsWith('^')) continue
+          const [sha, name] = line.trim().split(/\s+/)
+          if (name === refName && GIT_SHA_RE.test(sha ?? '')) {
+            return { hasGit: true, commit: sha.toLowerCase() }
+          }
+        }
+      }
+    }
+  } catch {
+    // treat as unresolved
+  }
+  return { hasGit: true, commit: null }
+}
+
+function collectRowStrings(obj) {
+  const out = []
+  const visit = (v) => {
+    if (typeof v === 'string') out.push(v)
+    else if (Array.isArray(v)) v.forEach(visit)
+    else if (v && typeof v === 'object') Object.values(v).forEach(visit)
+  }
+  visit(obj)
+  return out.join('\n')
+}
+
+function buildStrictEmbargoRegexes(exhList) {
+  const heldSlugs = new Set()
+  const extra = []
+  for (const ex of exhList) {
+    if (!ex || typeof ex !== 'object') continue
+    const slug = slugify(ex.id ?? ex.slug ?? ex.title ?? '', '')
+    const isHeld =
+      ex.public === false ||
+      ex.embargo === true ||
+      String(ex.embargo ?? '').toLowerCase() === 'true' ||
+      ex.unannounced === true ||
+      isEmbargoedExhibition(ex, slug)
+    if (!isHeld) continue
+    if (slug) heldSlugs.add(slug)
+    for (const rawTok of [ex.title, ex.venue]) {
+      const tok = String(rawTok ?? '').trim()
+      if (tok.length >= 4) {
+        const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        extra.push(new RegExp(esc, 'i'))
+      }
+    }
+  }
+  return [...buildEmbargoedVenuePatterns(exhList, heldSlugs), ...extra]
+}
+
+function hasStandingRatifiedConsent(row, rawRulings) {
+  const req = row?.consent?.requiredApprovals
+  if (!Array.isArray(req) || req.length === 0) return { ok: true }
+  const approvals = Array.isArray(row?.consent?.approvals) ? row.consent.approvals : []
+  const ratifiedSelfRefs = new Set(
+    (rawRulings ?? [])
+      .filter(
+        (r) =>
+          r?.written_by === 'self' &&
+          r?.ratified === true &&
+          r?.standing !== false &&
+          r?.status !== 'superseded' &&
+          r?.status !== 'retired',
+      )
+      .flatMap((r) => [r.ref, r.id].filter(Boolean).map((x) => String(x))),
+  )
+  for (const party of req) {
+    const matches = approvals.filter((a) => a?.party === party)
+    if (matches.length === 0) return { ok: false, reason: `missing approval for ${party}` }
+    const latest = matches[matches.length - 1]
+    if (latest?.status !== 'approved') return { ok: false, reason: `${party} status is '${latest?.status}'` }
+    if (String(party).startsWith('agent:')) {
+      const ref = String(latest.rulingRef ?? latest.ruling_ref ?? '')
+      if (!ref || !ratifiedSelfRefs.has(ref)) {
+        return { ok: false, reason: `${party} rulingRef '${ref || '(missing)'}' is not a standing ratified self-written ruling` }
+      }
+    }
+  }
+  return { ok: true }
+}
+
 /**
  * Validate a plain-Git `<slug>-record/` directory end-to-end:
- *   1. `agent.json` existence & required identity fields
- *   2. Strict line-by-line JSONL parseability across works, relations, rulings, claims, witness
- *   3. SHA-256 CAS file existence & cryptographic digest match for every `assets[].sha256`
- *   4. Full compilation via `loadGitAgentRecord` + `validateRecord` on the compiled spatial scene
+ *   1. `agent.json`, `spatial/layout.json`, `memory/exhibitions.json` against `schemas/*.schema.json`
+ *   2. Strict line-by-line JSONL parseability & schema validation across works, relations, rulings, claims
+ *   3. Silent-drop & metadata warnings (missing/odd-case telling, embargoed mentions, unconsented pairs, non-hex git_head)
+ *   4. SHA-256 CAS file existence & cryptographic digest match for every `assets[].sha256`
+ *   5. Full compilation via `loadGitAgentRecord` + `validateRecord` on the compiled spatial scene
  */
-export function validateRecordDir(dirPath, label = dirPath) {
+export function validateRecordDir(dirPath, label = dirPath, { strict = false } = {}) {
   const absDir = resolve(dirPath)
   const errors = []
+  const warnings = []
 
   if (!existsSync(absDir) || !statSync(absDir).isDirectory()) {
-    return { ok: false, errors: [`${label}: directory not found`], counts: {}, casVerified: 0 }
+    return { ok: false, errors: [`${label}: directory not found`], warnings, counts: {}, casVerified: 0 }
   }
 
-  // 1. Validate agent.json
+  // 1. Validate agent.json against schemas/agent.schema.json
+  const agentSchema = loadSchema('agent.schema.json')
   const agentJsonPath = join(absDir, 'agent.json')
   if (!existsSync(agentJsonPath)) {
     errors.push(`${label}: missing required agent.json`)
@@ -203,6 +492,11 @@ export function validateRecordDir(dirPath, label = dirPath) {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         errors.push(`${label}/agent.json: must be a JSON object`)
       } else {
+        if (agentSchema) {
+          for (const e of validateAgainstSchema(parsed, agentSchema)) {
+            errors.push(`${label}/agent.json ${e}`)
+          }
+        }
         const id = parsed.agentId ?? parsed.id
         const name = parsed.displayName ?? parsed.name
         if (!id || typeof id !== 'string' || !id.trim()) {
@@ -217,47 +511,173 @@ export function validateRecordDir(dirPath, label = dirPath) {
     }
   }
 
-  // Validate optional JSON config files if present
-  for (const relJson of ['practice.json', 'CROSSING-MANIFEST.json', 'memory/exhibitions.json', 'spatial/layout.json']) {
+  // Validate optional JSON config files & enforce schemas for spatial/layout.json and memory/exhibitions.json
+  const layoutSchema = loadSchema('spatial-layout.schema.json')
+  const exhibitionSchema = loadSchema('exhibition.schema.json')
+  let parsedExhibitions = []
+
+  for (const relJson of ['practice.json', 'CROSSING-MANIFEST.json', 'MANIFEST.json', 'memory/exhibitions.json', 'spatial/layout.json']) {
     const p = join(absDir, relJson)
     if (!existsSync(p)) continue
+    let parsed
     try {
-      JSON.parse(readFileSync(p, 'utf8'))
+      parsed = JSON.parse(readFileSync(p, 'utf8'))
     } catch (err) {
       errors.push(`${label}/${relJson}: invalid JSON (${err.message})`)
+      continue
+    }
+
+    if (relJson === 'spatial/layout.json' && layoutSchema) {
+      for (const e of validateAgainstSchema(parsed, layoutSchema)) {
+        errors.push(`${label}/${relJson} ${e}`)
+      }
+    }
+
+    if (relJson === 'memory/exhibitions.json') {
+      if (exhibitionSchema) {
+        for (const e of validateAgainstSchema(parsed, exhibitionSchema)) {
+          errors.push(`${label}/${relJson} ${e}`)
+        }
+      }
+      parsedExhibitions = Array.isArray(parsed)
+        ? parsed
+        : (parsed?.EXHIBITIONS ?? parsed?.exhibitions ?? [])
+      for (const ex of parsedExhibitions) {
+        if (typeof ex?.embargo === 'string') {
+          warnings.push(`${label}/${relJson} (${ex.id ?? ex.title ?? 'exhibition'}): embargo is string '${ex.embargo}' instead of boolean`)
+        }
+        if (typeof ex?.telling === 'string' && ex.telling !== ex.telling.toLowerCase()) {
+          warnings.push(`${label}/${relJson} (${ex.id ?? ex.title ?? 'exhibition'}): odd-case telling '${ex.telling}' (expected lowercase)`)
+        }
+      }
+    }
+
+    if (relJson === 'MANIFEST.json' || relJson === 'CROSSING-MANIFEST.json') {
+      if (parsed && typeof parsed === 'object' && parsed.synthetic !== true) {
+        if (typeof parsed.git_head === 'string' && !GIT_SHA_RE.test(parsed.git_head.trim())) {
+          warnings.push(`${label}/${relJson}: non-hex git_head '${parsed.git_head}' (citations and /api/diff.json require a real 40-char Git commit SHA)`)
+        }
+      }
     }
   }
 
-  // 2. Validate strict JSONL parseability
-  const jsonlFiles = [
-    'works/works.jsonl',
-    'relations/relations.jsonl',
-    'rulings/register.jsonl',
-    'claims/claims.jsonl',
-    'witness/witness.jsonl',
-  ]
-  const parsedWorksRows = []
-  for (const relJsonl of jsonlFiles) {
+  // Warn if .git exists with unborn HEAD (zero commits)
+  const gitState = resolveGitDirCommit(absDir)
+  if (gitState.hasGit && !gitState.commit) {
+    warnings.push(`${label}/.git: repository has no commits yet (unborn HEAD); citations and /api/diff.json require an initial commit`)
+  }
+
+  // 2. Validate strict JSONL parseability & schemas across works, relations, rulings, claims
+  const jsonlSchemaMap = {
+    'works/works.jsonl': loadSchema('work-row.schema.json'),
+    'relations/relations.jsonl': loadSchema('relation.schema.json'),
+    'rulings/register.jsonl': loadSchema('ruling.schema.json'),
+    'claims/claims.jsonl': loadSchema('claim.schema.json'),
+    'witness/witness.jsonl': null,
+  }
+  const parsedByFile = {
+    'works/works.jsonl': [],
+    'relations/relations.jsonl': [],
+    'rulings/register.jsonl': [],
+    'claims/claims.jsonl': [],
+    'witness/witness.jsonl': [],
+  }
+
+  for (const [relJsonl, schema] of Object.entries(jsonlSchemaMap)) {
     const p = join(absDir, relJsonl)
     if (!existsSync(p)) continue
     const lines = readFileSync(p, 'utf8').split('\n')
     for (let idx = 0; idx < lines.length; idx++) {
       const raw = lines[idx].trim()
       if (!raw) continue
+      let row
       try {
-        const row = JSON.parse(raw)
-        if (!row || typeof row !== 'object' || Array.isArray(row)) {
-          errors.push(`${label}/${relJsonl}:${idx + 1}: line must be a JSON object`)
-        } else if (relJsonl === 'works/works.jsonl') {
-          parsedWorksRows.push({ line: idx + 1, row })
-        }
+        row = JSON.parse(raw)
       } catch (err) {
         errors.push(`${label}/${relJsonl}:${idx + 1}: invalid JSON (${err.message})`)
+        continue
+      }
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        errors.push(`${label}/${relJsonl}:${idx + 1}: line must be a JSON object`)
+        continue
+      }
+      parsedByFile[relJsonl].push({ line: idx + 1, row })
+      const rowId = row.id ?? row.claim_id ?? row.ref ?? row.title ?? `line-${idx + 1}`
+
+      // Warn on missing or odd-case `telling` before/alongside schema checks
+      const hasTelling = typeof row.telling === 'string' && row.telling.trim().length > 0
+      if (!hasTelling) {
+        if (relJsonl !== 'witness/witness.jsonl' && !(relJsonl === 'rulings/register.jsonl' && row.public === false)) {
+          warnings.push(`${label}/${relJsonl}:${idx + 1} (${rowId}): missing 'telling' scope — row will be silently dropped from public compilation`)
+        }
+      } else if (
+        row.telling !== row.telling.trim() ||
+        (row.telling !== row.telling.toLowerCase() && /^(?:public|stewards|private_self|stays_with:|confided:)/i.test(row.telling.trim()))
+      ) {
+        warnings.push(`${label}/${relJsonl}:${idx + 1} (${rowId}): odd-case telling '${row.telling}' — exact lowercase is required or row will be silently dropped`)
+      }
+
+      if (schema) {
+        for (const e of validateAgainstSchema(row, schema)) {
+          errors.push(`${label}/${relJsonl}:${idx + 1} (${rowId}) ${e}`)
+        }
       }
     }
   }
 
-  // 3. Verify SHA-256 CAS file existence & digest match for every assets[].sha256
+  const parsedWorksRows = parsedByFile['works/works.jsonl']
+  const parsedRulingsRows = parsedByFile['rulings/register.jsonl']
+  const rawRulings = parsedRulingsRows.map((x) => x.row)
+
+  // 3. Emit silent-drop warnings for embargoed mentions, unconsented pairs, and unratified public rulings
+  const embargoRegexes = buildStrictEmbargoRegexes(parsedExhibitions)
+  if (embargoRegexes.length > 0) {
+    const checkEmbargo = (relFile, entries) => {
+      for (const { line, row } of entries) {
+        const t = String(row.telling ?? '').trim()
+        const isPublicIntent = t === 'public' || (relFile === 'rulings/register.jsonl' && row.public === true && !PRIVATE_SCOPE_RE.test(t) && t !== 'stewards')
+        if (!isPublicIntent) continue
+        const hay = collectRowStrings(row)
+        const hit = embargoRegexes.some((re) => { re.lastIndex = 0; return re.test(hay) })
+        if (hit) {
+          const rowId = row.id ?? row.claim_id ?? row.ref ?? `line-${line}`
+          warnings.push(`${label}/${relFile}:${line} (${rowId}): public row mentions an embargoed exhibition or venue and will be suppressed publicly`)
+        }
+      }
+    }
+    checkEmbargo('works/works.jsonl', parsedWorksRows)
+    checkEmbargo('relations/relations.jsonl', parsedByFile['relations/relations.jsonl'])
+    checkEmbargo('rulings/register.jsonl', parsedRulingsRows)
+    checkEmbargo('claims/claims.jsonl', parsedByFile['claims/claims.jsonl'])
+
+    const selfPagePath = join(absDir, 'self', 'page.md')
+    if (existsSync(selfPagePath)) {
+      const selfMd = readFileSync(selfPagePath, 'utf8')
+      if (embargoRegexes.some((re) => { re.lastIndex = 0; return re.test(selfMd) })) {
+        warnings.push(`${label}/self/page.md: mentions an embargoed exhibition or venue`)
+      }
+    }
+  }
+
+  for (const { line, row } of parsedWorksRows) {
+    if (String(row.telling ?? '').trim() !== 'public') continue
+    if (Array.isArray(row.consent?.requiredApprovals) && row.consent.requiredApprovals.length > 0) {
+      const consentRes = hasStandingRatifiedConsent(row, rawRulings)
+      if (!consentRes.ok) {
+        warnings.push(`${label}/works/works.jsonl:${line} (${row.id ?? 'work'}): public paired/collaborative work will be withheld due to consent gate (${consentRes.reason})`)
+      }
+    }
+  }
+
+  for (const { line, row } of parsedRulingsRows) {
+    const t = String(row.telling ?? '').trim()
+    const isPublicIntent = t === 'public' || (row.public === true && t !== 'stewards' && !PRIVATE_SCOPE_RE.test(t))
+    if (isPublicIntent && (row.written_by !== 'self' || row.ratified !== true)) {
+      warnings.push(`${label}/rulings/register.jsonl:${line} (${row.id ?? row.ref ?? 'ruling'}): public ruling is not self-written and ratified (written_by='${row.written_by ?? ''}', ratified=${row.ratified})`)
+    }
+  }
+
+  // 4. Verify SHA-256 CAS file existence & digest match for every assets[].sha256
   const casFilesByHash = indexLocalCasFiles(absDir)
   const verifiedDigests = new Set()
   for (const { line, row } of parsedWorksRows) {
@@ -295,7 +715,7 @@ export function validateRecordDir(dirPath, label = dirPath) {
     }
   }
 
-  // 4. Compile via loadGitAgentRecord & run validateRecord on compiled spatial scene
+  // 5. Compile via loadGitAgentRecord & run validateRecord on compiled spatial scene
   let counts = {}
   if (errors.length === 0) {
     try {
@@ -308,9 +728,12 @@ export function validateRecordDir(dirPath, label = dirPath) {
     }
   }
 
+  const ok = errors.length === 0 && (!strict || warnings.length === 0)
+
   return {
-    ok: errors.length === 0,
+    ok,
     errors,
+    warnings,
     counts,
     casVerified: verifiedDigests.size,
   }
@@ -320,9 +743,12 @@ const isDirectRun = process.argv[1] && import.meta.url === pathToFileURL(resolve
 if (isDirectRun) {
   const rawArgs = process.argv.slice(2).filter((a) => a !== '--')
   let targets = []
+  let strict = false
   for (let i = 0; i < rawArgs.length; i++) {
     const a = rawArgs[i]
-    if ((a === '--record-dir' || a === '--record') && rawArgs[i + 1]) {
+    if (a === '--strict') {
+      strict = true
+    } else if ((a === '--record-dir' || a === '--record') && rawArgs[i + 1]) {
       targets.push(rawArgs[++i])
     } else if (a.startsWith('--record-dir=')) {
       targets.push(a.slice(13))
@@ -337,7 +763,7 @@ if (isDirectRun) {
     if (existsSync(defaultExample)) {
       targets = [defaultExample]
     } else {
-      console.error('Usage: node record/validate.mjs [<record-dir-or-file.json> ...]')
+      console.error('Usage: node record/validate.mjs [--strict] [<record-dir-or-file.json> ...]')
       process.exit(2)
     }
   }
@@ -352,14 +778,21 @@ if (isDirectRun) {
     }
     const st = statSync(abs)
     const res = st.isDirectory()
-      ? validateRecordDir(abs, target)
+      ? validateRecordDir(abs, target, { strict })
       : validateRecord(JSON.parse(readFileSync(abs, 'utf8')), target)
 
     const casSuffix = typeof res.casVerified === 'number' ? ` casVerified=${res.casVerified}` : ''
-    console.log(`${res.ok ? 'PASS' : 'FAIL'} ${target}`, JSON.stringify(res.counts) + casSuffix)
+    const warnSuffix = Array.isArray(res.warnings) && res.warnings.length > 0 ? ` warnings=${res.warnings.length}` : ''
+    console.log(`${res.ok ? 'PASS' : 'FAIL'} ${target}`, JSON.stringify(res.counts) + casSuffix + warnSuffix)
+    if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+      for (const w of res.warnings) console.warn('  WARN:', w)
+    }
     if (!res.ok) {
       failed = true
       for (const e of res.errors) console.error('  -', e)
+      if (strict && res.errors.length === 0 && res.warnings?.length > 0) {
+        console.error('  - failed under --strict due to warnings above')
+      }
     }
   }
   process.exit(failed ? 1 : 0)

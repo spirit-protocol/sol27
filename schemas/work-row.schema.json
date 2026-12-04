@@ -188,7 +188,7 @@
         },
         "epistemic_source": {
           "type": "string",
-          "enum": ["photographed", "plan", "rendering", "inferred"]
+          "enum": ["photographed", "born-digital", "plan", "rendering", "inferred"]
         },
         "localPath": { "type": "string" },
         "remoteUrl": { "type": "string", "format": "uri" }

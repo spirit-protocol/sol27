@@ -13,18 +13,19 @@ import {
   wireImageFallbacks,
 } from './record-store.js'
 
-function isEdenItem(item) {
-  return item?.era === 'eden' || /eden/i.test(String(item?.rawClass ?? ''))
+function isEarlyArchiveItem(item) {
+  return item?.era === 'early' || item?.era === 'eden' || /^early/i.test(String(item?.rawClass ?? ''))
 }
 
 function eraLabel(era) {
   const map = {
-    film: 'Forecast Film',
+    film: 'Film',
     motion: 'Motion Study',
     manifesto: 'Manifesto',
     studio: 'Studio',
     chat: 'Studio Chat',
-    eden: 'Early Eden',
+    early: 'Early Archive',
+    eden: 'Early Archive',
     x: 'X Dispatch',
     instagram: 'Instagram',
   }
@@ -143,8 +144,8 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
       ? formatPromptSource(item.promptSource)
       : (item.videoUrl ? 'Motion Direction' : 'Image Prompt')
 
-    const missingPromptCopy = isEdenItem(item)
-      ? 'Early Eden work — prompt not in public archive.'
+    const missingPromptCopy = isEarlyArchiveItem(item)
+      ? 'Early Archive work — prompt not in public archive.'
       : 'Studio output — prompt not in public archive.'
 
     const promptBlock = item.prompt
@@ -196,7 +197,7 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
           ${promptBlock}
           <div id="ar-lineage"></div>
           ${item.videoUrl && item.imgUrl ? `<div class="ar-note-box"><div class="ar-k">Source Still</div><img class="ar-still-preview" src="${esc(item.imgUrl)}" alt="Source still" /></div>` : ''}
-          ${item.herNote ? `<div class="ar-note-box"><div class="ar-k">Studio Note</div><p>${esc(item.herNote)}</p></div>` : ''}
+          ${(item.studioNote ?? item.herNote) ? `<div class="ar-note-box"><div class="ar-k">Studio Note</div><p>${esc(item.studioNote ?? item.herNote)}</p></div>` : ''}
           ${item.description ? `<div class="ar-desc-box"><div class="ar-k">Archive Note</div><p>${esc(item.description)}</p></div>` : ''}
           ${primarySpecs.length ? `<dl class="ar-specs">${primarySpecs.map(([k, vHtml]) => `<div><dt>${esc(k)}</dt><dd>${vHtml}</dd></div>`).join('')}</dl>` : ''}
           ${techSpecs.length ? `<details class="sw-registrar" style="margin-top:4px;">
@@ -309,7 +310,7 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
     } else {
       contentHtml = `<div class="ar-grid">${res.items.map((it) => {
         const dur = formatDuration(it.durationSec)
-        const fallbackCaption = isEdenItem(it) ? 'Early Eden work' : 'Studio output — prompt not in public archive.'
+        const fallbackCaption = isEarlyArchiveItem(it) ? 'Early Archive work' : 'Studio output — prompt not in public archive.'
         return `<button type="button" class="ar-card" data-open="${esc(it.id)}">
           <div class="ar-thumb">
             ${(it.thumbUrl || it.imgUrl)
@@ -378,7 +379,7 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
         ['studio-chat', `Studio & Chat (${((sum.eraCounts?.studio ?? 0) + (sum.eraCounts?.chat ?? 0)).toLocaleString()})`],
         ['studio', `Studio (${(sum.eraCounts?.studio ?? 0).toLocaleString()})`],
         ['chat', `Chat (${(sum.eraCounts?.chat ?? 0).toLocaleString()})`],
-        ['eden', `Early Eden (${(sum.eraCounts?.eden ?? 0).toLocaleString()})`],
+        ['eden', `Early Archive (${(sum.eraCounts?.eden ?? sum.eraCounts?.early ?? 0).toLocaleString()})`],
       ]
       subEl.innerHTML = eras.map(([k, lbl]) => `<button class="${state.era === k ? 'on' : ''}" data-era="${k}">${esc(lbl)}</button>`).join('')
     } else if (state.modality === 'motion') {

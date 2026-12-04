@@ -2,8 +2,22 @@
 #
 # Pair with an EventBridge schedule rule (e.g. `cron(0 16 * * ? *)`) passing
 # `NIGHTLY_AUTO=1` so your deployed museum automatically ingests new works from
-# a public JSON feed, persists SHA-256 CAS plates back to S3, rolls ECS Fargate,
-# and invalidates CloudFront — skipping container rebuilds on quiet days.
+# a public JSON feed, validates schemas & privacy fences, persists SHA-256 CAS
+# plates back to S3 (and optionally back to your canonical Git record repo),
+# rebuilds the container, rolls ECS Fargate, and invalidates CloudFront —
+# skipping container rebuilds on quiet days when 0 items are added.
+#
+# Non-AWS Static Hosting Note:
+#   If you do not need AWS CodeBuild/ECS, run `npm run export:static -- --record-dir ./my-record --out ./dist/static-bundle --clean`
+#   and deploy `./dist/static-bundle` directly to Cloudflare Pages (`wrangler pages deploy dist/static-bundle`),
+#   Vercel (`vercel --prod dist/static-bundle`), Netlify (`netlify deploy --prod --dir=dist/static-bundle`),
+#   or GitHub Pages. All media files include canonical file extensions (`media/sha256/<hash>.<ext>`),
+#   alongside `robots.txt`, `_headers` (`X-Robots-Tag: noai, noimageai`), and prebuilt `api/search.json`.
+#
+# Canonical Git Write-Back Note:
+#   To keep your `<slug>-record` Git repository as the single source of truth during nightly
+#   live-feed syncs, either use `.github/workflows/sync-world.yml` (which commits & pushes back to
+#   `RECORD_REPO`) or set `RECORD_GIT_URL` (with deploy-key/token auth) below.
 #
 # Required CodeBuild environment variables:
 #   DATA_BUCKET            S3 bucket holding your snapshot & CAS
@@ -14,6 +28,8 @@
 #   LIVE_FEED_URL          HTTPS public JSON feed of published works/editions
 #   LIVE_FEED_ALLOW_HOSTS  Comma-separated allowlisted CDN hosts for feed images
 #   LIVE_FEED_CUTOFF       Optional YYYY-MM-DD lower bound (default: 1970-01-01)
+#   LIVE_FEED_TRUST_PUBLIC Set to "true" if feed items omit telling and should publish publicly
+#   RECORD_GIT_URL         Optional authenticated Git remote URL to commit/push feed additions back to Git
 #   ECS_CLUSTER            ECS cluster name to force-roll after push
 #   ECS_SERVICE            ECS service name to force-roll after push
 #   CF_DIST_ID             CloudFront distribution ID to invalidate
@@ -22,33 +38,70 @@ version: 0.2
 phases:
   pre_build:
     commands:
+      - |
+        if [ ! -d node_modules ]; then
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+        fi
       - mkdir -p cloud-data/record cloud-data/cas/sha256
-      - aws s3 sync "s3://${DATA_BUCKET}/${SNAPSHOT_PREFIX}/record" cloud-data/record --only-show-errors
-      - aws s3 sync "s3://${DATA_BUCKET}/cas/sha256" cloud-data/cas/sha256 --only-show-errors
+      - |
+        if [ -n "${RECORD_GIT_URL:-}" ]; then
+          git clone --depth 1 "${RECORD_GIT_URL}" cloud-data/record
+        else
+          aws s3 sync "s3://${DATA_BUCKET}/${SNAPSHOT_PREFIX}/record" cloud-data/record --only-show-errors
+        fi
+      - aws s3 sync "s3://${DATA_BUCKET}/${SNAPSHOT_PREFIX}/cas" cloud-data/cas --only-show-errors
       - |
         if [ -n "${LIVE_FEED_URL:-}" ]; then
+          EXTRA_ARGS=""
+          if [ "${LIVE_FEED_TRUST_PUBLIC:-false}" = "true" ]; then
+            EXTRA_ARGS="--trust-public"
+          fi
           node tools/sync-live-feed.mjs \
             --record-dir cloud-data/record \
             --cas-dir cloud-data/cas/sha256 \
             --api-url "${LIVE_FEED_URL}" \
             --allow-hosts "${LIVE_FEED_ALLOW_HOSTS:-}" \
             --cutoff "${LIVE_FEED_CUTOFF:-1970-01-01}" \
-            --summary-out /tmp/feed-sync-summary.json
+            --summary-out /tmp/feed-sync-summary.json \
+            ${EXTRA_ARGS}
           ADDED=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/tmp/feed-sync-summary.json","utf8")).addedCount || 0)')
           echo "Live feed sync complete: added=${ADDED} nightly=${NIGHTLY_AUTO:-0}"
-          if [ "${ADDED}" -gt 0 ]; then
-            aws s3 sync cloud-data/cas/sha256 "s3://${DATA_BUCKET}/cas/sha256" \
-              --size-only --cache-control "public, max-age=31536000, immutable" --only-show-errors
-            aws s3 cp cloud-data/record/works/works.jsonl \
-              "s3://${DATA_BUCKET}/${SNAPSHOT_PREFIX}/record/works/works.jsonl" \
-              --content-type application/x-ndjson --only-show-errors
-          elif [ "${NIGHTLY_AUTO:-0}" = "1" ]; then
+          if [ "${ADDED}" -eq 0 ] && [ "${NIGHTLY_AUTO:-0}" = "1" ]; then
             echo "NIGHTLY_AUTO=1 and 0 new items — skipping container rebuild & rollout."
             touch /tmp/skip_build
           fi
         fi
       - |
         if [ ! -f /tmp/skip_build ]; then
+          # Validate schemas, CAS digests, and full privacy-fence test suite before any persistence or build
+          npm run validate -- cloud-data/record
+          npm test
+          npm run export:cloud -- --record-dir cloud-data/record --cas-dir cloud-data/cas/sha256 --out cloud-verified --clean
+          node -e '
+            const m = JSON.parse(require("fs").readFileSync("cloud-verified/CLOUD-SNAPSHOT-MANIFEST.json", "utf8"));
+            if (!m?.privacyFence?.passed) { console.error("privacyFence.passed !== true"); process.exit(1); }
+          '
+          if [ -n "${LIVE_FEED_URL:-}" ]; then
+            ADDED=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/tmp/feed-sync-summary.json","utf8")).addedCount || 0)')
+            if [ "${ADDED}" -gt 0 ]; then
+              if [ -n "${RECORD_GIT_URL:-}" ] && [ -d cloud-data/record/.git ]; then
+                (
+                  cd cloud-data/record
+                  git config user.name "sol27-sync[bot]"
+                  git config user.email "sol27-sync[bot]@users.noreply.github.com"
+                  git add works/works.jsonl
+                  if ! git diff --cached --quiet; then
+                    git commit -m "chore(sync): ingest ${ADDED} new work(s) from live feed"
+                    git push
+                  fi
+                )
+              fi
+              aws s3 sync cloud-verified/cas "s3://${DATA_BUCKET}/${SNAPSHOT_PREFIX}/cas" \
+                --size-only --cache-control "public, max-age=31536000, immutable" --only-show-errors
+              aws s3 sync cloud-verified/record "s3://${DATA_BUCKET}/${SNAPSHOT_PREFIX}/record" \
+                --cache-control "public, max-age=60, stale-while-revalidate=300" --only-show-errors
+            fi
+          fi
           aws ecr get-login-password --region "${AWS_DEFAULT_REGION}" | docker login --username AWS --password-stdin "${ECR_REGISTRY}"
         fi
   build:
@@ -58,16 +111,16 @@ phases:
           echo "Skipping build phase (no new content)."
           exit 0
         fi
+        # Keep repo .dockerignore intact; build the overlay image using cloud-verified/ as its own clean context.
         docker build --build-arg INSTALL_SHARP=1 -t sol27-base:latest .
-        rm -f .dockerignore
-        cat > Dockerfile.cloud <<'DOCKEREOF'
+        cat > cloud-verified/Dockerfile.cloud <<'DOCKEREOF'
         FROM sol27-base:latest
         USER root
-        COPY --chown=node:node cloud-data/record/ /data/record/
-        COPY --chown=node:node cloud-data/cas/sha256/ /data/cas/sha256/
+        COPY --chown=node:node record/ /data/record/
+        COPY --chown=node:node cas/sha256/ /data/cas/sha256/
         USER node
         DOCKEREOF
-        docker build -f Dockerfile.cloud -t "${ECR_URI}:latest" .
+        docker build -f cloud-verified/Dockerfile.cloud -t "${ECR_URI}:latest" cloud-verified
   post_build:
     commands:
       - |

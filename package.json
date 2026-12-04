@@ -14,6 +14,7 @@
     "start": "node server.mjs",
     "validate": "node record/validate.mjs",
     "scaffold": "node tools/scaffold-agent.mjs",
+    "seal": "node tools/scaffold-agent.mjs --seal",
     "sync:feed": "node tools/sync-live-feed.mjs",
     "export:cloud": "node tools/export-cloud-snapshot.mjs",
     "export:static": "node tools/export-static-bundle.mjs",

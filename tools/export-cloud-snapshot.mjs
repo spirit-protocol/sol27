@@ -22,13 +22,13 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { createSpatialRecordSource } from './record-adapter.mjs'
+import { isPrivateOrLoopbackHost, sniffMime } from './media-resolver.mjs'
 import {
   extractPostCutoffIsoDate,
   normalizeWorkModality,
   readJsonlSafe,
   readJsonSafe,
   slugify,
-  sniffMime,
   toIsoDate,
   unwrapStructuredPublicationProse,
 } from './record/normalizers.mjs'
@@ -37,7 +37,12 @@ import {
   isCrossingOrExcludedWork,
   isEmbargoedExhibition,
   isEmbargoedSlug,
+  isRulingAllowedForMode,
   loadPrivacyPatterns,
+  LOCAL_FS_PATH_RE,
+  matchesEmbargoPatterns,
+  normalizeForMarkerScan,
+  objectMatchesEmbargoPatterns,
   sanitizePublicClaimRow,
   scrubRetiredPublicCopy,
   scrubStreetAddress,
@@ -59,17 +64,60 @@ const DEFAULT_GENERATION_HOSTS = [
 function isHostAllowed(urlStr, allowSet) {
   try {
     const u = new URL(urlStr)
-    return u.protocol === 'https:' && allowSet.has(u.hostname.toLowerCase())
+    const host = u.hostname.toLowerCase()
+    if (isPrivateOrLoopbackHost(host)) return false
+    return u.protocol === 'https:' && allowSet.has(host)
   } catch {
     return false
   }
 }
 
 function extForMime(mime) {
-  if (mime === 'image/png') return '.png'
-  if (mime === 'image/webp') return '.webp'
-  if (mime === 'video/mp4') return '.mp4'
+  const clean = String(mime ?? '').split(';')[0].trim().toLowerCase()
+  if (clean === 'image/png') return '.png'
+  if (clean === 'image/webp') return '.webp'
+  if (clean === 'image/svg+xml') return '.svg'
+  if (clean === 'video/mp4') return '.mp4'
+  if (clean === 'video/webm') return '.webm'
+  if (clean === 'audio/mpeg' || clean === 'audio/mp3') return '.mp3'
+  if (clean === 'audio/mp4') return '.m4a'
+  if (clean === 'audio/wav' || clean === 'audio/x-wav') return '.wav'
+  if (clean === 'audio/flac') return '.flac'
+  if (clean === 'audio/ogg') return '.ogg'
+  if (clean === 'model/gltf-binary') return '.glb'
   return '.jpg'
+}
+
+const SCRUB_SKIP_KEYS = new Set([
+  'id', 'ref', 'claim_id', 'sha256', 'pointer', 'url', 'canonical_url', 'href',
+  'date', 'ts_recorded', 'created_at', 'source', 'telling', 'status', 'written_by',
+  'author_kind', 'subject', 'attribute', 'supersedes', 'slug', 'kind', 'modality',
+  'role', 'entityType', 'mime', 'epistemic_source', 'decided_by',
+])
+
+function scrubRowStrings(val, cleanFn, seen = new WeakSet()) {
+  if (typeof val === 'string') return cleanFn(val)
+  if (!val || typeof val !== 'object') return val
+  if (seen.has(val)) return val
+  seen.add(val)
+  if (Array.isArray(val)) return val.map((item) => scrubRowStrings(item, cleanFn, seen))
+  const out = {}
+  for (const [k, v] of Object.entries(val)) {
+    out[k] = SCRUB_SKIP_KEYS.has(k) ? v : scrubRowStrings(v, cleanFn, seen)
+  }
+  return out
+}
+
+function walkFilesRecursive(dir, out = []) {
+  if (!dir || !existsSync(dir)) return out
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    let st
+    try { st = statSync(full) } catch { continue }
+    if (st.isDirectory()) walkFilesRecursive(full, out)
+    else if (st.isFile()) out.push(full)
+  }
+  return out
 }
 
 async function convertBufferToWebp768(buf, key, tmpRoot) {
@@ -110,8 +158,20 @@ async function fetchAllowlistedImage(urls, allowSet, timeoutMs = 15000) {
     const ctrl = new AbortController()
     const timer = setTimeout(() => ctrl.abort(), timeoutMs)
     try {
-      const up = await fetch(targetUrl, { signal: ctrl.signal })
-      if (!up.ok) throw new Error(`http ${up.status}`)
+      let currentUrl = targetUrl
+      let up = null
+      for (let hop = 0; hop <= 3; hop++) {
+        if (!isHostAllowed(currentUrl, allowSet)) throw new Error('disallowed host')
+        up = await fetch(currentUrl, { signal: ctrl.signal, redirect: 'manual' })
+        if (up.status >= 300 && up.status < 400) {
+          const loc = up.headers.get('location')
+          if (!loc) throw new Error('redirect missing location')
+          currentUrl = new URL(loc, currentUrl).href
+          continue
+        }
+        break
+      }
+      if (!up || !up.ok) throw new Error(`http ${up?.status ?? 'err'}`)
       const mime = (up.headers.get('content-type') || 'image/jpeg').split(';')[0]
       if (!mime.startsWith('image/')) throw new Error('non-image')
       const buf = Buffer.from(await up.arrayBuffer())
@@ -251,11 +311,19 @@ export async function exportCloudSnapshot({
 
   const prodSelfJson = selfPageJsonPath && existsSync(selfPageJsonPath) ? readJsonSafe(selfPageJsonPath) : null
   const prodSelfWall = typeof prodSelfJson?.wall === 'string' && prodSelfJson.wall.trim() ? prodSelfJson.wall.trim() : null
+  const redactSelfPage = (rawText) => {
+    let out = scrubStreetAddress(sc(rawText))
+    for (const re of embargoedVenuePatterns) {
+      re.lastIndex = 0
+      out = out.replace(re, '[held]')
+    }
+    return out
+  }
   const pageMdPath = join(absRecordDir, 'self', 'page.md')
   if (prodSelfWall) {
-    writeFileSync(join(outRecDir, 'self', 'page.md'), sc(prodSelfWall) + '\n')
+    writeFileSync(join(outRecDir, 'self', 'page.md'), redactSelfPage(prodSelfWall) + '\n')
   } else if (existsSync(pageMdPath)) {
-    writeFileSync(join(outRecDir, 'self', 'page.md'), sc(readFileSync(pageMdPath, 'utf8')))
+    writeFileSync(join(outRecDir, 'self', 'page.md'), redactSelfPage(readFileSync(pageMdPath, 'utf8')))
   }
 
   // 2. Export public works/works.jsonl rewriting ALL local paths into universal sha256 assets[]
@@ -365,29 +433,40 @@ export async function exportCloudSnapshot({
     if (cleanRow.subtitle) cleanRow.subtitle = scrubRetiredPublicCopy(sc(stripPrices(String(cleanRow.subtitle))))
     if (cleanRow.medium) cleanRow.medium = scrubRetiredPublicCopy(sc(stripPrices(String(cleanRow.medium))))
     if (cleanRow.note) cleanRow.note = scrubRetiredPublicCopy(sc(stripPrices(String(cleanRow.note))))
-    if (cleanRow.text) cleanRow.text = sc(String(cleanRow.text))
+    if (cleanRow.text) cleanRow.text = stripPrices(sc(String(cleanRow.text)))
     if (Array.isArray(cleanRow.exhibitions)) {
       cleanRow.exhibitions = cleanRow.exhibitions
         .map((s) => slugify(s ?? '', ''))
         .filter((s) => s && publicExhIds.has(s))
     }
+    if (objectMatchesEmbargoPatterns(cleanRow, embargoedVenuePatterns)) continue
 
     if (isArt) {
       const assets = []
+      const seenAssetHashes = new Set()
       if (compiledWork?.mediaPointer) {
-        const a = await ensureCasAsset(compiledWork.mediaPointer, 'primary')
-        if (a) assets.push(a)
+        const a = await ensureCasAsset(compiledWork.mediaPointer, compiledWork.mediaPointer.role ?? 'primary')
+        if (a) { assets.push(a); seenAssetHashes.add(a.sha256) }
       } else if (row.image_url) {
         const remoteAsset = await ingestFromCandidates({
           remoteUrls: [row.image_url],
           role: 'primary',
           epistemicSource: 'photographed',
         })
-        if (remoteAsset) assets.push(remoteAsset)
+        if (remoteAsset) { assets.push(remoteAsset); seenAssetHashes.add(remoteAsset.sha256) }
       }
       if (compiledWork?.counterpartMediaPointer) {
         const cp = await ensureCasAsset(compiledWork.counterpartMediaPointer, 'counterpart', compiledWork.counterpartLabel ?? 'Counterpart Photograph')
-        if (cp) assets.push(cp)
+        if (cp && !seenAssetHashes.has(cp.sha256)) { assets.push(cp); seenAssetHashes.add(cp.sha256) }
+      }
+      if (Array.isArray(row.assets)) {
+        for (const rawAsset of row.assets) {
+          const h = String(rawAsset?.sha256 ?? '').trim().toLowerCase()
+          if (h && !seenAssetHashes.has(h)) {
+            const copied = await ensureCasAsset(rawAsset, rawAsset.role ?? 'primary', rawAsset.label ?? null)
+            if (copied) { assets.push(copied); seenAssetHashes.add(copied.sha256) }
+          }
+        }
       }
       if (assets.length) cleanRow.assets = assets
       else delete cleanRow.assets
@@ -468,7 +547,10 @@ export async function exportCloudSnapshot({
             : {}),
         }))
     : null
-  const finalRelations = overrideRelations && overrideRelations.length > 0 ? overrideRelations : rec.relations
+  const cleanRowText = (s) => scrubRetiredPublicCopy(stripPrices(sc(s)))
+  const finalRelations = (overrideRelations && overrideRelations.length > 0 ? overrideRelations : rec.relations ?? [])
+    .filter((r) => !objectMatchesEmbargoPatterns(r, embargoedVenuePatterns))
+    .map((r) => scrubRowStrings(r, cleanRowText))
   if (Array.isArray(finalRelations) && finalRelations.length > 0) {
     mkdirSync(join(outRecDir, 'relations'), { recursive: true })
     const relLines = finalRelations.map((r) => JSON.stringify({
@@ -485,20 +567,30 @@ export async function exportCloudSnapshot({
       .filter(Boolean),
   )
   const publicClaims = allRawClaims
-    .map((c) => sanitizePublicClaimRow(c, { includeStewards: false, heldExhibitionSlugs, supersededClaimIds }))
+    .map((c) =>
+      sanitizePublicClaimRow(c, {
+        includeStewards: false,
+        heldExhibitionSlugs,
+        supersededClaimIds,
+        scrub: (s) => scrubText(s, patterns),
+        embargoedVenuePatterns,
+      }),
+    )
     .filter(Boolean)
-    .filter((c) => !embargoedVenuePatterns.some((re) => re.test(String(c.value ?? ''))))
-    .map((c) => ({ ...c, value: typeof c.value === 'string' ? sc(c.value) : c.value }))
+    .filter((c) => !objectMatchesEmbargoPatterns(c, embargoedVenuePatterns))
+    .map((c) => scrubRowStrings(c, cleanRowText))
   writeFileSync(join(outRecDir, 'claims', 'claims.jsonl'), publicClaims.map((c) => JSON.stringify(c)).join('\n') + (publicClaims.length ? '\n' : ''))
 
   const allowedRulingIds = new Set(rec.rulings.map((r) => r.id))
   const publicRulings = readJsonlSafe(join(absRecordDir, 'rulings', 'register.jsonl'))
     .filter((r) => {
-      if (!(r.public === true || r.telling === 'public')) return false
-      const rid = slugify(`ruling-${r.ref ?? r.id ?? ''}`, '')
-      return allowedRulingIds.has(rid)
+      if (!isRulingAllowedForMode(r, false)) return false
+      if (objectMatchesEmbargoPatterns(r, embargoedVenuePatterns)) return false
+      const ridFromRef = slugify(`ruling-${r.ref ?? r.id ?? ''}`, '')
+      const ridDirect = slugify(r.id ?? '', '')
+      return allowedRulingIds.has(ridFromRef) || (ridDirect && allowedRulingIds.has(ridDirect))
     })
-    .map((r) => ({ ...r, fact: typeof r.fact === 'string' ? sc(r.fact) : r.fact }))
+    .map((r) => scrubRowStrings(r, cleanRowText))
   writeFileSync(join(outRecDir, 'rulings', 'register.jsonl'), publicRulings.map((r) => JSON.stringify(r)).join('\n') + (publicRulings.length ? '\n' : ''))
 
   const layoutSrc = spatialLayoutPath && existsSync(spatialLayoutPath)
@@ -782,27 +874,16 @@ export async function exportCloudSnapshot({
   }
 
   // 5. Automated defense-in-depth leak assertion across ALL emitted record, spatial & pack files
-  const auditFiles = [
-    join(outRecDir, 'agent.json'),
-    join(outRecDir, 'CROSSING-MANIFEST.json'),
-    join(outRecDir, 'self', 'page.md'),
-    join(outRecDir, 'works', 'works.jsonl'),
-    join(outRecDir, 'memory', 'exhibitions.json'),
-    join(outRecDir, 'memory', 'witness.json'),
-    join(outRecDir, 'memory', 'forecast-issues.json'),
-    join(outRecDir, 'relations', 'relations.jsonl'),
-    join(outRecDir, 'claims', 'claims.jsonl'),
-    join(outRecDir, 'rulings', 'register.jsonl'),
-    join(outRecDir, 'spatial', 'layout.json'),
-    join(outPackDir, 'generations', 'images.jsonl'),
-    join(outPackDir, 'generations', 'videos.jsonl'),
-    join(outPackDir, 'writing', 'x-posts.jsonl'),
-    join(outPackDir, 'writing', 'instagram.jsonl'),
-  ].filter((f) => existsSync(f))
+  const auditFileSet = new Set([
+    ...walkFilesRecursive(outRecDir),
+    ...walkFilesRecursive(outPackDir),
+  ])
+  const auditFiles = [...auditFileSet].sort()
 
   const FORBIDDEN = [
     '/Users/',
     '/home/',
+    '/Volumes/',
     'self-memory.md',
     'stays_with:',
     'confided:',
@@ -810,27 +891,42 @@ export async function exportCloudSnapshot({
     'viewing-room',
     '/api/viewing-room/',
   ]
+  const violations = []
   for (const f of auditFiles) {
-    const content = readFileSync(f, 'utf8')
+    const rawContent = readFileSync(f, 'utf8')
+    const content = normalizeForMarkerScan(rawContent)
     for (const bad of FORBIDDEN) {
       if (content.includes(bad)) {
-        throw new Error(`Cloud snapshot leak check FAILED: "${bad}" found in ${f}`)
+        violations.push(`forbidden token "${bad}" found in ${f}`)
       }
+    }
+    LOCAL_FS_PATH_RE.lastIndex = 0
+    if (LOCAL_FS_PATH_RE.test(content)) {
+      violations.push(`local filesystem path matched in ${f}`)
     }
     for (const re of patterns) {
       re.lastIndex = 0
       if (re.test(content)) {
-        throw new Error(`Cloud snapshot privacy marker check FAILED: pattern ${re} matched in ${f}`)
+        violations.push(`privacy marker pattern ${re} matched in ${f}`)
+      }
+    }
+    if (matchesEmbargoPatterns(content, embargoedVenuePatterns)) {
+      for (const re of embargoedVenuePatterns) {
+        re.lastIndex = 0
+        if (re.test(content)) {
+          violations.push(`embargoed venue/title pattern ${re} matched in ${f}`)
+        }
       }
     }
   }
   if (existsSync(join(outRecDir, '.git')) || existsSync(join(outRecDir, 'rooms'))) {
-    throw new Error('Cloud snapshot leak check FAILED: forbidden private directory present')
+    violations.push('forbidden private directory (.git or rooms) present in exported record')
   }
 
   const casBytes = [...casCopied.values()].reduce((a, b) => a + b.bytes, 0)
   const recordOnlyFiles = auditFiles.filter((f) => f.startsWith(outRecDir))
   const recordBytes = recordOnlyFiles.reduce((a, f) => a + statSync(f).size, 0)
+  const fencePassed = violations.length === 0
   const manifest = {
     schemaVersion: 'solworld.cloud-snapshot/v1',
     generatedAt: new Date().toISOString(),
@@ -838,9 +934,11 @@ export async function exportCloudSnapshot({
     sourceCommit: built.sourceInfo.gitHead,
     casKeyLayout: 'sha256/<p2>/<sha256>.<ext>',
     privacyFence: {
-      passed: true,
+      passed: fencePassed,
       scannedFiles: auditFiles.length,
       privacyMarkersVerified: patterns.length,
+      embargoPatternsVerified: embargoedVenuePatterns.length,
+      ...(violations.length ? { violations } : {}),
       gitHistoryExcluded: true,
       privateRoomsExcluded: true,
       interiorSelfExcluded: true,
@@ -872,6 +970,12 @@ export async function exportCloudSnapshot({
     },
   }
   writeFileSync(join(absOutDir, 'CLOUD-SNAPSHOT-MANIFEST.json'), JSON.stringify(manifest, null, 2) + '\n')
+  if (!fencePassed) {
+    const err = new Error(`Cloud snapshot privacy fence FAILED (${violations.length} violation(s)): ${violations[0]}`)
+    err.manifest = manifest
+    err.violations = violations
+    throw err
+  }
   return { outDir: absOutDir, manifest }
 }
 

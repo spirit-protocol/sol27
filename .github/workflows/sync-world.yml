@@ -14,7 +14,7 @@ on:
 
 permissions:
   id-token: write
-  contents: read
+  contents: write
 
 concurrency:
   group: sol27-sync-world
@@ -22,24 +22,36 @@ concurrency:
 
 jobs:
   validate-and-sync:
-    name: Validate Plain-Git Record & Sync Cloud Snapshot
+    name: Validate Plain-Git Record & Sync World
     runs-on: ubuntu-latest
     env:
       NODE_VERSION: '22'
       SNAPSHOT_DIR: './dist/cloud-snapshot'
+      STATIC_DIR: './dist/static-bundle'
     steps:
+      - name: Guard production deploys against missing RECORD_REPO
+        run: |
+          set -euo pipefail
+          if [[ -z "${{ vars.RECORD_REPO }}" ]]; then
+            if [[ -n "${{ vars.AWS_ROLE_ARN }}" || -n "${{ vars.AWS_S3_SNAPSHOT_BUCKET }}" || -n "${{ vars.AWS_S3_STATIC_BUCKET }}" || "${{ github.event_name }}" != "workflow_dispatch" ]]; then
+              echo "::error::Refusing to run production sync or deploy without vars.RECORD_REPO set (will never deploy bundled example-record demo to production)."
+              exit 1
+            fi
+            echo "::notice::vars.RECORD_REPO is unset — running dry-run validation only against bundled example-record (production deploys disabled)."
+          fi
+
       - name: Checkout sol27 engine
         uses: actions/checkout@v4
         with:
           path: engine
 
-      - name: Checkout artist <slug>-record repository (when configured)
+      - name: Checkout artist <slug>-record repository
         if: ${{ vars.RECORD_REPO != '' }}
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.RECORD_REPO }}
           ref: ${{ inputs.record_ref || github.event.client_payload.ref || 'main' }}
-          token: ${{ secrets.RECORD_REPO_READ_TOKEN || github.token }}
+          token: ${{ secrets.RECORD_REPO_WRITE_TOKEN || secrets.RECORD_REPO_READ_TOKEN || github.token }}
           path: artist-record
 
       - name: Resolve active record directory
@@ -48,8 +60,10 @@ jobs:
           set -euo pipefail
           if [[ -n "${{ vars.RECORD_REPO }}" && -d "${GITHUB_WORKSPACE}/artist-record" ]]; then
             echo "record_dir=${GITHUB_WORKSPACE}/artist-record" >> "${GITHUB_OUTPUT}"
+            echo "is_prod_record=true" >> "${GITHUB_OUTPUT}"
           else
             echo "record_dir=${GITHUB_WORKSPACE}/engine/example-record" >> "${GITHUB_OUTPUT}"
+            echo "is_prod_record=false" >> "${GITHUB_OUTPUT}"
           fi
 
       - name: Setup Node.js
@@ -69,22 +83,33 @@ jobs:
           fi
 
       - name: Ingest newly published works from optional live public JSON feed
-        if: ${{ vars.LIVE_FEED_URL != '' }}
+        id: sync-feed
+        if: ${{ vars.RECORD_REPO != '' && vars.LIVE_FEED_URL != '' }}
         working-directory: engine
         env:
           SOL27_RECORD_DIR: ${{ steps.resolve-record.outputs.record_dir }}
           LIVE_FEED_URL: ${{ vars.LIVE_FEED_URL }}
           LIVE_FEED_ALLOW_HOSTS: ${{ vars.LIVE_FEED_ALLOW_HOSTS || '' }}
           LIVE_FEED_CUTOFF: ${{ vars.LIVE_FEED_CUTOFF || '1970-01-01' }}
+          LIVE_FEED_TRUST_PUBLIC: ${{ vars.LIVE_FEED_TRUST_PUBLIC || 'false' }}
         run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [[ "${LIVE_FEED_TRUST_PUBLIC}" == "true" ]]; then
+            EXTRA_ARGS+=(--trust-public)
+          fi
           npm run sync:feed -- \
             --record-dir "${SOL27_RECORD_DIR}" \
             --cas-dir "${SOL27_RECORD_DIR}/cas/sha256" \
             --api-url "${LIVE_FEED_URL}" \
             --allow-hosts "${LIVE_FEED_ALLOW_HOSTS}" \
-            --cutoff "${LIVE_FEED_CUTOFF}"
+            --cutoff "${LIVE_FEED_CUTOFF}" \
+            --summary-out /tmp/feed-sync-summary.json \
+            "${EXTRA_ARGS[@]}"
+          ADDED="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/tmp/feed-sync-summary.json","utf8")).addedCount || 0)')"
+          echo "added_count=${ADDED}" >> "${GITHUB_OUTPUT}"
 
-      - name: Validate canonical plain-Git record & SHA-256 CAS integrity
+      - name: Validate canonical plain-Git record, schemas & SHA-256 CAS integrity
         working-directory: engine
         env:
           SOL27_RECORD_DIR: ${{ steps.resolve-record.outputs.record_dir }}
@@ -94,6 +119,21 @@ jobs:
         working-directory: engine
         run: npm test
 
+      - name: Commit & push newly synced works back to RECORD_REPO (keep Git canonical)
+        if: ${{ vars.RECORD_REPO != '' && steps.sync-feed.outputs.added_count != '' && steps.sync-feed.outputs.added_count != '0' }}
+        working-directory: artist-record
+        env:
+          ADDED_COUNT: ${{ steps.sync-feed.outputs.added_count }}
+        run: |
+          set -euo pipefail
+          git config user.name "sol27-sync[bot]"
+          git config user.email "sol27-sync[bot]@users.noreply.github.com"
+          git add works/works.jsonl cas/sha256
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(sync): ingest ${ADDED_COUNT} new work(s) from live feed"
+            git push
+          fi
+
       - name: Export leak-verified public cloud snapshot (abort on any privacy-fence failure)
         working-directory: engine
         env:
@@ -102,11 +142,15 @@ jobs:
           set -euo pipefail
           npm run export:cloud -- --record-dir "${SOL27_RECORD_DIR}" --out "${SNAPSHOT_DIR}" --clean
 
-          # Defense-in-depth post-export gate: abort immediately if sealed files or private scopes exist
+          # Defense-in-depth post-export gate: abort immediately if manifest fails or private scopes exist
           if [[ ! -f "${SNAPSHOT_DIR}/CLOUD-SNAPSHOT-MANIFEST.json" ]]; then
             echo "::error::Missing CLOUD-SNAPSHOT-MANIFEST.json — aborting sync."
             exit 1
           fi
+          node -e '
+            const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            if (!m?.privacyFence?.passed) { console.error("privacyFence.passed !== true"); process.exit(1); }
+          ' "${SNAPSHOT_DIR}/CLOUD-SNAPSHOT-MANIFEST.json"
           if [[ -e "${SNAPSHOT_DIR}/record/self/self-memory.md" ]]; then
             echo "::error::Privacy fence violation: self/self-memory.md present in cloud snapshot!"
             exit 1
@@ -116,22 +160,31 @@ jobs:
             exit 1
           fi
 
+      - name: Export self-contained static bundle (when static hosting is enabled)
+        if: ${{ vars.RECORD_REPO != '' && vars.AWS_S3_STATIC_BUCKET != '' }}
+        working-directory: engine
+        env:
+          SOL27_RECORD_DIR: ${{ steps.resolve-record.outputs.record_dir }}
+        run: |
+          set -euo pipefail
+          npm run export:static -- --record-dir "${SOL27_RECORD_DIR}" --out "${STATIC_DIR}" --clean
+
       - name: Configure AWS credentials via GitHub OIDC (zero long-lived keys)
-        if: ${{ vars.AWS_ROLE_ARN != '' && vars.AWS_S3_SNAPSHOT_BUCKET != '' }}
+        if: ${{ vars.RECORD_REPO != '' && vars.AWS_ROLE_ARN != '' && (vars.AWS_S3_SNAPSHOT_BUCKET != '' || vars.AWS_S3_STATIC_BUCKET != '') }}
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
 
       - name: Sync verified snapshot & immutable CAS media to Amazon S3
-        if: ${{ vars.AWS_ROLE_ARN != '' && vars.AWS_S3_SNAPSHOT_BUCKET != '' }}
+        if: ${{ vars.RECORD_REPO != '' && vars.AWS_ROLE_ARN != '' && vars.AWS_S3_SNAPSHOT_BUCKET != '' }}
         working-directory: engine
         env:
           S3_BUCKET: ${{ vars.AWS_S3_SNAPSHOT_BUCKET }}
           S3_PREFIX: ${{ vars.AWS_S3_SNAPSHOT_PREFIX || 'world-snapshot' }}
         run: |
           set -euo pipefail
-          # 1. Upload immutable SHA-256 content-addressed media first so zero broken pointers occur during rollout
+          # 1. Upload immutable SHA-256 content-addressed media under <prefix>/cas/ (aligned with buildspec.cloud.yml)
           if [[ -d "${SNAPSHOT_DIR}/cas" ]]; then
             aws s3 sync "${SNAPSHOT_DIR}/cas" "s3://${S3_BUCKET}/${S3_PREFIX}/cas" \
               --cache-control "public, max-age=31536000, immutable" \
@@ -146,22 +199,54 @@ jobs:
             "s3://${S3_BUCKET}/${S3_PREFIX}/CLOUD-SNAPSHOT-MANIFEST.json" \
             --cache-control "no-cache, must-revalidate"
 
-      - name: Roll ECS Fargate service & invalidate CloudFront edge cache
-        if: ${{ vars.AWS_ROLE_ARN != '' && vars.AWS_S3_SNAPSHOT_BUCKET != '' }}
+      - name: Sync static bundle to Amazon S3 (static hosting path)
+        if: ${{ vars.RECORD_REPO != '' && vars.AWS_ROLE_ARN != '' && vars.AWS_S3_STATIC_BUCKET != '' }}
+        working-directory: engine
         env:
+          STATIC_BUCKET: ${{ vars.AWS_S3_STATIC_BUCKET }}
+        run: |
+          set -euo pipefail
+          aws s3 sync "${STATIC_DIR}/media/sha256" "s3://${STATIC_BUCKET}/media/sha256" \
+            --cache-control "public, max-age=31536000, immutable" --size-only
+          aws s3 sync "${STATIC_DIR}" "s3://${STATIC_BUCKET}" \
+            --exclude "media/sha256/*" --exclude "index.html" --delete
+          aws s3 cp "${STATIC_DIR}/index.html" "s3://${STATIC_BUCKET}/index.html" \
+            --cache-control "no-cache, must-revalidate"
+
+      - name: Build & push baked container image to ECR and roll ECS Fargate (container path)
+        if: ${{ vars.RECORD_REPO != '' && vars.AWS_ROLE_ARN != '' && vars.AWS_ECR_URI != '' && vars.AWS_ECS_CLUSTER != '' && vars.AWS_ECS_SERVICE != '' }}
+        working-directory: engine
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+          ECR_URI: ${{ vars.AWS_ECR_URI }}
           ECS_CLUSTER: ${{ vars.AWS_ECS_CLUSTER }}
           ECS_SERVICE: ${{ vars.AWS_ECS_SERVICE }}
+        run: |
+          set -euo pipefail
+          # Dockerfile bakes /data/record and /data/cas/sha256 into the image; rebuild & push before forcing ECS rollout.
+          ECR_REGISTRY="${ECR_URI%%/*}"
+          aws ecr get-login-password --region "${AWS_REGION}" | docker login --username AWS --password-stdin "${ECR_REGISTRY}"
+          docker build -t sol27-base:latest .
+          cat > "${SNAPSHOT_DIR}/Dockerfile.cloud" <<'DOCKEREOF'
+          FROM sol27-base:latest
+          USER root
+          COPY --chown=node:node record/ /data/record/
+          COPY --chown=node:node cas/sha256/ /data/cas/sha256/
+          USER node
+          DOCKEREOF
+          docker build -f "${SNAPSHOT_DIR}/Dockerfile.cloud" -t "${ECR_URI}:latest" "${SNAPSHOT_DIR}"
+          docker push "${ECR_URI}:latest"
+          aws ecs update-service \
+            --cluster "${ECS_CLUSTER}" \
+            --service "${ECS_SERVICE}" \
+            --force-new-deployment >/dev/null
+
+      - name: Invalidate CloudFront edge cache
+        if: ${{ vars.RECORD_REPO != '' && vars.AWS_ROLE_ARN != '' && vars.AWS_CLOUDFRONT_DISTRIBUTION_ID != '' }}
+        env:
           CF_DIST_ID: ${{ vars.AWS_CLOUDFRONT_DISTRIBUTION_ID }}
         run: |
           set -euo pipefail
-          if [[ -n "${ECS_CLUSTER}" && -n "${ECS_SERVICE}" ]]; then
-            aws ecs update-service \
-              --cluster "${ECS_CLUSTER}" \
-              --service "${ECS_SERVICE}" \
-              --force-new-deployment >/dev/null
-          fi
-          if [[ -n "${CF_DIST_ID}" ]]; then
-            aws cloudfront create-invalidation \
-              --distribution-id "${CF_DIST_ID}" \
-              --paths "/record/*" "/api/*" "/index.html" "/og-preview.jpg" >/dev/null
-          fi
+          aws cloudfront create-invalidation \
+            --distribution-id "${CF_DIST_ID}" \
+            --paths "/record/*" "/api/*" "/index.html" "/og-preview.jpg" >/dev/null

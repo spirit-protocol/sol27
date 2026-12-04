@@ -8,10 +8,13 @@ import { join, resolve } from 'node:path'
 import { validateRecord } from '../../record/validate.mjs'
 import { createMediaResolver } from '../media-resolver.mjs'
 import { createGenerationsIndex } from '../generations-index.mjs'
-import { slugify } from './normalizers.mjs'
+import { readJsonlSafe, readJsonSafe, slugify } from './normalizers.mjs'
+import * as privacyFence from './privacy-fence.mjs'
 import {
+  buildEmbargoedVenuePatterns,
   hasValidHybridConsent,
   isCrossingOrExcludedWork,
+  isEmbargoedExhibition,
   loadPrivacyPatterns,
   PRIVATE_SCOPE_RE,
   scrubStreetAddress,
@@ -21,7 +24,130 @@ import {
 import { loadGitAgentRecord, readGitHead } from './universal-compiler.mjs'
 
 const SAFE_GIT_REF_RE = /^(?:HEAD(?:~\d{1,3})?|[a-f0-9]{4,40})$/i
+const HEX_SHA_RE = /^[a-f0-9]{7,40}$/i
+const SHA256_EXTRACT_RE = /\/media\/(?:sha256|cas)\/([a-f0-9]{64})/i
 const PUBLIC_DIFF_PATHS = ['agent.json', 'practice.json', 'self/page.md', 'works/works.jsonl', 'spatial']
+
+function formatCommitPin(commit) {
+  const s = String(commit ?? '').trim()
+  if (HEX_SHA_RE.test(s)) return s.slice(0, 7)
+  return s || 'uncommitted'
+}
+
+function siteOriginFor(rec) {
+  const raw = typeof rec?.agent?.site === 'string' ? rec.agent.site.trim() : ''
+  return /^https?:\/\//i.test(raw) ? raw.replace(/\/+$/, '') : ''
+}
+
+function isoDurationFromSec(sec) {
+  const n = Number(sec)
+  if (!Number.isFinite(n) || n <= 0) return null
+  const rounded = Math.round(n)
+  const h = Math.floor(rounded / 3600)
+  const m = Math.floor((rounded % 3600) / 60)
+  const s = rounded % 60
+  let out = 'PT'
+  if (h > 0) out += `${h}H`
+  if (m > 0) out += `${m}M`
+  if (s > 0 || out === 'PT') out += `${s}S`
+  return out
+}
+
+function normalizeForEmbargoFallback(text) {
+  return String(text ?? '')
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '')
+}
+
+function matchesEmbargo(text, patterns) {
+  if (!patterns || patterns.length === 0 || typeof text !== 'string' || !text) return false
+  if (typeof privacyFence.matchesEmbargoPatterns === 'function') {
+    return privacyFence.matchesEmbargoPatterns(text, patterns)
+  }
+  const norm = normalizeForEmbargoFallback(text)
+  const asciiFolded = norm.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  for (const re of patterns) {
+    if (!(re instanceof RegExp)) continue
+    re.lastIndex = 0
+    if (re.test(norm)) return true
+    re.lastIndex = 0
+    if (asciiFolded !== norm && re.test(asciiFolded)) return true
+  }
+  return false
+}
+
+function objectMatchesEmbargo(obj, patterns) {
+  if (!patterns || patterns.length === 0 || !obj) return false
+  if (typeof privacyFence.objectMatchesEmbargoPatterns === 'function') {
+    return privacyFence.objectMatchesEmbargoPatterns(obj, patterns)
+  }
+  const visit = (val) => {
+    if (typeof val === 'string') return matchesEmbargo(val, patterns)
+    if (Array.isArray(val)) return val.some(visit)
+    if (val && typeof val === 'object') return Object.values(val).some(visit)
+    return false
+  }
+  return visit(obj)
+}
+
+function findRulingByIdOrRef(rulings, rawId) {
+  const q = String(rawId ?? '').trim()
+  if (!q) return null
+  const qLow = q.toLowerCase()
+  const qSlug = slugify(q, '')
+  const qStripped = qSlug.replace(/^ruling-/, '')
+  return (rulings ?? []).find((r) => {
+    const rId = String(r.id ?? '').trim()
+    const rRef = String(r.ref ?? '').trim()
+    const rIdSlug = slugify(rId, '')
+    const rRefSlug = slugify(rRef, '')
+    const rRulingRefSlug = rRefSlug ? `ruling-${rRefSlug}` : ''
+    return (
+      rId === q ||
+      rId.toLowerCase() === qLow ||
+      rIdSlug === qSlug ||
+      (rRef && (rRef.toLowerCase() === qLow || rRefSlug === qSlug)) ||
+      (rRulingRefSlug && rRulingRefSlug === qSlug) ||
+      (qStripped && (rIdSlug === `ruling-${qStripped}` || rRefSlug === qStripped))
+    )
+  }) ?? null
+}
+
+function findPersonByIdOrRel(people, rawId) {
+  const q = String(rawId ?? '').trim()
+  if (!q) return null
+  const qSlug = slugify(q, '')
+  const qStripped = slugify(q.replace(/^rel-/i, ''), '')
+  return (people ?? []).find((p) => {
+    const pId = String(p.id ?? '').trim()
+    const pRel = String(p.relationId ?? '').trim()
+    return (
+      pId === q ||
+      pRel === q ||
+      pId === qSlug ||
+      pRel === qSlug ||
+      (qStripped && (pId === qStripped || slugify(pRel.replace(/^rel-/i, ''), '') === qStripped))
+    )
+  }) ?? null
+}
+
+function findRelationByIdOrPerson(relations, rawId) {
+  const q = String(rawId ?? '').trim()
+  if (!q) return null
+  const qSlug = slugify(q, '')
+  const qStripped = slugify(q.replace(/^rel-/i, ''), '')
+  return (relations ?? []).find((r) => {
+    const rId = String(r.id ?? '').trim()
+    const rPerson = String(r.personId ?? '').trim()
+    return (
+      rId === q ||
+      rPerson === q ||
+      rId === qSlug ||
+      rPerson === qSlug ||
+      (qStripped && (slugify(rId.replace(/^rel-/i, ''), '') === qStripped || rPerson === qStripped))
+    )
+  }) ?? null
+}
 
 export function findPlacement(rec, kind, id) {
   for (const p of rec?.places ?? []) {
@@ -48,6 +174,8 @@ export function buildRecordEntityJsonLd(built, kind, id) {
   const rec = built?.rec
   if (!rec) return null
   const commit = built?.sourceInfo?.gitHead ?? 'local'
+  const shortCommit = formatCommitPin(commit)
+  const siteBase = siteOriginFor(rec)
   const tableMap = {
     work: rec.works ?? [],
     text: rec.texts ?? [],
@@ -61,57 +189,391 @@ export function buildRecordEntityJsonLd(built, kind, id) {
     body: rec.bodies ?? [],
     correction: rec.corrections ?? [],
   }
-  const found = tableMap[kind]?.find((x) => x.id === id)
+  let found = null
+  if (kind === 'ruling') {
+    found = findRulingByIdOrRef(rec.rulings, id)
+  } else if (kind === 'person') {
+    found = findPersonByIdOrRel(rec.people, id)
+  } else if (kind === 'relation') {
+    found = findRelationByIdOrPerson(rec.relations, id)
+  } else {
+    found = tableMap[kind]?.find((x) => x.id === id) ?? null
+  }
   if (!found) return null
-  const fullText = kind === 'text' ? (built.fullTextById?.get(id) ?? found.excerpt) : undefined
-  const placement = findPlacement(rec, kind, id)
+
+  const canonicalId = found.id
+  const rawFullText = kind === 'text' ? (built.fullTextById?.get(canonicalId) ?? found.excerpt) : undefined
+  const fullText = rawFullText !== undefined ? scrubStreetAddress(String(rawFullText)) : undefined
+  const placement = findPlacement(rec, kind, canonicalId)
+
+  const schemaType = kind === 'work'
+    ? ((found.modality === 'film' || found.videoUrl)
+        ? 'VideoObject'
+        : (found.modality === 'audio' || found.audioUrl)
+          ? 'AudioObject'
+          : 'VisualArtwork')
+    : kind === 'text'
+      ? 'Article'
+      : kind === 'person'
+        ? (found.entityType === 'institution' ? 'Organization' : 'Person')
+        : kind === 'relation'
+          ? (found.entityType === 'institution' ? 'Organization' : 'Person')
+          : kind === 'exhibition'
+            ? 'ExhibitionEvent'
+            : 'Thing'
+
+  const fragmentId = `#/${kind}/${canonicalId}`
+  const atId = siteBase ? `${siteBase}/${fragmentId}` : fragmentId
+  const permalink = `${fragmentId}@${shortCommit}`
+  const absoluteUrl = siteBase ? `${siteBase}/${permalink}` : undefined
+  const resolveAssetUrl = (u) => {
+    if (!u || typeof u !== 'string') return undefined
+    if (/^https?:\/\//i.test(u)) return u
+    if (siteBase) return `${siteBase}/${u.replace(/^\.?\//, '')}`
+    return u
+  }
+
+  const topLevelProps = {
+    name: found.title ?? found.name ?? found.displayName ?? canonicalId,
+  }
+  if (kind === 'work') {
+    if (rec.agent?.name) {
+      topLevelProps.creator = {
+        '@type': 'Person',
+        name: rec.agent.name,
+        ...(siteBase && rec.agent.id ? { '@id': `${siteBase}/#/person/${rec.agent.id}` } : {}),
+      }
+    }
+    if (found.created?.status === 'checked' && found.created.date) topLevelProps.dateCreated = found.created.date
+    if (schemaType === 'VisualArtwork' && found.medium?.value) topLevelProps.artMedium = found.medium.value
+    if (found.note?.value ?? found.subtitle) topLevelProps.description = found.note?.value ?? found.subtitle
+    if (found.image) topLevelProps.image = resolveAssetUrl(found.image)
+    if (found.wallImage ?? found.image) topLevelProps.thumbnailUrl = resolveAssetUrl(found.wallImage ?? found.image)
+    if (found.videoUrl ?? found.audioUrl) topLevelProps.contentUrl = resolveAssetUrl(found.videoUrl ?? found.audioUrl)
+    const isoDur = isoDurationFromSec(found.durationSec)
+    if (isoDur) topLevelProps.duration = isoDur
+    if (found.transcript ?? found.spokenLine) topLevelProps.transcript = found.transcript ?? found.spokenLine
+    if (found.mediaPointer?.pointer) topLevelProps.identifier = found.mediaPointer.pointer
+  } else if (kind === 'text') {
+    topLevelProps.headline = found.title
+    if (rec.agent?.name) topLevelProps.author = { '@type': 'Person', name: rec.agent.name }
+    if (found.publishedDate) topLevelProps.datePublished = found.publishedDate
+    if (fullText !== undefined) topLevelProps.articleBody = fullText
+    if (found.image) topLevelProps.image = resolveAssetUrl(found.image)
+  } else if (kind === 'exhibition') {
+    if (found.opens) topLevelProps.startDate = found.opens
+    if (found.closes) topLevelProps.endDate = found.closes
+    if (found.venue) {
+      topLevelProps.location = {
+        '@type': 'Place',
+        name: found.venue,
+        ...(found.city
+          ? {
+              address: {
+                '@type': 'PostalAddress',
+                addressLocality: found.city,
+                ...(found.country ? { addressCountry: found.country } : {}),
+              },
+            }
+          : {}),
+      }
+    }
+    if (found.description) topLevelProps.description = found.description
+  } else if (kind === 'person' || kind === 'relation') {
+    if (found.publicBio ?? found.agentNote) topLevelProps.description = found.publicBio ?? found.agentNote
+    if (found.role ?? found.roles?.[0]) topLevelProps.jobTitle = found.role ?? found.roles[0]
+    if (found.url) topLevelProps.sameAs = found.url
+  } else if (kind === 'ruling') {
+    if (found.date) topLevelProps.datePublished = found.date
+    if (found.ruling) topLevelProps.text = found.ruling
+    if (found.ref ?? found.id) topLevelProps.identifier = found.ref ?? found.id
+  }
+
+  const sanitizedEntity = kind === 'text'
+    ? {
+        ...found,
+        ...(typeof found.excerpt === 'string' ? { excerpt: scrubStreetAddress(found.excerpt) } : {}),
+        ...(fullText !== undefined ? { fullText } : {}),
+      }
+    : found
+
   return {
     '@context': 'https://schema.org',
-    '@type': kind === 'work'
-      ? 'VisualArtwork'
-      : kind === 'text'
-        ? 'CreativeWork'
-        : kind === 'person'
-          ? 'Person'
-          : kind === 'relation'
-            ? (found.entityType === 'institution' ? 'Organization' : 'Person')
-            : kind === 'exhibition'
-              ? 'ExhibitionEvent'
-              : 'Thing',
-    '@id': `#/${kind}/${id}`,
+    '@type': schemaType,
+    '@id': atId,
+    ...topLevelProps,
     commit,
-    permalink: `#/${kind}/${id}@${String(commit).slice(0, 7)}`,
+    permalink,
+    ...(absoluteUrl ? { url: absoluteUrl } : {}),
     kind,
     ...(placement ? { placement } : {}),
-    entity: fullText !== undefined ? { ...found, fullText } : found,
+    entity: sanitizedEntity,
   }
 }
 
 export function buildRecordLineage(rec, id, baseLineage = null) {
   const base = baseLineage ?? { id, derivedFrom: [], derivedInto: [], siblingPosts: [] }
   const recordLinks = []
+  const seenLink = new Set()
+  const pushLink = (link) => {
+    if (!link?.kind || !link?.id) return
+    const key = `${link.kind}:${link.id}:${link.rel ?? ''}`
+    if (seenLink.has(key)) return
+    seenLink.add(key)
+    recordLinks.push(link)
+  }
+
+  const addMediaLinksFromObj = (obj) => {
+    const pointers = [
+      ...(Array.isArray(obj?.assets) ? obj.assets : []),
+      ...(obj?.mediaPointer ? [obj.mediaPointer] : []),
+      ...(obj?.counterpartMediaPointer ? [obj.counterpartMediaPointer] : []),
+      ...(obj?.videoMediaPointer ? [obj.videoMediaPointer] : []),
+      ...(obj?.audioMediaPointer ? [obj.audioMediaPointer] : []),
+      ...(Array.isArray(obj?.media) ? obj.media : []),
+    ]
+    const seenSha = new Set()
+    for (const a of pointers) {
+      const sha = String(a?.sha256 ?? '').trim().toLowerCase()
+      if (!sha || seenSha.has(sha)) continue
+      seenSha.add(sha)
+      pushLink({
+        kind: 'media',
+        id: `sha256:${sha}`,
+        sha256: sha,
+        pointer: `sha256:${sha}`,
+        rel: a.role ? `media-${a.role}` : 'media-asset',
+        ...(a.role ? { role: a.role } : {}),
+        ...(a.mime ? { mime: a.mime } : {}),
+        ...(a.url ? { url: a.url } : { url: `./media/sha256/${sha}` }),
+      })
+    }
+    if (typeof obj?.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(obj.sha256) && !seenSha.has(obj.sha256.toLowerCase())) {
+      const sha = obj.sha256.toLowerCase()
+      pushLink({
+        kind: 'media',
+        id: `sha256:${sha}`,
+        sha256: sha,
+        pointer: `sha256:${sha}`,
+        rel: 'content-digest',
+      })
+    }
+  }
+
   if (rec) {
     const work = (rec.works ?? []).find((w) => w.id === id)
     if (work) {
       const body = (rec.bodies ?? []).find((b) => b.id === work.bodyId)
-      if (body) recordLinks.push({ kind: 'body', id: body.id, rel: 'part-of-body', title: body.name })
+      if (body) pushLink({ kind: 'body', id: body.id, rel: 'part-of-body', title: body.name })
       const pl = findPlacement(rec, 'work', work.id)
-      if (pl) recordLinks.push({ kind: 'place', id: pl.placeId, rel: 'hung-in-room', title: pl.roomTitle, roomSlug: pl.roomSlug })
+      if (pl) pushLink({ kind: 'place', id: pl.placeId, rel: 'hung-in-room', title: pl.roomTitle, roomSlug: pl.roomSlug })
       for (const s of work.showings ?? []) {
         const ex = (rec.exhibitions ?? []).find((e) => e.id === s.exhibitionId)
-        if (ex) recordLinks.push({ kind: 'exhibition', id: ex.id, rel: 'shown-at', title: ex.title, date: ex.dates })
+        if (ex) pushLink({ kind: 'exhibition', id: ex.id, rel: 'shown-at', title: ex.title, date: ex.dates })
       }
-      if (!work.showings?.length) {
-        for (const exId of work.exhibitions ?? []) {
-          const ex = (rec.exhibitions ?? []).find((e) => e.id === exId)
-          if (ex) recordLinks.push({ kind: 'exhibition', id: ex.id, rel: 'shown-at', title: ex.title, date: ex.dates })
+      for (const exId of work.exhibitions ?? []) {
+        const ex = (rec.exhibitions ?? []).find((e) => e.id === exId)
+        if (ex) pushLink({ kind: 'exhibition', id: ex.id, rel: 'shown-at', title: ex.title, date: ex.dates })
+      }
+      // Collaborators / people from provenance.contributors, work.relations, and rec.relations[].works
+      for (const c of work.provenance?.contributors ?? []) {
+        if (!c?.personId || c.personId === rec.agent?.id) continue
+        const p = findPersonByIdOrRel(rec.people, c.personId)
+        if (p) {
+          pushLink({
+            kind: 'person',
+            id: p.id,
+            ...(p.relationId ? { relationId: p.relationId } : {}),
+            rel: 'collaborator',
+            role: c.role ?? p.roles?.[0] ?? 'Collaborator',
+            title: p.name,
+          })
         }
       }
+      for (const relRef of work.relations ?? []) {
+        const p = findPersonByIdOrRel(rec.people, relRef)
+        if (p && p.id !== rec.agent?.id) {
+          pushLink({
+            kind: 'person',
+            id: p.id,
+            ...(p.relationId ? { relationId: p.relationId } : {}),
+            rel: 'collaborator',
+            role: p.roles?.[0] ?? 'Collaborator',
+            title: p.name,
+          })
+        }
+      }
+      for (const rel of rec.relations ?? []) {
+        if (!Array.isArray(rel.works) || !rel.works.includes(work.id)) continue
+        const p = findPersonByIdOrRel(rec.people, rel.personId ?? rel.id)
+        if (p && p.id !== rec.agent?.id) {
+          pushLink({
+            kind: 'person',
+            id: p.id,
+            ...(p.relationId ? { relationId: p.relationId } : {}),
+            rel: 'collaborator',
+            role: rel.role ?? p.roles?.[0] ?? 'Collaborator',
+            title: p.name,
+          })
+        }
+      }
+      // Consent rulings
+      const consentRefs = new Set()
+      if (work.consent?.rulingId) consentRefs.add(work.consent.rulingId)
+      if (work.consent?.rulingRef) consentRefs.add(work.consent.rulingRef)
+      for (const ap of work.consent?.approvals ?? []) {
+        if (ap?.rulingId) consentRefs.add(ap.rulingId)
+        if (ap?.rulingRef) consentRefs.add(ap.rulingRef)
+      }
+      for (const rRef of consentRefs) {
+        const r = findRulingByIdOrRef(rec.rulings, rRef)
+        if (r) {
+          pushLink({
+            kind: 'ruling',
+            id: r.id,
+            ...(r.ref ? { ref: r.ref } : {}),
+            rel: 'governed-by-ruling',
+            title: r.title,
+            date: r.date,
+          })
+        }
+      }
+      // SHA-256 media pointers
+      addMediaLinksFromObj(work)
+      // Corrections / errata targeting this work
+      for (const corr of rec.corrections ?? []) {
+        if (corr.targetId !== work.id) continue
+        pushLink({
+          kind: 'correction',
+          id: corr.id,
+          rel: 'has-erratum',
+          date: corr.date,
+          ...(corr.claimId ? { claimId: corr.claimId } : {}),
+          ...(corr.supersedesClaimId ? { supersedesClaimId: corr.supersedesClaimId } : {}),
+        })
+      }
     }
+
     const txt = (rec.texts ?? []).find((t) => t.id === id)
     if (txt) {
       const pl = findPlacement(rec, 'text', txt.id)
-      if (pl) recordLinks.push({ kind: 'place', id: pl.placeId, rel: 'housed-in-room', title: pl.roomTitle, roomSlug: pl.roomSlug })
+      if (pl) pushLink({ kind: 'place', id: pl.placeId, rel: 'housed-in-room', title: pl.roomTitle, roomSlug: pl.roomSlug })
+      for (const exId of txt.exhibitions ?? []) {
+        const ex = (rec.exhibitions ?? []).find((e) => e.id === exId)
+        if (ex) pushLink({ kind: 'exhibition', id: ex.id, rel: 'associated-exhibition', title: ex.title, date: ex.dates })
+      }
+      for (const relRef of txt.relations ?? []) {
+        const p = findPersonByIdOrRel(rec.people, relRef)
+        if (p && p.id !== rec.agent?.id) {
+          pushLink({ kind: 'person', id: p.id, ...(p.relationId ? { relationId: p.relationId } : {}), rel: 'collaborator', title: p.name })
+        }
+      }
+      addMediaLinksFromObj(txt)
+      for (const corr of rec.corrections ?? []) {
+        if (corr.targetId === txt.id) {
+          pushLink({ kind: 'correction', id: corr.id, rel: 'has-erratum', date: corr.date })
+        }
+      }
+    }
+
+    // Claims & Errata supersession chains (e.g. lineage("claim-005") or lineage("claim-004"))
+    const allClaims = rec.claimsGraph?.claims ?? []
+    const matchedClaim = allClaims.find((c) => c.id === id)
+    const matchedCorrections = (rec.corrections ?? []).filter(
+      (c) => c.id === id || c.claimId === id || c.supersedesClaimId === id,
+    )
+    if (matchedClaim) {
+      if (matchedClaim.supersedes) {
+        pushLink({ kind: 'claim', id: matchedClaim.supersedes, rel: 'supersedes' })
+      }
+      for (const other of allClaims) {
+        if (other.supersedes === matchedClaim.id) {
+          pushLink({ kind: 'claim', id: other.id, rel: 'superseded-by' })
+        }
+      }
+      if (matchedClaim.entity) {
+        const entId = matchedClaim.entity
+        const entKind = (rec.works ?? []).some((w) => w.id === entId)
+          ? 'work'
+          : (rec.exhibitions ?? []).some((e) => e.id === entId)
+            ? 'exhibition'
+            : (rec.texts ?? []).some((t) => t.id === entId)
+              ? 'text'
+              : (rec.rulings ?? []).some((r) => r.id === entId)
+                ? 'ruling'
+                : 'person'
+        pushLink({ kind: entKind, id: entId, rel: 'claim-about' })
+      }
+    }
+    for (const corr of matchedCorrections) {
+      if (corr.id !== id) {
+        pushLink({
+          kind: 'correction',
+          id: corr.id,
+          rel: 'erratum-record',
+          date: corr.date,
+          before: corr.before?.text,
+          after: corr.after?.text,
+        })
+      }
+      if (corr.supersedesClaimId && corr.supersedesClaimId !== id) {
+        pushLink({ kind: 'claim', id: corr.supersedesClaimId, rel: 'supersedes' })
+      }
+      if (corr.claimId && corr.claimId !== id) {
+        pushLink({ kind: 'claim', id: corr.claimId, rel: 'superseded-by' })
+      }
+      if (corr.targetKind && corr.targetId) {
+        pushLink({ kind: corr.targetKind, id: corr.targetId, rel: 'corrects-entity' })
+      }
+    }
+
+    // Ruling lineage (supports R-002 / ruling-002 / ruling-r-002)
+    const ruling = findRulingByIdOrRef(rec.rulings, id)
+    if (ruling) {
+      const pl = findPlacement(rec, 'ruling', ruling.id)
+      if (pl) pushLink({ kind: 'place', id: pl.placeId, rel: 'housed-in-room', title: pl.roomTitle, roomSlug: pl.roomSlug })
+      for (const w of rec.works ?? []) {
+        const refs = [
+          w.consent?.rulingId,
+          w.consent?.rulingRef,
+          ...(w.consent?.approvals ?? []).flatMap((a) => [a?.rulingId, a?.rulingRef]),
+        ].filter(Boolean)
+        if (refs.some((ref) => findRulingByIdOrRef([ruling], ref))) {
+          pushLink({ kind: 'work', id: w.id, rel: 'governs-consent', title: w.title })
+        }
+      }
+      for (const corr of rec.corrections ?? []) {
+        if (corr.targetKind === 'ruling' && corr.targetId === ruling.id) {
+          pushLink({ kind: 'correction', id: corr.id, rel: 'superseded-by-erratum', date: corr.date })
+        }
+      }
+    }
+
+    // Person / Relation lineage (supports both jonas-lindqvist and rel-jonas-lindqvist)
+    const person = findPersonByIdOrRel(rec.people, id)
+    const relObj = findRelationByIdOrPerson(rec.relations, id)
+    if (person || relObj) {
+      const pWorks = new Set([...(person?.works ?? []), ...(relObj?.works ?? [])])
+      for (const wId of pWorks) {
+        const w = (rec.works ?? []).find((x) => x.id === wId)
+        if (w) pushLink({ kind: 'work', id: w.id, rel: 'collaborated-on', title: w.title })
+      }
+      const pExhs = new Set([...(person?.exhibitions ?? []), ...(relObj?.exhibitions ?? [])])
+      for (const exId of pExhs) {
+        const ex = (rec.exhibitions ?? []).find((e) => e.id === exId)
+        if (ex) pushLink({ kind: 'exhibition', id: ex.id, rel: 'associated-exhibition', title: ex.title, date: ex.dates })
+      }
+    }
+
+    // Exhibition lineage
+    const ex = (rec.exhibitions ?? []).find((e) => e.id === id)
+    if (ex) {
+      for (const w of rec.works ?? []) {
+        if ((w.exhibitions ?? []).includes(ex.id) || (w.showings ?? []).some((s) => s.exhibitionId === ex.id)) {
+          pushLink({ kind: 'work', id: w.id, rel: 'exhibited-work', title: w.title })
+        }
+      }
+      addMediaLinksFromObj(ex)
     }
   }
   return { ...base, recordLinks }
@@ -119,7 +581,7 @@ export function buildRecordLineage(rec, id, baseLineage = null) {
 
 export function buildWalkManifestFromRecord(rec, commit = 'local', { room = '', walk = '', genSum = null } = {}) {
   if (!rec) return null
-  const shortCommit = String(commit).slice(0, 7)
+  const shortCommit = formatCommitPin(commit)
 
   const allRooms = (rec.places ?? []).map((p, idx) => {
     const slug = slugify(p.title, p.id)
@@ -329,8 +791,11 @@ export function createSpatialRecordSource({
   }
 
   async function openMediaStream(hash, opts = {}) {
+    if (!opts?.includeStewards && !isPublicMediaHash(hash)) {
+      return { ok: false, status: 404, error: 'sha256 pointer not found' }
+    }
     if (hasGitRecord) {
-      const built = loadGitCached(false)
+      const built = loadGitCached(Boolean(opts?.includeStewards))
       const res = await built.media.openStreamByHash(hash, opts)
       if (res.ok || res.status !== 404) return res
     }
@@ -338,8 +803,11 @@ export function createSpatialRecordSource({
   }
 
   async function readMediaByHash(hash, opts = {}) {
+    if (!opts?.includeStewards && !isPublicMediaHash(hash)) {
+      return { ok: false, status: 404, error: 'sha256 pointer not found' }
+    }
     if (hasGitRecord) {
-      const built = loadGitCached(false)
+      const built = loadGitCached(Boolean(opts?.includeStewards))
       const res = await built.media.readByHash(hash, opts)
       if (res.ok || res.status !== 404) return res
     }
@@ -425,7 +893,16 @@ export function createSpatialRecordSource({
     const built = hasGitRecord ? loadGitCached(includeStewards) : null
     const rec = built?.rec ?? null
     const commit = built?.sourceInfo?.gitHead ?? 'local'
-    const shortCommit = String(commit).slice(0, 7)
+    const shortCommit = formatCommitPin(commit)
+    const siteBase = siteOriginFor(rec)
+    const makeUrl = (kind, id) => {
+      const permalink = `#/${kind}/${id}@${shortCommit}`
+      return {
+        address: `#/${kind}/${id}`,
+        permalink,
+        url: siteBase ? `${siteBase}/${permalink}` : `./${permalink}`,
+      }
+    }
 
     const counts = {
       work: 0,
@@ -433,10 +910,14 @@ export function createSpatialRecordSource({
       exhibition: 0,
       ruling: 0,
       person: 0,
-      generation: 0,
-      motion: 0,
-      'x-post': 0,
-      'ig-post': 0,
+      ...(generations.available
+        ? {
+            generation: 0,
+            motion: 0,
+            'x-post': 0,
+            'ig-post': 0,
+          }
+        : {}),
     }
     const items = []
 
@@ -470,14 +951,15 @@ export function createSpatialRecordSource({
             items.push({
               kind: 'work',
               id: w.id,
-              address: `#/work/${w.id}`,
-              permalink: `#/work/${w.id}@${shortCommit}`,
+              ...makeUrl('work', w.id),
               title: w.title,
               subtitle: w.subtitle ?? w.bodyId,
               date: wDate || 'undated',
               snippet: makeSnippet(w.note?.value ?? w.medium?.value ?? '', terms[0]),
               thumbUrl: w.wallImage ?? w.image ?? null,
               imgUrl: w.image ?? null,
+              ...(w.videoUrl ? { videoUrl: w.videoUrl } : {}),
+              ...(w.audioUrl ? { audioUrl: w.audioUrl } : {}),
               placeId: pl?.placeId ?? null,
               roomSlug: pl?.roomSlug ?? null,
               score: scoreText(w.title, hay) + 3,
@@ -498,8 +980,7 @@ export function createSpatialRecordSource({
             items.push({
               kind: 'text',
               id: t.id,
-              address: `#/text/${t.id}`,
-              permalink: `#/text/${t.id}@${shortCommit}`,
+              ...makeUrl('text', t.id),
               title: t.title,
               subtitle: `${t.kind} · ${t.publishedDate}`,
               date: t.publishedDate ?? '',
@@ -525,8 +1006,7 @@ export function createSpatialRecordSource({
             items.push({
               kind: 'exhibition',
               id: ex.id,
-              address: `#/exhibition/${ex.id}`,
-              permalink: `#/exhibition/${ex.id}@${shortCommit}`,
+              ...makeUrl('exhibition', ex.id),
               title: ex.title,
               subtitle: `${ex.venue}${ex.city ? `, ${ex.city}` : ''}`,
               date: ex.dates ?? ex.opens ?? '',
@@ -541,15 +1021,14 @@ export function createSpatialRecordSource({
       if (wantKind('ruling')) {
         for (const r of rec.rulings) {
           if (monthPrefix && !(r.date ?? '').startsWith(monthPrefix)) continue
-          const hay = [r.id, r.title, r.ruling, r.date].filter(Boolean).join(' ')
+          const hay = [r.id, r.ref, r.title, r.ruling, r.date].filter(Boolean).join(' ')
           if (!matchesAll(hay)) continue
           counts.ruling++
           if (items.filter((x) => x.kind === 'ruling').length < 16) {
             items.push({
               kind: 'ruling',
               id: r.id,
-              address: `#/ruling/${r.id}`,
-              permalink: `#/ruling/${r.id}@${shortCommit}`,
+              ...makeUrl('ruling', r.id),
               title: r.title,
               subtitle: `ruling · ${r.date}`,
               date: r.date ?? '',
@@ -563,15 +1042,14 @@ export function createSpatialRecordSource({
 
       if (wantKind('person')) {
         for (const p of rec.people) {
-          const hay = [p.id, p.name, ...(p.roles ?? []), p.publicBio, p.agentNote, p.note].filter(Boolean).join(' ')
+          const hay = [p.id, p.relationId, p.name, ...(p.roles ?? []), p.publicBio, p.agentNote, p.note].filter(Boolean).join(' ')
           if (!matchesAll(hay)) continue
           counts.person++
           if (items.filter((x) => x.kind === 'person').length < 16) {
             items.push({
               kind: 'person',
               id: p.id,
-              address: `#/person/${p.id}`,
-              permalink: `#/person/${p.id}@${shortCommit}`,
+              ...makeUrl('person', p.id),
               title: p.name,
               subtitle: (p.roles ?? []).join(' · '),
               date: '',
@@ -591,7 +1069,7 @@ export function createSpatialRecordSource({
         for (const h of filmHits) {
           items.push({
             ...h,
-            permalink: `#/film/${h.id}@${shortCommit}`,
+            ...makeUrl('film', h.id),
             snippet: h.excerpt,
           })
         }
@@ -606,8 +1084,7 @@ export function createSpatialRecordSource({
           items.push({
             kind: 'generation',
             id: it.id,
-            address: `#/generation/${it.id}`,
-            permalink: `#/generation/${it.id}@${shortCommit}`,
+            ...makeUrl('generation', it.id),
             title: it.manifesto?.headline ?? `${it.date} · ${(it.era ?? 'image').toUpperCase()}`,
             subtitle: [it.era, it.engine, it.style].filter(Boolean).join(' · '),
             date: it.date ?? '',
@@ -625,8 +1102,7 @@ export function createSpatialRecordSource({
           items.push({
             kind: 'motion',
             id: it.id,
-            address: `#/motion/${it.id}`,
-            permalink: `#/motion/${it.id}@${shortCommit}`,
+            ...makeUrl('motion', it.id),
             title: it.title || `${it.date} · ${(it.era ?? 'motion').toUpperCase()}`,
             subtitle: `${it.era}${it.durationSec ? ` · ${it.durationSec}s` : ''}`,
             date: it.date ?? '',
@@ -645,8 +1121,7 @@ export function createSpatialRecordSource({
           items.push({
             kind: 'x-post',
             id: it.id,
-            address: `#/x-post/${it.id}`,
-            permalink: `#/x-post/${it.id}@${shortCommit}`,
+            ...makeUrl('x-post', it.id),
             title: `X Dispatch · ${it.date}${it.editionNumber ? ` (#${it.editionNumber})` : ''}`,
             subtitle: it.postType ?? 'x-post',
             date: it.date ?? '',
@@ -664,8 +1139,7 @@ export function createSpatialRecordSource({
           items.push({
             kind: 'ig-post',
             id: it.id,
-            address: `#/ig-post/${it.id}`,
-            permalink: `#/ig-post/${it.id}@${shortCommit}`,
+            ...makeUrl('ig-post', it.id),
             title: `Instagram · ${it.date}`,
             subtitle: 'instagram',
             date: it.date ?? '',
@@ -718,7 +1192,53 @@ export function createSpatialRecordSource({
 
     const absRecordDir = resolve(recordDir)
     const patterns = loadPrivacyPatterns(absRecordDir)
-    const scrub = (s) => scrubStreetAddress(scrubText(s, patterns))
+    const headMemExh = readJsonSafe(join(absRecordDir, 'memory', 'exhibitions.json'))
+    const headRawExhList = Array.isArray(headMemExh?.EXHIBITIONS)
+      ? headMemExh.EXHIBITIONS
+      : Array.isArray(headMemExh?.exhibitions)
+        ? headMemExh.exhibitions
+        : Array.isArray(headMemExh)
+          ? headMemExh
+          : []
+    const headHeldExhSlugs = new Set()
+    for (const ex of headRawExhList) {
+      const sl = slugify(ex?.slug ?? ex?.id ?? ex?.title, '')
+      if (sl && isEmbargoedExhibition(ex, sl, null)) headHeldExhSlugs.add(sl)
+    }
+    const embargoedVenuePatterns = buildEmbargoedVenuePatterns(headRawExhList, headHeldExhSlugs)
+    const scrub = (s) => {
+      let out = scrubStreetAddress(scrubText(s, patterns))
+      for (const re of embargoedVenuePatterns) {
+        if (!(re instanceof RegExp)) continue
+        const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`
+        out = out.replace(new RegExp(re.source, flags), '[redacted]')
+      }
+      return out
+    }
+
+    // Build retroactive HEAD privacy/embargo/consent withdrawal fence:
+    // any work currently withheld/private/excluded/unconsented at HEAD MUST NOT leak from historical commits.
+    const headRawRulings = readJsonlSafe(join(absRecordDir, 'rulings', 'register.jsonl'))
+    const headRawWorks = readJsonlSafe(join(absRecordDir, 'works', 'works.jsonl'))
+    const headWithheldWorkIds = new Set()
+    for (const row of headRawWorks) {
+      if (!row || typeof row !== 'object') continue
+      const id = slugify(row.id ?? row.title, '')
+      if (!id) continue
+      const t = String(row.telling ?? '').trim()
+      const isPublic =
+        t === 'public' &&
+        !PRIVATE_SCOPE_RE.test(t) &&
+        row.visibility !== 'stewards' &&
+        row.visibility !== 'stewards-review' &&
+        !isCrossingOrExcludedWork(row) &&
+        hasValidHybridConsent(row, headRawRulings) &&
+        !objectMatchesEmbargo(
+          { title: row.title, subtitle: row.subtitle, note: row.note, text: row.text, exhibitions: row.exhibitions },
+          embargoedVenuePatterns,
+        )
+      if (!isPublic) headWithheldWorkIds.add(id)
+    }
 
     let fromSha, toSha
     try {
@@ -741,9 +1261,24 @@ export function createSpatialRecordSource({
         })
       : []
 
+    const readRulingsAt = (sha) => {
+      try {
+        const raw = execFileSync('git', ['-C', absRecordDir, 'show', `${sha}:rulings/register.jsonl`], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] })
+        return raw
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .map((l) => { try { return JSON.parse(l) } catch { return null } })
+          .filter(Boolean)
+      } catch {
+        return []
+      }
+    }
+
     const readWorksAt = (sha) => {
       try {
         const raw = execFileSync('git', ['-C', absRecordDir, 'show', `${sha}:works/works.jsonl`], { encoding: 'utf8', maxBuffer: 24 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] })
+        const rulingsAtSha = readRulingsAt(sha)
         const map = new Map()
         for (const line of raw.split('\n')) {
           const s = line.trim()
@@ -751,12 +1286,22 @@ export function createSpatialRecordSource({
           try {
             const row = JSON.parse(s)
             const t = String(row.telling ?? '').trim()
-            if (PRIVATE_SCOPE_RE.test(t) || (t && t !== 'public')) continue
+            if (PRIVATE_SCOPE_RE.test(t) || t !== 'public') continue
             if (row.visibility === 'stewards' || row.visibility === 'stewards-review') continue
-            if (!hasValidHybridConsent(row, [])) continue
             if (isCrossingOrExcludedWork(row)) continue
+            if (!hasValidHybridConsent(row, rulingsAtSha)) continue
             const id = slugify(row.id ?? row.title, '')
             if (!id) continue
+            // Retroactive HEAD withdrawal & embargo fence
+            if (headWithheldWorkIds.has(id)) continue
+            if (
+              objectMatchesEmbargo(
+                { title: row.title, subtitle: row.subtitle, note: row.note, text: row.text, exhibitions: row.exhibitions },
+                embargoedVenuePatterns,
+              )
+            ) {
+              continue
+            }
             map.set(id, {
               id,
               kind: row.kind === 'artwork' || !row.kind ? 'work' : 'text',
@@ -836,6 +1381,11 @@ export function createSpatialRecordSource({
     if (proposal.skin && !['obsidian', 'monochrome', 'linen', 'slate', 'vitrine', 'monolith', 'atelier', 'salon'].includes(proposal.skin)) {
       errors.push(`unknown skin "${proposal.skin}" (allowed: vitrine, monolith, atelier, salon, obsidian, monochrome, linen, slate)`)
     }
+    if (Array.isArray(proposal.roomOrder)) {
+      for (const wid of proposal.roomOrder) {
+        if (validWingIds.size && !validWingIds.has(wid)) warnings.push(`roomOrder references unknown room "${wid}"`)
+      }
+    }
     if (Array.isArray(proposal.wingOrder)) {
       for (const wid of proposal.wingOrder) {
         if (validWingIds.size && !validWingIds.has(wid)) warnings.push(`wingOrder references unknown wing "${wid}"`)
@@ -853,6 +1403,12 @@ export function createSpatialRecordSource({
         if (validWingIds.size && !validWingIds.has(wid)) warnings.push(`roomLabels references unknown wing "${wid}"`)
       }
     }
+    if (proposal.wallPlaques && typeof proposal.wallPlaques === 'object') {
+      for (const [wid, plaque] of Object.entries(proposal.wallPlaques)) {
+        if (typeof plaque !== 'string' || !plaque.trim()) errors.push(`wallPlaques["${wid}"] must be a non-empty string`)
+        if (validWingIds.size && !validWingIds.has(wid)) warnings.push(`wallPlaques references unknown room "${wid}"`)
+      }
+    }
     if (Array.isArray(proposal.featuredWorkIds)) {
       for (const wid of proposal.featuredWorkIds) {
         if (validWorkIds.size && !validWorkIds.has(wid)) warnings.push(`featuredWorkIds references unknown work "${wid}"`)
@@ -868,11 +1424,13 @@ export function createSpatialRecordSource({
     const normalized = {
       schemaVersion: 'cultural-agent.spatial/v1',
       ...(proposal.skin ? { skin: proposal.skin } : {}),
+      ...(Array.isArray(proposal.roomOrder) ? { roomOrder: proposal.roomOrder } : {}),
       ...(Array.isArray(proposal.wingOrder) ? { wingOrder: proposal.wingOrder } : {}),
       ...(proposal.campusZones ? { campusZones: proposal.campusZones } : {}),
       ...(Array.isArray(proposal.hiddenWings) ? { hiddenWings: proposal.hiddenWings } : {}),
       ...(proposal.roomTitles ? { roomTitles: proposal.roomTitles } : {}),
       ...(proposal.roomLabels ? { roomLabels: proposal.roomLabels } : {}),
+      ...(proposal.wallPlaques ? { wallPlaques: proposal.wallPlaques } : {}),
       ...(proposal.guideNotes && typeof proposal.guideNotes === 'object' ? { guideNotes: proposal.guideNotes } : {}),
       ...(typeof proposal.welcomeIntro === 'string' && proposal.welcomeIntro.trim() ? { welcomeIntro: proposal.welcomeIntro.trim() } : {}),
       ...(Array.isArray(proposal.featuredWorkIds) ? { featuredWorkIds: proposal.featuredWorkIds } : {}),
@@ -927,19 +1485,60 @@ export function createSpatialRecordSource({
     }
   }
 
+  function collectPublicMediaHashes(rec) {
+    const set = new Set()
+    const addSha = (v) => {
+      if (typeof v !== 'string') return
+      const clean = v.trim().replace(/^sha256:/i, '').toLowerCase()
+      if (/^[a-f0-9]{64}$/.test(clean)) set.add(clean)
+    }
+    const addUrl = (u) => {
+      if (typeof u !== 'string') return
+      const m = SHA256_EXTRACT_RE.exec(u)
+      if (m) set.add(m[1].toLowerCase())
+    }
+    for (const w of rec?.works ?? []) {
+      addSha(w.mediaPointer?.sha256)
+      addSha(w.counterpartMediaPointer?.sha256)
+      addSha(w.videoMediaPointer?.sha256)
+      addSha(w.audioMediaPointer?.sha256)
+      addUrl(w.image)
+      addUrl(w.wallImage)
+      addUrl(w.videoUrl)
+      addUrl(w.audioUrl)
+      addUrl(w.counterpartImage)
+      for (const a of w.assets ?? []) addSha(a?.sha256)
+    }
+    for (const t of rec?.texts ?? []) {
+      addSha(t.mediaPointer?.sha256)
+      addUrl(t.image)
+      addUrl(t.thumbUrl)
+      for (const a of t.assets ?? []) addSha(a?.sha256)
+    }
+    for (const ex of rec?.exhibitions ?? []) {
+      for (const m of ex.media ?? []) {
+        addSha(m?.sha256)
+        addUrl(m?.url)
+      }
+    }
+    for (const p of rec?.places ?? []) {
+      addUrl(p.frameImage)
+    }
+    return set
+  }
+
   function isCuratedWorkMediaHash(hash) {
-    const h = String(hash ?? '').toLowerCase()
+    const h = String(hash ?? '').trim().replace(/^sha256:/i, '').toLowerCase()
     if (!h || !hasGitRecord) return false
     const built = loadGitCached(false)
-    for (const w of built.rec.works ?? []) {
-      if (w.mediaPointer?.sha256 === h || w.counterpartMediaPointer?.sha256 === h) return true
-      if (Array.isArray(w.assets) && w.assets.some((a) => String(a.sha256 ?? '').toLowerCase() === h)) return true
+    if (!built._publicMediaHashes) {
+      built._publicMediaHashes = collectPublicMediaHashes(built.rec)
     }
-    return false
+    return built._publicMediaHashes.has(h)
   }
 
   function isPublicMediaHash(hash) {
-    const h = String(hash ?? '').toLowerCase()
+    const h = String(hash ?? '').trim().replace(/^sha256:/i, '').toLowerCase()
     if (!h) return false
     if (generations.isKnownCasHash(h)) return true
     return isCuratedWorkMediaHash(h)

@@ -2,6 +2,7 @@
 // People & Collaborators, Corrections, Rulings & Events (plus Claims Graph behind ?stewards=1).
 import {
   esc,
+  unloadMediaIn,
   copyTextWithFeedback,
   buildCanonicalEntityUrl,
   resolveAgentPortalUrl,
@@ -172,11 +173,9 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
             const isHi = highlightId === w.id ? 'is-hi' : ''
             const primarySrc = w.wallImage ?? w.image
             const isVideo = Boolean(w.videoUrl)
+            const isAudio = Boolean(w.audioUrl)
             const isFilm = w.modality === 'film' || isVideo
             const durLabel = formatDuration(w.durationSec)
-            const playBadge = isVideo
-              ? `<span style="position:absolute;right:10px;bottom:10px;padding:4px 8px;border-radius:3px;background:rgba(10,11,14,0.86);border:1px solid rgba(255,255,255,0.28);color:#f4f4f2;font:600 10.5px/1 var(--font-mono);letter-spacing:.06em;backdrop-filter:blur(4px);pointer-events:none;">▶ ${esc(durLabel || 'Film')}</span>`
-              : ''
             const rawDate = w.created?.value
             const dateDisplay = rawDate && rawDate !== 'undated'
               ? formatDateHuman(rawDate)
@@ -195,19 +194,35 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
             const liveUrl = typeof w.liveEndpoint === 'string' ? w.liveEndpoint : w.liveEndpoint?.url
             const liveLabel = (typeof w.liveEndpoint === 'object' && w.liveEndpoint?.label) || 'Enter Live Encounter'
 
-            return `<article class="fv-card ${isFilm ? 'is-film' : ''} ${isHi}" id="fv-work-${esc(w.id)}" data-inspect-card="work" data-inspect-card-id="${esc(w.id)}" tabindex="0" role="button" style="cursor:pointer;">
-              <div class="fv-thumb-row" style="position:relative;">
+            let mediaStageHtml = ''
+            if (isVideo) {
+              mediaStageHtml += `<div class="fv-thumb-row fv-video-stage" style="position:relative;">
+                <video controls playsinline preload="metadata" ${primarySrc ? `poster="${esc(primarySrc)}"` : ''} src="${esc(w.videoUrl)}"></video>
+              </div>`
+            } else if (primarySrc || w.counterpartImage || !isAudio) {
+              mediaStageHtml += `<div class="fv-thumb-row" style="position:relative;">
                 ${primarySrc
                   ? `<img src="${esc(primarySrc)}" loading="lazy" decoding="async" alt="${esc(w.title)}">`
-                  : `<div class="fv-noimg" style="color:var(--muted);font-style:italic;font-family:var(--font-body);">${isVideo ? `▶ ${esc(durLabel || 'Film')}` : 'Documentation pending'}</div>`}
+                  : `<div class="fv-noimg" style="color:var(--muted);font-style:italic;font-family:var(--font-body);">Documentation pending</div>`}
                 ${w.counterpartImage ? `<img src="${esc(w.counterpartWallImage ?? w.counterpartImage)}" loading="lazy" decoding="async" alt="${esc(w.counterpartLabel ?? 'Counterpart')}" class="fv-subimg">` : ''}
-                ${playBadge}
-              </div>
+              </div>`
+            }
+            if (isAudio) {
+              const standaloneCls = !isVideo && !primarySrc && !w.counterpartImage ? ' fv-audio-standalone' : ''
+              mediaStageHtml += `<div class="fv-audio-stage${standaloneCls}">
+                <div class="fv-audio-label">Audio Recording${durLabel ? ` · ${esc(durLabel)}` : ''}</div>
+                <audio controls preload="metadata" src="${esc(w.audioUrl)}"></audio>
+              </div>`
+            }
+
+            return `<article class="fv-card ${isFilm ? 'is-film' : ''} ${isAudio ? 'is-audio' : ''} ${isHi}" id="fv-work-${esc(w.id)}" data-inspect-card="work" data-inspect-card-id="${esc(w.id)}" tabindex="0" role="button" style="cursor:pointer;">
+              ${mediaStageHtml}
               <div class="fv-card-body">
                 <div class="sw-eyebrow">${esc(body.name)}${dateDisplay ? ` · ${esc(dateDisplay)}` : ''}</div>
                 <h3>${esc(w.title)}</h3>
                 ${w.subtitle && !/^(?:https?:\/\/|\/p\/)/i.test(String(w.subtitle).trim()) ? `<div class="fv-sub">${esc(w.subtitle)}</div>` : ''}
                 ${w.medium?.value ? `<p class="fv-p">${esc(w.medium.value)}</p>` : ''}
+                ${durLabel && (isVideo || isAudio || w.durationSec) ? `<div class="fv-meta">Duration · ${esc(durLabel)}</div>` : ''}
                 ${w.dimensions?.value ? `<div class="fv-meta">${esc(w.dimensions.value)}</div>` : ''}
                 ${physSpec ? `<div class="fv-meta">${esc(physSpec)}</div>` : ''}
                 ${w.note?.value ? `<p class="fv-note">“${esc(w.note.value)}”</p>` : (w.artistSentence === null ? `<p class="fv-note">Presented without wall text, by the artist’s choice.</p>` : '')}
@@ -470,6 +485,7 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
       tabsEl = el.querySelector('#fv-tabs')
     }
 
+    unloadMediaIn(mainEl)
     tabsEl.innerHTML = tabs.map(([id, label]) => `<button type="button" role="tab" aria-selected="${tab === id ? 'true' : 'false'}" class="${tab === id ? 'on' : ''}" data-tab="${id}">${esc(label)}</button>`).join('')
     mainEl.innerHTML = content
     wireImageFallbacks(mainEl)
@@ -490,7 +506,7 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
     }))
     mainEl.querySelectorAll('[data-inspect-card][data-inspect-card-id]').forEach((card) => {
       card.addEventListener('click', (e) => {
-        if (e.target.closest('button, a')) return
+        if (e.target.closest('button, a, audio, video')) return
         inspectEntity(card.dataset.inspectCard, card.dataset.inspectCardId)
       })
       card.addEventListener('keydown', (e) => {
@@ -535,6 +551,6 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
     render()
   }
 
-  function close() { el.classList.remove('open'); onClose?.() }
+  function close() { unloadMediaIn(el); el.classList.remove('open'); onClose?.() }
   return { open, close, render, isOpen: () => el.classList.contains('open') }
 }

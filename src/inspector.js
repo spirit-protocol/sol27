@@ -214,14 +214,35 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
       const cpSrc = inspectSrc(entity.counterpartImage, entity.counterpartWallImage)
       const sitterCaption = (entity.subtitle ?? entity.counterpartLabel ?? 'Counterpart photograph').replace(/^Pair\s+\d+\s*·\s*/i, '')
 
-      // (a) Inline video player OR Artwork image / pair (with quiet Documentation pending fallback)
+      // (a) Inline video / audio player OR Artwork image / pair (with quiet Documentation pending fallback)
+      const durLabel = formatDuration(entity.durationSec)
       if (entity.videoUrl) {
-        const durLabel = formatDuration(entity.durationSec)
         visitorBody += `<div class="sw-video-stage">
           <video controls playsinline preload="metadata" ${mainSrc ? `poster="${esc(mainSrc)}"` : ''} src="${esc(entity.videoUrl)}" style="width:100%;max-height:56vh;border-radius:4px;background:#0a0a0c;display:block;"></video>
           ${entity.spokenLine ? `<blockquote class="sw-visitor-note" style="margin-top:10px">“${esc(entity.spokenLine)}”${durLabel ? `<div class="sw-meta" style="margin-top:6px">Duration · ${esc(durLabel)}</div>` : ''}</blockquote>` : (durLabel ? `<div class="sw-meta" style="margin-top:6px">Duration · ${esc(durLabel)}</div>` : '')}
         </div>`
-      } else {
+      }
+      if (entity.audioUrl) {
+        if (!entity.videoUrl && (mainSrc || cpSrc)) {
+          const imgs = [
+            mainSrc
+              ? `<figure><img src="${esc(mainSrc)}" decoding="async" alt="${esc(entity.title)}" /><figcaption>${esc(entity.title)}</figcaption></figure>`
+              : '',
+            cpSrc
+              ? `<figure><img src="${esc(cpSrc)}" decoding="async" alt="${esc(sitterCaption)}" /><figcaption>${esc(sitterCaption)}</figcaption></figure>`
+              : '',
+          ].join('')
+          visitorBody += `<div class="sw-media-pair">${imgs}</div>`
+        }
+        visitorBody += `<div class="sw-audio-stage">
+          <div class="sw-audio-head">
+            <span class="sw-k">Audio Recording</span>
+            ${durLabel ? `<span class="sw-meta" style="margin-top:0">Duration · ${esc(durLabel)}</span>` : ''}
+          </div>
+          <audio controls preload="metadata" src="${esc(entity.audioUrl)}"></audio>
+          ${!entity.videoUrl && entity.spokenLine ? `<blockquote class="sw-visitor-note" style="margin-top:10px;margin-bottom:0">“${esc(entity.spokenLine)}”</blockquote>` : ''}
+        </div>`
+      } else if (!entity.videoUrl) {
         const imgs = [
           mainSrc
             ? `<figure><img src="${esc(mainSrc)}" decoding="async" alt="${esc(entity.title)}" /><figcaption>${esc(entity.title)}</figcaption></figure>`
@@ -246,7 +267,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
       }
       if (entity.medium?.value) facts.push(`<div><span>Medium</span><strong>${esc(entity.medium.value)}</strong></div>`)
       if (entity.dimensions?.value) facts.push(`<div><span>Dimensions</span><strong>${esc(entity.dimensions.value)}</strong></div>`)
-      const durFact = entity.videoUrl ? formatDuration(entity.durationSec) : ''
+      const durFact = (entity.videoUrl || entity.audioUrl || entity.durationSec) ? durLabel : ''
       if (durFact) facts.push(`<div><span>Duration</span><strong>${esc(durFact)}</strong></div>`)
       if (facts.length) visitorBody += `<div class="sw-visitor-facts">${facts.join('')}</div>`
 
@@ -518,7 +539,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
 
       if (bodyWorks.length) {
         const workChips = bodyWorks.map((w) => `<button type="button" class="sw-thread-chip" data-kind="work" data-id="${esc(w.id)}">
-          <span class="sw-trel">${esc(w.modality === 'film' || w.videoUrl ? 'Film' : 'Artwork')}</span> ${esc(w.title)}
+          <span class="sw-trel">${esc(w.modality === 'film' || w.videoUrl ? 'Film' : (w.modality === 'audio' || w.audioUrl ? 'Audio' : 'Artwork'))}</span> ${esc(w.title)}
         </button>`).join('')
         visitorBody += `<section class="sw-sec"><h3>Works in Body (${bodyWorks.length})</h3><div class="sw-threads">${workChips}</div></section>`
       }
@@ -776,7 +797,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
     </div>`
 
     if (linkedWorks.length) {
-      body += `<section class="sw-sec"><h3>Connected Works (${linkedWorks.length})</h3><div class="sw-threads">${linkedWorks.slice(0, 14).map((w) => `<button type="button" class="sw-thread-chip" data-rel-kind="work" data-rel-id="${esc(w.id)}"><span class="sw-trel">Artwork</span>${esc(w.title)}</button>`).join('')}</div></section>`
+      body += `<section class="sw-sec"><h3>Connected Works (${linkedWorks.length})</h3><div class="sw-threads">${linkedWorks.slice(0, 14).map((w) => `<button type="button" class="sw-thread-chip" data-rel-kind="work" data-rel-id="${esc(w.id)}"><span class="sw-trel">${esc(w.modality === 'film' || w.videoUrl ? 'Film' : (w.modality === 'audio' || w.audioUrl ? 'Audio' : 'Artwork'))}</span>${esc(w.title)}</button>`).join('')}</div></section>`
     }
     if (linkedEx.length) {
       body += `<section class="sw-sec"><h3>Connected Exhibitions (${linkedEx.length})</h3><div class="sw-threads">${linkedEx.map((ex) => `<button type="button" class="sw-thread-chip" data-rel-kind="exhibition" data-rel-id="${esc(ex.id)}"><span class="sw-trel">${esc(ex.dates ?? fmtRole(ex.role ?? 'exhibition'))}</span>${esc(ex.title)}</button>`).join('')}</div></section>`

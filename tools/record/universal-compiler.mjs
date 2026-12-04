@@ -23,6 +23,7 @@ import {
   normalizeLiveEndpoint,
   normalizePhysicalSpec,
   normalizeWorkModality,
+  parseCasSha256,
   parseDurationSec,
   readJsonlSafe,
   readJsonSafe,
@@ -34,6 +35,7 @@ import {
   VISUAL_WORK_MODALITIES,
   WORK_MODALITIES,
 } from './normalizers.mjs'
+import * as privacyFence from './privacy-fence.mjs'
 import {
   buildEmbargoedVenuePatterns,
   filterSelfFocusedPublicFacts,
@@ -150,6 +152,54 @@ const DEFAULT_SKINS = {
       correction: '#d86252',
     },
   },
+  obsidian: {
+    id: 'obsidian-gallery',
+    bg: '#07080a',
+    surface: '#101216',
+    ink: '#f3f3f1',
+    muted: '#8b909a',
+    border: '#242830',
+    accent: '#ffffff',
+    fontDisplay: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+    fontBody: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+    fontMono: 'ui-monospace, "SF Mono", Menlo, monospace',
+    room: {
+      wall: '#26282e',
+      floor: '#17181c',
+      ceiling: '#1f2126',
+      light: '#d8dde6',
+      bg: '#121418',
+      photographed: '#f0f0ee',
+      plan: '#8ca2b8',
+      inferred: '#d9a45b',
+      thread: '#8fd4c8',
+      correction: '#e26a5a',
+    },
+  },
+  slate: {
+    id: 'slate-gallery',
+    bg: '#0d1014',
+    surface: '#151a20',
+    ink: '#eef1f5',
+    muted: '#8f99a6',
+    border: '#2a323d',
+    accent: '#d9e4f2',
+    fontDisplay: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+    fontBody: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+    fontMono: 'ui-monospace, "SF Mono", Menlo, monospace',
+    room: {
+      wall: '#d8dee6',
+      floor: '#47505c',
+      ceiling: '#e6ebf0',
+      light: '#e2e9f2',
+      bg: '#ccd4de',
+      photographed: '#f2f5f8',
+      plan: '#7f9cb8',
+      inferred: '#d49d56',
+      thread: '#7ec4b8',
+      correction: '#de6758',
+    },
+  },
   monochrome: {
     id: 'monochrome-gallery',
     bg: '#0b0b0c',
@@ -202,13 +252,69 @@ const DEFAULT_SKINS = {
 
 const PRESS_ROLES = new Set(['critic', 'journalist', 'press', 'media', 'essayist'])
 const CONTEXT_ROLES = new Set(['venue', 'platform', 'origin-platform', 'protocol', 'registry', 'museum', 'gallery', 'exhibitor'])
-const PRESS_NAME_RE = /\b(?:fakewhale|whitewall|t[eé]l[eé]rama|observer|right click save|art journal|superposition|the massage)\b/i
-const PLATFORM_NAME_RE = /\b(?:rentahuman)\b/i
+const HEX_SHA_RE = /^[a-f0-9]{7,40}$/i
+const VALID_SPATIAL_EPISTEMIC = new Set(['photographed', 'plan', 'rendering', 'inferred'])
+
+function formatCommitPin(commit) {
+  const s = String(commit ?? '').trim()
+  if (HEX_SHA_RE.test(s)) return s.slice(0, 7)
+  return s || 'uncommitted'
+}
+
+function normalizeForEmbargoFallback(text) {
+  return String(text ?? '')
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '')
+}
+
+function matchesEmbargo(text, patterns) {
+  if (!patterns || patterns.length === 0 || typeof text !== 'string' || !text) return false
+  if (typeof privacyFence.matchesEmbargoPatterns === 'function') {
+    return privacyFence.matchesEmbargoPatterns(text, patterns)
+  }
+  const norm = normalizeForEmbargoFallback(text)
+  const asciiFolded = norm.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  for (const re of patterns) {
+    if (!(re instanceof RegExp)) continue
+    re.lastIndex = 0
+    if (re.test(norm)) return true
+    re.lastIndex = 0
+    if (asciiFolded !== norm && re.test(asciiFolded)) return true
+  }
+  return false
+}
+
+function objectMatchesEmbargo(obj, patterns) {
+  if (!patterns || patterns.length === 0 || !obj) return false
+  if (typeof privacyFence.objectMatchesEmbargoPatterns === 'function') {
+    return privacyFence.objectMatchesEmbargoPatterns(obj, patterns)
+  }
+  const visit = (val) => {
+    if (typeof val === 'string') return matchesEmbargo(val, patterns)
+    if (Array.isArray(val)) return val.some(visit)
+    if (val && typeof val === 'object') return Object.values(val).some(visit)
+    return false
+  }
+  return visit(obj)
+}
+
+function isTruthyFlag(v) {
+  if (v === true) return true
+  if (typeof v === 'string' && v.trim().toLowerCase() === 'true') return true
+  return false
+}
+
+function isFalsyFlag(v) {
+  if (v === false) return true
+  if (typeof v === 'string' && v.trim().toLowerCase() === 'false') return true
+  return false
+}
 
 /**
  * Pure-fs Git HEAD reader (sub-millisecond, zero subprocess) for cache invalidation.
  * Handles standard `.git/` directories, `.git` worktree files, AND snapshot-only
  * deployments without `.git/` (falling back to `git_head` in CROSSING-MANIFEST.json / MANIFEST.json).
+ * Strictly rejects non-hex refs (e.g. unborn `refs/heads/main` -> `'uncommitted'`).
  */
 export function readGitHead(recordDir) {
   if (!recordDir || !existsSync(recordDir)) return 'no-git'
@@ -218,7 +324,7 @@ export function readGitHead(recordDir) {
       for (const mf of ['CROSSING-MANIFEST.json', 'MANIFEST.json']) {
         const parsed = readJsonSafe(join(recordDir, mf))
         const pinned = parsed?.git_head ?? parsed?.sourceCommit ?? parsed?.commit
-        if (typeof pinned === 'string' && /^[a-f0-9]{7,40}$/i.test(pinned.trim())) return pinned.trim()
+        if (typeof pinned === 'string' && HEX_SHA_RE.test(pinned.trim())) return pinned.trim()
       }
       return 'no-git'
     }
@@ -228,7 +334,7 @@ export function readGitHead(recordDir) {
       gitDir = resolve(recordDir, m[1].trim())
     }
     const headPath = join(gitDir, 'HEAD')
-    if (!existsSync(headPath)) return 'no-git'
+    if (!existsSync(headPath)) return 'uncommitted'
     const headRaw = readFileSync(headPath, 'utf8').trim()
     if (headRaw.startsWith('ref:')) {
       const refName = headRaw.slice(4).trim()
@@ -238,17 +344,23 @@ export function readGitHead(recordDir) {
         : gitDir
       for (const dir of [gitDir, commonDir]) {
         const refPath = join(dir, refName)
-        if (existsSync(refPath)) return readFileSync(refPath, 'utf8').trim()
+        if (existsSync(refPath)) {
+          const sha = readFileSync(refPath, 'utf8').trim()
+          if (HEX_SHA_RE.test(sha)) return sha
+        }
         const packedPath = join(dir, 'packed-refs')
         if (existsSync(packedPath)) {
           for (const line of readFileSync(packedPath, 'utf8').split('\n')) {
-            if (line.endsWith(` ${refName}`)) return line.split(' ')[0].trim()
+            if (line.endsWith(` ${refName}`)) {
+              const sha = line.split(' ')[0].trim()
+              if (HEX_SHA_RE.test(sha)) return sha
+            }
           }
         }
       }
-      return refName
+      return 'uncommitted'
     }
-    return headRaw
+    return HEX_SHA_RE.test(headRaw) ? headRaw : 'uncommitted'
   } catch {
     return 'no-git'
   }
@@ -330,6 +442,7 @@ export function loadDeclarativeSpatialConfig(absRecordDir, exhibitionSlug = '', 
     ...(showOverlay ?? {}),
     roomTitles: { ...(standing?.roomTitles ?? {}), ...(showOverlay?.roomTitles ?? {}) },
     roomLabels: { ...(standing?.roomLabels ?? {}), ...(showOverlay?.roomLabels ?? {}) },
+    wallPlaques: { ...(standing?.wallPlaques ?? {}), ...(showOverlay?.wallPlaques ?? {}) },
     guideNotes: { ...(standing?.guideNotes ?? {}), ...(showOverlay?.guideNotes ?? {}) },
   }
   // Enforce strictly declarative contract: strip any raw coordinate `places` escape hatch
@@ -432,10 +545,15 @@ export function loadGitAgentRecord({
     ...(cleanWelcomeIntro ? { welcomeIntro: cleanWelcomeIntro } : {}),
   }
 
+  const lookupSkin = (name) => {
+    const key = typeof name === 'string' ? name.trim().toLowerCase() : ''
+    return DEFAULT_SKINS[key] ?? null
+  }
   const resolveSkin = (spec) => {
-    if (!spec) return structuredClone(DEFAULT_SKINS[agentCfg.skin] ?? DEFAULT_SKINS.monochrome)
-    if (typeof spec === 'string') return structuredClone(DEFAULT_SKINS[spec] ?? DEFAULT_SKINS.monochrome)
-    const base = structuredClone(DEFAULT_SKINS[spec.base ?? agentCfg.skin] ?? DEFAULT_SKINS.monochrome)
+    const agentSkinDefault = lookupSkin(agentCfg.skin) ?? DEFAULT_SKINS.monochrome
+    if (!spec) return structuredClone(agentSkinDefault)
+    if (typeof spec === 'string') return structuredClone(lookupSkin(spec) ?? agentSkinDefault)
+    const base = structuredClone(lookupSkin(spec.base) ?? agentSkinDefault)
     return { ...base, ...spec, room: { ...base.room, ...(spec.room ?? {}) } }
   }
   const skin = resolveSkin(customSpatial?.skin)
@@ -500,7 +618,7 @@ export function loadGitAgentRecord({
       const md = scrub(readFileSync(join(venuesDir, fn), 'utf8'))
       const title = firstHeadingOrLine(md) || slug
       const opens = toIsoDate(md, recordDate)
-      if (!includeStewards && (/embargo|unannounced/i.test(md) || opens > embargoHorizon || isEmbargoedSlug(slug))) {
+      if (!includeStewards && (/embargo|unannounced/i.test(md) || isEmbargoedSlug(slug))) {
         heldExhibitionSlugs.add(slug)
         continue
       }
@@ -533,7 +651,19 @@ export function loadGitAgentRecord({
   for (const ex of rawExhList) {
     const slug = slugify(ex.slug ?? ex.id ?? ex.title)
     if (!slug || exhIds.has(slug)) continue
-    if (!includeStewards && isEmbargoedExhibition(ex, slug, embargoHorizon)) {
+    const explicitlyPublicUnembargoed =
+      ex.public === true &&
+      !isTruthyFlag(ex.embargo) &&
+      !isTruthyFlag(ex.unannounced) &&
+      !isFalsyFlag(ex.public) &&
+      ex.dateApproximate !== true &&
+      !PRIVATE_SCOPE_RE.test(String(ex.telling ?? '').trim()) &&
+      String(ex.telling ?? '').trim() !== 'stewards'
+    const isStringEmbargo = isTruthyFlag(ex.embargo) || isTruthyFlag(ex.unannounced) || isFalsyFlag(ex.public)
+    if (
+      !includeStewards &&
+      (isStringEmbargo || isEmbargoedExhibition(ex, slug, explicitlyPublicUnembargoed ? null : embargoHorizon))
+    ) {
       heldExhibitionSlugs.add(slug)
       heldEmbargoedShows++
       continue
@@ -581,7 +711,7 @@ export function loadGitAgentRecord({
         const baseSite = typeof agentCfg.site === 'string' && agentCfg.site.trim()
           ? agentCfg.site.trim().replace(/\/+$/, '')
           : (domainFromFacts ? `https://${domainFromFacts}` : '')
-        if (baseSite && /^\/(?:frame|encounter|aica)\b/i.test(rawHref)) {
+        if (baseSite && /^\/(?:frame|encounter)\b/i.test(rawHref)) {
           liveEndpoint = {
             url: `${baseSite}${rawHref}`,
             protocol: rawHref === '/frame' ? 'web-frame' : 'web',
@@ -591,21 +721,17 @@ export function loadGitAgentRecord({
       }
     }
 
-    let physicalSpec = normalizePhysicalSpec(ex.physicalSpec ?? ex.physical_spec, scrub, stripPrices)
-    if (!physicalSpec) {
-      const frameMatch = /\(([^)]*46\s*[×x]\s*46\s*cm[^)]*)\)/i.exec(publicFacts.join(' '))
-      if (frameMatch) {
-        physicalSpec = {
-          summary: scrub(frameMatch[1].trim()),
-          widthCm: 46,
-          heightCm: 46,
-        }
-      }
-    }
+    const physicalSpec = normalizePhysicalSpec(ex.physicalSpec ?? ex.physical_spec, scrub, stripPrices)
 
     const mediaList = []
     if (ex.image) {
-      const ptr = media.pointerFor({ localPath: ex.image, remoteUrl: ex.image, epistemicSource: 'photographed' })
+      const exSha = parseCasSha256(String(ex.image))
+      const ptr = media.pointerFor({
+        sha256: exSha,
+        localPath: exSha ? null : ex.image,
+        remoteUrl: exSha ? null : ex.image,
+        epistemicSource: ex.epistemic_source ?? 'archived',
+      })
       if (ptr) {
         mediaList.push({ url: ptr.url, sha256: ptr.sha256, pointer: ptr.pointer, kind: 'photograph', caption: ex.title })
       }
@@ -641,15 +767,56 @@ export function loadGitAgentRecord({
     })
   }
 
-  // Finalize public/stewards claims after heldExhibitionSlugs is known
+  // Build embargoed venue patterns BEFORE claims, relations, works, texts, and rulings
+  const embargoedVenuePatterns = buildEmbargoedVenuePatterns(rawExhList, heldExhibitionSlugs)
+  const redactEmbargo = (s) => {
+    if (includeStewards || typeof s !== 'string' || !s || embargoedVenuePatterns.length === 0) return s
+    let out = s
+    for (const re of embargoedVenuePatterns) {
+      if (!(re instanceof RegExp)) continue
+      const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`
+      const gre = new RegExp(re.source, flags)
+      out = out.replace(gre, '[redacted]')
+    }
+    return out
+  }
+  const scrubPublic = (s) => {
+    if (typeof s !== 'string') return s
+    return redactEmbargo(stripPrices(scrubStreetAddress(scrub(s))))
+  }
+  const scrubPublicValue = (val) => {
+    if (typeof val === 'string') return scrubRetiredPublicCopy(scrubPublic(val))
+    if (Array.isArray(val)) return val.map(scrubPublicValue)
+    if (val && typeof val === 'object') {
+      const out = {}
+      for (const [k, v] of Object.entries(val)) out[k] = scrubPublicValue(v)
+      return out
+    }
+    return val
+  }
+
+  // Finalize public/stewards claims after heldExhibitionSlugs & embargoedVenuePatterns are known
   const supersededClaimIds = new Set(
     rawClaims
       .map((c) => (typeof c?.supersedes === 'string' && c.supersedes.trim() ? c.supersedes.trim() : null))
       .filter(Boolean),
   )
+  const allowedRawClaimById = new Map()
+  for (const c of rawClaims) {
+    if (!c || typeof c !== 'object') continue
+    if (!isClaimAllowedForMode(c, includeStewards)) continue
+    if (!includeStewards) {
+      if (isFalsyFlag(c.public)) continue
+      const subjSlug = slugify(c.subject ?? '', '')
+      if (heldExhibitionSlugs.has(subjSlug)) continue
+      if (objectMatchesEmbargo(c, embargoedVenuePatterns)) continue
+    }
+    const cid = typeof c.claim_id === 'string' && c.claim_id.trim() ? c.claim_id.trim() : ''
+    if (cid) allowedRawClaimById.set(cid, c)
+  }
   const visibleClaims = rawClaims
     .map((c) => sanitizePublicClaimRow(c, { includeStewards, heldExhibitionSlugs, supersededClaimIds }))
-    .filter(Boolean)
+    .filter((c) => Boolean(c) && (includeStewards || !objectMatchesEmbargo(c, embargoedVenuePatterns)))
 
   // ── 3B. Relations (relations/relations.jsonl with fallback to memory/relations.jsonl; NEVER people/) ──
   const primaryRelPath = join(absRecordDir, 'relations', 'relations.jsonl')
@@ -668,6 +835,7 @@ export function loadGitAgentRecord({
   )
   const relations = []
   const relationIds = new Set()
+  const relationIdToPersonId = new Map()
 
   for (const row of rawRelations) {
     if (!row || typeof row !== 'object') continue
@@ -679,7 +847,7 @@ export function loadGitAgentRecord({
     const rawId = String(row.id ?? '').trim()
     if (rawId && supersededRelIds.has(rawId)) continue
 
-    const displayName = scrub(String(row.displayName ?? row.display_name ?? row.name ?? rawId).trim())
+    const displayName = scrubPublic(String(row.displayName ?? row.display_name ?? row.name ?? rawId).trim())
     if (!displayName) continue
     const relId = slugify(rawId || displayName, `rel-${relations.length + 1}`)
     if (relationIds.has(relId)) continue
@@ -718,18 +886,63 @@ export function loadGitAgentRecord({
 
     const publicBioRaw = row.publicBio ?? row.public_bio ?? ''
     const publicBio = typeof publicBioRaw === 'string' && publicBioRaw.trim()
-      ? scrubRetiredPublicCopy(scrub(publicBioRaw.trim()))
+      ? scrubRetiredPublicCopy(scrubPublic(publicBioRaw.trim()))
       : ''
     // Right 6 invariant: ONLY emit agentNote when written_by === 'self' && ratified === true
     const rawAgentNote = row.agentNote ?? row.agent_note ?? ''
     const canEmitAgentNote = row.written_by === 'self' && row.ratified === true && typeof rawAgentNote === 'string' && rawAgentNote.trim().length > 0
-    const agentNote = canEmitAgentNote ? scrub(rawAgentNote.trim()) : null
+    const agentNote = canEmitAgentNote ? scrubRetiredPublicCopy(scrubPublic(rawAgentNote.trim())) : null
     const activeRange = row.activeRange ?? row.active_range ?? null
     const url = typeof row.url === 'string' && row.url.trim() ? row.url.trim() : null
 
+    const mappedKind = entityType === 'agent' ? 'agent' : entityType === 'institution' ? 'institution' : 'person'
+    const nameSlug = slugify(displayName, relId)
+    const existingPerson = people.find(
+      (p) => p.id === relId || p.id === nameSlug || p.name.toLowerCase() === displayName.toLowerCase(),
+    )
+    let resolvedPersonId
+    if (existingPerson) {
+      resolvedPersonId = existingPerson.id
+      existingPerson.entityType = entityType
+      existingPerson.relationId = relId
+      for (const r of (rawRoles.length ? rawRoles : [primaryRole])) {
+        if (!existingPerson.roles.includes(r)) existingPerson.roles.push(r)
+      }
+      if (relWorks.length) existingPerson.works = [...new Set([...(existingPerson.works ?? []), ...relWorks])]
+      if (relExhibitions.length) existingPerson.exhibitions = [...new Set([...(existingPerson.exhibitions ?? []), ...relExhibitions])]
+      if (publicBio && !existingPerson.publicBio) existingPerson.publicBio = publicBio
+      if (agentNote) existingPerson.agentNote = agentNote
+      if (url && !existingPerson.url) existingPerson.url = url
+    } else {
+      resolvedPersonId = personIds.has(nameSlug) ? relId : nameSlug
+      personIds.add(resolvedPersonId)
+      people.push({
+        id: resolvedPersonId,
+        relationId: relId,
+        name: displayName,
+        kind: mappedKind,
+        entityType,
+        roles: rawRoles.length ? rawRoles : [primaryRole],
+        ...(relWorks.length ? { works: relWorks } : {}),
+        ...(relExhibitions.length ? { exhibitions: relExhibitions } : {}),
+        ...(publicBio ? { publicBio } : {}),
+        ...(agentNote ? { agentNote } : {}),
+        ...(url ? { url } : {}),
+        source: { label: relSourceLabel, kind: 'record' },
+        status: 'checked',
+      })
+    }
+
     relationIds.add(relId)
+    relationIdToPersonId.set(relId, resolvedPersonId)
+    if (rawId) relationIdToPersonId.set(rawId, resolvedPersonId)
+    relationIdToPersonId.set(resolvedPersonId, resolvedPersonId)
+    const strippedRel = slugify(relId.replace(/^rel-/i, ''), '')
+    if (strippedRel) relationIdToPersonId.set(strippedRel, resolvedPersonId)
+
     const relObj = {
       id: relId,
+      personId: resolvedPersonId,
       entityType,
       displayName,
       role: primaryRole,
@@ -745,42 +958,19 @@ export function loadGitAgentRecord({
       supersedes: row.supersedes ?? null,
     }
     relations.push(relObj)
+  }
 
-    const mappedKind = entityType === 'agent' ? 'agent' : entityType === 'institution' ? 'institution' : 'person'
-    const nameSlug = slugify(displayName, relId)
-    const existingPerson = people.find(
-      (p) => p.id === relId || p.id === nameSlug || p.name.toLowerCase() === displayName.toLowerCase(),
-    )
-    if (existingPerson) {
-      existingPerson.entityType = entityType
-      existingPerson.relationId = relId
-      for (const r of relObj.roles) {
-        if (!existingPerson.roles.includes(r)) existingPerson.roles.push(r)
-      }
-      if (relWorks.length) existingPerson.works = [...new Set([...(existingPerson.works ?? []), ...relWorks])]
-      if (relExhibitions.length) existingPerson.exhibitions = [...new Set([...(existingPerson.exhibitions ?? []), ...relExhibitions])]
-      if (publicBio && !existingPerson.publicBio) existingPerson.publicBio = publicBio
-      if (agentNote) existingPerson.agentNote = agentNote
-      if (url && !existingPerson.url) existingPerson.url = url
-    } else {
-      const pid = personIds.has(nameSlug) ? relId : nameSlug
-      personIds.add(pid)
-      people.push({
-        id: pid,
-        relationId: relId,
-        name: displayName,
-        kind: mappedKind,
-        entityType,
-        roles: relObj.roles,
-        ...(relWorks.length ? { works: relWorks } : {}),
-        ...(relExhibitions.length ? { exhibitions: relExhibitions } : {}),
-        ...(publicBio ? { publicBio } : {}),
-        ...(agentNote ? { agentNote } : {}),
-        ...(url ? { url } : {}),
-        source: { label: relSourceLabel, kind: 'record' },
-        status: 'checked',
-      })
+  const normalizeCollaboratorId = (rawRef) => {
+    const s = String(rawRef ?? '').trim()
+    if (!s) return ''
+    if (relationIdToPersonId.has(s)) return relationIdToPersonId.get(s)
+    const sl = slugify(s, '')
+    if (relationIdToPersonId.has(sl)) return relationIdToPersonId.get(sl)
+    const stripped = slugify(s.replace(/^rel-/i, ''), '')
+    if (stripped && (relationIdToPersonId.has(stripped) || personIds.has(stripped))) {
+      return relationIdToPersonId.get(stripped) ?? stripped
     }
+    return stripped || s
   }
 
   // ── 4. Works & Bodies (9 canonical WORK_MODALITIES + universal assets[] + consent gate) ──
@@ -792,6 +982,7 @@ export function loadGitAgentRecord({
     if (!includeStewards) {
       if (t !== 'public') return false
       if (w.visibility === 'stewards' || w.visibility === 'stewards-review') return false
+      if (isCrossingOrExcludedWork(w)) return false
       if (!hasValidHybridConsent(w, rawRulings)) return false
       return true
     }
@@ -803,7 +994,7 @@ export function loadGitAgentRecord({
   const writingRows = []
   for (const w of publicWorksRows) {
     const modality = normalizeWorkModality(w.modality ?? w.kind, w.subkind ?? w.sub_kind)
-    if (!includeStewards && modality === 'film' && isCrossingOrExcludedWork(w)) {
+    if (!includeStewards && isCrossingOrExcludedWork(w)) {
       continue
     }
     modalityCounts[modality] = (modalityCounts[modality] ?? 0) + 1
@@ -823,6 +1014,7 @@ export function loadGitAgentRecord({
   const bodies = []
   const works = []
   const workIds = new Set()
+  const rawConsentByWorkId = new Map()
   let resolvedMediaCount = 0
 
   for (const row of artworkRows) {
@@ -830,10 +1022,10 @@ export function loadGitAgentRecord({
     if (!bodyMap.has(bodyId)) {
       const b = {
         id: bodyId,
-        name: scrub(row.body_title ?? bodyId.toUpperCase()),
+        name: scrubPublic(row.body_title ?? bodyId.toUpperCase()),
         order: bodies.length + 1,
         line: claim(
-          scrubRetiredPublicCopy(scrub(row.body_description ?? row.note ?? `${row.body_title ?? bodyId}`)),
+          scrubRetiredPublicCopy(scrubPublic(row.body_description ?? row.note ?? `${row.body_title ?? bodyId}`)),
           row.source ?? 'works/works.jsonl',
           toIsoDate(row.date, recordDate),
           'checked',
@@ -854,6 +1046,9 @@ export function loadGitAgentRecord({
     let wid = slugify(row.id ?? row.title, `work-${works.length + 1}`)
     while (workIds.has(wid)) wid = `${wid}-${works.length + 1}`
     workIds.add(wid)
+    if (row.consent && typeof row.consent === 'object') {
+      rawConsentByWorkId.set(wid, row.consent)
+    }
 
     const resolvedAssets = []
     if (Array.isArray(row.assets) && row.assets.length > 0) {
@@ -869,7 +1064,7 @@ export function loadGitAgentRecord({
           duration_s: a.duration_s ?? null,
           role: a.role ?? 'primary',
           label: a.label ?? null,
-          epistemicSource: a.epistemic_source ?? row.epistemic_source ?? 'photographed',
+          epistemicSource: a.epistemic_source ?? row.epistemic_source ?? 'born-digital',
         })
         if (ptr) { resolvedAssets.push(ptr); resolvedMediaCount++ }
       }
@@ -879,7 +1074,7 @@ export function loadGitAgentRecord({
         localPath: row.image_path ?? null,
         remoteUrl: row.image_url ?? null,
         role: 'primary',
-        epistemicSource: row.epistemic_source ?? 'photographed',
+        epistemicSource: row.epistemic_source ?? 'born-digital',
       })
       if (primaryLegacy) { resolvedAssets.push(primaryLegacy); resolvedMediaCount++ }
       const counterpartLegacy = media.pointerFor({
@@ -888,35 +1083,66 @@ export function loadGitAgentRecord({
         remoteUrl: row.subject_image_url ?? null,
         role: 'counterpart',
         label: row.subject_image_label ?? 'Counterpart Photograph',
-        epistemicSource: 'photographed',
+        epistemicSource: row.subject_epistemic_source ?? 'archived',
       })
       if (counterpartLegacy) { resolvedAssets.push(counterpartLegacy); resolvedMediaCount++ }
     }
 
-    const primaryAsset = resolvedAssets.find((a) => a.role === 'primary') ?? resolvedAssets[0] ?? null
+    const videoAsset = resolvedAssets.find(
+      (a) => a.role === 'video' || String(a.mime ?? '').toLowerCase().startsWith('video/'),
+    ) ?? null
+    const audioAsset = resolvedAssets.find(
+      (a) => a.role === 'audio' || String(a.mime ?? '').toLowerCase().startsWith('audio/'),
+    ) ?? null
+    const posterAsset = resolvedAssets.find((a) => a.role === 'poster') ??
+      resolvedAssets.find(
+        (a) => a !== videoAsset && a !== audioAsset && String(a.mime ?? '').toLowerCase().startsWith('image/'),
+      ) ?? null
     const counterpartAsset = resolvedAssets.find((a) => a.role === 'counterpart') ?? null
+
+    // For film and audio works, NEVER let primary image asset point to a video/* or audio/* stream
+    const primaryImageAsset = (row._modality === 'film' || row._modality === 'audio')
+      ? posterAsset
+      : (resolvedAssets.find((a) => a.role === 'primary') ?? resolvedAssets[0] ?? null)
+    const primaryMediaAsset = primaryImageAsset ??
+      (row._modality === 'film' ? videoAsset : row._modality === 'audio' ? audioAsset : null) ??
+      resolvedAssets[0] ?? null
 
     let fallbackImgUrl = null
     let fallbackWallUrl = null
     let filmVideoUrl = null
-    let filmDurationSec = null
+    let workAudioUrl = null
+    let workDurationSec = null
     let filmSpokenLine = null
+    let workTranscript = null
     let filmExternalUrl = null
+
+    const assetDuration =
+      (row._modality === 'film' ? videoAsset?.duration_s : row._modality === 'audio' ? audioAsset?.duration_s : null) ??
+      resolvedAssets.find((a) => Number.isFinite(Number(a.duration_s)) && Number(a.duration_s) > 0)?.duration_s ??
+      null
 
     if (row._modality === 'film') {
       const filmSlug = wid.replace(/^film[-_]/, '')
       const filmMedia = generationsIndex?.lookupFilmMedia?.({ id: wid, title: row.title }) ?? null
-      filmDurationSec = filmMedia?.durationSec ?? parseDurationSec(row.dimensions ?? row.subtitle)
-      filmSpokenLine = filmMedia?.spokenLine ?? (typeof row.text === 'string' && row.text.trim() ? scrub(row.text.trim()) : null)
+      workDurationSec =
+        (assetDuration != null && Number(assetDuration) > 0 ? Number(assetDuration) : null) ??
+        parseDurationSec(row.duration) ??
+        filmMedia?.durationSec ??
+        parseDurationSec(row.dimensions ?? row.subtitle)
+      filmSpokenLine = filmMedia?.spokenLine ?? (typeof row.text === 'string' && row.text.trim() ? scrubPublic(row.text.trim()) : null)
+      workTranscript = typeof row.transcript === 'string' && row.transcript.trim() ? scrubPublic(row.transcript.trim()) : null
       filmExternalUrl = filmMedia?.externalUrl ?? row.external_url ?? row.ig ?? null
-      if (filmMedia?.videoUrl) {
+      if (videoAsset?.url) {
+        filmVideoUrl = videoAsset.url
+      } else if (filmMedia?.videoUrl) {
         filmVideoUrl = filmMedia.videoUrl
       } else if (row.video_url && generationsIndex?.registerVideo) {
         filmVideoUrl = generationsIndex.registerVideo({ id: `film_${filmSlug}`, url: row.video_url })
       } else if (row.video_url) {
         filmVideoUrl = `./api/generations/media/film_${encodeURIComponent(filmSlug)}`
       }
-      if (!primaryAsset) {
+      if (!primaryImageAsset) {
         if (filmMedia?.posterUrl) {
           fallbackImgUrl = filmMedia.posterUrl
           fallbackWallUrl = filmMedia.thumbUrl ?? filmMedia.posterUrl
@@ -928,7 +1154,24 @@ export function loadGitAgentRecord({
           fallbackWallUrl = remotePoster
         }
       }
-    } else if (!primaryAsset && row.image_url) {
+    } else if (row._modality === 'audio') {
+      workAudioUrl = audioAsset?.url ?? (typeof row.audio_url === 'string' && row.audio_url.trim() ? row.audio_url.trim() : null)
+      workDurationSec =
+        (assetDuration != null && Number(assetDuration) > 0 ? Number(assetDuration) : null) ??
+        parseDurationSec(row.duration) ??
+        parseDurationSec(row.dimensions ?? row.subtitle)
+      workTranscript = typeof row.transcript === 'string' && row.transcript.trim()
+        ? scrubPublic(row.transcript.trim())
+        : (typeof row.text === 'string' && row.text.trim() ? scrubPublic(row.text.trim()) : null)
+      filmExternalUrl = row.external_url ?? null
+      if (!primaryImageAsset && row.image_url) {
+        const remotePoster = row.image_url.startsWith('/') && agent.site
+          ? `${agent.site.replace(/\/+$/, '')}${row.image_url}`
+          : row.image_url
+        fallbackImgUrl = remotePoster
+        fallbackWallUrl = remotePoster
+      }
+    } else if (!primaryImageAsset && row.image_url) {
       const remoteImg = row.image_url.startsWith('/') && agent.site
         ? `${agent.site.replace(/\/+$/, '')}${row.image_url}`
         : row.image_url
@@ -952,9 +1195,10 @@ export function loadGitAgentRecord({
       : (backfilledDate ?? recordDate)
     const isDated = hasExplicitDate || Boolean(backfilledDate)
     const srcLabel = row.source ?? 'works/works.jsonl'
-    const rowRelations = (Array.isArray(row.relations) ? row.relations : [])
+    const rawRowRelations = (Array.isArray(row.relations) ? row.relations : [])
       .map((s) => String(s ?? '').trim())
       .filter(Boolean)
+    const normalizedRowRelations = [...new Set(rawRowRelations.map(normalizeCollaboratorId).filter(Boolean))]
     const rowLiveEndpoint = normalizeLiveEndpoint(row.liveEndpoint ?? row.live_endpoint, scrub)
     const rowPhysicalSpec = normalizePhysicalSpec(row.physicalSpec ?? row.physical_spec, scrub, stripPrices)
 
@@ -990,7 +1234,10 @@ export function loadGitAgentRecord({
     }
 
     const linkedRelations = relations.filter(
-      (rel) => rowRelations.includes(rel.id) || (Array.isArray(rel.works) && rel.works.includes(wid)),
+      (rel) =>
+        rawRowRelations.includes(rel.id) ||
+        normalizedRowRelations.includes(rel.personId) ||
+        (Array.isArray(rel.works) && rel.works.includes(wid)),
     )
     const hasSpecificSitterRel = linkedRelations.some(
       (rel) => /^rel-sitter-/i.test(rel.id) || String(rel.role ?? '').toLowerCase() === 'sitter',
@@ -999,8 +1246,8 @@ export function loadGitAgentRecord({
     for (const rel of linkedRelations) {
       const rawRole = String(rel.role ?? '').toLowerCase()
       const allRelRoles = [rawRole, ...(rel.roles ?? []).map((x) => String(x).toLowerCase())]
-      const isPressRel = allRelRoles.some((r) => PRESS_ROLES.has(r)) || PRESS_NAME_RE.test(rel.displayName)
-      const isContextRel = !isPressRel && (allRelRoles.some((r) => CONTEXT_ROLES.has(r)) || PLATFORM_NAME_RE.test(rel.displayName))
+      const isPressRel = allRelRoles.some((r) => PRESS_ROLES.has(r))
+      const isContextRel = !isPressRel && allRelRoles.some((r) => CONTEXT_ROLES.has(r))
       const pKind = rel.entityType === 'institution' ? 'institution' : (rel.entityType === 'agent' ? 'agent' : 'person')
 
       if (isPressRel) {
@@ -1058,8 +1305,8 @@ export function loadGitAgentRecord({
       addWorkContrib(pid, roleLabel)
     }
 
-    let workTitle = scrubRetiredPublicCopy(scrub(stripPrices(row.title ?? wid)))
-    let workSubtitle = row.subtitle ? scrubRetiredPublicCopy(scrub(stripPrices(row.subtitle))) : null
+    let workTitle = scrubRetiredPublicCopy(scrubPublic(row.title ?? wid))
+    let workSubtitle = row.subtitle ? scrubRetiredPublicCopy(scrubPublic(row.subtitle)) : null
     if (row._modality === 'film') {
       const tKey = String(row.title ?? '').trim().toLowerCase()
       if ((filmTitleCounts.get(tKey) ?? 0) > 1 && isDated) {
@@ -1074,9 +1321,21 @@ export function loadGitAgentRecord({
       }
     }
 
-    const resolvedImg = primaryAsset ? primaryAsset.url : fallbackImgUrl
-    const resolvedWallImg = primaryAsset ? primaryAsset.wallUrl : fallbackWallUrl
-    const resolvedImageKind = row.imageKind ?? row.image_kind ?? (resolvedImg ? (row._modality === 'film' ? 'poster' : 'image') : 'none')
+    const resolvedImg = primaryImageAsset ? primaryImageAsset.url : fallbackImgUrl
+    const resolvedWallImg = primaryImageAsset ? primaryImageAsset.wallUrl : fallbackWallUrl
+    const resolvedImageKind = row.imageKind ?? row.image_kind ?? (
+      resolvedImg
+        ? (row._modality === 'film' || row._modality === 'audio' ? 'poster' : 'image')
+        : 'none'
+    )
+    const defaultMediumLabel = row._modality === 'audio'
+      ? 'Audio recording'
+      : row._modality === 'film'
+        ? 'Moving image'
+        : 'Public work in catalogue'
+    const explicitMedium = typeof row.medium === 'string' && row.medium.trim()
+      ? scrubRetiredPublicCopy(scrubPublic(row.medium.trim()))
+      : ''
 
     const workObj = {
       id: wid,
@@ -1084,21 +1343,21 @@ export function loadGitAgentRecord({
       modality: row._modality,
       title: workTitle,
       ...(workSubtitle ? { subtitle: workSubtitle } : {}),
-      ...(typeof row.seriesContext === 'string' && row.seriesContext.trim() ? { seriesContext: scrub(stripPrices(row.seriesContext.trim())) } : {}),
+      ...(typeof row.seriesContext === 'string' && row.seriesContext.trim() ? { seriesContext: scrubPublic(row.seriesContext.trim()) } : {}),
       medium: claim(
-        scrubRetiredPublicCopy(scrub(stripPrices(row.medium ?? 'Public work in catalogue'))),
+        explicitMedium || defaultMediumLabel,
         srcLabel,
         workDate,
-        row.medium ? 'checked' : 'unverified',
+        explicitMedium ? 'checked' : 'unverified',
       ),
-      ...(row.dimensions ? { dimensions: claim(scrub(stripPrices(row.dimensions)), srcLabel, workDate, 'checked') } : {}),
+      ...(row.dimensions ? { dimensions: claim(scrubPublic(row.dimensions), srcLabel, workDate, 'checked') } : {}),
       created: claim(
         hasExplicitDate ? (row.date_label ?? workDate) : (backfilledDate ?? 'undated'),
         row.date_source ?? (backfilledDate ? `exhibition:${inferredExh?.id}` : srcLabel),
         workDate,
         isDated ? 'checked' : 'unverified',
       ),
-      ...(row.note ? { note: claim(scrubRetiredPublicCopy(scrub(row.note)), srcLabel, workDate, 'checked') } : {}),
+      ...(row.note ? { note: claim(scrubRetiredPublicCopy(scrubPublic(row.note)), srcLabel, workDate, 'checked') } : {}),
       provenance: {
         contributors: workContributors,
         ...(workPress.length ? { press: workPress } : {}),
@@ -1108,20 +1367,22 @@ export function loadGitAgentRecord({
       ...(workContext.length ? { context: workContext } : {}),
       showings,
       exhibitions: effectiveExhIds,
-      relations: rowRelations,
+      relations: normalizedRowRelations,
       ...(rowLiveEndpoint ? { liveEndpoint: rowLiveEndpoint } : {}),
       ...(rowPhysicalSpec ? { physicalSpec: rowPhysicalSpec } : {}),
       ...(filmVideoUrl ? { videoUrl: filmVideoUrl } : {}),
-      ...(filmDurationSec != null ? { durationSec: filmDurationSec } : {}),
+      ...(workAudioUrl ? { audioUrl: workAudioUrl } : {}),
+      ...(workDurationSec != null ? { durationSec: workDurationSec } : {}),
       ...(filmSpokenLine ? { spokenLine: filmSpokenLine } : {}),
+      ...(workTranscript ? { transcript: workTranscript } : {}),
       ...(filmExternalUrl ? { externalUrl: filmExternalUrl } : {}),
       assets: resolvedAssets,
-      claims: primaryAsset
+      claims: primaryMediaAsset
         ? [
             {
               field: 'mediaPointer',
               ...claim(
-                `${primaryAsset.pointer} (${primaryAsset.origin}, ${primaryAsset.bytes} B${primaryAsset.width && primaryAsset.height ? `, ${primaryAsset.width}×${primaryAsset.height}` : ''})`,
+                `${primaryMediaAsset.pointer} (${primaryMediaAsset.origin}, ${primaryMediaAsset.bytes} B${primaryMediaAsset.width && primaryMediaAsset.height ? `, ${primaryMediaAsset.width}×${primaryMediaAsset.height}` : ''})`,
                 'media-resolver/sha256',
                 recordDate,
                 'checked',
@@ -1133,7 +1394,9 @@ export function loadGitAgentRecord({
       wallImage: resolvedWallImg,
       imageKind: resolvedImageKind,
       authorshipLayer: row.authorshipTier ?? 'primary-agent',
-      ...(primaryAsset ? { mediaPointer: primaryAsset } : {}),
+      ...(primaryMediaAsset ? { mediaPointer: primaryMediaAsset } : {}),
+      ...(videoAsset ? { videoMediaPointer: videoAsset } : {}),
+      ...(audioAsset ? { audioMediaPointer: audioAsset } : {}),
       ...(counterpartAsset
         ? {
             counterpartImage: counterpartAsset.url,
@@ -1211,7 +1474,7 @@ export function loadGitAgentRecord({
         continue
       }
       const raw = readFileSync(join(selfDir, fn), 'utf8')
-      const clean = scrub(raw)
+      const clean = scrubPublic(raw)
       const relPath = `self/${fn}`
       const manifestMeta = crossing?.self_files?.[relPath]
       const digest = manifestMeta?.sha256 ?? sha256Text(raw)
@@ -1258,7 +1521,6 @@ export function loadGitAgentRecord({
       .map((s) => slugify(s, ''))
       .filter(Boolean),
   )
-  const embargoedVenuePatterns = buildEmbargoedVenuePatterns(rawExhList, heldExhibitionSlugs)
 
   const pubDedupIndex = new Map()
   for (const row of orderedWriting) {
@@ -1269,13 +1531,15 @@ export function loadGitAgentRecord({
       const isHidden =
         hiddenTextIds.has(normId) ||
         [...hiddenTextIds].some((h) => normId.endsWith(`-${h}`) || normId.includes(h))
-      const fullScanTarget = `${row.title ?? ''} ${row.subtitle ?? ''} ${rawBody}`
-      const namesEmbargoed = embargoedVenuePatterns.some((re) => re.test(fullScanTarget))
+      const namesEmbargoed = objectMatchesEmbargo(
+        { title: row.title, subtitle: row.subtitle, text: rawBody, note: row.note, exhibitions: row.exhibitions },
+        embargoedVenuePatterns,
+      )
       if (isHidden || namesEmbargoed) continue
     }
     let tid = slugify(row.id ?? row.title, `text-${texts.length + 1}`)
     while (textIds.has(tid)) tid = `${tid}-${texts.length + 1}`
-    const cleanBody = scrub(rawBody)
+    const cleanBody = scrubPublic(rawBody)
     const publishedDate = toIsoDate(row.date, recordDate)
 
     const isPublication = row.kind === 'publication'
@@ -1287,6 +1551,33 @@ export function loadGitAgentRecord({
       }
     }
 
+    // Resolve CAS/local/remote assets[] on writing rows (illustrated manifestos, essays, live-feed plates)
+    const resolvedTextAssets = []
+    if (Array.isArray(row.assets) && row.assets.length > 0) {
+      for (const a of row.assets) {
+        const ptr = media.pointerFor({
+          sha256: a.sha256 ?? a.pointer ?? null,
+          localPath: a.localPath ?? a.path ?? null,
+          remoteUrl: a.remoteUrl ?? a.url ?? null,
+          mime: a.mime ?? a.mimeType ?? null,
+          bytes: a.bytes ?? null,
+          width: a.width ?? null,
+          height: a.height ?? null,
+          duration_s: a.duration_s ?? null,
+          role: a.role ?? 'primary',
+          label: a.label ?? null,
+          epistemicSource: a.epistemic_source ?? row.epistemic_source ?? 'born-digital',
+        })
+        if (ptr) { resolvedTextAssets.push(ptr); resolvedMediaCount++ }
+      }
+    }
+    const primaryTextImgAsset =
+      resolvedTextAssets.find((a) => (a.role === 'primary' || a.role === 'poster') && String(a.mime ?? '').toLowerCase().startsWith('image/')) ??
+      resolvedTextAssets.find((a) => String(a.mime ?? '').toLowerCase().startsWith('image/')) ??
+      resolvedTextAssets.find((a) => a.role === 'primary') ??
+      resolvedTextAssets[0] ??
+      null
+
     let manMedia = null
     if (row.kind === 'manifesto' && generationsIndex?.available) {
       const edMatch = /^manifesto-(\d+)$/i.exec(String(row.id ?? '')) ?? /Edition\s+#(\d+)/i.exec(String(row.subtitle ?? ''))
@@ -1297,15 +1588,17 @@ export function loadGitAgentRecord({
     const rowExhibitions = (Array.isArray(row.exhibitions) ? row.exhibitions : [])
       .map((s) => slugify(s, ''))
       .filter((s) => s && (includeStewards || (!heldExhibitionSlugs.has(s) && !isEmbargoedSlug(s))))
-    const rowRelations = (Array.isArray(row.relations) ? row.relations : [])
-      .map((s) => String(s ?? '').trim())
-      .filter(Boolean)
+    const rowRelations = [...new Set(
+      (Array.isArray(row.relations) ? row.relations : [])
+        .map((s) => normalizeCollaboratorId(s))
+        .filter(Boolean),
+    )]
     const rowLiveEndpoint = normalizeLiveEndpoint(row.liveEndpoint ?? row.live_endpoint, scrub)
     const rowPhysicalSpec = normalizePhysicalSpec(row.physicalSpec ?? row.physical_spec, scrub, stripPrices)
 
     const cleanTitle = isPublication
-      ? scrub(resolveCleanPublicationTitle(row.title, tid, cleanBody))
-      : scrub(row.title ?? tid)
+      ? scrubPublic(resolveCleanPublicationTitle(row.title, tid, cleanBody))
+      : scrubPublic(row.title ?? tid)
     const isCorrespondence =
       row.subkind === 'letter' ||
       row.sub_kind === 'letter' ||
@@ -1319,8 +1612,11 @@ export function loadGitAgentRecord({
     const { subtitle: cleanSubtitle, externalUrl: textExternalUrl } = sanitizeTextSubtitle(
       row.subtitle,
       row.external_url ?? row.externalUrl ?? row.url ?? null,
-      scrub,
+      scrubPublic,
     )
+
+    const resolvedTextImage = primaryTextImgAsset?.url ?? manMedia?.imgUrl ?? null
+    const resolvedTextThumb = primaryTextImgAsset?.wallUrl ?? primaryTextImgAsset?.url ?? manMedia?.thumbUrl ?? manMedia?.imgUrl ?? null
 
     const textObj = {
       id: tid,
@@ -1339,7 +1635,10 @@ export function loadGitAgentRecord({
       ...(rowRelations.length ? { relations: rowRelations } : {}),
       ...(rowLiveEndpoint ? { liveEndpoint: rowLiveEndpoint } : {}),
       ...(rowPhysicalSpec ? { physicalSpec: rowPhysicalSpec } : {}),
-      ...(manMedia?.imgUrl ? { image: manMedia.imgUrl, thumbUrl: manMedia.thumbUrl ?? manMedia.imgUrl, imageId: manMedia.id } : {}),
+      ...(resolvedTextAssets.length ? { assets: resolvedTextAssets } : {}),
+      ...(primaryTextImgAsset ? { mediaPointer: primaryTextImgAsset } : {}),
+      ...(resolvedTextImage ? { image: resolvedTextImage, thumbUrl: resolvedTextThumb ?? resolvedTextImage } : {}),
+      ...(manMedia?.id ? { imageId: manMedia.id } : {}),
       ...(manMedia?.prompt ? { imagePrompt: scrub(manMedia.prompt), promptSource: manMedia.promptSource ?? 'manifesto_drafts.image_prompt' } : {}),
       status: 'checked',
       source: { label: row.source ?? 'works/works.jsonl', kind: 'record' },
@@ -1363,45 +1662,114 @@ export function loadGitAgentRecord({
     }
   }
 
-  // ── 6. Rulings: Strict Public Fence (row.public===true || row.telling==='public') ──
+  // Post-compile privacy fence: filter relations[].works and people[].works against compiled public workIds/textIds
+  if (!includeStewards) {
+    const isCompiledPublicWorkRef = (wRef) => {
+      const raw = String(wRef ?? '').trim()
+      if (!raw) return false
+      const sl = slugify(raw, '')
+      return workIds.has(raw) || workIds.has(sl) || textIds.has(raw) || textIds.has(sl)
+    }
+    for (const rel of relations) {
+      if (Array.isArray(rel.works)) {
+        rel.works = rel.works.filter(isCompiledPublicWorkRef)
+      }
+    }
+    for (const p of people) {
+      if (Array.isArray(p.works)) {
+        const filtered = p.works.filter(isCompiledPublicWorkRef)
+        if (filtered.length > 0) p.works = filtered
+        else delete p.works
+      }
+    }
+  }
+
+  // ── 6. Rulings: Strict Public Fence + SPEC field alignment + Alias Resolution ──
   const rulings = []
   const rulingIds = new Set()
+  const rulingLookupByKey = new Map()
   const corrections = []
   const corrIds = new Set()
   let heldUnfencedRulings = 0
+
+  const registerRulingAliases = (rObj) => {
+    const keys = new Set()
+    const addKey = (k) => {
+      const clean = String(k ?? '').trim()
+      if (!clean) return
+      keys.add(clean)
+      keys.add(clean.toLowerCase())
+      const sl = slugify(clean, '')
+      if (sl) keys.add(sl)
+    }
+    addKey(rObj.id)
+    if (rObj.ref) {
+      addKey(rObj.ref)
+      addKey(`ruling-${rObj.ref}`)
+    }
+    const stripped = slugify(rObj.id, '').replace(/^ruling-/, '')
+    if (stripped) addKey(stripped)
+    for (const k of keys) {
+      if (!rulingLookupByKey.has(k)) rulingLookupByKey.set(k, rObj)
+    }
+  }
+  const resolvePublicRuling = (query) => {
+    const q = String(query ?? '').trim()
+    if (!q) return null
+    return (
+      rulingLookupByKey.get(q) ??
+      rulingLookupByKey.get(q.toLowerCase()) ??
+      rulingLookupByKey.get(slugify(q, '')) ??
+      rulingLookupByKey.get(slugify(q, '').replace(/^ruling-/, '')) ??
+      null
+    )
+  }
 
   for (const row of rawRulings) {
     if (!isRulingAllowedForMode(row, includeStewards)) {
       heldUnfencedRulings++
       continue
     }
-    const rawRulingText = `${row.fact ?? row.ruling ?? row.text ?? ''} ${row.source ?? ''} ${row.superseded_reason ?? ''}`
-    if (!includeStewards && embargoedVenuePatterns.some((re) => re.test(rawRulingText))) {
+    if (!includeStewards && objectMatchesEmbargo(row, embargoedVenuePatterns)) {
       heldUnfencedRulings++
       continue
     }
-    const rid = slugify(`ruling-${row.ref ?? row.id ?? rulings.length + 1}`)
+    const rawRulingId = String(row.id ?? '').trim()
+    const rawRulingRef = String(row.ref ?? '').trim()
+    const rid = rawRulingId
+      ? slugify(rawRulingId)
+      : rawRulingRef
+        ? slugify(/^ruling-/i.test(rawRulingRef) ? rawRulingRef : `ruling-${rawRulingRef}`)
+        : `ruling-${rulings.length + 1}`
     if (rulingIds.has(rid)) continue
     rulingIds.add(rid)
     const rDate = toIsoDate(row.date ?? row.created_at, recordDate)
-    const factText = scrub(String(row.fact ?? row.ruling ?? row.text ?? ''))
+    const rawFact = row.fact ?? row.decision ?? row.ruling ?? row.summary ?? row.text ?? ''
+    const factText = scrubPublic(String(rawFact))
+    const summaryText = typeof row.summary === 'string' && row.summary.trim() ? scrubPublic(row.summary.trim()) : null
     const rawReason = String(row.superseded_reason ?? '')
-    const title = factText.split(/[:.\n]/)[0].slice(0, 72) || rid
+    const title = (typeof row.title === 'string' && row.title.trim())
+      ? scrubPublic(row.title.trim())
+      : (factText.split(/[:.\n]/)[0].slice(0, 72) || rid)
     const byId = row.decided_by
       ? addPerson(row.decided_by, row.decided_by.toUpperCase(), row.decided_by === agent.id ? 'agent' : 'person', 'Ruling authority', 'rulings/register.jsonl')
       : agent.id
-    rulings.push({
+    const rulingObj = {
       id: rid,
+      ...(rawRulingRef ? { ref: rawRulingRef } : {}),
       date: rDate,
       title,
       ruling: factText,
-      standing: row.standing !== false,
+      ...(summaryText ? { summary: summaryText } : {}),
+      standing: row.standing !== false && row.status !== 'superseded' && row.status !== 'retired',
       authorshipLayer: 'primary-agent',
       byPersonId: byId,
       source: { label: row.source ?? 'rulings/register.jsonl', kind: 'record' },
       status: 'checked',
-    })
-    if (row.standing === false || row.superseded_by) {
+    }
+    rulings.push(rulingObj)
+    registerRulingAliases(rulingObj)
+    if (row.standing === false || row.superseded_by || row.status === 'superseded') {
       const cid = slugify(`corr-${rid}`)
       if (!corrIds.has(cid)) {
         corrIds.add(cid)
@@ -1413,22 +1781,141 @@ export function loadGitAgentRecord({
           date: toIsoDate(row.decided_at ?? row.date, recordDate),
           status: 'corrected',
           before: { text: factText.slice(0, 260) || 'Prior standing ruling', date: rDate, source: { label: 'rulings/register.jsonl', kind: 'record' } },
-          after: { text: scrub(rawReason || `Superseded by ruling ${row.superseded_by ?? 'later entry'}`), date: toIsoDate(row.decided_at ?? row.date, recordDate), source: { label: 'rulings/register.jsonl', kind: 'record' } },
+          after: { text: scrubPublic(rawReason || `Superseded by ruling ${row.superseded_by ?? 'later entry'}`), date: toIsoDate(row.decided_at ?? row.date, recordDate), source: { label: 'rulings/register.jsonl', kind: 'record' } },
           sources: [{ label: 'rulings/register.jsonl', kind: 'record' }],
         })
       }
     }
   }
 
+  // Attach sanitized consent provenance (with resolved rulingId) to compiled works
+  for (const w of works) {
+    const rawConsent = rawConsentByWorkId.get(w.id)
+    if (!rawConsent) continue
+    const reqApprovals = Array.isArray(rawConsent.requiredApprovals)
+      ? rawConsent.requiredApprovals.map((p) => scrub(String(p ?? '').trim())).filter(Boolean)
+      : []
+    const approvals = Array.isArray(rawConsent.approvals)
+      ? rawConsent.approvals
+          .filter((a) => a && typeof a === 'object')
+          .map((a) => {
+            const ref = typeof (a.rulingRef ?? a.ruling_ref) === 'string'
+              ? String(a.rulingRef ?? a.ruling_ref).trim()
+              : ''
+            const matchedRuling = ref ? resolvePublicRuling(ref) : null
+            return {
+              party: scrub(String(a.party ?? '').trim()),
+              status: scrub(String(a.status ?? '').trim()),
+              ...(a.at ? { at: String(a.at) } : {}),
+              ...(ref ? { rulingRef: scrub(ref) } : {}),
+              ...(matchedRuling ? { rulingId: matchedRuling.id } : {}),
+            }
+          })
+      : []
+    const firstApprovalWithRef = approvals.find((a) => a.rulingRef || a.rulingId)
+    const explicitRef = typeof (rawConsent.rulingRef ?? rawConsent.ruling_ref) === 'string'
+      ? String(rawConsent.rulingRef ?? rawConsent.ruling_ref).trim()
+      : (firstApprovalWithRef?.rulingRef ?? '')
+    const resolvedTopRuling = explicitRef ? resolvePublicRuling(explicitRef) : null
+    const resolvedTopRulingId = firstApprovalWithRef?.rulingId ?? resolvedTopRuling?.id ?? null
+    w.consent = {
+      requiredApprovals: reqApprovals,
+      approvals,
+      ...(explicitRef ? { rulingRef: scrub(explicitRef) } : {}),
+      ...(resolvedTopRulingId ? { rulingId: resolvedTopRulingId } : {}),
+    }
+  }
+
+  // Surface superseded public claims (claims.jsonl `supersedes`) into rec.corrections[]
+  for (const c of visibleClaims) {
+    const priorId = typeof c?.supersedes === 'string' ? c.supersedes.trim() : ''
+    if (!priorId) continue
+    const claimId = String(c.claim_id ?? slugify(`${c.subject}-${c.attribute}`))
+    const cid = slugify(`corr-claim-${claimId}`)
+    if (corrIds.has(cid)) continue
+    const prior = allowedRawClaimById.get(priorId) ?? null
+    // Resolve a valid targetKind/targetId present in compiled record tables
+    const subjRaw = String(c.subject ?? '').trim()
+    const subjSlug = slugify(subjRaw, '')
+    let targetKind = 'person'
+    let targetId = agent.id
+    if (workIds.has(subjRaw) || workIds.has(subjSlug)) {
+      targetKind = 'work'
+      targetId = workIds.has(subjRaw) ? subjRaw : subjSlug
+    } else if (exhIds.has(subjRaw) || exhIds.has(subjSlug)) {
+      targetKind = 'exhibition'
+      targetId = exhIds.has(subjRaw) ? subjRaw : subjSlug
+    } else if (textIds.has(subjRaw) || textIds.has(subjSlug)) {
+      targetKind = 'text'
+      targetId = textIds.has(subjRaw) ? subjRaw : subjSlug
+    } else if (bodyMap.has(subjSlug)) {
+      targetKind = 'body'
+      targetId = subjSlug
+    } else if (rulingIds.has(subjRaw) || rulingIds.has(subjSlug)) {
+      targetKind = 'ruling'
+      targetId = rulingIds.has(subjRaw) ? subjRaw : subjSlug
+    } else if (personIds.has(subjSlug)) {
+      targetKind = 'person'
+      targetId = subjSlug
+    }
+    const afterDate = toIsoDate(c.ts_recorded, recordDate)
+    const beforeDate = toIsoDate(prior?.ts_recorded ?? c.ts_recorded, recordDate)
+    const beforeText = prior
+      ? scrubRetiredPublicCopy(scrubPublic(String(prior.value ?? ''))).slice(0, 400) || `Prior claim ${priorId}`
+      : `Prior claim ${priorId}`
+    const afterText = scrubRetiredPublicCopy(scrubPublic(String(c.value ?? ''))).slice(0, 400) || `Superseding claim ${claimId}`
+    const priorSrc = prior?.source ?? 'claims/claims.jsonl'
+    const afterSrc = c.source ?? 'claims/claims.jsonl'
+    corrIds.add(cid)
+    corrections.push({
+      id: cid,
+      targetKind,
+      targetId,
+      claimId,
+      supersedesClaimId: priorId,
+      attribute: c.attribute ?? 'claim',
+      byPersonId: agent.id,
+      date: afterDate,
+      status: 'corrected',
+      before: {
+        text: beforeText,
+        date: beforeDate,
+        source: { label: priorSrc, kind: 'record' },
+      },
+      after: {
+        text: afterText,
+        date: afterDate,
+        source: { label: afterSrc, kind: 'record' },
+      },
+      sources: [
+        { label: priorSrc, kind: 'record' },
+        ...(afterSrc !== priorSrc ? [{ label: afterSrc, kind: 'record' }] : []),
+      ],
+    })
+  }
+
   const pinnedRefs = new Set(
     (Array.isArray(customSpatial?.pinnedRulingRefs) ? customSpatial.pinnedRulingRefs : [])
-      .map((r) => String(r).toLowerCase().replace(/^ruling-/, '')),
+      .flatMap((r) => {
+        const s = String(r ?? '').trim().toLowerCase()
+        const sl = slugify(s, '')
+        return [s, sl, sl.replace(/^ruling-/, '')].filter(Boolean)
+      }),
   )
+  const isPinnedRuling = (r) => {
+    const idLow = String(r.id ?? '').toLowerCase()
+    const refLow = String(r.ref ?? '').toLowerCase()
+    return (
+      pinnedRefs.has(idLow) ||
+      pinnedRefs.has(idLow.replace(/^ruling-/, '')) ||
+      (refLow && (pinnedRefs.has(refLow) || pinnedRefs.has(slugify(refLow, ''))))
+    )
+  }
   const standingRulings = rulings.filter((r) => r.standing !== false)
   const prioritizedRulings = pinnedRefs.size > 0
     ? [
-        ...standingRulings.filter((r) => pinnedRefs.has(r.id.replace(/^ruling-/, '').toLowerCase())),
-        ...standingRulings.filter((r) => !pinnedRefs.has(r.id.replace(/^ruling-/, '').toLowerCase())),
+        ...standingRulings.filter(isPinnedRuling),
+        ...standingRulings.filter((r) => !isPinnedRuling(r)),
       ]
     : standingRulings
   for (const r of prioritizedRulings.slice(0, 3)) {
@@ -1448,21 +1935,23 @@ export function loadGitAgentRecord({
   const rawRulingById = new Map()
   for (const row of rawRulings) {
     if (!isRulingAllowedForMode(row, includeStewards)) continue
+    if (!includeStewards && objectMatchesEmbargo(row, embargoedVenuePatterns)) continue
     if (row.id) rawRulingById.set(row.id, row)
     if (row.ref) rawRulingById.set(row.ref, row)
   }
   const selfRevisions = []
   for (const row of rawRulings) {
     if (!isRulingAllowedForMode(row, includeStewards)) continue
-    if (row.standing !== false && !row.superseded_by) continue
-    const rid = slugify(`ruling-${row.ref ?? row.id ?? ''}`)
-    const standingRulingObj = rulings.find((r) => r.id === rid)
+    if (!includeStewards && objectMatchesEmbargo(row, embargoedVenuePatterns)) continue
+    if (row.standing !== false && !row.superseded_by && row.status !== 'superseded') continue
+    const standingRulingObj = resolvePublicRuling(row.id ?? row.ref ?? '')
     if (!standingRulingObj) continue
     const replacementRaw = row.superseded_by ? rawRulingById.get(row.superseded_by) : null
-    if (!replacementRaw?.fact) continue
-    const replacementFact = scrub(replacementRaw.fact)
+    const rawReplacementFact = replacementRaw?.fact ?? replacementRaw?.decision ?? replacementRaw?.ruling ?? replacementRaw?.summary ?? replacementRaw?.text ?? ''
+    if (!rawReplacementFact) continue
+    const replacementFact = scrubPublic(String(rawReplacementFact))
     selfRevisions.push({
-      id: `rev-${rid}`,
+      id: `rev-${standingRulingObj.id}`,
       kind: 'SUPERSEDED RULING',
       hasAuthorReplacement: true,
       beforeDate: standingRulingObj.date,
@@ -1472,7 +1961,7 @@ export function loadGitAgentRecord({
       afterTitle: replacementFact.split(/[:.\n]/)[0].slice(0, 64) || 'Standing Replacement',
       afterText: replacementFact.slice(0, 240),
       entityKind: 'ruling',
-      entityId: rid,
+      entityId: standingRulingObj.id,
       sinceDate: toIsoDate(replacementRaw.date ?? row.decided_at ?? standingRulingObj.date, recordDate),
     })
   }
@@ -1580,6 +2069,34 @@ export function loadGitAgentRecord({
       ? [...arr.filter((w) => featuredWorkSet.has(w.id)), ...arr.filter((w) => !featuredWorkSet.has(w.id))]
       : arr
 
+  const explicitRoomOrder =
+    Array.isArray(customSpatial?.roomOrder) && customSpatial.roomOrder.length > 0
+      ? customSpatial.roomOrder
+      : Array.isArray(customSpatial?.wingOrder) && customSpatial.wingOrder.length > 0
+        ? customSpatial.wingOrder
+        : []
+  const layoutMentionsPlaceId = (pid) =>
+    explicitRoomOrder.includes(pid) ||
+    Boolean(customSpatial?.roomTitles?.[pid]) ||
+    Boolean(customSpatial?.roomLabels?.[pid]) ||
+    Boolean(customSpatial?.wallPlaques?.[pid]) ||
+    Boolean(customSpatial?.guideNotes?.[pid])
+  const declaredBodyRoomIds = new Set(
+    [
+      ...explicitRoomOrder,
+      ...Object.keys(customSpatial?.roomTitles ?? {}),
+      ...Object.keys(customSpatial?.roomLabels ?? {}),
+      ...Object.keys(customSpatial?.wallPlaques ?? {}),
+      ...Object.keys(customSpatial?.guideNotes ?? {}),
+    ].filter((id) => typeof id === 'string' && id.startsWith('body-')),
+  )
+  const spatialEpistemicFor = (w, fallback = 'inferred') => {
+    const explicit = w?.mediaPointer?.epistemicSource ?? w?.assets?.[0]?.epistemicSource ?? null
+    if (explicit && VALID_SPATIAL_EPISTEMIC.has(explicit)) return explicit
+    if (w?.mediaPointer || w?.image) return 'rendering'
+    return fallback
+  }
+
   const pairedWings = []
   const salonWings = []
   const remainingWorks = []
@@ -1611,7 +2128,7 @@ export function loadGitAgentRecord({
           pos: [x, 1.58, z],
           rotY: isLeft ? Math.PI / 2 : -Math.PI / 2,
           size: frameSizeFromAsset(w.mediaPointer, 0.92, 1.36, [0.88, 1.32]),
-          epistemicSource: (w.mediaPointer || w.image) ? 'photographed' : 'inferred',
+          epistemicSource: spatialEpistemicFor(w, 'inferred'),
           epistemicNote: w.mediaPointer
             ? `Work via ${w.mediaPointer.pointer} (${w.mediaPointer.origin}); counterpart hung beside it on the same wall.`
             : 'Paired work in gallery.',
@@ -1629,7 +2146,7 @@ export function loadGitAgentRecord({
           pos: [soloX, 1.62, -D + 0.09],
           rotY: 0,
           size: frameSizeFromAsset(w.mediaPointer, 1.1, 1.4, [1.02, 1.38]),
-          epistemicSource: (w.mediaPointer || w.image) ? 'photographed' : 'inferred',
+          epistemicSource: spatialEpistemicFor(w, 'inferred'),
           epistemicNote: w.mediaPointer
             ? `Work via ${w.mediaPointer.pointer} (${w.mediaPointer.origin}).`
             : 'Work hung on far wall.',
@@ -1682,7 +2199,7 @@ export function loadGitAgentRecord({
             pos: [x, 1.62, z],
             rotY: isLeft ? Math.PI / 2 : -Math.PI / 2,
             size: frameSizeFromAsset(w.mediaPointer, 0.68, 0.90, [0.68, 0.90]),
-            epistemicSource: (w.mediaPointer || w.image) ? 'photographed' : 'inferred',
+            epistemicSource: spatialEpistemicFor(w, 'inferred'),
             epistemicNote: w.mediaPointer
               ? `Work in ${b.name} via ${w.mediaPointer.pointer} (${w.mediaPointer.origin}).`
               : `Work in ${b.name}.`,
@@ -1728,7 +2245,7 @@ export function loadGitAgentRecord({
             pos: [x, rowsY[row], z],
             rotY: isLeft ? Math.PI / 2 : -Math.PI / 2,
             size: frameSizeFromAsset(w.mediaPointer, 0.72, 0.62, [0.50, 0.62]),
-            epistemicSource: (w.mediaPointer || w.image) ? 'photographed' : 'inferred',
+            epistemicSource: spatialEpistemicFor(w, 'inferred'),
             epistemicNote: w.mediaPointer
               ? `Work in ${b.name} via ${w.mediaPointer.pointer} (${w.mediaPointer.origin}).`
               : `Work in ${b.name}.`,
@@ -1752,6 +2269,46 @@ export function loadGitAgentRecord({
           items,
         })
       }
+    } else if (declaredBodyRoomIds.has(`body-${b.id}`)) {
+      const placeId = `body-${b.id}`
+      const pairsPerSide = Math.max(2, Math.ceil(bWorks.length / 2))
+      const W = 5.6
+      const D = Math.max(10.8, 4.3 + pairsPerSide * 1.95)
+      const items = bWorks.map((w, idx) => {
+        const left = idx % 2 === 0
+        const slot = Math.floor(idx / 2)
+        const z = -2.95 - slot * 1.88
+        const x = left ? -W / 2 + 0.06 : W / 2 - 0.06
+        return {
+          id: `hang-${w.id}`,
+          entityKind: 'work',
+          entityId: w.id,
+          pos: [x, 1.56, z],
+          rotY: left ? Math.PI / 2 : -Math.PI / 2,
+          size: frameSizeFromAsset(w.mediaPointer, 1.12, 1.42, [1.05, 1.38]),
+          epistemicSource: spatialEpistemicFor(w, 'inferred'),
+          epistemicNote: w.mediaPointer
+            ? `Work in ${b.name} via ${w.mediaPointer.pointer} (${w.mediaPointer.origin}).`
+            : `Work hung in ${b.name}.`,
+          sinceDate: w.created?.status === 'checked' ? w.created.date : null,
+        }
+      })
+      salonWings.push({
+        id: placeId,
+        title: b.name,
+        kind: 'restaged-room',
+        hasDatedItems: items.some((it) => Boolean(it.sinceDate)),
+        authorshipLayer: 'primary-agent',
+        namedByArtist: false,
+        geometry: {
+          width: W,
+          depth: D,
+          height: 3.1,
+          provenance: 'inferred',
+          note: `${b.name} gallery (${bWorks.length} ${bWorks.length === 1 ? 'work' : 'works'}).`,
+        },
+        items,
+      })
     } else {
       remainingWorks.push(...bWorks)
     }
@@ -1775,7 +2332,7 @@ export function loadGitAgentRecord({
         pos: [x, 1.56, z],
         rotY: left ? Math.PI / 2 : -Math.PI / 2,
         size: frameSizeFromAsset(w.mediaPointer, 1.12, 1.42, [1.05, 1.38]),
-        epistemicSource: (w.mediaPointer || w.image) ? 'photographed' : 'inferred',
+        epistemicSource: spatialEpistemicFor(w, 'inferred'),
         epistemicNote: w.mediaPointer
           ? `Work via ${w.mediaPointer.pointer} (${w.mediaPointer.origin}).`
           : 'Work hung in chamber.',
@@ -1811,7 +2368,9 @@ export function loadGitAgentRecord({
   const existingPlaceIds = new Set(places.map((p) => p.id))
   for (const ex of exhibitions) {
     if (!ex?.id) continue
-    const placeId = existingPlaceIds.has(ex.id) ? `exh-${ex.id}` : ex.id
+    const placeId = (existingPlaceIds.has(ex.id) || layoutMentionsPlaceId(`exh-${ex.id}`))
+      ? `exh-${ex.id}`
+      : ex.id
     if (existingPlaceIds.has(placeId)) continue
     if (ex.role === 'group' || ex.role === 'talk') continue
     if (exhibitionsWithStaticWorks.has(ex.id) && !ex.liveEndpoint) continue
@@ -1853,7 +2412,7 @@ export function loadGitAgentRecord({
         pos: [0, 1.58, -3.85],
         rotY: 0,
         size: frameSizeFromAsset(focalLiveWork.mediaPointer, 0.96, 0.96, [0.92, 0.92]),
-        epistemicSource: (focalLiveWork.mediaPointer || focalLiveWork.image) ? 'photographed' : 'plan',
+        epistemicSource: spatialEpistemicFor(focalLiveWork, 'plan'),
         epistemicNote: focalLiveWork.note?.value ?? `Live work shown at ${ex.title}.`,
         sinceDate: focalLiveWork.created?.status === 'checked' ? focalLiveWork.created.date : ex.opens,
       })
@@ -1933,7 +2492,7 @@ export function loadGitAgentRecord({
         depth: 16.0,
         height: 3.4,
         provenance: 'plan',
-        note: 'Walkable chronological index into all generated images & prompts (Studio, Chat, Eden, Manifestos).',
+        note: 'Walkable chronological index into generated archive images & prompts.',
       },
       items: [],
     })
@@ -1990,20 +2549,28 @@ export function loadGitAgentRecord({
     })
   }
 
-  // Compile declarative room guide notes from spatial/layout.json (`guideNotes: { [roomId]: { title?, era?, summary?, audioUrl? } }`)
+  // Compile declarative room guide notes and wall plaques from spatial/layout.json
   const compiledGuideNotes = {}
   if (customSpatial?.guideNotes && typeof customSpatial.guideNotes === 'object' && !Array.isArray(customSpatial.guideNotes)) {
     for (const [roomId, rawNote] of Object.entries(customSpatial.guideNotes)) {
       if (!roomId || !rawNote) continue
       if (typeof rawNote === 'string' && rawNote.trim()) {
-        compiledGuideNotes[roomId] = { summary: scrub(rawNote.trim()) }
+        compiledGuideNotes[roomId] = { summary: scrubPublic(rawNote.trim()) }
       } else if (typeof rawNote === 'object' && !Array.isArray(rawNote)) {
         const entry = {}
-        if (typeof rawNote.title === 'string' && rawNote.title.trim()) entry.title = scrub(rawNote.title.trim())
-        if (typeof rawNote.era === 'string' && rawNote.era.trim()) entry.era = scrub(rawNote.era.trim())
-        if (typeof rawNote.summary === 'string' && rawNote.summary.trim()) entry.summary = scrub(rawNote.summary.trim())
+        if (typeof rawNote.title === 'string' && rawNote.title.trim()) entry.title = scrubPublic(rawNote.title.trim())
+        if (typeof rawNote.era === 'string' && rawNote.era.trim()) entry.era = scrubPublic(rawNote.era.trim())
+        if (typeof rawNote.summary === 'string' && rawNote.summary.trim()) entry.summary = scrubPublic(rawNote.summary.trim())
         if (typeof rawNote.audioUrl === 'string' && rawNote.audioUrl.trim()) entry.audioUrl = String(rawNote.audioUrl).trim()
         if (Object.keys(entry).length > 0) compiledGuideNotes[roomId] = entry
+      }
+    }
+  }
+  const compiledWallPlaques = {}
+  if (customSpatial?.wallPlaques && typeof customSpatial.wallPlaques === 'object' && !Array.isArray(customSpatial.wallPlaques)) {
+    for (const [roomId, rawPlaque] of Object.entries(customSpatial.wallPlaques)) {
+      if (typeof rawPlaque === 'string' && rawPlaque.trim()) {
+        compiledWallPlaques[roomId] = scrubPublic(rawPlaque.trim())
       }
     }
   }
@@ -2016,7 +2583,7 @@ export function loadGitAgentRecord({
       const artistNamedSet = Array.isArray(customSpatial.artistNamedWings) ? new Set(customSpatial.artistNamedWings) : null
       for (const p of places) {
         if (typeof customSpatial.roomTitles[p.id] === 'string' && customSpatial.roomTitles[p.id].trim()) {
-          const cleanT = scrub(customSpatial.roomTitles[p.id].trim())
+          const cleanT = scrubPublic(customSpatial.roomTitles[p.id].trim())
           p.title = cleanT
           if (p.shortRailTitle) p.shortRailTitle = cleanT
           if (p.railTitle) p.railTitle = cleanT
@@ -2027,7 +2594,14 @@ export function loadGitAgentRecord({
     if (customSpatial.roomLabels && typeof customSpatial.roomLabels === 'object') {
       for (const p of places) {
         if (typeof customSpatial.roomLabels[p.id] === 'string') {
-          p.roomLabel = scrub(customSpatial.roomLabels[p.id].trim())
+          p.roomLabel = scrubPublic(customSpatial.roomLabels[p.id].trim())
+        }
+      }
+    }
+    if (Object.keys(compiledWallPlaques).length > 0) {
+      for (const p of places) {
+        if (compiledWallPlaques[p.id]) {
+          p.wallPlaque = compiledWallPlaques[p.id]
         }
       }
     }
@@ -2038,8 +2612,8 @@ export function loadGitAgentRecord({
         }
       }
     }
-    if (Array.isArray(customSpatial.wingOrder) && customSpatial.wingOrder.length > 0) {
-      const orderRank = new Map(customSpatial.wingOrder.map((id, i) => [id, i]))
+    if (explicitRoomOrder.length > 0) {
+      const orderRank = new Map(explicitRoomOrder.map((id, i) => [id, i]))
       places.sort((a, b) => (orderRank.get(a.id) ?? 999) - (orderRank.get(b.id) ?? 999))
     }
   }
@@ -2048,7 +2622,6 @@ export function loadGitAgentRecord({
   const workLookup = new Map(works.map((w) => [w.id, w]))
   const textLookup = new Map(texts.map((t) => [t.id, t]))
   const placeLookup = new Map(places.map((p) => [p.id, p]))
-  const rulingLookup = new Map(rulings.map((r) => [r.id, r]))
   const exLookup = new Map(exhibitions.map((e) => [e.id, e]))
   const workToPlace = new Map()
   for (const p of places) {
@@ -2061,9 +2634,9 @@ export function loadGitAgentRecord({
     if (!rawStop || typeof rawStop !== 'object') return null
     const kind = String(rawStop.kind ?? '').toLowerCase()
     const rawId = String(rawStop.id ?? '').trim()
-    const customCaption = typeof rawStop.caption === 'string' && rawStop.caption.trim() ? scrub(rawStop.caption.trim()) : null
+    const customCaption = typeof rawStop.caption === 'string' && rawStop.caption.trim() ? scrubPublic(rawStop.caption.trim()) : null
     if (!rawId) return null
-    const shortCommit = String(gitHead ?? 'local').slice(0, 7)
+    const shortCommit = formatCommitPin(gitHead)
 
     if (kind === 'work') {
       const w = workLookup.get(rawId)
@@ -2123,7 +2696,7 @@ export function loadGitAgentRecord({
       }
     }
     if (kind === 'ruling') {
-      const r = rulingLookup.get(rawId)
+      const r = resolvePublicRuling(rawId)
       if (!r) return null
       const p = places.find((x) => x.kind === 'reading-room')
       return {
@@ -2227,26 +2800,29 @@ export function loadGitAgentRecord({
     },
     entities: [{ id: agent.id, name: agent.name, kind: 'agent', layer: 'reviewed', body: 'self' }],
     sources: [{ id: 'git-record', ref: 'claims/claims.jsonl', layer: 'reviewed' }],
-    claims: visibleClaims.map((c) => ({
-      id: c.claim_id ?? slugify(`${c.subject}-${c.attribute}`),
-      body: 'self',
-      entity: c.subject ?? agent.id,
-      entityName: agent.name,
-      entityKind: 'agent',
-      predicate: c.attribute ?? 'claim',
-      value: c.value,
-      valueText: scrub(String(c.value ?? '')),
-      status: c.status === 'settled' ? 'checked' : (c.status ?? 'unverified'),
-      stated_by: c.author_kind ?? null,
-      sources: [c.source ?? 'claims/claims.jsonl'],
-      sourceDetails: [{ id: c.source ?? 'claims', ref: c.source ?? 'claims/claims.jsonl' }],
-      visibility: c.telling ?? 'public',
-      recorded_at: toIsoDate(c.ts_recorded, recordDate),
-      supersedes: c.supersedes ?? null,
-      retired_wordings: [],
-      layer: 'reviewed',
-      sourceFile: 'claims/claims.jsonl',
-    })),
+    claims: visibleClaims.map((c) => {
+      const cleanVal = scrubPublicValue(c.value)
+      return {
+        id: c.claim_id ?? slugify(`${c.subject}-${c.attribute}`),
+        body: 'self',
+        entity: c.subject ?? agent.id,
+        entityName: agent.name,
+        entityKind: 'agent',
+        predicate: c.attribute ?? 'claim',
+        value: cleanVal,
+        valueText: typeof cleanVal === 'string' ? cleanVal : scrubPublic(String(cleanVal ?? '')),
+        status: c.status === 'settled' ? 'checked' : (c.status ?? 'unverified'),
+        stated_by: c.author_kind ?? null,
+        sources: [c.source ?? 'claims/claims.jsonl'],
+        sourceDetails: [{ id: c.source ?? 'claims', ref: c.source ?? 'claims/claims.jsonl' }],
+        visibility: c.telling ?? 'public',
+        recorded_at: toIsoDate(c.ts_recorded, recordDate),
+        supersedes: c.supersedes ?? null,
+        retired_wordings: [],
+        layer: 'reviewed',
+        sourceFile: 'claims/claims.jsonl',
+      }
+    }),
   }
 
   const rec = {
@@ -2292,18 +2868,21 @@ export function loadGitAgentRecord({
       selfRevisionsSurfaced: selfRevisions.length,
       spatialExhibitions: availableExhibitions,
       ...(Object.keys(compiledGuideNotes).length > 0 ? { guideNotes: compiledGuideNotes } : {}),
+      ...(Object.keys(compiledWallPlaques).length > 0 ? { wallPlaques: compiledWallPlaques } : {}),
       ...(cleanWelcomeIntro ? { welcomeIntro: cleanWelcomeIntro } : {}),
       spatialLayout: customSpatial
         ? {
             present: true,
             schemaVersion: customSpatial.schemaVersion ?? 'cultural-agent.spatial/v1',
             activeExhibition,
-            wingOrder: customSpatial.wingOrder ?? null,
+            roomOrder: customSpatial.roomOrder ?? customSpatial.wingOrder ?? null,
+            wingOrder: customSpatial.wingOrder ?? customSpatial.roomOrder ?? null,
             campusZones: customSpatial.campusZones ?? null,
             pinnedRulings: pinnedRefs.size,
             featuredWorks: featuredWorkSet.size,
             featuredTexts: Array.isArray(customSpatial.featuredTextIds) ? customSpatial.featuredTextIds.length : 0,
             ...(Object.keys(compiledGuideNotes).length > 0 ? { guideNotes: compiledGuideNotes } : {}),
+            ...(Object.keys(compiledWallPlaques).length > 0 ? { wallPlaques: compiledWallPlaques } : {}),
             ...(cleanWelcomeIntro ? { welcomeIntro: cleanWelcomeIntro } : {}),
             ratifiedBy: customSpatial.ratifiedBy ?? null,
             ratifiedAt: customSpatial.ratifiedAt ?? null,

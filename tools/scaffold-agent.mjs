@@ -11,7 +11,8 @@
 //   - Initializes `git init -b main` if `.git` does not exist yet.
 //
 // Usage:
-//   node tools/scaffold-agent.mjs --id <slug> --name "<Display Name>" [--tagline "<Practice Summary>"] [--dir <outputDir>] [--skin vitrine|monolith|atelier|salon]
+//   node tools/scaffold-agent.mjs --id <slug> --name "<Display Name>" [--tagline "<Practice Summary>"] [--dir <outputDir>] [--skin vitrine|obsidian|monochrome|linen|slate]
+//   node tools/scaffold-agent.mjs --seal <recordDir>
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -19,7 +20,8 @@ import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { deflateSync } from 'node:zlib'
 
-const ALLOWED_SKINS = new Set(['vitrine', 'monolith', 'atelier', 'salon', 'monochrome', 'linen', 'slate', 'obsidian'])
+const ALLOWED_SKINS = new Set(['vitrine', 'obsidian', 'monochrome', 'linen', 'slate'])
+const GIT_SHA_RE = /^[a-f0-9]{40}$/i
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256)
@@ -133,6 +135,7 @@ function slugifyId(raw) {
 
 export function printUsage() {
   console.log(`Usage: node tools/scaffold-agent.mjs --id <slug> --name "<Display Name>" [options]
+       node tools/scaffold-agent.mjs --seal <recordDir>
 
 Scaffolds a complete, ready-to-boot plain-Git <slug>-record/ directory for sol27.
 
@@ -141,7 +144,8 @@ Options:
   --name "<Display Name>"  Artist or cultural agent display name
   --tagline "<Summary>"    One-line practice summary (optional)
   --dir <outputDir>        Target directory (default: ./<slug>-record)
-  --skin <skin>            Gallery skin: vitrine | monolith | atelier | salon (default: vitrine)
+  --skin <skin>            Gallery skin: vitrine | obsidian | monochrome | linen | slate (default: vitrine)
+  --seal <recordDir>       Recompute MANIFEST.json checksums and current Git HEAD SHA for an existing record
   -h, --help               Show this help message and exit
 `)
 }
@@ -153,6 +157,7 @@ export function parseArgs(argv) {
     tagline: '',
     dir: '',
     skin: 'vitrine',
+    seal: '',
     help: false,
   }
   const positionals = []
@@ -170,6 +175,9 @@ export function parseArgs(argv) {
     else if (a.startsWith('--out=')) out.dir = a.slice(6)
     else if (a === '--skin' && argv[i + 1]) out.skin = argv[++i].trim().toLowerCase()
     else if (a.startsWith('--skin=')) out.skin = a.slice(7).trim().toLowerCase()
+    else if (a === '--seal' && argv[i + 1]) out.seal = argv[++i]
+    else if (a.startsWith('--seal=')) out.seal = a.slice(7)
+    else if (a === '--seal') out.seal = '.'
     else if (!a.startsWith('-')) positionals.push(a)
   }
   if (!out.id && positionals[0]) out.id = positionals[0]
@@ -192,6 +200,38 @@ function initGitRepoIfMissing(absDir) {
   }
 }
 
+function readGitHeadSha(absDir) {
+  try {
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: absDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    return GIT_SHA_RE.test(sha) ? sha.toLowerCase() : null
+  } catch {
+    return null
+  }
+}
+
+function createInitialGitCommit(absDir) {
+  try {
+    execFileSync('git', ['add', '-A'], { cwd: absDir, stdio: 'ignore' })
+    execFileSync(
+      'git',
+      [
+        '-c', 'user.name=sol27',
+        '-c', 'user.email=archive@sol27.local',
+        'commit',
+        '-m', 'chore: initial spirit-record/1.0 archive',
+      ],
+      { cwd: absDir, stdio: 'ignore' },
+    )
+    return readGitHeadSha(absDir)
+  } catch {
+    return readGitHeadSha(absDir)
+  }
+}
+
 /**
  * Scaffold a complete plain-Git `<slug>-record/` directory on disk.
  */
@@ -206,7 +246,11 @@ export function scaffoldAgentRecord({
 } = {}) {
   const slug = slugifyId(id || name)
   const displayName = String(name || slug.toUpperCase()).trim()
-  const chosenSkin = ALLOWED_SKINS.has(String(skin).toLowerCase()) ? String(skin).toLowerCase() : 'vitrine'
+  const rawSkin = String(skin ?? 'vitrine').trim().toLowerCase()
+  if (!ALLOWED_SKINS.has(rawSkin)) {
+    throw new Error(`Invalid --skin "${skin}". Allowed skins: ${[...ALLOWED_SKINS].join(', ')}`)
+  }
+  const chosenSkin = rawSkin
   const practiceSummary = String(
     tagline || `${displayName} — visual studies, studio writing, and canonical record.`,
   ).trim()
@@ -313,7 +357,7 @@ export function scaffoldAgentRecord({
           bytes: plate1.bytes,
           width: plate1.width,
           height: plate1.height,
-          epistemic_source: 'photographed',
+          epistemic_source: 'born-digital',
         },
       ],
     },
@@ -343,7 +387,7 @@ export function scaffoldAgentRecord({
           bytes: plate2.bytes,
           width: plate2.width,
           height: plate2.height,
-          epistemic_source: 'photographed',
+          epistemic_source: 'born-digital',
         },
       ],
     },
@@ -436,15 +480,21 @@ export function scaffoldAgentRecord({
   const spatialLayout = {
     schemaVersion: 'cultural-agent.spatial/v1',
     skin: chosenSkin,
-    wingOrder: ['works-primary', 'practice-hall', 'reading-room'],
+    roomOrder: ['body-founding-studies', 'practice-hall', 'reading-room'],
+    wingOrder: ['body-founding-studies', 'practice-hall', 'reading-room'],
     roomTitles: {
-      'works-primary': 'Founding Studies',
+      'body-founding-studies': 'Founding Studies',
       'practice-hall': 'Studio Writing',
       'reading-room': 'Self & Rulings',
     },
+    wallPlaques: {
+      'body-founding-studies': `Inaugural visual studies by ${displayName}, hung from content-addressed SHA-256 PNG plates.`,
+      'practice-hall': `Essays, manifestos, and studio notes authored alongside ${displayName}'s visual work.`,
+      'reading-room': `Public artist statement and standing archival rulings held by ${displayName}.`,
+    },
     welcomeIntro: practiceSummary,
     guideNotes: {
-      'works-primary': {
+      'body-founding-studies': {
         era: year,
         summary: `Inaugural visual studies by ${displayName}, hung from content-addressed SHA-256 PNG plates.`,
       },
@@ -462,11 +512,12 @@ export function scaffoldAgentRecord({
   }
   writeFileSync(join(absDir, 'spatial', 'layout.json'), JSON.stringify(spatialLayout, null, 2) + '\n', 'utf8')
 
-  // 7. Seal canonical `spirit-record/1.0` MANIFEST.json so record passes `sol27` 10/10 verification out of the box
-  writeSpiritRecordManifest(absDir)
-
-  // 8. Initialize Git repository (`git init -b main`) if `.git` does not exist yet
+  // 7. Initialize Git repository (`git init -b main`) and create the initial commit
   const gitInitialized = initGitRepoIfMissing(absDir)
+  const gitHead = createInitialGitCommit(absDir)
+
+  // 8. Seal canonical `spirit-record/1.0` MANIFEST.json with the real 40-char Git commit SHA
+  writeSpiritRecordManifest(absDir, { gitHead })
 
   return {
     recordDir: absDir,
@@ -475,6 +526,7 @@ export function scaffoldAgentRecord({
     tagline: practiceSummary,
     skin: chosenSkin,
     gitInitialized,
+    gitHead,
     casAssets: [
       { id: `${slug}-study-01`, sha256: plate1.sha256, bytes: plate1.bytes },
       { id: `${slug}-study-02`, sha256: plate2.sha256, bytes: plate2.bytes },
@@ -509,7 +561,7 @@ function readJsonlLines(filePath) {
     .map((l) => JSON.parse(l))
 }
 
-export function writeSpiritRecordManifest(recordDir) {
+export function writeSpiritRecordManifest(recordDir, { gitHead = null } = {}) {
   const absDir = resolve(recordDir)
   const agentJsonPath = join(absDir, 'agent.json')
   const agent = existsSync(agentJsonPath) ? JSON.parse(readFileSync(agentJsonPath, 'utf8')) : {}
@@ -522,13 +574,16 @@ export function writeSpiritRecordManifest(recordDir) {
   const rulings = readJsonlLines(join(absDir, 'rulings', 'register.jsonl'))
   const claims = readJsonlLines(join(absDir, 'claims', 'claims.jsonl'))
   const relations = readJsonlLines(join(absDir, 'relations', 'relations.jsonl'))
+  const resolvedHead = (typeof gitHead === 'string' && GIT_SHA_RE.test(gitHead.trim()))
+    ? gitHead.trim().toLowerCase()
+    : (readGitHeadSha(absDir) ?? 'uninitialized')
 
   const manifest = {
     format: 'spirit-record/1.0',
     agent_id: agentId,
     display_name: String(agent.displayName || agent.name || agentId),
     generated_at: new Date().toISOString(),
-    git_head: 'uninitialized',
+    git_head: resolvedHead,
     instance: {
       number: 1,
       description: 'New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test.',
@@ -563,17 +618,32 @@ if (isDirectRun) {
     printUsage()
     process.exit(0)
   }
-  if (!args.id && !args.name) {
-    printUsage()
+  try {
+    if (args.seal) {
+      const targetDir = resolve(args.seal === '.' && args.dir ? args.dir : args.seal)
+      if (!existsSync(targetDir)) {
+        throw new Error(`Record directory not found: ${targetDir}`)
+      }
+      const mf = writeSpiritRecordManifest(targetDir)
+      console.log(`PASS sealed ${join(targetDir, 'MANIFEST.json')} (agent=${mf.agent_id}, git_head=${mf.git_head}, files=${Object.keys(mf.files).length})`)
+      process.exit(0)
+    }
+    if (!args.id && !args.name) {
+      printUsage()
+      process.exit(2)
+    }
+    const res = scaffoldAgentRecord({
+      id: args.id || args.name,
+      name: args.name || args.id,
+      tagline: args.tagline,
+      dir: args.dir,
+      skin: args.skin,
+    })
+    const commitNote = res.gitHead ? `, commit=${res.gitHead.slice(0, 7)}` : ''
+    console.log(`PASS scaffolded ${res.recordDir} (agent=${res.agentId}, skin=${res.skin}${commitNote}, cas=${res.casAssets.length} PNGs)`)
+    console.log(`Next steps:\n  node record/validate.mjs --strict "${res.recordDir}"\n  node server.mjs --record-dir "${res.recordDir}"`)
+  } catch (err) {
+    console.error(`scaffold error: ${err?.message ?? err}`)
     process.exit(2)
   }
-  const res = scaffoldAgentRecord({
-    id: args.id || args.name,
-    name: args.name || args.id,
-    tagline: args.tagline,
-    dir: args.dir,
-    skin: args.skin,
-  })
-  console.log(`PASS scaffolded ${res.recordDir} (agent=${res.agentId}, skin=${res.skin}, cas=${res.casAssets.length} PNGs)`)
-  console.log(`Next steps:\n  node record/validate.mjs "${res.recordDir}"\n  node server.mjs --record-dir "${res.recordDir}"`)
 }

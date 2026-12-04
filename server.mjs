@@ -10,7 +10,7 @@
 //       * Stewards auth is FORCE-LOCKED to () => false (fail-closed 403 on ?stewards=1).
 //
 // Usage:
-//   node server.mjs [--host 127.0.0.1] [--port 4838] [--record-dir ./example-record] [--cas-dir /path] [--mount-prefix /spatial] [--no-legacy]
+//   node server.mjs [--host 127.0.0.1] [--port 4838] [--record-dir ./example-record] [--cas-dir /path] [--mount-prefix /spatial] [--no-legacy] [--studio-preview]
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createSpatialPackServer } from './src/pack-handler.mjs'
@@ -20,6 +20,7 @@ import { createExtraAgentSource } from './tools/monograph-adapter.mjs'
 function parseArgs(argv) {
   const out = {
     legacy: process.env.SOLWORLD_DISABLE_LEGACY !== '1',
+    studioPreview: process.env.SOL27_STUDIO_PREVIEW === '1' || process.env.SOLWORLD_STUDIO_PREVIEW === '1',
     viewingRoom: process.env.SOLWORLD_VIEWING_ROOM === '1',
     viewingRoomConfig: process.env.SOLWORLD_VIEWING_ROOM_CONFIG ?? '',
     extraAgentSpecs: [],
@@ -34,6 +35,7 @@ function parseArgs(argv) {
     else if (a === '--host' && argv[i + 1]) out.host = argv[++i]
     else if (a === '--port' && argv[i + 1]) out.port = Number(argv[++i])
     else if (a === '--no-legacy') out.legacy = false
+    else if (a === '--studio-preview') out.studioPreview = true
     else if (a === '--viewing-room') out.viewingRoom = true
     else if (a === '--viewing-room-config' && argv[i + 1]) out.viewingRoomConfig = argv[++i]
     else if (a === '--extra-agent' && argv[i + 1]) out.extraAgentSpecs.push(argv[++i])
@@ -44,6 +46,10 @@ function parseArgs(argv) {
 const args = parseArgs(process.argv.slice(2))
 const HOST = args.host ?? process.env.HOST ?? '127.0.0.1'
 const PORT = Number(args.port ?? process.env.PORT ?? 4838)
+if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) {
+  console.error(`[sol27] Invalid port "${args.port ?? process.env.PORT}". Use an integer between 1 and 65535 (e.g. PORT=4839 npm run dev).`)
+  process.exit(1)
+}
 const isLoopbackOnly = HOST === '127.0.0.1' || HOST === 'localhost' || HOST === '::1'
 const enableLegacyRoutes = isLoopbackOnly && Boolean(args.legacy)
 
@@ -90,6 +96,8 @@ if (isLoopbackOnly) {
   }
 }
 
+const studioPreviewMode = isLoopbackOnly && (Boolean(args.studioPreview) || Object.keys(extraAgents).length > 0)
+
 const { server, source } = createSpatialPackServer({
   recordDir: resolvedRecordDir,
   ...(resolvedCasDir ? { casDir: resolvedCasDir } : {}),
@@ -98,7 +106,7 @@ const { server, source } = createSpatialPackServer({
   mountPrefix: args.mountPrefix ?? process.env.MOUNT_PREFIX ?? '',
   enableLegacyRoutes,
   publicOnly: !enableLegacyRoutes,
-  studioPreviewMode: isLoopbackOnly,
+  studioPreviewMode,
   viewingRoom,
   extraAgents,
   maxPublicWidth: isLoopbackOnly
@@ -114,6 +122,16 @@ const { server, source } = createSpatialPackServer({
 })
 
 const info = source.getPackInfo()
+
+server.on('error', (err) => {
+  if (err?.code === 'EADDRINUSE') {
+    const altPort = PORT > 0 && PORT < 65535 ? PORT + 1 : 4839
+    console.error(`Port ${PORT} is already in use. Retry with PORT=${altPort} npm run dev or node server.mjs --port ${altPort}`)
+    process.exit(1)
+  }
+  console.error(`[sol27] Failed to start server on ${HOST}:${PORT}: ${err?.message ?? err}`)
+  process.exit(1)
+})
 
 server.listen(PORT, HOST, () => {
   const gitTag = info.drivers.gitRecord.available

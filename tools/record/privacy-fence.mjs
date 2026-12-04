@@ -4,14 +4,93 @@
 import { join } from 'node:path'
 import { readJsonSafe, slugify } from './normalizers.mjs'
 
-export const CURRENCY_RE = /(?:[$€£]\s?\d[\d.,]*|\b(?:USD|EUR|GBP)\s?\d[\d.,]*)/gi
-export const GENERIC_STREET_ADDR_RE = /\b\d{1,5}\s+[A-Z][A-Za-z0-9.-]*(?:\s+[A-Z][A-Za-z0-9.-]*){0,3}\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Ln|Lane|Dr|Drive|Ct|Court|Pl|Place)\b\.?/g
-export const LOCAL_FS_PATH_RE = /\/(?:Users|home)\/[A-Za-z0-9._-]+(?:\/[^\s"'`),;>\]]*[^\s"'`),;>\].,!?:])?/g
+export const CURRENCY_RE = /(?:[$€£¥]\s?\d+(?:[.,]\d+)*|\b(?:USD|EUR|GBP|CHF|JPY)\s?\d+(?:[.,]\d+)*|\b\d+(?:[.,]\d+)*\s?(?:[$€£¥]|(?:USD|EUR|GBP|CHF|JPY)\b))/gi
+
+const STREET_PREFIX_KW = '(?:[Rr]ue|[Aa]venue|[Aa]ve\\.?|[Bb]oulevard|[Bb]lvd\\.?|[Ii]mpasse|[Aa]ll[eé]e|[Qq]uai|[Pp]assage|[Pp]lace|[Cc]ours|[Cc]hemin|[Rr]oute|[Vv]ia|[Vv]iale|[Cc]orso|[Pp]iazza|[Cc]alle|[Cc]arrera|[Ss]trasse|[Ss]traße)'
+const STREET_SUFFIX_KW = '(?:[Ss]t|[Ss]treet|[Aa]ve|[Aa]venue|[Rr]d|[Rr]oad|[Bb]lvd|[Bb]oulevard|[Ll]n|[Ll]ane|[Dd]r|[Dd]rive|[Cc]t|[Cc]ourt|[Pp]l|[Pp]lace|[Ww]ay|[Tt]errace|[Tt]er|[Pp]kwy|[Pp]arkway|[Ss]trasse|[Ss]traße|[Ss]tr|[Gg]asse|[Aa]llee|[Pp]latz)'
+const STREET_PARTICLES = "(?:de\\s+la|de\\s+l['’]|des|du|de|d['’]|del|della|delle|dei|degli|di|da|la|le|les|el|los|las|van|von|der|den)"
+
+export const GENERIC_STREET_ADDR_RE = new RegExp(
+  [
+    // Prefix style with leading house number: "14, Rue des Martyrs", "28 Avenue Montaigne", "5 Via del Corso"
+    `\\b\\d{1,5}[A-Za-z]?(?:\\s*,\\s*|\\s+)${STREET_PREFIX_KW}\\s+(?:${STREET_PARTICLES}\\s+)?[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9.'’-]*(?:(?:\\s+${STREET_PARTICLES})?\\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9.'’-]*){0,4}\\b`,
+    // Prefix style with trailing house number: "Rue des Martyrs 14", "Via del Corso, 5A"
+    `\\b${STREET_PREFIX_KW}\\s+(?:${STREET_PARTICLES}\\s+)?[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9.'’-]*(?:(?:\\s+${STREET_PARTICLES})?\\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9.'’-]*){0,3}(?:\\s*,\\s*|\\s+)\\d{1,5}[A-Za-z]?\\b`,
+    // Suffix style with alphanumeric house number: "221B Baker Street", "142 Mercer Street", "422 Broome Street"
+    `\\b\\d{1,5}[A-Za-z]?(?:-\\d{1,4})?\\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9.'’-]*(?:\\s+(?:[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9.'’-]*|\\d{1,3}(?:st|nd|rd|th))){0,3}\\s+${STREET_SUFFIX_KW}\\b\\.?`,
+    // German/compound street names with house number before or after: "12 Bahnhofstrasse", "Bahnhofstraße 12B"
+    `\\b\\d{1,5}[A-Za-z]?(?:\\s*,\\s*|\\s+)[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9'-]+(?:strasse|straße|gasse|allee|platz)\\b`,
+    `\\b[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9'-]+(?:strasse|straße|gasse|allee|platz)(?:\\s*,\\s*|\\s+)\\d{1,5}[A-Za-z]?\\b`,
+  ].join('|'),
+  'g',
+)
+
+export const LOCAL_FS_PATH_RE = /(?:\/(?:Users|home|Volumes)\/[A-Za-z0-9._-]+(?:\/[^\s"'`),;>\]]*[^\s"'`),;>\].,!?:])?|\b[A-Za-z]:[\\/]+(?:Users|home)[\\/]+[^\s"'`),;>\]]*[^\s"'`),;>\].,!?:])/g
 export const PRIVATE_SCOPE_RE = /^(?:stays_with:|confided:|private_self$)/i
 const REDOS_NESTED_QUANTIFIER_RE = /\([^)]*[+*?][^)]*\)[+*?]|\([^)]*\|[^)]*\)[+*]{2,}/
 
+const DIACRITIC_FOLD_CLASS = {
+  a: '[aàáâãäåāăą]',
+  c: '[cçćĉċč]',
+  d: '[dďđ]',
+  e: '[eéèêëēĕėęě]',
+  g: '[gĝğġģ]',
+  i: '[iìíîïĩīĭįı]',
+  l: '[lĺļľŀł]',
+  n: '[nñńņň]',
+  o: '[oòóôõöøōŏő]',
+  r: '[rŕŗř]',
+  s: '[sśŝşšß]',
+  t: '[tţťŧ]',
+  u: '[uùúûüũūŭůűų]',
+  y: '[yýÿŷ]',
+  z: '[zźżž]',
+}
+
+const GENERIC_VENUE_STOPWORDS = new Set([
+  'gallery', 'museum', 'space', 'hall', 'studio', 'center', 'centre',
+  'house', 'room', 'pavilion', 'kunsthalle', 'foundation', 'institute',
+  'london', 'paris', 'berlin', 'munich', 'tokyo', 'zurich', 'basel', 'venice', 'new', 'york',
+])
+
+function isTruthyFlag(val) {
+  return val === true || (typeof val === 'string' && val.trim().toLowerCase() === 'true')
+}
+
+function isFalsyFlag(val) {
+  return val === false || (typeof val === 'string' && val.trim().toLowerCase() === 'false')
+}
+
 export function normalizeForMarkerScan(text) {
-  return String(text ?? '').normalize('NFKC')
+  return String(text ?? '').normalize('NFKC').replace(/\p{Cf}/gu, '')
+}
+
+function foldForEmbargo(text) {
+  return normalizeForMarkerScan(text)
+    .normalize('NFD')
+    .replace(/\p{Mn}/gu, '')
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function buildAccentInsensitivePhraseRegex(phrase) {
+  const folded = foldForEmbargo(phrase)
+  if (folded.length < 4) return null
+  let body = ''
+  for (const ch of folded) {
+    if (ch === ' ') {
+      body += '(?:\\p{Cf}|\\s)+'
+      continue
+    }
+    const lower = ch.toLowerCase()
+    if (DIACRITIC_FOLD_CLASS[lower]) {
+      body += `${DIACRITIC_FOLD_CLASS[lower]}(?:\\p{Mn})*`
+    } else {
+      body += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    }
+  }
+  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'iu')
 }
 
 export function compileSafeMarkerPattern(src) {
@@ -55,20 +134,26 @@ export function scrubText(text, patterns = []) {
   if (typeof text !== 'string') return text
   let out = normalizeForMarkerScan(text)
   for (const re of patterns) {
+    re.lastIndex = 0
     out = out.replace(re, '[redacted]')
   }
+  LOCAL_FS_PATH_RE.lastIndex = 0
   out = out.replace(LOCAL_FS_PATH_RE, '[redacted]')
   return out
 }
 
 export function scrubStreetAddress(text) {
   if (typeof text !== 'string') return text
-  return text.replace(GENERIC_STREET_ADDR_RE, '[address withheld]')
+  const cleaned = text.replace(/\p{Cf}/gu, '')
+  GENERIC_STREET_ADDR_RE.lastIndex = 0
+  return cleaned.replace(GENERIC_STREET_ADDR_RE, '[address withheld]')
 }
 
 export function stripPrices(str) {
   if (typeof str !== 'string') return str
-  return str.replace(CURRENCY_RE, '[price omitted]').trim()
+  const cleaned = str.replace(/\p{Cf}/gu, '')
+  CURRENCY_RE.lastIndex = 0
+  return cleaned.replace(CURRENCY_RE, '[price omitted]').trim()
 }
 
 export function scrubRetiredPublicCopy(str) {
@@ -78,8 +163,9 @@ export function scrubRetiredPublicCopy(str) {
 
 export function isStreetVenue(str) {
   if (typeof str !== 'string' || !str.trim()) return false
+  const cleaned = str.replace(/\p{Cf}/gu, '')
   GENERIC_STREET_ADDR_RE.lastIndex = 0
-  return GENERIC_STREET_ADDR_RE.test(str)
+  return GENERIC_STREET_ADDR_RE.test(cleaned)
 }
 
 export function isEmbargoedSlug(slug, heldExhibitionSlugs = null) {
@@ -89,39 +175,84 @@ export function isEmbargoedSlug(slug, heldExhibitionSlugs = null) {
 
 export function isEmbargoedExhibition(ex, _slug, embargoHorizon) {
   if (!ex || typeof ex !== 'object') return false
-  if (ex.public === false) return true
-  if (ex.embargo === true || ex.unannounced === true) return true
+  if (isFalsyFlag(ex.public)) return true
+  if (isTruthyFlag(ex.embargo) || isTruthyFlag(ex.unannounced)) return true
   const t = String(ex.telling ?? '').trim()
-  if (t === 'stewards' || PRIVATE_SCOPE_RE.test(t)) return true
-  if (ex.dateApproximate === true) return true
-  if (typeof ex.opens === 'string' && embargoHorizon && ex.opens > embargoHorizon) return true
+  if (t.toLowerCase() === 'stewards' || PRIVATE_SCOPE_RE.test(t)) return true
+  if (isTruthyFlag(ex.dateApproximate)) return true
+  // Only apply embargoHorizon when `public` is unset/ambiguous and `embargo` is not explicitly false.
+  const explicitlyPublic = isTruthyFlag(ex.public)
+  const explicitlyNotEmbargoed = isFalsyFlag(ex.embargo)
+  if (!explicitlyPublic && !explicitlyNotEmbargoed && typeof ex.opens === 'string' && embargoHorizon && ex.opens > embargoHorizon) {
+    return true
+  }
   return false
 }
 
 export function buildEmbargoedVenuePatterns(rawExhList = [], heldExhibitionSlugs = new Set()) {
-  return (Array.isArray(rawExhList) ? rawExhList : [])
-    .filter((ex) => {
-      if (!ex || typeof ex !== 'object') return false
-      const exSlug = slugify(ex.id ?? ex.slug ?? ex.title, '')
-      return ex.public === false || ex.embargo === true || ex.unannounced === true || heldExhibitionSlugs.has(exSlug)
-    })
-    .flatMap((ex) => {
-      const tokens = []
-      const title = String(ex.title ?? '').trim()
-      const venue = String(ex.venue ?? '').trim()
-      if (title.length >= 4) tokens.push(title)
-      const firstWord = venue.split(/[,\s.]+/)[0]?.trim()
-      if (firstWord && firstWord.length >= 5 && !/^(?:gallery|museum|space|hall|studio|london|paris|berlin|munich|tokyo|new)$/i.test(firstWord)) {
-        tokens.push(firstWord)
+  const seen = new Set()
+  const patterns = []
+  const addPhrase = (raw) => {
+    const phrase = String(raw ?? '').trim()
+    const folded = foldForEmbargo(phrase)
+    if (folded.length < 4) return
+    const key = folded.toLowerCase()
+    if (GENERIC_VENUE_STOPWORDS.has(key)) return
+    if (seen.has(key)) return
+    seen.add(key)
+    const re = buildAccentInsensitivePhraseRegex(phrase)
+    if (re) patterns.push(re)
+  }
+
+  for (const ex of Array.isArray(rawExhList) ? rawExhList : []) {
+    if (!ex || typeof ex !== 'object') continue
+    const exSlug = slugify(ex.id ?? ex.slug ?? ex.title, '')
+    if (!isEmbargoedExhibition(ex, exSlug) && !heldExhibitionSlugs.has(exSlug)) continue
+    addPhrase(ex.title)
+    const venue = String(ex.venue ?? '').trim()
+    if (venue) {
+      addPhrase(venue)
+      if (venue.includes(',')) {
+        const leading = venue.split(',')[0].trim()
+        if (leading.length >= 4) addPhrase(leading)
       }
-      return tokens
-    })
-    .map((tok) => new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'))
+    }
+  }
+  return patterns
+}
+
+export function matchesEmbargoPatterns(text, patterns = []) {
+  if (typeof text !== 'string' || !text || !Array.isArray(patterns) || patterns.length === 0) return false
+  const clean = normalizeForMarkerScan(text)
+  for (const re of patterns) {
+    if (!(re instanceof RegExp)) continue
+    re.lastIndex = 0
+    if (re.test(clean)) return true
+  }
+  return false
+}
+
+export function objectMatchesEmbargoPatterns(obj, patterns = [], seen = new WeakSet()) {
+  if (!Array.isArray(patterns) || patterns.length === 0 || obj == null) return false
+  if (typeof obj === 'string') return matchesEmbargoPatterns(obj, patterns)
+  if (typeof obj !== 'object') return false
+  if (seen.has(obj)) return false
+  seen.add(obj)
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      if (objectMatchesEmbargoPatterns(item, patterns, seen)) return true
+    }
+    return false
+  }
+  for (const val of Object.values(obj)) {
+    if (objectMatchesEmbargoPatterns(val, patterns, seen)) return true
+  }
+  return false
 }
 
 export function isExcludedWork(row) {
   if (!row || typeof row !== 'object') return false
-  if (row.excluded === true || row.public === false) return true
+  if (isTruthyFlag(row.excluded) || isFalsyFlag(row.public)) return true
   if (row.written_by === 'second_writer') return true
   return false
 }
@@ -132,9 +263,30 @@ export function hasValidHybridConsent(row, rawRulings = []) {
   const req = row?.consent?.requiredApprovals
   if (!Array.isArray(req) || req.length === 0) return true
   const approvals = Array.isArray(row?.consent?.approvals) ? row.consent.approvals : []
+  const rulingsList = Array.isArray(rawRulings) ? rawRulings : []
+  const supersededRefs = new Set()
+  for (const r of rulingsList) {
+    const sup = typeof r?.supersedes === 'string' ? r.supersedes.trim() : ''
+    if (sup && sup !== String(r.ref ?? '') && sup !== String(r.id ?? '')) {
+      supersededRefs.add(sup)
+    }
+  }
   const ratifiedSelfRefs = new Set(
-    (rawRulings ?? [])
-      .filter((r) => r?.written_by === 'self' && r?.ratified === true)
+    rulingsList
+      .filter((r) => {
+        if (r?.written_by !== 'self' || r?.ratified !== true) return false
+        if (isFalsyFlag(r?.standing)) return false
+        const status = String(r?.status ?? '').trim().toLowerCase()
+        if (status === 'superseded' || status === 'retired' || status === 'revoked' || status === 'withdrawn') {
+          return false
+        }
+        const refStr = r?.ref ? String(r.ref) : ''
+        const idStr = r?.id ? String(r.id) : ''
+        if ((refStr && supersededRefs.has(refStr)) || (idStr && supersededRefs.has(idStr))) {
+          return false
+        }
+        return true
+      })
       .flatMap((r) => [r.ref, r.id].filter(Boolean).map((x) => String(x))),
   )
   for (const party of req) {
@@ -142,8 +294,9 @@ export function hasValidHybridConsent(row, rawRulings = []) {
     if (matches.length === 0) return false
     const latest = matches[matches.length - 1]
     if (latest?.status !== 'approved') return false
-    if (String(party).startsWith('agent:')) {
-      const ref = String(latest.rulingRef ?? latest.ruling_ref ?? '')
+    const partyStr = String(party ?? '').trim()
+    const ref = String(latest.rulingRef ?? latest.ruling_ref ?? '').trim()
+    if (partyStr === 'agent' || partyStr.startsWith('agent:') || ref) {
       if (!ref || !ratifiedSelfRefs.has(ref)) return false
     }
   }
@@ -151,7 +304,13 @@ export function hasValidHybridConsent(row, rawRulings = []) {
 }
 
 export function isRowPublicRuling(row) {
-  return row?.public === true || row?.telling === 'public'
+  if (!row || typeof row !== 'object') return false
+  if (isFalsyFlag(row.public)) return false
+  const t = String(row.telling ?? '').trim()
+  if (t.toLowerCase() === 'stewards' || t.toLowerCase() === 'private_self' || PRIVATE_SCOPE_RE.test(t)) {
+    return false
+  }
+  return row.public === true || t === 'public'
 }
 
 export function isClaimAllowedForMode(row, includeStewards = false) {
@@ -163,10 +322,14 @@ export function isClaimAllowedForMode(row, includeStewards = false) {
 }
 
 export function isRulingAllowedForMode(row, includeStewards = false) {
-  const t = String(row?.telling ?? '').trim()
+  if (!row || typeof row !== 'object') return false
+  const t = String(row.telling ?? '').trim()
   if (PRIVATE_SCOPE_RE.test(t)) return false
+  if (!includeStewards) {
+    return isRowPublicRuling(row) && row.ratified === true && row.written_by === 'self'
+  }
   if (isRowPublicRuling(row)) return true
-  if (includeStewards && (!t || t === 'stewards')) return true
+  if (!t || t === 'stewards') return true
   return false
 }
 
@@ -189,21 +352,69 @@ export function filterSelfFocusedPublicFacts(facts, scrub = (x) => x) {
   return out
 }
 
+function scrubDeepValue(val, cleanFn, seen = new WeakSet()) {
+  if (typeof val === 'string') return cleanFn(val)
+  if (!val || typeof val !== 'object') return val
+  if (seen.has(val)) return val
+  seen.add(val)
+  if (Array.isArray(val)) return val.map((item) => scrubDeepValue(item, cleanFn, seen))
+  const out = {}
+  for (const [k, v] of Object.entries(val)) {
+    out[k] = scrubDeepValue(v, cleanFn, seen)
+  }
+  return out
+}
+
 export function sanitizePublicClaimRow(
   row,
-  { includeStewards = false, heldExhibitionSlugs = new Set(), supersededClaimIds = new Set() } = {},
+  {
+    includeStewards = false,
+    heldExhibitionSlugs = new Set(),
+    supersededClaimIds = new Set(),
+    scrub = null,
+    privacyPatterns = [],
+    embargoedVenuePatterns = [],
+  } = {},
 ) {
   if (!row || typeof row !== 'object') return null
   if (!isClaimAllowedForMode(row, includeStewards)) return null
+  const applyScrub = typeof scrub === 'function' ? scrub : (s) => scrubText(s, privacyPatterns)
+  const cleanStr = (s) => scrubRetiredPublicCopy(stripPrices(scrubStreetAddress(applyScrub(s))))
   if (!includeStewards) {
-    if (row.public === false) return null
+    if (isFalsyFlag(row.public)) return null
     if (row.claim_id && supersededClaimIds.has(String(row.claim_id).trim())) return null
     const subjSlug = slugify(row.subject ?? '', '')
     if (heldExhibitionSlugs.has(subjSlug)) return null
-    if (typeof row.value === 'string') {
-      const cleaned = scrubRetiredPublicCopy(scrubStreetAddress(row.value))
-      if (cleaned !== row.value) return { ...row, value: cleaned }
+    if (embargoedVenuePatterns.length > 0 && objectMatchesEmbargoPatterns(row, embargoedVenuePatterns)) {
+      return null
     }
+    const next = { ...row }
+    let changed = false
+    if (typeof row.value === 'string') {
+      const cleaned = cleanStr(row.value)
+      if (cleaned !== row.value) { next.value = cleaned; changed = true }
+    } else if (row.value && typeof row.value === 'object') {
+      next.value = scrubDeepValue(row.value, cleanStr)
+      changed = true
+    }
+    if (typeof row.valueText === 'string') {
+      const cleanedText = cleanStr(row.valueText)
+      if (cleanedText !== row.valueText) { next.valueText = cleanedText; changed = true }
+    }
+    return changed ? next : row
   }
-  return row
+  const next = { ...row }
+  let changed = false
+  if (typeof row.value === 'string') {
+    const cleaned = applyScrub(row.value)
+    if (cleaned !== row.value) { next.value = cleaned; changed = true }
+  } else if (row.value && typeof row.value === 'object') {
+    next.value = scrubDeepValue(row.value, applyScrub)
+    changed = true
+  }
+  if (typeof row.valueText === 'string') {
+    const cleanedText = applyScrub(row.valueText)
+    if (cleanedText !== row.valueText) { next.valueText = cleanedText; changed = true }
+  }
+  return changed ? next : row
 }

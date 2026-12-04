@@ -5,10 +5,10 @@
 // public mode (`includeStewards: false`, `publicOnly: true`, zero private rooms, zero
 // `self/self-memory.md`, zero sealed counts, zero local filesystem paths) and writes a
 // self-contained static site ready to sync to S3 behind CloudFront:
-//   - Viewer assets: index.html, og-preview.jpg, audio-guide/<agent>/*.mp3, src/*.{js,css}, three/*, spark/*
-//   - Static API JSON: api/pack-info.json, api/walk-manifest.json, records.json,
+//   - Viewer assets: index.html, og-preview.jpg, robots.txt, _headers, audio-guide/<agent>/*.mp3, src/*.{js,css}, three/*, spark/*
+//   - Static API JSON: api/pack-info.json, api/walk-manifest.json, api/search.json, records.json,
 //     record/<agentId>.json, api/entity/<kind>/<id>.json, api/lineage/<id>.json
-//   - Public SHA-256 media: media/sha256/<hash>, pre-baked media/sha256/w512/<hash>.<ext>,
+//   - Public SHA-256 media: media/sha256/<hash>.<ext>, pre-baked media/sha256/w512/<hash>.<ext>,
 //     and media/sha256/manifest.json
 //   - DEPLOY-MANIFEST.json with exact file counts, byte/MB totals, and Cache-Control map
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -23,7 +23,86 @@ import { clampThumbWidth, createThumbCache } from './thumb.mjs'
 
 const PALACE_ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_OUT_DIR = join(PALACE_ROOT, 'dist', 'static-bundle')
-const SHA256_URL_RE = /\.\/media\/sha256\/([a-f0-9]{64})(?:\?w=(\d+))?/i
+const SHA256_URL_RE = /(?:\.|^)\/media\/sha256\/([a-f0-9]{64})(?:\.[a-z0-9]+)?(?:\?w=(\d+))?/i
+const MIME_TO_EXT = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/svg+xml': '.svg',
+  'image/avif': '.avif',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
+  'audio/mpeg': '.mp3',
+  'audio/mp4': '.m4a',
+  'audio/wav': '.wav',
+  'audio/ogg': '.ogg',
+  'audio/flac': '.flac',
+  'application/pdf': '.pdf',
+}
+
+function extForMime(mime) {
+  const clean = String(mime ?? '').split(';')[0].trim().toLowerCase()
+  return MIME_TO_EXT[clean] ?? (clean.startsWith('image/') ? '.jpg' : '.bin')
+}
+
+const STATIC_ROBOTS_TXT = [
+  'User-agent: *',
+  'Allow: /',
+  '',
+  'User-agent: GPTBot',
+  'Disallow: /',
+  '',
+  'User-agent: ChatGPT-User',
+  'Disallow: /',
+  '',
+  'User-agent: CCBot',
+  'Disallow: /',
+  '',
+  'User-agent: ClaudeBot',
+  'Disallow: /',
+  '',
+  'User-agent: anthropic-ai',
+  'Disallow: /',
+  '',
+  'User-agent: Google-Extended',
+  'Disallow: /',
+  '',
+  'User-agent: Bytespider',
+  'Disallow: /',
+  '',
+  'User-agent: PerplexityBot',
+  'Disallow: /',
+  '',
+].join('\n')
+
+const STATIC_HEADERS_FILE = [
+  '/*',
+  '  X-Robots-Tag: noai, noimageai',
+  '  X-Content-Type-Options: nosniff',
+  '  X-Frame-Options: SAMEORIGIN',
+  '  Referrer-Policy: strict-origin-when-cross-origin',
+  '',
+  '/media/sha256/*',
+  '  Cache-Control: public, max-age=31536000, immutable',
+  '',
+  '/three/*',
+  '  Cache-Control: public, max-age=31536000, immutable',
+  '',
+  '/spark/*',
+  '  Cache-Control: public, max-age=31536000, immutable',
+  '',
+  '/record/*',
+  '  Cache-Control: public, max-age=60, stale-while-revalidate=300',
+  '',
+  '/api/*',
+  '  Cache-Control: public, max-age=60, stale-while-revalidate=300',
+  '',
+  '/index.html',
+  '  Cache-Control: no-cache, must-revalidate',
+  '',
+].join('\n')
 const FORBIDDEN_PUBLIC_LEAKS = [
   '/Users/',
   '/home/',
@@ -125,6 +204,8 @@ function collectPublicSha256Hashes(rec) {
     add(w.counterpartMediaPointer?.sha256)
     add(w.image)
     add(w.wallImage)
+    add(w.videoUrl)
+    add(w.audioUrl)
     add(w.counterpartImage)
     add(w.counterpartWallImage)
     for (const a of w.assets ?? []) add(a?.sha256)
@@ -134,6 +215,11 @@ function collectPublicSha256Hashes(rec) {
     add(t.image)
     add(t.thumbUrl)
     for (const a of t.assets ?? []) add(a?.sha256)
+  }
+  for (const ex of rec.exhibitions ?? []) {
+    add(ex.mediaPointer?.sha256)
+    add(ex.image)
+    for (const m of ex.media ?? []) add(m?.src)
   }
   for (const p of rec.places ?? []) {
     add(p.frameImage)
@@ -146,21 +232,26 @@ function collectPublicSha256Hashes(rec) {
   return [...hashes].sort()
 }
 
-function rewriteStaticMediaUrls(value, bakedThumbByHash) {
+function rewriteStaticMediaUrls(value, bakedThumbByHash, origPathByHash = new Map()) {
   if (typeof value === 'string') {
-    const m = /^\.\/media\/sha256\/([a-f0-9]{64})\?w=\d+$/i.exec(value)
-    if (m) {
-      const h = m[1].toLowerCase()
-      return bakedThumbByHash.get(h) ?? `./media/sha256/${h}`
+    const thumbMatch = /^\.?\/media\/sha256\/([a-f0-9]{64})\?w=\d+$/i.exec(value)
+    if (thumbMatch) {
+      const h = thumbMatch[1].toLowerCase()
+      return bakedThumbByHash.get(h) ?? origPathByHash.get(h) ?? `./media/sha256/${h}`
+    }
+    const origMatch = /^\.?\/media\/sha256\/([a-f0-9]{64})$/i.exec(value)
+    if (origMatch) {
+      const h = origMatch[1].toLowerCase()
+      return origPathByHash.get(h) ?? `./media/sha256/${h}`
     }
     return value
   }
-  if (Array.isArray(value)) return value.map((item) => rewriteStaticMediaUrls(item, bakedThumbByHash))
+  if (Array.isArray(value)) return value.map((item) => rewriteStaticMediaUrls(item, bakedThumbByHash, origPathByHash))
   if (value && typeof value === 'object') {
     const out = {}
     for (const [k, v] of Object.entries(value)) {
       if (typeof v === 'string' && /^\.?\/api\/generations\//i.test(v)) continue
-      out[k] = rewriteStaticMediaUrls(v, bakedThumbByHash)
+      out[k] = rewriteStaticMediaUrls(v, bakedThumbByHash, origPathByHash)
     }
     return out
   }
@@ -205,7 +296,7 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;')
 }
 
-function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null) {
+function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null, recordDir = '') {
   let files = 0
   let bytes = 0
 
@@ -216,6 +307,14 @@ function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null) {
     copyFileSync(srcPath, dest)
     files++
     bytes += statSync(dest).size
+  }
+
+  const writeTextFile = (relDest, text) => {
+    const dest = join(outDir, relDest)
+    mkdirSync(dirname(dest), { recursive: true })
+    writeFileSync(dest, text, 'utf8')
+    files++
+    bytes += Buffer.byteLength(text, 'utf8')
   }
 
   // 1. Hydrated index.html + og-preview.jpg + agent-scoped audio-guide/*.mp3 (excluding local-only viewing-room.mp3)
@@ -245,13 +344,25 @@ function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null) {
     bytes += statSync(indexDest).size
   }
   copyOne(join(palaceRoot, 'og-preview.jpg'), 'og-preview.jpg')
+  writeTextFile('robots.txt', STATIC_ROBOTS_TXT)
+  writeTextFile('_headers', STATIC_HEADERS_FILE)
 
-  const agentAudioDir = join(palaceRoot, 'audio-guide', agentId)
-  if (existsSync(agentAudioDir) && statSync(agentAudioDir).isDirectory()) {
-    for (const name of readdirSync(agentAudioDir).sort()) {
+  // Copy audio-guide MP3 tracks from <recordDir>/audio-guide/ (priority) and <palaceRoot>/audio-guide/<agentId>/
+  const copiedAudio = new Set()
+  const audioDirs = [
+    ...(recordDir ? [join(resolve(recordDir), 'audio-guide', agentId), join(resolve(recordDir), 'audio-guide')] : []),
+    join(palaceRoot, 'audio-guide', agentId),
+  ]
+  for (const dir of audioDirs) {
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) continue
+    for (const name of readdirSync(dir).sort()) {
       if (!name.toLowerCase().endsWith('.mp3')) continue
       if (/^viewing-room\./i.test(name)) continue
-      copyOne(join(agentAudioDir, name), join('audio-guide', agentId, name))
+      if (copiedAudio.has(name)) continue
+      const full = join(dir, name)
+      if (!statSync(full).isFile()) continue
+      copyOne(full, join('audio-guide', agentId, name))
+      copiedAudio.add(name)
     }
   }
 
@@ -345,8 +456,8 @@ export async function exportStaticBundle({
   const privacyPatterns = loadPrivacyPatterns(resolve(recordDir))
   const forbiddenPaths = [resolve(recordDir), casDir ? resolve(casDir) : '', legacyPackDir ? resolve(legacyPackDir) : '', homedir()].filter(Boolean)
 
-  // 1. Copy viewer static assets (including hydrated index.html, og-preview.jpg & agent audio-guide/)
-  const viewerStats = copyViewerAssets(palaceRoot, absOutDir, agentId, rawRec.agent)
+  // 1. Copy viewer static assets (including hydrated index.html, og-preview.jpg, robots.txt, _headers & audio-guide/)
+  const viewerStats = copyViewerAssets(palaceRoot, absOutDir, agentId, rawRec.agent, recordDir)
 
   // 2. Export ONLY public-referenced SHA-256 media + pre-baked wall thumbnails
   const publicHashes = collectPublicSha256Hashes(rawRec)
@@ -357,6 +468,7 @@ export async function exportStaticBundle({
 
   const thumbCache = createThumbCache()
   const bakedThumbByHash = new Map()
+  const origPathByHash = new Map()
   const mediaEntries = []
   const missingHashes = []
   let mediaOriginalBytes = 0
@@ -379,15 +491,18 @@ export async function exportStaticBundle({
         mainMime = capped.mime
       }
     }
-    const origDest = join(mediaOutDir, hash)
+    const mainExt = extForMime(mainMime)
+    const origRel = `media/sha256/${hash}${mainExt}`
+    const origDest = join(absOutDir, origRel)
     await writeFile(origDest, mainBuf)
     mediaOriginalBytes += mainBuf.length
+    origPathByHash.set(hash, `./${origRel}`)
 
     const entry = {
       sha256: hash,
       mime: mainMime,
       bytes: mainBuf.length,
-      path: `media/sha256/${hash}`,
+      path: origRel,
       thumbPath: null,
       thumbMime: null,
       thumbBytes: 0,
@@ -447,14 +562,16 @@ export async function exportStaticBundle({
   await writeCheckedJson('media/sha256/manifest.json', mediaManifest)
   jsonCounts.apiFiles++
 
-  const staticRec = rewriteStaticMediaUrls(rawRec, bakedThumbByHash)
+  const staticRec = rewriteStaticMediaUrls(rawRec, bakedThumbByHash, origPathByHash)
   staticRec.places = (staticRec.places ?? []).filter((p) => p.kind !== 'archive-vault')
   if (staticRec.syncMeta) staticRec.syncMeta.generationsArchiveAvailable = false
-  const staticWalkManifest = rawWalkManifest ? rewriteStaticMediaUrls(rawWalkManifest, bakedThumbByHash) : null
+  const staticWalkManifest = rawWalkManifest ? rewriteStaticMediaUrls(rawWalkManifest, bakedThumbByHash, origPathByHash) : null
   if (staticWalkManifest?.rooms) {
     staticWalkManifest.rooms = staticWalkManifest.rooms.filter((r) => r.kind !== 'archive-vault')
     staticWalkManifest.roomCount = staticWalkManifest.rooms.length
   }
+  const rawSearchIndex = source.search({ q: '', limit: 100, includeStewards: false })
+  const staticSearchIndex = rewriteStaticMediaUrls(rawSearchIndex, bakedThumbByHash, origPathByHash)
   const staticPackInfo = {
     ...rawPackInfo,
     staticBundle: true,
@@ -475,6 +592,8 @@ export async function exportStaticBundle({
   await writeCheckedJson('api/pack-info.json', staticPackInfo)
   jsonCounts.apiFiles++
   await writeCheckedJson('api/generations/summary.json', { available: false, total: 0 })
+  jsonCounts.apiFiles++
+  await writeCheckedJson('api/search.json', staticSearchIndex)
   jsonCounts.apiFiles++
   if (staticWalkManifest) {
     await writeCheckedJson('api/walk-manifest.json', staticWalkManifest)
@@ -501,7 +620,7 @@ export async function exportStaticBundle({
       if (!isSafePathSegment(row?.id)) continue
       const doc = source.getEntity(kind, row.id, { includeStewards: false })
       if (!doc) continue
-      const rewritten = rewriteStaticMediaUrls(doc, bakedThumbByHash)
+      const rewritten = rewriteStaticMediaUrls(doc, bakedThumbByHash, origPathByHash)
       await writeCheckedJson(`api/entity/${kind}/${row.id}.json`, rewritten)
       jsonCounts.entityFiles++
       if (kind === 'work') jsonCounts.entityWorks++
@@ -518,7 +637,7 @@ export async function exportStaticBundle({
   }
   for (const id of [...lineageIds].sort()) {
     const lineage = source.getLineage(id)
-    await writeCheckedJson(`api/lineage/${id}.json`, rewriteStaticMediaUrls(lineage, bakedThumbByHash))
+    await writeCheckedJson(`api/lineage/${id}.json`, rewriteStaticMediaUrls(lineage, bakedThumbByHash, origPathByHash))
     jsonCounts.lineageFiles++
   }
 

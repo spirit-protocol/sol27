@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/exhibition.schema.json",
+  "title": "sol27 Exhibitions Ledger (memory/exhibitions.json)",
+  "description": "Schema for <slug>-record/memory/exhibitions.json covering solo, group, fair, talk, and encounter exhibitions, plus dynamic public:false / embargo:true holding gates.",
+  "oneOf": [
+    {
+      "type": "array",
+      "items": { "$ref": "#/$defs/exhibition" }
+    },
+    {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "EXHIBITIONS": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/exhibition" }
+        },
+        "exhibitions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/exhibition" }
+        }
+      },
+      "anyOf": [
+        { "required": ["EXHIBITIONS"] },
+        { "required": ["exhibitions"] }
+      ]
+    }
+  ],
+  "$defs": {
+    "exhibition": {
+      "type": "object",
+      "required": ["id", "title"],
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$",
+          "description": "Stable unique identifier for the exhibition."
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exhibition title."
+        },
+        "venue": { "type": "string" },
+        "streetAddress": { "type": "string" },
+        "city": { "type": "string" },
+        "country": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["solo", "group", "fair", "talk", "exhibition", "encounter", "residency"]
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["exhibition", "encounter", "screening", "talk", "fair", "residency", "reading"]
+        },
+        "curator": { "type": "string" },
+        "opens": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "closes": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "dates": { "type": "string" },
+        "public": { "type": "boolean" },
+        "embargo": { "type": "boolean" },
+        "unannounced": { "type": "boolean" },
+        "dateApproximate": { "type": "boolean" },
+        "telling": {
+          "type": "string",
+          "pattern": "^(public|stewards|private_self|stays_with:[a-z0-9_-]+|confided:[a-z0-9_-]+)$"
+        },
+        "image": { "type": "string" },
+        "physicalSpec": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "object" }
+          ]
+        },
+        "premise": { "type": "string" },
+        "description": { "type": "string" },
+        "href": { "type": "string" },
+        "liveEndpoint": {
+          "oneOf": [
+            { "type": "string", "format": "uri" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "url": { "type": "string", "format": "uri" },
+                "protocol": { "type": "string" },
+                "status": { "type": "string", "enum": ["live", "archive", "offline", "scheduled"] },
+                "label": { "type": "string" }
+              }
+            }
+          ]
+        },
+        "onView": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "publicFacts": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "works": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

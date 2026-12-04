@@ -1,6 +1,8 @@
 {
   "schema": "cultural-agent.crossing/v1",
   "agent": "clara-voss",
-  "git_head": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "synthetic": true,
+  "git_head": null,
+  "note": "Synthetic demo archive bundled inside sol27-starter; run `npm run scaffold` to create a standalone plain-Git archive with real 40-character commit pins.",
   "crossed_at": "2026-11-18"
 }

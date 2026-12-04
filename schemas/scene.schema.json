@@ -350,7 +350,7 @@
                 "entityId": { "type": "string" },
                 "label": { "type": "string" },
                 "wall": { "type": "string" },
-                "epistemicSource": { "enum": ["photographed", "plan", "rendering", "inferred"] },
+                "epistemicSource": { "enum": ["photographed", "born-digital", "plan", "rendering", "inferred"] },
                 "epistemicNote": { "type": "string" },
                 "sinceDate": { "$ref": "#/$defs/isoDate" },
                 "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/ruling.schema.json",
+  "title": "sol27 Standing Studio Ruling Row (rulings/register.jsonl)",
+  "description": "Schema for a single line-delimited JSON object in <slug>-record/rulings/register.jsonl governing studio provenance, consent, and append-only revisions.",
+  "type": "object",
+  "required": ["id", "date"],
+  "anyOf": [
+    { "required": ["fact"] },
+    { "required": ["decision"] },
+    { "required": ["ruling"] },
+    { "required": ["text"] }
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+    },
+    "ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Short reference token cited by work consent blocks (e.g. 'R-002')."
+    },
+    "title": { "type": "string" },
+    "decision": { "type": "string", "minLength": 1 },
+    "summary": { "type": "string" },
+    "fact": { "type": "string", "minLength": 1 },
+    "ruling": { "type": "string", "minLength": 1 },
+    "text": { "type": "string", "minLength": 1 },
+    "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "public": { "type": "boolean" },
+    "telling": {
+      "type": "string",
+      "pattern": "^(public|stewards|private_self|stays_with:[a-z0-9_-]+|confided:[a-z0-9_-]+)$"
+    },
+    "ratified": { "type": "boolean" },
+    "written_by": {
+      "type": "string",
+      "enum": ["self", "collaborator", "curator", "steward", "second_writer"]
+    },
+    "standing": { "type": "boolean" },
+    "status": {
+      "type": "string",
+      "enum": ["standing", "active", "superseded", "retired", "draft"]
+    },
+    "superseded_by": { "type": ["string", "null"] },
+    "supersedes": { "type": ["string", "null"] },
+    "decided_by": { "type": "string" },
+    "source": { "type": "string" },
+    "scope": { "type": "string" }
+  }
+}

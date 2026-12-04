@@ -3,14 +3,17 @@
 //
 // Ingests newly published works, editions, or essays from any allowlisted HTTPS
 // JSON feed into a plain-Git spirit-record/1.0 archive:
-//   1. Fetches the feed from `--api-url` (HTTPS + explicit host allowlist).
-//   2. Enforces optional `--cutoff YYYY-MM-DD`, dynamic exhibition embargoes from
-//      `memory/exhibitions.json`, and marker/path scrubbing from `privacy/`.
-//   3. Downloads each new item's plate from allowlisted media hosts, optionally
-//      transcodes to compact WebP via ffmpeg, hashes with SHA-256, and stores it
+//   1. Fetches the feed from `--api-url` (HTTPS + explicit host allowlist, manual redirect validation).
+//   2. Honors source privacy flags (`public: false`, `visibility: 'private'`, `telling != 'public'`);
+//      defaults to `telling: 'stewards'`, `ratified: false` unless the item declares `telling: 'public'`
+//      or `--trust-public` is explicitly passed.
+//   3. Enforces optional `--cutoff YYYY-MM-DD`, dynamic exhibition embargoes from
+//      `memory/exhibitions.json`, and marker/price/address scrubbing across all string fields.
+//   4. Downloads each new item's plate from allowlisted media hosts (re-validating redirects),
+//      optionally transcodes to compact WebP via ffmpeg, hashes with SHA-256, and stores it
 //      in `<casDir>/<ab>/<hash>.<ext>`.
-//   4. Appends only brand-new items (idempotent by id/edition) to:
-//        - `<recordDir>/works/works.jsonl` (with universal `assets: [{ sha256 }]`)
+//   5. Appends only brand-new items (idempotent by id/edition) to:
+//        - `<recordDir>/works/works.jsonl` (with schema-valid `modality` & `epistemic_source: 'born-digital'`)
 //        - `<packDir>/generations/images.jsonl` (optional, when `--pack-dir` is given)
 //
 // Usage:
@@ -20,10 +23,12 @@
 //     --api-url https://artist.example/api/editions?limit=50 \
 //     [--allow-hosts cdn.artist.example] \
 //     [--pack-dir ./pack] \
-//     [--kind manifesto] \
+//     [--kind edition] \
 //     [--body-id daily-editions] \
 //     [--body-title "Daily Editions"] \
 //     [--cutoff 2025-07-01] \
+//     [--trust-public] \
+//     [--allow-http-loopback] \
 //     [--summary-out ./sync-summary.json] \
 //     [--dry-run]
 import { execFile } from 'node:child_process'
@@ -35,22 +40,27 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import {
   extractPostCutoffIsoDate,
+  normalizeWorkModality,
   readJsonSafe,
   readJsonlSafe,
   slugify,
   sniffMime,
+  WORK_MODALITIES,
 } from './record/normalizers.mjs'
 import {
   buildEmbargoedVenuePatterns,
   isEmbargoedExhibition,
   loadPrivacyPatterns,
+  PRIVATE_SCOPE_RE as FENCE_PRIVATE_SCOPE_RE,
   scrubStreetAddress,
   scrubText,
+  stripPrices,
 } from './record/privacy-fence.mjs'
 
 const execFileAsync = promisify(execFile)
 
-const PRIVATE_SCOPE_RE = /\b(?:stays_with:|confided:|private_self|PRIVATE STUDIO MEMORY)\b/i
+const PRIVATE_SCOPE_TEXT_RE = /\b(?:stays_with:|confided:|private_self|PRIVATE STUDIO MEMORY)\b/i
+const VALID_MODALITIES = new Set(WORK_MODALITIES)
 
 const MONTH_MAP = {
   JAN: '01',
@@ -94,38 +104,117 @@ export function parseFeedDate(rawDate = '', cutoff = '1970-01-01') {
   return null
 }
 
+function normalizeHostname(raw) {
+  return String(raw ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '')
+}
+
+function isLoopbackHost(hostname) {
+  const h = normalizeHostname(hostname)
+  if (h === 'localhost' || h === '::1' || h === '0:0:0:0:0:0:0:1') return true
+  if (/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(h)) return true
+  return false
+}
+
+function isPrivateOrLoopbackHost(hostname) {
+  const h = normalizeHostname(hostname)
+  if (!h) return true
+  if (isLoopbackHost(h)) return true
+  if (h === '0.0.0.0' || h === '::') return true
+  if (h.endsWith('.local') || h.endsWith('.internal')) return true
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
+    if (a === 10) return true
+    if (a === 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 0) return true
+  }
+  if (/^(?:fc|fd)[0-9a-f]{2}:/i.test(h) || /^fe[89ab][0-9a-f]:/i.test(h)) return true
+  if (/^::ffff:(?:127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(h)) return true
+  return false
+}
+
 function buildAllowHostSet(apiUrl, extraHosts = []) {
   const set = new Set()
   try {
-    if (apiUrl) set.add(new URL(apiUrl).hostname.toLowerCase())
+    if (apiUrl) set.add(normalizeHostname(new URL(apiUrl).hostname))
   } catch {
     // validated separately
   }
   for (const h of extraHosts) {
-    const clean = String(h ?? '').trim().toLowerCase()
+    const clean = normalizeHostname(h)
     if (clean) set.add(clean)
   }
   return set
 }
 
-function isAllowedUrl(urlStr, allowSet) {
+function isAllowedUrl(urlStr, allowSet, { allowHttpLoopback = false } = {}) {
   try {
     const u = new URL(urlStr)
-    return u.protocol === 'https:' && allowSet.has(u.hostname.toLowerCase())
+    const host = normalizeHostname(u.hostname)
+    if (!allowSet.has(host)) return false
+    if (u.protocol === 'http:') {
+      return Boolean(allowHttpLoopback && isLoopbackHost(host))
+    }
+    if (u.protocol === 'https:') {
+      if (isPrivateOrLoopbackHost(host)) {
+        return Boolean(allowHttpLoopback && isLoopbackHost(host))
+      }
+      return true
+    }
+    return false
   } catch {
     return false
   }
+}
+
+async function fetchWithSafeRedirects(
+  urlStr,
+  init,
+  { allowSet, allowHttpLoopback = false, fetchImpl = globalThis.fetch, maxRedirects = 5 } = {},
+) {
+  let currentUrl = urlStr
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isAllowedUrl(currentUrl, allowSet, { allowHttpLoopback })) {
+      return { ok: false, blocked: true, reason: 'disallowed_redirect_host', url: currentUrl }
+    }
+    const res = await fetchImpl(currentUrl, { ...init, redirect: 'manual' })
+    const status = Number(res?.status ?? 0)
+    if (status >= 300 && status < 400) {
+      const loc = res?.headers?.get?.('location')
+      if (!loc) {
+        return { ok: false, blocked: true, reason: 'redirect_missing_location', status, url: currentUrl }
+      }
+      let nextUrl
+      try {
+        nextUrl = new URL(loc, currentUrl).toString()
+      } catch {
+        return { ok: false, blocked: true, reason: 'redirect_invalid_location', status, url: currentUrl }
+      }
+      if (!isAllowedUrl(nextUrl, allowSet, { allowHttpLoopback })) {
+        return { ok: false, blocked: true, reason: 'disallowed_redirect_host', status, url: nextUrl }
+      }
+      currentUrl = nextUrl
+      continue
+    }
+    return { ok: true, res, url: currentUrl }
+  }
+  return { ok: false, blocked: true, reason: 'too_many_redirects', url: currentUrl }
 }
 
 function extForMime(mime) {
   if (mime === 'image/webp') return '.webp'
   if (mime === 'image/png') return '.png'
   if (mime === 'image/jpeg') return '.jpg'
+  if (mime === 'video/mp4') return '.mp4'
+  if (mime === 'audio/mpeg') return '.mp3'
   return '.webp'
 }
 
 async function transcodeToWebpIfPossible(buf, mime) {
-  if (mime === 'image/webp') return { buf, mime }
+  if (!mime.startsWith('image/') || mime === 'image/webp' || mime === 'image/svg+xml') return { buf, mime }
   const id = createHash('sha256').update(buf).digest('hex').slice(0, 12)
   const inPath = join(tmpdir(), `sol27-feed-in-${id}${extForMime(mime)}`)
   const outPath = join(tmpdir(), `sol27-feed-out-${id}.webp`)
@@ -173,11 +262,26 @@ function loadEmbargoPatterns(recordDir) {
   const rawExh = readJsonSafe(join(recordDir, 'memory', 'exhibitions.json'))
   const list = Array.isArray(rawExh) ? rawExh : (rawExh?.EXHIBITIONS ?? rawExh?.exhibitions ?? [])
   const heldSlugs = new Set()
+  const extra = []
   for (const ex of list) {
+    if (!ex || typeof ex !== 'object') continue
     const slug = slugify(ex?.id ?? ex?.slug ?? ex?.title ?? '')
-    if (isEmbargoedExhibition(ex, slug)) heldSlugs.add(slug)
+    const isHeld =
+      ex.public === false ||
+      ex.embargo === true ||
+      String(ex.embargo ?? '').toLowerCase() === 'true' ||
+      ex.unannounced === true ||
+      isEmbargoedExhibition(ex, slug)
+    if (!isHeld) continue
+    if (slug) heldSlugs.add(slug)
+    for (const rawTok of [ex.title, ex.venue]) {
+      const tok = String(rawTok ?? '').trim()
+      if (tok.length >= 4) {
+        extra.push(new RegExp(tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
+      }
+    }
   }
-  return buildEmbargoedVenuePatterns(list, heldSlugs)
+  return [...buildEmbargoedVenuePatterns(list, heldSlugs), ...extra]
 }
 
 function resolveItemId(item, kind) {
@@ -190,17 +294,58 @@ function resolveItemId(item, kind) {
   return { id: null, edition: null }
 }
 
+function resolveWorkModality(rawItem, kind, assetMime = '') {
+  const rawMod = typeof rawItem?.modality === 'string' ? rawItem.modality.trim().toLowerCase() : ''
+  if (rawMod && VALID_MODALITIES.has(rawMod)) return rawMod
+  if (rawMod === 'image' || rawMod === 'visual') return 'artwork'
+  if (rawMod) return normalizeWorkModality(rawMod)
+  if (assetMime.startsWith('video/')) return 'film'
+  if (assetMime.startsWith('audio/')) return 'audio'
+  return normalizeWorkModality(kind)
+}
+
+function resolveSourcePrivacy(rawItem, trustPublic) {
+  const rawTelling = typeof rawItem?.telling === 'string' ? rawItem.telling.trim() : ''
+  const rawVisibility = typeof rawItem?.visibility === 'string' ? rawItem.visibility.trim().toLowerCase() : ''
+  const explicitPrivate =
+    rawItem?.public === false ||
+    String(rawItem?.public ?? '').trim().toLowerCase() === 'false' ||
+    rawVisibility === 'private' ||
+    rawVisibility === 'internal' ||
+    FENCE_PRIVATE_SCOPE_RE.test(rawTelling)
+
+  if (explicitPrivate) {
+    return { skip: true, reason: 'privacy_fence:source_private' }
+  }
+
+  if (rawTelling && rawTelling !== 'public') {
+    return { skip: false, telling: 'stewards', ratified: false }
+  }
+  if (rawVisibility === 'stewards' || rawVisibility === 'stewards-review') {
+    return { skip: false, telling: 'stewards', ratified: false }
+  }
+
+  if (rawTelling === 'public' || trustPublic) {
+    const ratified = rawItem?.ratified === false ? false : true
+    return { skip: false, telling: 'public', ratified }
+  }
+
+  return { skip: false, telling: 'stewards', ratified: false }
+}
+
 export async function syncLiveFeed({
   recordDir,
   casDir,
   packDir = null,
   apiUrl = '',
   allowHosts = [],
-  kind = 'manifesto',
+  kind = 'edition',
   bodyId = 'daily-editions',
   bodyTitle = 'Daily Editions',
-  medium = 'Daily Edition (text + plate)',
+  medium = 'Digital edition',
   cutoff = '1970-01-01',
+  trustPublic = false,
+  allowHttpLoopback = false,
   dryRun = false,
   fetchImpl = globalThis.fetch,
   transcode = true,
@@ -222,6 +367,11 @@ export async function syncLiveFeed({
   const privacyPatterns = loadPrivacyPatterns(absRecordDir)
   const embargoPatterns = loadEmbargoPatterns(absRecordDir)
   const allowSet = buildAllowHostSet(apiUrl, allowHosts)
+
+  const sanitizeString = (val) => {
+    if (typeof val !== 'string') return ''
+    return stripPrices(scrubStreetAddress(scrubText(val, privacyPatterns))).trim()
+  }
 
   const existingWorks = readJsonlSafe(worksPath)
   const existingImages = imagesPath && existsSync(imagesPath) ? readJsonlSafe(imagesPath) : []
@@ -247,12 +397,20 @@ export async function syncLiveFeed({
 
   let items = itemsOverride
   if (!Array.isArray(items)) {
-    if (!apiUrl || !isAllowedUrl(apiUrl, allowSet)) {
-      throw new Error(`Invalid or non-HTTPS feed URL: ${apiUrl}`)
+    if (!apiUrl || !isAllowedUrl(apiUrl, allowSet, { allowHttpLoopback })) {
+      throw new Error(
+        `Disallowed feed URL "${apiUrl}": HTTPS on a public allowlisted host is required (pass --allow-http-loopback for local http://127.0.0.1 or http://localhost dev feeds).`,
+      )
     }
-    const res = await fetchImpl(apiUrl, {
-      headers: { accept: 'application/json', 'user-agent': 'sol27-live-sync/1.0' },
-    })
+    const fetched = await fetchWithSafeRedirects(
+      apiUrl,
+      { headers: { accept: 'application/json', 'user-agent': 'sol27-live-sync/1.0' } },
+      { allowSet, allowHttpLoopback, fetchImpl },
+    )
+    if (fetched.blocked) {
+      throw new Error(`Blocked feed redirect (${fetched.reason}) to ${fetched.url}`)
+    }
+    const res = fetched.res
     if (!res.ok) {
       throw new Error(`Feed API returned HTTP ${res.status} for ${apiUrl}`)
     }
@@ -287,6 +445,12 @@ export async function syncLiveFeed({
     const needPackImg = Boolean(imagesPath) && edition != null && !seenImageEditions.has(edition)
     if (!needWork && !needPackImg) continue
 
+    const privacy = resolveSourcePrivacy(rawItem, trustPublic)
+    if (privacy.skip) {
+      skipped.push({ id, edition, reason: privacy.reason })
+      continue
+    }
+
     const isoDate = parseFeedDate(
       rawItem.date ?? rawItem.formattedDate ?? rawItem.publishedAt ?? rawItem.createdAt,
       cutoff,
@@ -298,13 +462,19 @@ export async function syncLiveFeed({
 
     const rawTitle = parseFeedTitle(rawItem.title ?? rawItem.name ?? rawItem.headline, edition, artistPrefix)
     const rawBody = String(rawItem.body ?? rawItem.text ?? rawItem.description ?? rawItem.note ?? '').trim()
-    if (!rawBody) {
+    const rawImgUrl = String(rawItem.imageUrl ?? rawItem.image ?? rawItem.plateUrl ?? '').trim()
+    const rawSubtitle = typeof rawItem.subtitle === 'string' ? rawItem.subtitle.trim() : ''
+    const rawMedium = typeof rawItem.medium === 'string' ? rawItem.medium.trim() : medium
+    const rawDimensions = typeof rawItem.dimensions === 'string' ? rawItem.dimensions.trim() : ''
+
+    // Allow visual-only items when imageUrl is present; reject only if both body and imageUrl are empty
+    if (!rawBody && !rawImgUrl) {
       skipped.push({ id, edition, reason: 'empty_body' })
       continue
     }
 
-    const combinedRaw = `${rawTitle}\n${rawBody}`
-    if (PRIVATE_SCOPE_RE.test(combinedRaw)) {
+    const combinedRaw = [rawTitle, rawSubtitle, rawMedium, rawDimensions, rawBody].filter(Boolean).join('\n')
+    if (PRIVATE_SCOPE_TEXT_RE.test(combinedRaw)) {
       skipped.push({ id, edition, reason: 'privacy_fence:private_scope' })
       continue
     }
@@ -313,19 +483,29 @@ export async function syncLiveFeed({
       continue
     }
 
-    const title = scrubStreetAddress(scrubText(rawTitle, privacyPatterns))
-    const cleanBody = scrubStreetAddress(scrubText(rawBody, privacyPatterns))
+    const title = sanitizeString(rawTitle) || (edition != null ? `Edition #${edition}` : 'Untitled Work')
+    const cleanBody = sanitizeString(rawBody)
+    const cleanSubtitle = sanitizeString(rawSubtitle) || (edition != null ? `Edition #${edition} · published` : '')
+    const cleanMedium = sanitizeString(rawMedium)
+    const cleanDimensions = sanitizeString(rawDimensions)
+    const cleanBodyTitle = sanitizeString(String(rawItem.body_title ?? bodyTitle))
 
     let assetMeta = null
-    const rawImgUrl = String(rawItem.imageUrl ?? rawItem.image ?? rawItem.plateUrl ?? '').trim()
     if (rawImgUrl) {
-      if (!isAllowedUrl(rawImgUrl, allowSet)) {
+      if (!isAllowedUrl(rawImgUrl, allowSet, { allowHttpLoopback })) {
         skipped.push({ id, edition, reason: 'disallowed_image_host' })
         continue
       }
-      const imgRes = await fetchImpl(rawImgUrl, {
-        headers: { 'user-agent': 'sol27-live-sync/1.0' },
-      })
+      const imgFetched = await fetchWithSafeRedirects(
+        rawImgUrl,
+        { headers: { 'user-agent': 'sol27-live-sync/1.0' } },
+        { allowSet, allowHttpLoopback, fetchImpl },
+      )
+      if (imgFetched.blocked) {
+        skipped.push({ id, edition, reason: imgFetched.reason })
+        continue
+      }
+      const imgRes = imgFetched.res
       if (!imgRes.ok) {
         skipped.push({ id, edition, reason: `image_http_${imgRes.status}` })
         continue
@@ -354,36 +534,41 @@ export async function syncLiveFeed({
     }
 
     if (needWork) {
+      const modality = resolveWorkModality(rawItem, kind, assetMeta?.mime ?? '')
+      const assetRole = assetMeta?.mime?.startsWith('video/')
+        ? 'video'
+        : assetMeta?.mime?.startsWith('audio/')
+          ? 'audio'
+          : 'primary'
       newWorkRows.push({
         id,
         kind,
-        body_id: rawItem.body_id ?? bodyId,
-        body_title: rawItem.body_title ?? bodyTitle,
+        modality,
+        body_id: slugify(rawItem.body_id ?? bodyId, 'daily-editions'),
+        ...(cleanBodyTitle ? { body_title: cleanBodyTitle } : {}),
         title,
-        subtitle: edition != null ? `Edition #${edition} · published` : (rawItem.subtitle ?? null),
+        ...(cleanSubtitle ? { subtitle: cleanSubtitle } : {}),
         date: isoDate,
-        medium: rawItem.medium ?? medium,
-        dimensions: rawItem.dimensions ?? null,
-        note: null,
-        text: cleanBody,
+        ...(cleanMedium ? { medium: cleanMedium } : {}),
+        ...(cleanDimensions ? { dimensions: cleanDimensions } : {}),
+        ...(cleanBody ? { text: cleanBody } : {}),
         ...(assetMeta
           ? {
               assets: [
                 {
-                  role: 'primary',
+                  role: assetRole,
                   sha256: assetMeta.sha256,
                   mime: assetMeta.mime,
                   bytes: assetMeta.bytes,
-                  epistemic_source: 'live-feed',
+                  epistemic_source: 'born-digital',
                 },
               ],
             }
           : {}),
-        telling: 'public',
+        telling: privacy.telling,
         source: apiUrl || 'live-feed',
         written_by: 'self',
-        ratified: true,
-        modality: rawItem.modality ?? (kind === 'manifesto' || kind === 'essay' ? 'writing' : 'visual'),
+        ratified: privacy.ratified,
       })
       seenWorkIds.add(id)
       if (edition != null) seenEditions.add(edition)
@@ -409,7 +594,15 @@ export async function syncLiveFeed({
       seenImageEditions.add(edition)
     }
 
-    addedItems.push({ id, edition, date: isoDate, title, casSha256: assetMeta?.sha256 ?? null })
+    addedItems.push({
+      id,
+      edition,
+      date: isoDate,
+      title,
+      telling: privacy.telling,
+      ratified: privacy.ratified,
+      casSha256: assetMeta?.sha256 ?? null,
+    })
   }
 
   if (!dryRun && newWorkRows.length > 0) {
@@ -453,10 +646,12 @@ function parseCli(argv) {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
-    kind: 'manifesto',
+    kind: 'edition',
     bodyId: 'daily-editions',
     bodyTitle: 'Daily Editions',
     cutoff: '1970-01-01',
+    trustPublic: process.env.LIVE_FEED_TRUST_PUBLIC === 'true' || process.env.LIVE_FEED_TRUST_PUBLIC === '1',
+    allowHttpLoopback: false,
     summaryOut: null,
     dryRun: false,
   }
@@ -477,6 +672,8 @@ function parseCli(argv) {
     else if (a === '--body-id') out.bodyId = argv[++i]
     else if (a === '--body-title') out.bodyTitle = argv[++i]
     else if (a === '--cutoff') out.cutoff = argv[++i]
+    else if (a === '--trust-public') out.trustPublic = true
+    else if (a === '--allow-http-loopback') out.allowHttpLoopback = true
     else if (a === '--summary-out') out.summaryOut = argv[++i]
     else if (a === '--dry-run') out.dryRun = true
   }
@@ -487,10 +684,15 @@ const isMain =
   process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 
 if (isMain) {
-  const args = parseCli(process.argv.slice(2))
-  const summary = await syncLiveFeed(args)
-  if (args.summaryOut) {
-    writeFileSync(resolve(args.summaryOut), JSON.stringify(summary, null, 2) + '\n')
+  try {
+    const args = parseCli(process.argv.slice(2))
+    const summary = await syncLiveFeed(args)
+    if (args.summaryOut) {
+      writeFileSync(resolve(args.summaryOut), JSON.stringify(summary, null, 2) + '\n')
+    }
+    console.log(JSON.stringify(summary, null, 2))
+  } catch (err) {
+    console.error(`sync:feed error: ${err?.message ?? err}`)
+    process.exit(1)
   }
-  console.log(JSON.stringify(summary, null, 2))
 }

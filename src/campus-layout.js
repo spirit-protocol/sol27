@@ -53,7 +53,7 @@ function humanizeRole(raw) {
     'emotional-trainer': 'Emotional Trainer',
     'technical-trainer': 'Technical Trainer',
     'gallery-director': 'Gallery Director',
-    'sitter-cohort': 'Rented Gaze Sitters',
+    'sitter-cohort': 'Collaborators & Sitters',
     'print-lab': 'Print Lab',
     'origin-platform': 'Origin Platform',
     'peer-agent': 'Peer Agent',
@@ -75,10 +75,6 @@ function normalizeRoomTitle(raw) {
   const s = String(raw ?? '').trim()
   if (!s) return ''
   const overrides = {
-    'AI STATE SALE': 'AI State Sale',
-    'RENTED GAZE': 'Rented Gaze',
-    'FORECAST REELS': 'Forecast Reels',
-    'GENESIS PORTRAITS': 'Genesis Portraits',
     'ENCOUNTER': 'Encounter',
     'ARCHIVE': 'Studio Archive',
     'STUDIO ARCHIVE': 'Studio Archive',
@@ -229,7 +225,6 @@ export function itemCountLabel(place, { texts = [], genSummary = null } = {}) {
     const firstTitle = String(films[0]?.title ?? '').trim()
     if (n === 1 && firstTitle) return `${firstTitle} · Screening`
     if (n > 1) return `${n} Films · Screening`
-    if (/origin story/i.test(String(place.title ?? ''))) return 'Origin Story · Screening'
     return 'Film Screening'
   }
   const works = (place.items ?? []).filter((it) => it.entityKind === 'work').length
@@ -370,10 +365,6 @@ function matchExhibitionToWorksAndPlace(ex, rec, lookup) {
     if (bName.length >= 4 && exCorpus.includes(bName)) {
       matchedBodyIds.add(b.id)
       continue
-    }
-    // Match city-coded response bodies cleanly (e.g. San Francisco exhibition <-> sf-response)
-    if (bSlug === 'sf-response' && /san francisco|state sale/i.test(exCorpus)) {
-      matchedBodyIds.add(b.id)
     }
   }
   for (const w of works) {
@@ -832,7 +823,7 @@ function projectRelationshipAxis(rec, lookup) {
   const normalizeRelKey = (name) => {
     const s = slugify(name, '')
     if (!s) return ''
-    // Collapse middle-name variants cleanly (e.g. lisa-giomar-hyden -> lisa-hyden)
+    // Collapse middle-name variants cleanly (e.g. anna-maria-novak -> anna-novak)
     const tokens = s.split('-')
     if (tokens.length === 3 && tokens[0].length >= 3 && tokens[2].length >= 3) {
       const shortKey = `${tokens[0]}-${tokens[2]}`
@@ -981,7 +972,7 @@ function projectRelationshipAxis(rec, lookup) {
       })
     }
 
-    // Extract explicit fabricator (`produced by VTV`) from public facts/description
+    // Extract explicit fabricator (`produced by <Studio>`) from public facts/description
     const factsJoined = [ex.description, ...(Array.isArray(ex.publicFacts) ? ex.publicFacts : [])].filter(Boolean).join(' ')
     const fabMatch = /\bproduced by\s+([A-Z][A-Za-z0-9&' -]{1,24})(?:,|\.)/.exec(factsJoined)
     if (fabMatch) {
@@ -1241,24 +1232,24 @@ function projectModalityAxis(rec, lookup, genSummary) {
     })
   }
 
-  // 4. Films & Motion (includes public Viewing Room · Origin Story + Forecast Reels + motion studies)
+  // 4. Films & Motion (includes public Viewing Room + catalogued films + motion studies)
   const vrPlaceObj = lookup.places.find((p) => p.kind === 'viewing-room' && !p.unlisted) ?? null
   const vrFilms = lookup.places
     .filter((p) => p.kind === 'viewing-room' && !p.unlisted)
     .reduce((sum, p) => sum + Math.max(1, p.films?.length ?? 0), 0)
-  const firstVrFilm = String(vrPlaceObj?.films?.[0]?.title ?? '').trim() || 'Origin Story'
+  const firstVrFilm = String(vrPlaceObj?.films?.[0]?.title ?? '').trim() || 'Screening Film'
   const genFilms = Number(genSummary?.modalities?.films ?? 0)
   const genMotionOnly = Number(genSummary?.modalities?.motion ?? 0)
-  const forecastFilmCount = Math.max(buckets.film.length, genFilms)
-  const totalFilmMotion = vrFilms + forecastFilmCount + genMotionOnly
+  const catalogFilmCount = Math.max(buckets.film.length, genFilms)
+  const totalFilmMotion = vrFilms + catalogFilmCount + genMotionOnly
   if (totalFilmMotion > 0) {
     const filmParts = []
-    if (vrPlaceObj && forecastFilmCount > 0) {
-      filmParts.push(`${firstVrFilm} · ${forecastFilmCount} Forecast Reels`)
+    if (vrPlaceObj && catalogFilmCount > 0) {
+      filmParts.push(`${firstVrFilm} · ${catalogFilmCount} ${catalogFilmCount === 1 ? 'Film' : 'Films'}`)
     } else if (vrPlaceObj) {
       filmParts.push(`${firstVrFilm} · Screening`)
-    } else if (forecastFilmCount > 0) {
-      filmParts.push(`${forecastFilmCount} Forecast ${forecastFilmCount === 1 ? 'Film' : 'Films'}`)
+    } else if (catalogFilmCount > 0) {
+      filmParts.push(`${catalogFilmCount} ${catalogFilmCount === 1 ? 'Film' : 'Films'}`)
     }
     if (genMotionOnly > 0 && !vrPlaceObj) {
       filmParts.push(`${genMotionOnly.toLocaleString()} Motion Studies`)
@@ -1278,12 +1269,12 @@ function projectModalityAxis(rec, lookup, genSummary) {
       ...(!lookup.viewingPlace && !lookup.forecastPlace ? { archiveModality: 'motion' } : {}),
       badge: 'Moving Image',
       subtitle: vrPlaceObj
-        ? `${firstVrFilm} (Viewing Room)${forecastFilmCount > 0 ? ` · ${forecastFilmCount} Forecast Reels` : ''}${genMotionOnly > 0 ? ` · ${genMotionOnly.toLocaleString()} motion studies` : ''}`
-        : (forecastFilmCount > 0 ? 'Forecast films & motion studies' : 'Moving-image studies'),
+        ? `${firstVrFilm} (Viewing Room)${catalogFilmCount > 0 ? ` · ${catalogFilmCount} ${catalogFilmCount === 1 ? 'Film' : 'Films'}` : ''}${genMotionOnly > 0 ? ` · ${genMotionOnly.toLocaleString()} motion studies` : ''}`
+        : (catalogFilmCount > 0 ? 'Films & moving-image studies' : 'Moving-image studies'),
       countLabel: filmParts.join(' · '),
       roomLabel: vrPlaceObj
-        ? `Watch ${firstVrFilm} in the Viewing Room, or explore Forecast Reels and motion studies.`
-        : 'Moving-image works, forecast films, and motion studies.',
+        ? `Watch ${firstVrFilm} in the Viewing Room, or explore catalogued films and motion studies.`
+        : 'Moving-image works, films, and motion studies.',
       geometry: { width: 9.2, depth: 6.6, height: 3.8 },
       authorshipLayer: 'primary-agent',
       localPreviewOnly: false,
@@ -1402,7 +1393,7 @@ function projectModalityAxis(rec, lookup, genSummary) {
     })
   }
 
-  // If a non-visual agent has writing + public rulings (e.g. Sara Sauer), give Rulings a Reading Room pavilion
+  // If a non-visual agent has writing + public rulings, give Rulings a Reading Room pavilion
   if (pavilions.length === 1 && (rec?.rulings?.length ?? 0) >= 2) {
     pavilions.push({
       id: 'mod-rulings',

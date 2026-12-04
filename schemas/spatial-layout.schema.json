@@ -79,10 +79,28 @@
       "description": "Entrance threshold wall plaques rendered inside each 3D room, keyed by room ID.",
       "additionalProperties": { "type": "string", "minLength": 1 }
     },
+    "welcomeIntro": {
+      "type": "string",
+      "maxLength": 280,
+      "description": "Optional introductory line shown on the first-visit museum welcome threshold card."
+    },
     "guideNotes": {
       "type": "object",
-      "description": "Spoken/readout curatorial commentary notes for the museum guide bar, keyed by room ID.",
-      "additionalProperties": { "type": "string", "minLength": 1 }
+      "description": "Spoken/readout curatorial commentary notes for the museum guide bar, keyed by room ID. Accepts either a plain string or an object with { era?, summary }.",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string", "minLength": 1 },
+          {
+            "type": "object",
+            "required": ["summary"],
+            "additionalProperties": false,
+            "properties": {
+              "era": { "type": "string" },
+              "summary": { "type": "string", "minLength": 1 }
+            }
+          }
+        ]
+      }
     },
     "artistNamedWings": {
       "type": "array",
