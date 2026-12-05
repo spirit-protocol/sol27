@@ -20,6 +20,7 @@ import { createSpatialRecordSource } from './record-adapter.mjs'
 import { loadPrivacyPatterns } from './record/privacy-fence.mjs'
 import { isValidSha256 } from './media-resolver.mjs'
 import { clampThumbWidth, createThumbCache } from './thumb.mjs'
+import { buildLlmsTxt, buildRoomView } from './room-view.mjs'
 
 const PALACE_ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_OUT_DIR = join(PALACE_ROOT, 'dist', 'static-bundle')
@@ -99,6 +100,9 @@ const STATIC_HEADERS_FILE = [
   '/api/*',
   '  Cache-Control: public, max-age=60, stale-while-revalidate=300',
   '',
+  '/llms.txt',
+  '  Cache-Control: public, max-age=60, stale-while-revalidate=300',
+  '',
   '/index.html',
   '  Cache-Control: no-cache, must-revalidate',
   '',
@@ -128,6 +132,7 @@ const CACHE_CONTROL_RULES = {
   'record/*': 'public, max-age=60, stale-while-revalidate=300',
   'records.json': 'public, max-age=60, stale-while-revalidate=300',
   'api/*': 'public, max-age=60, stale-while-revalidate=300',
+  'llms.txt': 'public, max-age=60, stale-while-revalidate=300',
   'index.html': 'no-cache, must-revalidate',
   'DEPLOY-MANIFEST.json': 'no-cache, must-revalidate',
 }
@@ -528,7 +533,7 @@ export async function exportStaticBundle({
   mediaEntries.sort((a, b) => a.sha256.localeCompare(b.sha256))
   missingHashes.sort()
 
-  const jsonCounts = { apiFiles: 0, entityFiles: 0, entityWorks: 0, entityTexts: 0, lineageFiles: 0 }
+  const jsonCounts = { apiFiles: 0, roomViewFiles: 0, entityFiles: 0, entityWorks: 0, entityTexts: 0, lineageFiles: 0 }
   let jsonBytes = 0
 
   async function writeCheckedJson(relPath, obj) {
@@ -604,6 +609,32 @@ export async function exportStaticBundle({
   await writeCheckedJson(`record/${agentId}.json`, staticRec)
   jsonCounts.apiFiles++
 
+  // Emit static Architectural Room Views (`api/room-view/<slug>.json`) for every public room
+  const emittedRoomViewSlugs = new Set()
+  for (const place of staticRec.places ?? []) {
+    if (!place || place.unlisted || place.kind === 'archive-vault') continue
+    const audioRel = `audio-guide/${agentId}/${place.id}.mp3`
+    const audioGuideUrl = existsSync(join(absOutDir, audioRel)) ? `./${audioRel}` : null
+    const rv = buildRoomView(staticRec, place.id, {
+      commit: rawPackInfo.drivers.gitRecord.gitHead ?? 'local',
+      fullTextById: built.fullTextById,
+      audioGuideUrl,
+    })
+    if (!rv || !isSafePathSegment(rv.room?.slug) || emittedRoomViewSlugs.has(rv.room.slug)) continue
+    emittedRoomViewSlugs.add(rv.room.slug)
+    await writeCheckedJson(`api/room-view/${rv.room.slug}.json`, rewriteStaticMediaUrls(rv, bakedThumbByHash, origPathByHash))
+    jsonCounts.roomViewFiles++
+  }
+
+  // Emit privacy-fenced `/llms.txt` agent guidebook at site root
+  const llmsText = buildLlmsTxt(staticRec, {
+    commit: rawPackInfo.drivers.gitRecord.gitHead ?? 'local',
+  })
+  assertPublicPrivacyFence('llms.txt', llmsText, forbiddenPaths, privacyPatterns)
+  await writeFile(join(absOutDir, 'llms.txt'), llmsText, 'utf8')
+  jsonBytes += Buffer.byteLength(llmsText, 'utf8')
+  jsonCounts.apiFiles++
+
   const entityCollections = [
     ['work', rawRec.works ?? []],
     ['text', rawRec.texts ?? []],
@@ -644,6 +675,7 @@ export async function exportStaticBundle({
   const totalFilesWithoutManifest =
     viewerStats.files +
     jsonCounts.apiFiles +
+    jsonCounts.roomViewFiles +
     jsonCounts.entityFiles +
     jsonCounts.lineageFiles +
     mediaEntries.length +
@@ -677,6 +709,7 @@ export async function exportStaticBundle({
       totalFiles: totalFilesWithoutManifest + 1,
       viewerAssets: viewerStats.files,
       apiFiles: jsonCounts.apiFiles,
+      roomViewFiles: jsonCounts.roomViewFiles,
       entityFiles: jsonCounts.entityFiles,
       entityWorks: jsonCounts.entityWorks,
       entityTexts: jsonCounts.entityTexts,

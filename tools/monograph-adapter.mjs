@@ -9,6 +9,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createSpatialRecordSource } from './record-adapter.mjs'
 import { normalizeWorkModality, sanitizeTextSubtitle, slugify, toIsoDate } from './record/normalizers.mjs'
 import { buildRecordEntityJsonLd, buildRecordLineage, buildWalkManifestFromRecord } from './record/query-engine.mjs'
+import { buildLlmsTxt, buildRoomView } from './room-view.mjs'
 
 const MONOCHROME_SKIN = {
   id: 'monochrome',
@@ -473,6 +474,18 @@ export function createExtraAgentSource(agentId, { monographPath = '', recordDir 
     return getGitSource()?.getWalkManifest(opts) ?? null
   }
 
+  function getRoomView(placeOrSlug, opts = {}) {
+    const mono = loadMonographCached()
+    if (mono) return buildRoomView(mono.rec, placeOrSlug, { commit: mono.sourceInfo.gitHead, fullTextById: mono.fullTextById })
+    return getGitSource()?.getRoomView(placeOrSlug, opts) ?? null
+  }
+
+  function getLlmsTxt(opts = {}) {
+    const mono = loadMonographCached()
+    if (mono) return buildLlmsTxt(mono.rec, { origin: opts.origin ?? '', commit: mono.sourceInfo.gitHead })
+    return getGitSource()?.getLlmsTxt(opts) ?? ''
+  }
+
   function search(opts = {}) {
     const mono = loadMonographCached()
     if (mono) {
@@ -528,5 +541,5 @@ export function createExtraAgentSource(agentId, { monographPath = '', recordDir 
     return Boolean((monographPath && existsSync(monographPath)) || (recordDir && existsSync(recordDir)))
   }
 
-  return { agentId, isAvailable, getRecord, getEntity, getLineage, getWalkManifest, search }
+  return { agentId, isAvailable, getRecord, getEntity, getLineage, getWalkManifest, getRoomView, getLlmsTxt, search }
 }

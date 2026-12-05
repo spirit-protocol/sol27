@@ -17,6 +17,7 @@ import { createSpatialRecordSource } from '../tools/record-adapter.mjs'
 import { isValidSha256 } from '../tools/media-resolver.mjs'
 import { loadPrivacyPatterns, scrubStreetAddress, scrubText } from '../tools/record/privacy-fence.mjs'
 import { clampThumbWidth } from '../tools/thumb.mjs'
+import { approachTarget, projectRoomView } from '../tools/room-view.mjs'
 import { createMcpDispatcher } from '../mcp-server.mjs'
 
 const PALACE_ROOT = join(import.meta.dirname, '..')
@@ -583,7 +584,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
         sendJson(req, res, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400)
         return true
       }
-      const resp = mcpDispatcher.handleRequest(msg)
+      const resp = await Promise.resolve(mcpDispatcher.handleRequest(msg))
       if (!resp) {
         res.writeHead(202, { 'access-control-allow-origin': '*' }).end()
         return true
@@ -791,6 +792,119 @@ export function createSpatialPackHandler(rawOptions = {}) {
       if (!manifest) { sendJson(req, res, { error: 'walk manifest unavailable' }, 404); return true }
       const etag = `"walk:${agentKey || 'primary'}:${manifest.commit}:${auth.includeStewards ? 's' : 'p'}:${exhibitionSlug || 'std'}:${room || 'all'}:${walk || 'all'}"`
       sendJson(req, res, manifest, { etag })
+      return true
+    }
+
+    if (pathname === '/llms.txt') {
+      const agentKey = url.searchParams.get('agent') ?? ''
+      const exhibitionSlug = url.searchParams.get('exhibition') ?? ''
+      const targetSrc = sourceForAgent(agentKey) ?? source
+      const hostHeader = String(req.headers.host ?? '').trim()
+      const safeFallbackOrigin = /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(hostHeader)
+        ? `${String(req.headers['x-forwarded-proto'] ?? '').toLowerCase() === 'https' ? 'https' : 'http'}://${hostHeader}${mountPrefix ? mountPrefix.replace(/\/+$/, '') : ''}`
+        : ''
+      const activeBuilt = resolveActiveRecordForHtml(url)
+      const origin = String(activeBuilt?.rec?.agent?.site ?? '').trim() || safeFallbackOrigin
+      const text = typeof targetSrc.getLlmsTxt === 'function'
+        ? targetSrc.getLlmsTxt({ origin, exhibitionSlug })
+        : source.getLlmsTxt({ origin, exhibitionSlug })
+      if (!text) { res.writeHead(404, SECURITY_HEADERS).end(); return true }
+      const body = Buffer.from(text, 'utf8')
+      const etag = `"llms:${createHash('sha256').update(body).digest('hex').slice(0, 12)}"`
+      const cc = 'public, max-age=60, s-maxage=300'
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { ...SECURITY_HEADERS, etag, 'cache-control': cc }).end()
+        return true
+      }
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'content-type': 'text/plain; charset=utf-8',
+        'content-length': body.length,
+        etag,
+        'cache-control': cc,
+      })
+      if (req.method === 'HEAD') { res.end(); return true }
+      res.end(body)
+      return true
+    }
+
+    const roomViewMatch = /^\/api\/room-view\/([^/]+?)(?:\.json)?$/i.exec(pathname)
+    if (roomViewMatch) {
+      const auth = await checkStewardsAuth(req, url, res)
+      if (!auth.ok) return true
+      let slugParam
+      try { slugParam = decodeURIComponent(roomViewMatch[1]) } catch {
+        sendJson(req, res, { error: 'bad room slug' }, 400)
+        return true
+      }
+      const exhibitionSlug = url.searchParams.get('exhibition') ?? ''
+      const agentKey = url.searchParams.get('agent') ?? ''
+      const targetSrc = sourceForAgent(agentKey) ?? source
+      const roomView = typeof targetSrc.getRoomView === 'function'
+        ? targetSrc.getRoomView(slugParam, { includeStewards: auth.includeStewards, exhibitionSlug })
+        : source.getRoomView(slugParam, { includeStewards: auth.includeStewards, exhibitionSlug })
+      if (!roomView) {
+        const manifest = typeof targetSrc.getWalkManifest === 'function'
+          ? targetSrc.getWalkManifest({ includeStewards: auth.includeStewards, exhibitionSlug })
+          : null
+        sendJson(req, res, {
+          error: `room not found: ${slugParam}`,
+          availableRooms: (manifest?.rooms ?? []).map((r) => ({ id: r.id, slug: r.slug, title: r.title })),
+        }, 404)
+        return true
+      }
+
+      const approachParam = url.searchParams.get('approach')
+      const hasPoseQuery =
+        url.searchParams.has('x') ||
+        url.searchParams.has('z') ||
+        url.searchParams.has('yaw') ||
+        url.searchParams.has('yaw_deg') ||
+        url.searchParams.has('face') ||
+        url.searchParams.has('fov') ||
+        url.searchParams.has('fov_deg')
+      const fovParam = url.searchParams.get('fov') ?? url.searchParams.get('fov_deg')
+      const fovDeg = fovParam !== null && fovParam !== '' && Number.isFinite(Number(fovParam)) ? Number(fovParam) : 78
+
+      if (approachParam && approachParam.trim()) {
+        const approached = approachTarget(roomView, approachParam.trim(), { fovDeg })
+        if (!approached) {
+          sendJson(req, res, {
+            error: `target not found in room "${roomView.room.slug}": ${approachParam}`,
+            availableTargets: [
+              ...roomView.walls.west,
+              ...roomView.walls.north,
+              ...roomView.walls.east,
+              ...roomView.walls.south,
+            ].map((it) => ({ marker: it.marker, id: it.id, title: it.title, wall: it.wall })),
+          }, 404)
+          return true
+        }
+        sendJson(req, res, {
+          ...roomView,
+          approached: approached.item,
+          perception: approached.perception,
+        }, { cacheControl: 'no-store' })
+        return true
+      }
+
+      if (hasPoseQuery) {
+        const perception = projectRoomView(roomView, {
+          x: url.searchParams.get('x'),
+          z: url.searchParams.get('z'),
+          yawDeg: url.searchParams.get('yaw') ?? url.searchParams.get('yaw_deg'),
+          face: url.searchParams.get('face'),
+          fovDeg,
+        })
+        sendJson(req, res, {
+          ...roomView,
+          perception,
+        }, { cacheControl: 'no-store' })
+        return true
+      }
+
+      const etag = `"rv:${agentKey || 'primary'}:${roomView.room.slug}:${roomView.commit}:${auth.includeStewards ? 's' : 'p'}:${exhibitionSlug || 'std'}"`
+      sendJson(req, res, roomView, { etag })
       return true
     }
 

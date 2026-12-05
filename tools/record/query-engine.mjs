@@ -22,6 +22,7 @@ import {
   stripPrices,
 } from './privacy-fence.mjs'
 import { loadGitAgentRecord, readGitHead } from './universal-compiler.mjs'
+import { buildLlmsTxt, buildRoomView, ROOM_VIEW_SCHEMA_VERSION } from '../room-view.mjs'
 
 const SAFE_GIT_REF_RE = /^(?:HEAD(?:~\d{1,3})?|[a-f0-9]{4,40})$/i
 const HEX_SHA_RE = /^[a-f0-9]{7,40}$/i
@@ -1172,6 +1173,46 @@ export function createSpatialRecordSource({
     return buildWalkManifestFromRecord(built.rec, built.sourceInfo.gitHead, { room, walk, genSum })
   }
 
+  function resolveAudioGuideUrl(rec, placeId) {
+    const agentId = rec?.agent?.id
+    if (!agentId || !placeId || !/^[a-z0-9_-]+$/i.test(agentId) || !/^[a-z0-9_-]+$/i.test(placeId)) return null
+    const palaceRoot = resolve(import.meta.dirname, '../..')
+    const candidates = [
+      ...(recordDir ? [join(recordDir, 'audio-guide', agentId, `${placeId}.mp3`), join(recordDir, 'audio-guide', `${placeId}.mp3`)] : []),
+      join(palaceRoot, 'audio-guide', agentId, `${placeId}.mp3`),
+    ]
+    for (const p of candidates) {
+      if (existsSync(p)) return `./audio-guide/${encodeURIComponent(agentId)}/${encodeURIComponent(placeId)}.mp3`
+    }
+    return null
+  }
+
+  function getRoomView(placeOrSlug, { includeStewards = false, exhibitionSlug = '' } = {}) {
+    if (!hasGitRecord) return null
+    const built = loadGitCached(includeStewards, exhibitionSlug)
+    const provisional = buildRoomView(built.rec, placeOrSlug, {
+      commit: built.sourceInfo.gitHead,
+      fullTextById: built.fullTextById,
+    })
+    if (!provisional) return null
+    const audioGuideUrl = resolveAudioGuideUrl(built.rec, provisional.room.id)
+    if (!audioGuideUrl || provisional.room.atmosphere?.audio_commentary) return provisional
+    return buildRoomView(built.rec, placeOrSlug, {
+      commit: built.sourceInfo.gitHead,
+      fullTextById: built.fullTextById,
+      audioGuideUrl,
+    })
+  }
+
+  function getLlmsTxt({ origin = '', exhibitionSlug = '' } = {}) {
+    if (!hasGitRecord) return ''
+    const built = loadGitCached(false, exhibitionSlug)
+    return buildLlmsTxt(built.rec, {
+      origin,
+      commit: built.sourceInfo.gitHead,
+    })
+  }
+
   const hasGitRepo = Boolean(hasGitRecord && existsSync(join(recordDir, '.git')))
 
   function getDiff({ from = 'HEAD~1', to = 'HEAD' } = {}) {
@@ -1467,6 +1508,7 @@ export function createSpatialRecordSource({
         spatialLayout: 'cultural-agent.spatial/v1',
         spatialScene: 'cultural-agent.spatial-scene/v1',
         mediaPointer: 'cultural-agent.media-pointer.v1',
+        roomView: ROOM_VIEW_SCHEMA_VERSION,
       },
       drivers: {
         gitRecord: {
@@ -1551,6 +1593,8 @@ export function createSpatialRecordSource({
     getLineage,
     search,
     getWalkManifest,
+    getRoomView,
+    getLlmsTxt,
     getDiff,
     validateLayoutProposal,
     getClaimsGraph,

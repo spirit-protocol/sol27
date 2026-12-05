@@ -1,0 +1,1064 @@
+// Pure Programmatic Spatial Sight Engine (`cultural-agent.room-view/v1`).
+//
+// Lets any AI agent "see" and walk a sol27 / SolWorld museum programmatically
+// with ZERO PNGs and ZERO Chromium:
+//   - `buildRoomView(record, placeOrSlug, opts)` -> deterministic Architectural Room View JSON
+//   - `projectRoomView(roomView, pose)`          -> pure-math FOV frustum + bird's-eye ASCII floorplan
+//   - `approachTarget(roomView, targetId)`       -> ideal standing pose (~2.2m) facing any work/plaque
+//   - `buildLlmsTxt(record, opts)`               -> concise machine-readable `/llms.txt` agent guide
+//
+// Coordinate & compass conventions (matching Three.js room shell in src/room-kit.js):
+//   - Room bounds: x in [-W/2, +W/2] (West -> East), z in [-D, 0] (North far wall -> South entrance)
+//   - Compass yaw_deg in [0, 360): 0 = North (-Z), 90 = East (+X), 180 = South (+Z), 270 = West (-X)
+//   - Relative bearing_deg in (-180, 180]: negative = left of gaze, positive = right of gaze
+import { slugify } from './record/normalizers.mjs'
+
+export const ROOM_VIEW_SCHEMA_VERSION = 'cultural-agent.room-view/v1'
+
+const HEX_SHA_RE = /^[a-f0-9]{7,40}$/i
+const CARDINAL_TO_YAW = {
+  north: 0,
+  n: 0,
+  ne: 45,
+  northeast: 45,
+  east: 90,
+  e: 90,
+  se: 135,
+  southeast: 135,
+  south: 180,
+  s: 180,
+  sw: 225,
+  southwest: 225,
+  west: 270,
+  w: 270,
+  nw: 315,
+  northwest: 315,
+}
+const COMPASS_SECTORS = [
+  { label: 'N', arrow: '↑', dx: 0, dr: -1 },
+  { label: 'NE', arrow: '↗', dx: 1, dr: -1 },
+  { label: 'E', arrow: '→', dx: 1, dr: 0 },
+  { label: 'SE', arrow: '↘', dx: 1, dr: 1 },
+  { label: 'S', arrow: '↓', dx: 0, dr: 1 },
+  { label: 'SW', arrow: '↙', dx: -1, dr: 1 },
+  { label: 'W', arrow: '←', dx: -1, dr: 0 },
+  { label: 'NW', arrow: '↖', dx: -1, dr: -1 },
+]
+
+function round2(n) {
+  return Math.round(Number(n) * 100) / 100
+}
+
+function round1(n) {
+  return Math.round(Number(n) * 10) / 10
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v))
+}
+
+export function normalizeYawDeg(deg) {
+  const n = Number(deg)
+  if (!Number.isFinite(n)) return 0
+  return round1(((n % 360) + 360) % 360)
+}
+
+export function wrapBearingDeg(deg) {
+  let a = ((Number(deg) + 180) % 360 + 360) % 360 - 180
+  if (a <= -180) a += 360
+  return a
+}
+
+export function compassSectorForYaw(yawDeg) {
+  const norm = normalizeYawDeg(yawDeg)
+  const idx = Math.floor(((norm + 22.5) % 360) / 45)
+  return COMPASS_SECTORS[idx] ?? COMPASS_SECTORS[0]
+}
+
+export function yawForCardinal(face) {
+  if (typeof face !== 'string') return null
+  const key = face.trim().toLowerCase()
+  return key in CARDINAL_TO_YAW ? CARDINAL_TO_YAW[key] : null
+}
+
+function formatCommitPin(commit) {
+  const s = String(commit ?? '').trim()
+  if (HEX_SHA_RE.test(s)) return s.slice(0, 7)
+  return s || 'local'
+}
+
+function cleanExcerpt(text, maxLen = 240) {
+  const s = String(text ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!s) return null
+  if (s.length <= maxLen) return s
+  const cut = s.slice(0, maxLen - 1)
+  const sp = cut.lastIndexOf(' ')
+  return `${(sp > maxLen * 0.6 ? cut.slice(0, sp) : cut).replace(/[,;:\s]+$/, '')}…`
+}
+
+function markerForIndex(idx1Based) {
+  if (idx1Based >= 1 && idx1Based <= 9) return String(idx1Based)
+  if (idx1Based >= 10 && idx1Based <= 35) return String.fromCharCode(55 + idx1Based) // 10->A .. 35->Z
+  return '*'
+}
+
+function positionCueForBearing(bearingDeg) {
+  const abs = Math.abs(bearingDeg)
+  if (abs <= 6) return 'dead ahead'
+  const rounded = Math.round(abs)
+  return bearingDeg < 0 ? `${rounded}° left` : `${rounded}° right`
+}
+
+function resolveClearEndWallX({ width, doorWidth = 1.55, obstacles = [], preferredX = 0 }) {
+  const halfRoom = width / 2
+  const halfDoor = doorWidth / 2
+  const margin = 0.16
+  const maxAbsX = Math.max(0, halfRoom - halfDoor - margin)
+  const clampX = (x) => clamp(x, -maxAbsX, maxAbsX)
+
+  if (!Array.isArray(obstacles) || obstacles.length === 0) return round2(clampX(preferredX))
+
+  const minClearance = (cx) => {
+    let minGap = Infinity
+    for (const obs of obstacles) {
+      const ox = Number(obs?.x) || 0
+      const ow = Number(obs?.w) || 1.0
+      const gap = Math.abs(cx - ox) - (halfDoor + ow / 2)
+      if (gap < minGap) minGap = gap
+    }
+    return minGap
+  }
+
+  const priority = [clampX(preferredX), clampX(halfRoom - 1.1), clampX(-(halfRoom - 1.1))]
+  const stepped = []
+  for (let x = -maxAbsX; x <= maxAbsX + 1e-6; x += 0.15) {
+    stepped.push(clampX(Number(x.toFixed(4))))
+  }
+  if (!stepped.includes(clampX(maxAbsX))) stepped.push(clampX(maxAbsX))
+  stepped.sort((a, b) => Math.abs(a - preferredX) - Math.abs(b - preferredX) || b - a)
+
+  const candidates = [...priority, ...stepped]
+  for (const cx of candidates) {
+    if (minClearance(cx) >= 0.18) return round2(cx)
+  }
+  let bestX = clampX(preferredX)
+  let bestClr = -Infinity
+  for (const cx of candidates) {
+    const clr = minClearance(cx)
+    if (clr > bestClr + 1e-6) {
+      bestClr = clr
+      bestX = cx
+    }
+  }
+  return round2(bestX)
+}
+
+export function resolvePlace(record, placeOrSlug) {
+  const places = Array.isArray(record?.places) ? record.places : []
+  if (!places.length) return null
+  if (placeOrSlug && typeof placeOrSlug === 'object' && placeOrSlug.id) {
+    return places.find((p) => p.id === placeOrSlug.id) ?? placeOrSlug
+  }
+  const raw = String(placeOrSlug ?? '').trim()
+  if (!raw) {
+    return places.find((p) => !p.unlisted && !p.railHidden) ?? places[0]
+  }
+  const low = raw.toLowerCase()
+  const sl = slugify(raw, '')
+  return (
+    places.find((p) => String(p.id ?? '').toLowerCase() === low) ??
+    places.find((p) => slugify(p.title, p.id) === sl) ??
+    places.find((p) => p.id === `body-${sl}` || p.id === `exh-${sl}`) ??
+    places.find((p) => slugify(p.shortRailTitle ?? '', '') === sl) ??
+    null
+  )
+}
+
+function classifyWall(item, W, D) {
+  const explicit = String(item?.wall ?? '').trim().toLowerCase()
+  if (explicit === 'north' || explicit === 'east' || explicit === 'west' || explicit === 'south') {
+    return explicit
+  }
+  const pos = Array.isArray(item?.pos) ? item.pos : null
+  if (pos && pos.length >= 3) {
+    const x = Number(pos[0]) || 0
+    const z = Number(pos[2]) || -D / 2
+    const dWest = Math.abs(x - -W / 2)
+    const dEast = Math.abs(x - W / 2)
+    const dNorth = Math.abs(z - -D)
+    const dSouth = Math.abs(z - 0)
+    const min = Math.min(dWest, dEast, dNorth, dSouth)
+    if (min === dWest) return 'west'
+    if (min === dEast) return 'east'
+    if (min === dNorth) return 'north'
+    return 'south'
+  }
+  return 'west'
+}
+
+function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById }) {
+  const worksById = new Map((record?.works ?? []).map((w) => [w.id, w]))
+  const textsById = new Map((record?.texts ?? []).map((t) => [t.id, t]))
+  const rulingsById = new Map((record?.rulings ?? []).map((r) => [r.id, r]))
+  const exhById = new Map((record?.exhibitions ?? []).map((e) => [e.id, e]))
+
+  const rawItems = []
+  let effectiveDepth = D
+
+  if (place.kind === 'practice-hall') {
+    const primaryTexts = (record?.texts ?? []).filter((t) => t.kind !== 'self-canon')
+    const manifestos = primaryTexts
+      .filter((t) => t.kind === 'manifesto')
+      .sort((a, b) => String(a.publishedDate ?? '').localeCompare(String(b.publishedDate ?? '')))
+    const essaysAndPubs = primaryTexts
+      .filter((t) => t.kind !== 'manifesto')
+      .sort((a, b) => String(a.publishedDate ?? '').localeCompare(String(b.publishedDate ?? '')))
+
+    const leftEntries = []
+    const rightEntries = []
+    if (manifestos.length > 16) {
+      const byMonth = new Map()
+      for (const m of manifestos) {
+        const mk = String(m.publishedDate ?? 'undated').slice(0, 7)
+        if (!byMonth.has(mk)) byMonth.set(mk, [])
+        byMonth.get(mk).push(m)
+      }
+      for (const [mk, list] of [...byMonth.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+        const anchor = list[0]
+        leftEntries.push({
+          ...anchor,
+          title: list.length > 1 ? `${mk} · ${anchor.title} (+${list.length - 1})` : anchor.title,
+        })
+      }
+      rightEntries.push(...essaysAndPubs.slice(0, 24))
+    } else if (manifestos.length > 0 && essaysAndPubs.length > 0) {
+      leftEntries.push(...manifestos)
+      rightEntries.push(...essaysAndPubs.slice(0, 24))
+    } else {
+      const combined = [...manifestos, ...essaysAndPubs].slice(0, 32)
+      combined.forEach((t, idx) => {
+        if (idx % 2 === 0) leftEntries.push(t)
+        else rightEntries.push(t)
+      })
+    }
+
+    const slots = Math.max(leftEntries.length, rightEntries.length, 4)
+    effectiveDepth = Math.max(D, round2(4.4 + Math.max(leftEntries.length * 2.75, slots * 1.85)))
+
+    const leftStep = Math.max(2.4, (effectiveDepth - 4.4) / Math.max(leftEntries.length, 1))
+    leftEntries.forEach((t, idx) => {
+      const full = fullTextById?.get?.(t.id) ?? t.excerpt ?? t.subtitle ?? ''
+      rawItems.push({
+        id: t.id,
+        kind: 'text',
+        title: t.title ?? t.id,
+        date: t.publishedDate ?? 'undated',
+        address: `#/text/${t.id}`,
+        permalink: `#/text/${t.id}@${shortCommit}`,
+        pos_m: { x: round2(-W / 2 + 0.06), y: 1.58, z: round2(-2.4 - idx * leftStep) },
+        size_m: { w: 1.16, h: 1.5 },
+        wall: 'west',
+        hasCounterpart: false,
+        excerpt: cleanExcerpt(full || t.subtitle),
+        image: t.thumbUrl ?? t.image ?? null,
+      })
+    })
+
+    const rightStep = Math.max(2.4, (effectiveDepth - 4.4) / Math.max(rightEntries.length, 1))
+    rightEntries.forEach((t, idx) => {
+      const full = fullTextById?.get?.(t.id) ?? t.excerpt ?? t.subtitle ?? ''
+      rawItems.push({
+        id: t.id,
+        kind: 'text',
+        title: t.title ?? t.id,
+        date: t.publishedDate ?? 'undated',
+        address: `#/text/${t.id}`,
+        permalink: `#/text/${t.id}@${shortCommit}`,
+        pos_m: { x: round2(W / 2 - 0.06), y: 1.58, z: round2(-2.4 - idx * rightStep) },
+        size_m: { w: 1.16, h: 1.5 },
+        wall: 'east',
+        hasCounterpart: false,
+        excerpt: cleanExcerpt(full || t.subtitle),
+        image: t.thumbUrl ?? t.image ?? null,
+      })
+    })
+  } else if (place.kind === 'reading-room') {
+    const layers = (place.readingLayers ?? []).filter((l) => !l.side || l.side === 'inside')
+    effectiveDepth = Math.max(D, round2(5.4 + Math.ceil(Math.max(layers.length, 1) / 2) * 3.1))
+    const railSpan = Math.min(1.15, W / 2 - 1.1)
+    const single = layers.length === 1
+
+    layers.forEach((layer, idx) => {
+      const kind = layer.entityKind ?? (layer.kind === 'RULING' ? 'ruling' : 'text')
+      const eid = layer.entityId ?? layer.id
+      const side = single ? 0 : idx % 2 === 0 ? -1 : 1
+      const x = single ? 0 : round2(side * railSpan)
+      const z = single
+        ? round2(-effectiveDepth * 0.48)
+        : round2(-2.85 - Math.floor(idx / 2) * 3.1 - (idx % 2) * 1.1)
+      const wall = single ? 'north' : side < 0 ? 'west' : 'east'
+      const ruling = kind === 'ruling' ? rulingsById.get(eid) : null
+      const txt = kind === 'text' ? textsById.get(eid) : null
+      const rawTitle = layer.title ?? ruling?.title ?? txt?.title ?? eid
+      const displayTitle = /(?:^|\/)page\.md$/i.test(String(rawTitle)) ? 'Artist Statement' : String(rawTitle)
+      rawItems.push({
+        id: eid,
+        kind,
+        title: displayTitle,
+        date: layer.sinceDate ?? ruling?.date ?? txt?.publishedDate ?? 'undated',
+        address: `#/${kind}/${eid}`,
+        permalink: `#/${kind}/${eid}@${shortCommit}`,
+        pos_m: { x, y: 1.58, z },
+        size_m: { w: 1.26, h: 1.4 },
+        wall,
+        hasCounterpart: false,
+        excerpt: cleanExcerpt(layer.text ?? ruling?.ruling ?? txt?.excerpt),
+        image: txt?.image ?? null,
+      })
+    })
+
+    const selfRevs = (place.selfRevisions ?? []).filter((r) => r.hasAuthorReplacement === true).slice(0, 2)
+    selfRevs.forEach((rev, idx) => {
+      const x = round2((idx - (selfRevs.length - 1) / 2) * 1.65)
+      const eid = rev.entityId ?? `revision-${idx + 1}`
+      const kind = rev.entityKind ?? 'correction'
+      rawItems.push({
+        id: eid,
+        kind,
+        title: `${rev.beforeTitle ?? 'Earlier'} → ${rev.afterTitle ?? 'Replaced'}`,
+        date: rev.afterDate ?? rev.sinceDate ?? 'undated',
+        address: `#/${kind}/${eid}`,
+        permalink: `#/${kind}/${eid}@${shortCommit}`,
+        pos_m: { x, y: 1.18, z: round2(-effectiveDepth + 0.07) },
+        size_m: { w: 1.36, h: 1.2 },
+        wall: 'north',
+        hasCounterpart: false,
+        excerpt: cleanExcerpt(`${rev.beforeText ?? ''} -> ${rev.afterText ?? ''}`),
+        image: null,
+      })
+    })
+  } else if (place.kind === 'encounter-pavilion') {
+    const exh = exhById.get(place.exhibitionId ?? place.id) ?? null
+    const items = Array.isArray(place.items) ? place.items : []
+    if (items.length > 0) {
+      for (const it of items) {
+        const w = it.entityKind === 'work' ? worksById.get(it.entityId) : null
+        const pos = Array.isArray(it.pos) ? it.pos : [0, 1.58, -3.85]
+        const sz = Array.isArray(it.size) ? it.size : [0.92, 0.92]
+        rawItems.push({
+          id: it.entityId ?? it.id,
+          kind: it.entityKind ?? 'work',
+          title: w?.title ?? place.title,
+          date: w?.created?.value ?? place.opens ?? place.dates ?? 'undated',
+          address: `#/${it.entityKind ?? 'work'}/${it.entityId ?? it.id}`,
+          permalink: `#/${it.entityKind ?? 'work'}/${it.entityId ?? it.id}@${shortCommit}`,
+          pos_m: { x: round2(pos[0]), y: round2(pos[1]), z: round2(pos[2]) },
+          size_m: { w: round2(sz[0]), h: round2(sz[1]) },
+          wall: classifyWall(it, W, effectiveDepth),
+          hasCounterpart: Boolean(w?.counterpartImage),
+          excerpt: cleanExcerpt(w?.note?.value ?? w?.medium?.value ?? place.premise ?? place.description),
+          image: w?.wallImage ?? w?.image ?? place.frameImage ?? null,
+        })
+      }
+    } else {
+      rawItems.push({
+        id: place.exhibitionId ?? place.id,
+        kind: 'exhibition',
+        title: place.title,
+        date: place.dates ?? place.opens ?? 'undated',
+        address: `#/exhibition/${place.exhibitionId ?? place.id}`,
+        permalink: `#/exhibition/${place.exhibitionId ?? place.id}@${shortCommit}`,
+        pos_m: { x: 0, y: 1.58, z: round2(-effectiveDepth * 0.48) },
+        size_m: { w: 0.96, h: 0.96 },
+        wall: 'north',
+        hasCounterpart: false,
+        excerpt: cleanExcerpt(place.premise ?? place.description ?? exh?.description),
+        image: place.frameImage ?? null,
+      })
+    }
+
+    // West wall colophon plaque
+    const colophonParts = [place.venue, place.city, place.dates, place.premise ?? place.description].filter(Boolean)
+    rawItems.push({
+      id: `${place.id}-colophon`,
+      kind: 'plaque',
+      title: `${place.title} · Colophon`,
+      date: place.dates ?? place.opens ?? 'undated',
+      address: `#/exhibition/${place.exhibitionId ?? place.id}`,
+      permalink: `#/exhibition/${place.exhibitionId ?? place.id}@${shortCommit}`,
+      pos_m: { x: round2(-W / 2 + 0.06), y: 1.58, z: round2(-effectiveDepth * 0.5) },
+      size_m: { w: 1.8, h: 1.2 },
+      wall: 'west',
+      hasCounterpart: false,
+      excerpt: cleanExcerpt(colophonParts.join(' · ')),
+      image: null,
+    })
+
+    // East wall onView / publicFacts vitrine plaque
+    const contextLines = [...(place.onView ?? []), ...(place.publicFacts ?? [])].filter(Boolean)
+    if (contextLines.length > 0) {
+      rawItems.push({
+        id: `${place.id}-context`,
+        kind: 'plaque',
+        title: `${place.title} · On View & Notes`,
+        date: place.dates ?? place.opens ?? 'undated',
+        address: `#/exhibition/${place.exhibitionId ?? place.id}`,
+        permalink: `#/exhibition/${place.exhibitionId ?? place.id}@${shortCommit}`,
+        pos_m: { x: round2(W / 2 - 0.06), y: 1.58, z: round2(-effectiveDepth * 0.5) },
+        size_m: { w: 1.8, h: 1.2 },
+        wall: 'east',
+        hasCounterpart: false,
+        excerpt: cleanExcerpt(contextLines.join(' · ')),
+        image: null,
+      })
+    }
+  } else if (place.kind === 'viewing-room') {
+    const films = Array.isArray(place.films) ? place.films : []
+    films.forEach((f, idx) => {
+      rawItems.push({
+        id: f.id ?? `film-${idx + 1}`,
+        kind: 'film',
+        title: f.title ?? f.id ?? `Film ${idx + 1}`,
+        date: f.date ?? 'undated',
+        address: `#/film/${f.id ?? `film-${idx + 1}`}`,
+        permalink: `#/film/${f.id ?? `film-${idx + 1}`}@${shortCommit}`,
+        pos_m: { x: 0, y: 1.85, z: round2(-effectiveDepth + 0.15) },
+        size_m: { w: Math.min(4.8, W - 1.6), h: 2.2 },
+        wall: 'north',
+        hasCounterpart: false,
+        excerpt: cleanExcerpt(f.logline ?? f.summary ?? f.status),
+        image: f.posterUrl ?? null,
+      })
+    })
+  } else {
+    // Default / restaged-room: read compiled place.items[]
+    const items = Array.isArray(place.items) ? place.items : []
+    let westFallbackSlot = 0
+    let eastFallbackSlot = 0
+    for (const it of items) {
+      const kind = it.entityKind ?? 'work'
+      const eid = it.entityId ?? it.id
+      const entity =
+        kind === 'work'
+          ? worksById.get(eid)
+          : kind === 'text'
+            ? textsById.get(eid)
+            : kind === 'ruling'
+              ? rulingsById.get(eid)
+              : kind === 'exhibition'
+                ? exhById.get(eid)
+                : null
+
+      const wall = classifyWall(it, W, effectiveDepth)
+      let x, y, z
+      if (Array.isArray(it.pos) && it.pos.length >= 3) {
+        x = round2(it.pos[0])
+        y = round2(it.pos[1])
+        z = round2(it.pos[2])
+      } else if (wall === 'west') {
+        x = round2(-W / 2 + 0.06)
+        y = 1.56
+        z = round2(-2.95 - westFallbackSlot++ * 1.88)
+      } else if (wall === 'east') {
+        x = round2(W / 2 - 0.06)
+        y = 1.56
+        z = round2(-2.95 - eastFallbackSlot++ * 1.88)
+      } else if (wall === 'north') {
+        x = 0
+        y = 1.62
+        z = round2(-effectiveDepth + 0.09)
+      } else {
+        x = 0
+        y = 1.56
+        z = -0.09
+      }
+
+      const wM = Array.isArray(it.size) && Number.isFinite(Number(it.size[0])) ? round2(it.size[0]) : 1.05
+      const hM = Array.isArray(it.size) && Number.isFinite(Number(it.size[1])) ? round2(it.size[1]) : 1.38
+      const date =
+        entity?.created?.status === 'checked'
+          ? entity.created.date
+          : entity?.created?.value ?? entity?.publishedDate ?? entity?.date ?? it.sinceDate ?? 'undated'
+      const excerpt = cleanExcerpt(
+        entity?.note?.value ??
+          entity?.subtitle ??
+          entity?.medium?.value ??
+          entity?.excerpt ??
+          entity?.ruling ??
+          it.epistemicNote,
+      )
+
+      rawItems.push({
+        id: eid,
+        kind,
+        title: entity?.title ?? it.title ?? eid,
+        date: date || 'undated',
+        address: `#/${kind}/${eid}`,
+        permalink: `#/${kind}/${eid}@${shortCommit}`,
+        pos_m: { x, y, z },
+        size_m: { w: wM, h: hM },
+        wall,
+        hasCounterpart: Boolean(entity?.counterpartImage || it.wall === 'pair-beside'),
+        excerpt,
+        image: entity?.wallImage ?? entity?.image ?? it.wallImage ?? it.image ?? null,
+      })
+    }
+
+    // Include declarative entrance wall plaque if clear of West wall hangs
+    if (typeof place.wallPlaque === 'string' && place.wallPlaque.trim()) {
+      const westConflict = rawItems.some((it) => it.wall === 'west' && it.pos_m.z > -2.05)
+      if (!westConflict) {
+        rawItems.push({
+          id: `${place.id}-plaque`,
+          kind: 'plaque',
+          title: `${place.title} · Wall Note`,
+          date: 'standing',
+          address: `#/place/${place.id}`,
+          permalink: `#/place/${place.id}@${shortCommit}`,
+          pos_m: { x: round2(-W / 2 + 0.06), y: 1.55, z: -1.35 },
+          size_m: { w: 1.08, h: 0.72 },
+          wall: 'west',
+          hasCounterpart: false,
+          excerpt: cleanExcerpt(place.wallPlaque),
+          image: null,
+        })
+      }
+    }
+  }
+
+  return { rawItems, effectiveDepth }
+}
+
+function sortWallLeftToRight(wallName, list) {
+  const copy = [...list]
+  if (wallName === 'north') {
+    // Facing North (-Z): left is West (-x), right is East (+x)
+    copy.sort((a, b) => a.pos_m.x - b.pos_m.x || a.pos_m.y - b.pos_m.y || a.id.localeCompare(b.id))
+  } else if (wallName === 'east') {
+    // Facing East (+X): left is North (-z), right is South (0)
+    copy.sort((a, b) => a.pos_m.z - b.pos_m.z || a.pos_m.y - b.pos_m.y || a.id.localeCompare(b.id))
+  } else if (wallName === 'south') {
+    // Facing South (+Z): left is East (+x), right is West (-x)
+    copy.sort((a, b) => b.pos_m.x - a.pos_m.x || a.pos_m.y - b.pos_m.y || a.id.localeCompare(b.id))
+  } else {
+    // Facing West (-X): left is South (0), right is North (-z)
+    copy.sort((a, b) => b.pos_m.z - a.pos_m.z || a.pos_m.y - b.pos_m.y || a.id.localeCompare(b.id))
+  }
+  return copy
+}
+
+function buildExitsForPlace(record, place, { W, D, walls }) {
+  const railPlaces = (record?.places ?? []).filter((p) => !p.unlisted && !p.railHidden)
+  const idx = railPlaces.findIndex((p) => p.id === place.id)
+  if (idx < 0 || railPlaces.length < 2) return []
+
+  const exits = []
+  const northObstacles = (walls.north ?? [])
+    .filter((it) => it.pos_m.z <= -D + 0.65)
+    .map((it) => ({ x: it.pos_m.x, w: (it.size_m?.w ?? 1.0) + 0.25 }))
+  const southObstacles = (walls.south ?? [])
+    .filter((it) => it.pos_m.z >= -0.65)
+    .map((it) => ({ x: it.pos_m.x, w: (it.size_m?.w ?? 1.0) + 0.25 }))
+
+  if (idx < railPlaces.length - 1) {
+    const next = railPlaces[idx + 1]
+    const nextSlug = slugify(next.title, next.id)
+    const doorX = resolveClearEndWallX({ width: W, obstacles: northObstacles, preferredX: 0 })
+    exits.push({
+      label: `Next · ${next.title} →`,
+      direction: 'next',
+      targetId: next.id,
+      targetSlug: nextSlug,
+      targetTitle: next.title,
+      wall: 'north',
+      pos_m: { x: doorX, z: round2(-D + 0.04) },
+    })
+  }
+  if (idx > 0) {
+    const prev = railPlaces[idx - 1]
+    const prevSlug = slugify(prev.title, prev.id)
+    const doorX = resolveClearEndWallX({ width: W, obstacles: southObstacles, preferredX: 0 })
+    exits.push({
+      label: `Previous · ← ${prev.title}`,
+      direction: 'prev',
+      targetId: prev.id,
+      targetSlug: prevSlug,
+      targetTitle: prev.title,
+      wall: 'south',
+      pos_m: { x: doorX, z: -0.04 },
+    })
+  }
+  return exits
+}
+
+function allWallItems(roomView) {
+  const w = roomView?.walls ?? {}
+  return [...(w.west ?? []), ...(w.north ?? []), ...(w.east ?? []), ...(w.south ?? [])]
+}
+
+function renderAsciiFloorplan(roomView, pose) {
+  const { width: W, depth: D } = roomView.room.dimensions_m
+  const cols = 17
+  const rows = clamp(Math.round((D / Math.max(W, 2.5)) * 6.5), 9, 13)
+  const grid = Array.from({ length: rows }, (_, r) => {
+    const row = Array(cols).fill(' ')
+    if (r === 0 || r === rows - 1) {
+      row.fill('-')
+      row[0] = '+'
+      row[cols - 1] = '+'
+    } else {
+      row[0] = '|'
+      row[cols - 1] = '|'
+    }
+    return row
+  })
+
+  const xToCol = (x) => clamp(Math.round(((x + W / 2) / Math.max(W, 0.1)) * (cols - 3)) + 1, 1, cols - 2)
+  const zToRow = (z) => clamp(Math.round(((z + D) / Math.max(D, 0.1)) * (rows - 3)) + 1, 1, rows - 2)
+
+  // Place doorway markers `D` directly on North/South walls
+  for (const ex of roomView.exits ?? []) {
+    const dc = xToCol(ex.pos_m.x)
+    if (ex.wall === 'north') grid[0][dc] = 'D'
+    else if (ex.wall === 'south') grid[rows - 1][dc] = 'D'
+    else if (ex.wall === 'west') grid[zToRow(ex.pos_m.z)][0] = 'D'
+    else if (ex.wall === 'east') grid[zToRow(ex.pos_m.z)][cols - 1] = 'D'
+  }
+
+  // Place item markers cleanly at their wall or freestanding interior position
+  const items = allWallItems(roomView)
+  for (const it of items) {
+    const ch = it.marker ?? markerForIndex(it.index)
+    let r = zToRow(it.pos_m.z)
+    let c = xToCol(it.pos_m.x)
+    const wallMountThresh = 0.8
+    if (it.wall === 'west' && it.pos_m.x <= -W / 2 + wallMountThresh) c = 1
+    else if (it.wall === 'east' && it.pos_m.x >= W / 2 - wallMountThresh) c = cols - 2
+    else if (it.wall === 'north' && it.pos_m.z <= -D + wallMountThresh) r = 1
+    else if (it.wall === 'south' && it.pos_m.z >= -wallMountThresh) r = rows - 2
+
+    if (grid[r][c] !== ' ') {
+      const vertical = it.wall === 'west' || it.wall === 'east'
+      for (let delta = 1; delta < Math.max(rows, cols); delta++) {
+        let placed = false
+        for (const sign of [1, -1]) {
+          const nr = vertical ? clamp(r + sign * delta, 1, rows - 2) : r
+          const nc = vertical ? c : clamp(c + sign * delta, 1, cols - 2)
+          if (grid[nr][nc] === ' ') {
+            r = nr
+            c = nc
+            placed = true
+            break
+          }
+        }
+        if (placed) break
+      }
+    }
+    if (grid[r][c] === ' ') grid[r][c] = ch
+  }
+
+  // Place observer `@` + directional gaze arrow
+  const sector = compassSectorForYaw(pose.yaw_deg)
+  const obsR = clamp(zToRow(pose.z), 1, rows - 2)
+  const obsC = clamp(xToCol(pose.x), 1, cols - 2)
+  grid[obsR][obsC] = '@'
+  const ar = obsR + sector.dr
+  const ac = obsC + sector.dx
+  if (ar >= 1 && ar <= rows - 2 && ac >= 1 && ac <= cols - 2 && grid[ar][ac] === ' ') {
+    grid[ar][ac] = sector.arrow
+  }
+
+  // Assemble framed floorplan with N/E/W/S compass labels
+  const midRow = Math.floor(rows / 2)
+  const northPad = ' '.repeat(2 + Math.floor(cols / 2))
+  const lines = [
+    `${roomView.room.title} (${W}m × ${D}m) · @(${pose.x}, ${pose.z}) facing ${sector.label} ${sector.arrow} (${pose.yaw_deg}°)`,
+    `${northPad}N`,
+  ]
+  for (let r = 0; r < rows; r++) {
+    const leftPad = r === midRow ? 'W ' : '  '
+    const rightPad = r === midRow ? ' E' : ''
+    lines.push(`${leftPad}${grid[r].join('')}${rightPad}`)
+  }
+  lines.push(`${northPad}S`)
+
+  // Compact numbered legend
+  if (items.length > 0) {
+    lines.push('Legend:')
+    for (const it of items) {
+      const m = it.marker ?? markerForIndex(it.index)
+      lines.push(`  [${m}] ${it.title} (${it.wall}, ${it.kind})`)
+    }
+  }
+  if ((roomView.exits ?? []).length > 0) {
+    const exitStr = roomView.exits
+      .map((ex) => `${ex.wall.toUpperCase()}→${ex.targetTitle} (${ex.targetSlug})`)
+      .join(' | ')
+    lines.push(`  [D] Exits: ${exitStr}`)
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Project a first-person FOV frustum + bird's-eye ASCII floorplan from any (x, z, yawDeg) pose.
+ */
+export function projectRoomView(roomView, poseOpts = {}) {
+  if (!roomView?.room?.dimensions_m) {
+    throw new Error('Invalid roomView object')
+  }
+  const { width: W, depth: D } = roomView.room.dimensions_m
+  const spawn = roomView.room.spawn_pose ?? { x: 0, z: -0.9, yaw_deg: 0 }
+
+  const rawX = poseOpts.x !== undefined && poseOpts.x !== null && poseOpts.x !== '' ? Number(poseOpts.x) : spawn.x
+  const rawZ = poseOpts.z !== undefined && poseOpts.z !== null && poseOpts.z !== '' ? Number(poseOpts.z) : spawn.z
+  const faceYaw = yawForCardinal(poseOpts.face)
+  const rawYaw =
+    faceYaw !== null
+      ? faceYaw
+      : poseOpts.yawDeg !== undefined && poseOpts.yawDeg !== null
+        ? Number(poseOpts.yawDeg)
+        : poseOpts.yaw_deg !== undefined && poseOpts.yaw_deg !== null
+          ? Number(poseOpts.yaw_deg)
+          : spawn.yaw_deg
+  const rawFov =
+    poseOpts.fovDeg !== undefined && poseOpts.fovDeg !== null
+      ? Number(poseOpts.fovDeg)
+      : poseOpts.fov_deg !== undefined && poseOpts.fov_deg !== null
+        ? Number(poseOpts.fov_deg)
+        : 78
+
+  const marginX = Math.min(0.35, W / 2 - 0.1)
+  const marginZ = Math.min(0.35, D / 2 - 0.1)
+  const x = round2(clamp(Number.isFinite(rawX) ? rawX : spawn.x, -W / 2 + marginX, W / 2 - marginX))
+  const z = round2(clamp(Number.isFinite(rawZ) ? rawZ : spawn.z, -D + marginZ, -marginZ))
+  const yaw_deg = normalizeYawDeg(Number.isFinite(rawYaw) ? rawYaw : spawn.yaw_deg)
+  const fov_deg = round1(clamp(Number.isFinite(rawFov) ? rawFov : 78, 30, 150))
+  const halfFov = fov_deg / 2
+  const sector = compassSectorForYaw(yaw_deg)
+
+  const pose = {
+    x,
+    z,
+    yaw_deg,
+    facing_cardinal: sector.label,
+    fov_deg,
+  }
+
+  const in_view = []
+  const peripheral = []
+  const behindItems = []
+
+  for (const it of allWallItems(roomView)) {
+    const dx = it.pos_m.x - x
+    const dz = it.pos_m.z - z
+    const dist = Math.hypot(dx, dz)
+    const targetYaw = (Math.atan2(dx, -dz) * 180) / Math.PI
+    const bearing = round1(wrapBearingDeg(targetYaw - yaw_deg))
+    const absBearing = Math.abs(bearing)
+    const widthM = Number(it.size_m?.w) || 1.0
+    const angWidth = round1((2 * Math.atan2(widthM / 2, Math.max(0.25, dist)) * 180) / Math.PI)
+
+    const projected = {
+      marker: it.marker ?? markerForIndex(it.index),
+      label: `[${it.marker ?? markerForIndex(it.index)}] ${it.title}`,
+      id: it.id,
+      kind: it.kind,
+      title: it.title,
+      wall: it.wall,
+      distance_m: round2(dist),
+      bearing_deg: bearing,
+      position_cue: positionCueForBearing(bearing),
+      angular_width_deg: angWidth,
+      address: it.address,
+      permalink: it.permalink,
+      excerpt: it.excerpt,
+    }
+
+    if (absBearing <= halfFov) {
+      in_view.push(projected)
+    } else if (absBearing <= 110) {
+      peripheral.push(projected)
+    } else {
+      behindItems.push(projected)
+    }
+  }
+
+  in_view.sort((a, b) => Math.abs(a.bearing_deg) - Math.abs(b.bearing_deg) || a.distance_m - b.distance_m)
+  peripheral.sort((a, b) => Math.abs(a.bearing_deg) - Math.abs(b.bearing_deg) || a.distance_m - b.distance_m)
+
+  const behindWallCounts = {}
+  for (const b of behindItems) {
+    behindWallCounts[b.wall] = (behindWallCounts[b.wall] ?? 0) + 1
+  }
+  const behindWallSummary = Object.entries(behindWallCounts)
+    .map(([w, c]) => `${c} on ${w} wall`)
+    .join(', ')
+  const behind = {
+    count: behindItems.length,
+    summary: behindItems.length
+      ? `${behindItems.length} ${behindItems.length === 1 ? 'item' : 'items'} behind you (${behindWallSummary})`
+      : 'Nothing behind you',
+    ids: behindItems.map((b) => b.id),
+  }
+
+  const exits_nearby = (roomView.exits ?? [])
+    .map((ex) => {
+      const dx = ex.pos_m.x - x
+      const dz = ex.pos_m.z - z
+      const dist = Math.hypot(dx, dz)
+      const targetYaw = (Math.atan2(dx, -dz) * 180) / Math.PI
+      const bearing = round1(wrapBearingDeg(targetYaw - yaw_deg))
+      return {
+        label: ex.label,
+        direction: ex.direction,
+        wall: ex.wall,
+        distance_m: round2(dist),
+        bearing_deg: bearing,
+        position_cue: positionCueForBearing(bearing),
+        targetId: ex.targetId,
+        targetSlug: ex.targetSlug,
+        targetTitle: ex.targetTitle,
+      }
+    })
+    .sort((a, b) => a.distance_m - b.distance_m)
+
+  const plan_ascii = renderAsciiFloorplan(roomView, pose)
+
+  return {
+    pose,
+    in_view,
+    peripheral,
+    behind,
+    exits_nearby,
+    plan_ascii,
+  }
+}
+
+/**
+ * Compute the ideal standing pose (~2.2m directly in front of a work/plaque, facing its wall normal),
+ * clamped cleanly inside the room bounds, along with the resulting perception.
+ */
+export function approachTarget(roomView, targetIdOrWorkId, { distanceM = 2.2, fovDeg = 78 } = {}) {
+  if (!roomView?.room?.dimensions_m) return null
+  const raw = String(targetIdOrWorkId ?? '').trim()
+  if (!raw) return null
+
+  const normalized = raw
+    .replace(/^.*#\//, '')
+    .replace(/^\/+/, '')
+    .replace(/@[^/]+$/, '')
+    .trim()
+  const bareId = normalized.includes('/') ? normalized.slice(normalized.indexOf('/') + 1) : normalized
+  const low = bareId.toLowerCase()
+  const sl = slugify(bareId, '')
+
+  const items = allWallItems(roomView)
+  const item =
+    items.find((it) => String(it.id).toLowerCase() === low) ??
+    items.find((it) => String(it.marker ?? '').toLowerCase() === low || String(it.index) === bareId) ??
+    items.find((it) => String(it.address ?? '').toLowerCase() === raw.toLowerCase()) ??
+    items.find((it) => slugify(it.title, '') === sl) ??
+    items.find((it) => String(it.id).toLowerCase().includes(low) || String(it.title).toLowerCase().includes(low)) ??
+    null
+
+  if (!item) return null
+
+  const { width: W, depth: D } = roomView.room.dimensions_m
+  const standOff = Math.max(0.8, Math.min(Number(distanceM) || 2.2, 4.0))
+  const marginX = Math.min(0.55, W / 2 - 0.15)
+  const marginZ = Math.min(0.55, D / 2 - 0.15)
+
+  let idealX = item.pos_m.x
+  let idealZ = item.pos_m.z
+  if (item.wall === 'north') idealZ = item.pos_m.z + standOff
+  else if (item.wall === 'south') idealZ = item.pos_m.z - standOff
+  else if (item.wall === 'west') idealX = item.pos_m.x + standOff
+  else if (item.wall === 'east') idealX = item.pos_m.x - standOff
+
+  const x = round2(clamp(idealX, -W / 2 + marginX, W / 2 - marginX))
+  const z = round2(clamp(idealZ, -D + marginZ, -marginZ))
+  const dx = item.pos_m.x - x
+  const dz = item.pos_m.z - z
+  const yaw_deg = normalizeYawDeg((Math.atan2(dx, -dz) * 180) / Math.PI)
+
+  const perception = projectRoomView(roomView, { x, z, yawDeg: yaw_deg, fovDeg })
+  return {
+    item,
+    pose: perception.pose,
+    perception,
+  }
+}
+
+/**
+ * Build a deterministic, self-contained Architectural Room View JSON (`cultural-agent.room-view/v1`).
+ */
+export function buildRoomView(record, placeOrSlug, opts = {}) {
+  if (!record || typeof record !== 'object') return null
+  const place = resolvePlace(record, placeOrSlug)
+  if (!place) return null
+
+  const commit = opts.commit ?? record.syncMeta?.gitHead ?? 'local'
+  const shortCommit = formatCommitPin(commit)
+  const slug = slugify(place.title, place.id)
+
+  const W = round2(Number(place.geometry?.width) || 6.0)
+  const rawD = round2(Number(place.geometry?.depth) || 10.0)
+  const H = round2(Number(place.geometry?.height) || 3.2)
+
+  const { rawItems, effectiveDepth } = buildWallItemsForPlace(record, place, {
+    W,
+    D: rawD,
+    shortCommit,
+    fullTextById: opts.fullTextById ?? null,
+  })
+  const D = round2(effectiveDepth)
+
+  const grouped = { north: [], east: [], west: [], south: [] }
+  for (const it of rawItems) {
+    const key = grouped[it.wall] ? it.wall : 'west'
+    grouped[key].push(it)
+  }
+
+  const sortedWalls = {
+    west: sortWallLeftToRight('west', grouped.west),
+    north: sortWallLeftToRight('north', grouped.north),
+    east: sortWallLeftToRight('east', grouped.east),
+    south: sortWallLeftToRight('south', grouped.south),
+  }
+
+  // Assign deterministic 1-based index + compact floorplan marker clockwise from West entrance
+  let seq = 1
+  for (const wName of ['west', 'north', 'east', 'south']) {
+    sortedWalls[wName] = sortedWalls[wName].map((it) => {
+      const idx = seq++
+      return {
+        index: idx,
+        marker: markerForIndex(idx),
+        ...it,
+      }
+    })
+  }
+
+  const walls = {
+    north: sortedWalls.north,
+    east: sortedWalls.east,
+    west: sortedWalls.west,
+    south: sortedWalls.south,
+  }
+
+  const exits = buildExitsForPlace(record, place, { W, D, walls })
+  const hasPrevExit = exits.some((e) => e.direction === 'prev')
+  const startZ = round2(hasPrevExit ? -0.95 : -0.88)
+
+  const resolvedAudioUrl =
+    (typeof opts.audioGuideUrl === 'string' && opts.audioGuideUrl.trim())
+      ? opts.audioGuideUrl.trim()
+      : (typeof place.guideNote?.audioUrl === 'string' && place.guideNote.audioUrl.trim())
+        ? place.guideNote.audioUrl.trim()
+        : null
+
+  const atmosphere = {
+    skin: record.skin?.id ?? null,
+    wall_color: record.skin?.room?.wall ?? null,
+    floor_color: record.skin?.room?.floor ?? null,
+    lighting: place.kind === 'viewing-room' ? 'dark-screening' : 'gallery-daylight',
+    ...(place.wallPlaque ? { wall_plaque: place.wallPlaque } : {}),
+    ...(place.guideNote ? { guide_note: place.guideNote } : {}),
+    ...(resolvedAudioUrl
+      ? {
+          audio_commentary: {
+            url: resolvedAudioUrl,
+            ...(place.guideNote?.summary ? { summary: place.guideNote.summary } : {}),
+          },
+        }
+      : {}),
+  }
+
+  const roomView = {
+    schemaVersion: ROOM_VIEW_SCHEMA_VERSION,
+    commit,
+    agent: record.agent
+      ? {
+          id: record.agent.id,
+          name: record.agent.name,
+        }
+      : null,
+    room: {
+      id: place.id,
+      slug,
+      title: place.title,
+      kind: place.kind,
+      label: place.roomLabel ?? null,
+      dimensions_m: { width: W, depth: D, height: H },
+      spawn_pose: { x: 0, z: startZ, yaw_deg: 0 },
+      atmosphere,
+    },
+    walls,
+    exits,
+  }
+
+  roomView.default_perception = projectRoomView(roomView, roomView.room.spawn_pose)
+  return roomView
+}
+
+/**
+ * Build a concise, machine-readable `/llms.txt` agent guidebook from a compiled public record.
+ * Strictly public-fenced: never reads private/embargoed data or local filesystem paths.
+ */
+export function buildLlmsTxt(record, { origin = '', commit = '' } = {}) {
+  const agentName = String(record?.agent?.name ?? 'Cultural Agent').trim()
+  const agentId = String(record?.agent?.id ?? 'agent').trim()
+  const tagline = String(record?.agent?.tagline ?? '').trim()
+  const resolvedOrigin = String(origin || record?.agent?.site || '').trim().replace(/\/+$/, '')
+  const commitPin = formatCommitPin(commit || record?.syncMeta?.gitHead || 'local')
+  const basePrefix = resolvedOrigin ? `${resolvedOrigin}/` : './'
+
+  const publicPlaces = (record?.places ?? []).filter(
+    (p) => !p.unlisted && !p.railHidden && p.kind !== 'archive-vault',
+  )
+
+  const lines = [
+    `# ${agentName} — Walkable Spatial Museum & Canonical Record`,
+    '',
+    ...(tagline ? [`> ${tagline}`, ''] : []),
+    `- Artist / Agent: ${agentName} (\`${agentId}\`)`,
+    ...(resolvedOrigin ? [`- Museum URL: ${resolvedOrigin}`] : []),
+    `- Commit Pin: \`${commitPin}\``,
+    `- Schema: \`sol27\` / \`${ROOM_VIEW_SCHEMA_VERSION}\``,
+    '',
+    '## Programmatic Spatial Endpoints (Zero Browser, Zero PNGs)',
+    '',
+    `- Walk Manifest: ${basePrefix}api/walk-manifest.json`,
+    `- Canonical Record: ${basePrefix}record/${agentId}.json`,
+    `- Architectural Room Views: ${basePrefix}api/room-view/<slug>.json`,
+    `  - Live stepping query params (on dynamic servers): \`?x=<m>&z=<m>&yaw=<deg>&face=north|east|west|south&fov=<deg>&approach=<workId>\``,
+    `- Schema.org JSON-LD Entity: ${basePrefix}api/entity/<kind>/<id>.json`,
+    `- Provenance Lineage: ${basePrefix}api/lineage/<id>.json`,
+    `- Cross-Modal Search: ${basePrefix}api/search.json`,
+    '',
+    '## Rooms',
+    '',
+    ...publicPlaces.map((p, idx) => {
+      const sl = slugify(p.title, p.id)
+      const label = p.roomLabel ? ` — ${p.roomLabel}` : ''
+      return `${idx + 1}. **${p.title}** (\`${p.kind}\`)${label}: ${basePrefix}api/room-view/${sl}.json`
+    }),
+    '',
+    '## Walk Programmatically via MCP (Zero-Clone Remote Mode)',
+    '',
+    'Connect any MCP-capable AI agent directly to this museum without cloning the repository:',
+    '',
+    '```bash',
+    `node mcp-server.mjs --url ${resolvedOrigin || 'https://your-museum.example'}`,
+    '```',
+    '',
+    'Available read-only MCP tools: `look`, `walk_room`, `search`, `cite`, `lineage`.',
+    '',
+  ]
+
+  return lines.join('\n')
+}
