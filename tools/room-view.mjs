@@ -201,12 +201,12 @@ function classifyWall(item, W, D) {
 }
 
 const SURFACE_DEFAULTS = {
-  lightbox: { surface: 'lightbox', lit: true, relative_brightness_0_to_10: 8.5 },
-  screen: { surface: 'screen', lit: true, relative_brightness_0_to_10: 8.0 },
-  'plinth-box': { surface: 'plinth-box', lit: false, relative_brightness_0_to_10: 3.5 },
-  print: { surface: 'print', lit: false, relative_brightness_0_to_10: 5.5 },
-  plaque: { surface: 'plaque', lit: false, relative_brightness_0_to_10: 4.5 },
-  text: { surface: 'text', lit: false, relative_brightness_0_to_10: 4.5 },
+  lightbox: { surface: 'lightbox', lit: true, relative_brightness_0_to_10: 8.5, brightness_estimated: true },
+  screen: { surface: 'screen', lit: true, relative_brightness_0_to_10: 8.0, brightness_estimated: true },
+  'plinth-box': { surface: 'plinth-box', lit: false, relative_brightness_0_to_10: 3.5, brightness_estimated: true },
+  print: { surface: 'print', lit: false, relative_brightness_0_to_10: 5.5, brightness_estimated: true },
+  plaque: { surface: 'plaque', lit: false, relative_brightness_0_to_10: 4.5, brightness_estimated: true },
+  text: { surface: 'text', lit: false, relative_brightness_0_to_10: 4.5, brightness_estimated: true },
 }
 
 const SURFACE_ALIASES = {
@@ -272,6 +272,29 @@ function firstFiniteNumber(...vals) {
   return null
 }
 
+const ARRANGEMENT_ALIASES = {
+  'facing-walls': 'facing-walls',
+  facing_walls: 'facing-walls',
+  facing: 'facing-walls',
+  opposite: 'facing-walls',
+  'opposite-walls': 'facing-walls',
+  opposite_walls: 'facing-walls',
+  corridor: 'facing-walls',
+  'side-by-side': 'side-by-side',
+  side_by_side: 'side-by-side',
+  sidebyside: 'side-by-side',
+  beside: 'side-by-side',
+  adjacent: 'side-by-side',
+  unspecified: 'unspecified',
+  unknown: 'unspecified',
+}
+
+function normalizeArrangement(raw) {
+  if (typeof raw !== 'string') return null
+  const key = raw.trim().toLowerCase().replace(/\s+/g, '-')
+  return ARRANGEMENT_ALIASES[key] ?? null
+}
+
 function extractPairedDisplay({ item = null, entity = null, hasCounterpart = false }) {
   if (!hasCounterpart) return null
   const explicit = item?.presentation?.paired_display ?? item?.paired_display ?? entity?.presentation?.paired_display ?? null
@@ -279,13 +302,33 @@ function extractPairedDisplay({ item = null, entity = null, hasCounterpart = fal
     (item?.counterpart && typeof item.counterpart === 'object' ? item.counterpart : null) ??
     (entity?.counterpart && typeof entity.counterpart === 'object' ? entity.counterpart : null)
 
+  const explicitArrangement =
+    normalizeArrangement(explicit?.arrangement) ??
+    normalizeArrangement(counterpartObj?.arrangement) ??
+    normalizeArrangement(item?.presentation?.arrangement) ??
+    normalizeArrangement(entity?.presentation?.arrangement)
+
+  const explicitSideBySide = firstDefinedBoolean(
+    explicit?.side_by_side,
+    explicit?.sideBySide,
+    counterpartObj?.side_by_side,
+    counterpartObj?.sideBySide,
+  )
+
+  const arrangement =
+    explicitArrangement ??
+    (explicitSideBySide === true
+      ? 'side-by-side'
+      : explicitSideBySide === false
+        ? 'facing-walls'
+        : 'unspecified')
+
   const sideBySide =
-    firstDefinedBoolean(
-      explicit?.side_by_side,
-      explicit?.sideBySide,
-      counterpartObj?.side_by_side,
-      counterpartObj?.sideBySide,
-    ) ?? (item?.wall !== 'corridor')
+    arrangement === 'side-by-side'
+      ? true
+      : arrangement === 'facing-walls'
+        ? false
+        : null
 
   const rawLabel =
     explicit?.counterpart_title ??
@@ -318,7 +361,8 @@ function extractPairedDisplay({ item = null, entity = null, hasCounterpart = fal
   }
 
   return {
-    side_by_side: Boolean(sideBySide),
+    arrangement,
+    side_by_side: sideBySide,
     counterpart_title: String(rawLabel).trim() || 'Counterpart work',
     counterpart_credit: String(credit || 'Counterpart collaborator').trim(),
   }
@@ -424,6 +468,7 @@ export function inferItemPresentation({ kind = 'work', item = null, entity = nul
     surface: base.surface,
     lit,
     relative_brightness_0_to_10: round1(brightness),
+    brightness_estimated: true,
     ...(paired_display ? { paired_display } : {}),
   }
 }
@@ -465,38 +510,43 @@ export function buildLightingProfile({ place, skin = null, walls = {} }) {
 
   const kind = String(place?.kind ?? 'restaged-room')
   const glowText = formatWallList(glowing_walls)
+  const makeProfile = (mood, ambient_brightness_0_to_10, contrast_note) => ({
+    mood,
+    ambient_brightness_0_to_10,
+    estimated: true,
+    measurement_basis: 'estimated',
+    glowing_walls,
+    contrast_note,
+  })
 
   if (kind === 'viewing-room') {
-    return {
-      mood: 'dark-screening',
-      ambient_brightness_0_to_10: 1.5,
-      glowing_walls,
-      contrast_note: glowing_walls.length
+    return makeProfile(
+      'dark-screening',
+      1.5,
+      glowing_walls.length
         ? `Darkened screening room; illuminated projection screen on ${glowText} provides the sole focal glow.`
         : 'Darkened screening room with minimal ambient light for projected moving-image works.',
-    }
+    )
   }
 
   if (kind === 'archive-vault') {
-    return {
-      mood: 'archive-vault',
-      ambient_brightness_0_to_10: isDarkSkin ? 3.0 : 4.5,
-      glowing_walls,
-      contrast_note: glowing_walls.length
+    return makeProfile(
+      'archive-vault',
+      isDarkSkin ? 3.0 : 4.5,
+      glowing_walls.length
         ? `Controlled archival vault illumination with illuminated display surfaces on ${glowText}.`
         : 'Controlled archival vault illumination calibrated for index browsing and conservation.',
-    }
+    )
   }
 
   if (kind === 'reading-room') {
-    return {
-      mood: 'quiet-reading-room',
-      ambient_brightness_0_to_10: isDarkSkin ? 4.5 : 6.5,
-      glowing_walls,
-      contrast_note: isDarkSkin
+    return makeProfile(
+      'quiet-reading-room',
+      isDarkSkin ? 4.5 : 6.5,
+      isDarkSkin
         ? 'Subdued reading room with low-glare lighting across standing texts and rulings.'
         : 'Even, calm reading-room daylight calibrated for extended text and ruling legibility.',
-    }
+    )
   }
 
   const predominantlyLightbox =
@@ -510,21 +560,19 @@ export function buildLightingProfile({ place, skin = null, walls = {} }) {
           ? lightboxItems.length === 1 ? 'a backlit lightbox' : 'backlit lightboxes'
           : screenItems.length === 1 ? 'an illuminated screen' : 'illuminated screens'
     const verb = (lightboxItems.length + screenItems.length === 1) ? 'provides' : 'provide'
-    return {
-      mood: 'dark-lightbox-gallery',
-      ambient_brightness_0_to_10: 3.5,
-      glowing_walls,
-      contrast_note: `Low ambient gallery light; ${litLabel} on ${glowText} ${verb} the dominant glow.`,
-    }
+    return makeProfile(
+      'dark-lightbox-gallery',
+      3.5,
+      `Low ambient gallery light; ${litLabel} on ${glowText} ${verb} the dominant glow.`,
+    )
   }
 
   if (isDarkSkin) {
-    return {
-      mood: 'dark-lightbox-gallery',
-      ambient_brightness_0_to_10: 4.0,
-      glowing_walls,
-      contrast_note: 'Low-key dark-walled gallery; unlit surfaces read under focused ambient wash.',
-    }
+    return makeProfile(
+      'dark-lightbox-gallery',
+      4.0,
+      'Low-key dark-walled gallery; unlit surfaces read under focused ambient wash.',
+    )
   }
 
   // Bright daylight gallery
@@ -535,38 +583,34 @@ export function buildLightingProfile({ place, skin = null, walls = {} }) {
         : screenItems.length > 0 && lightboxItems.length === 0
           ? (screenItems.length === 1 ? 'an illuminated screen' : 'illuminated screens')
           : 'backlit lightboxes and screens'
-    return {
-      mood: 'bright-daylight-gallery',
-      ambient_brightness_0_to_10: 6.5,
-      glowing_walls,
-      contrast_note: `Bright gallery ambient light with ${litLabel} on ${glowText} providing elevated luminance contrast.`,
-    }
+    return makeProfile(
+      'bright-daylight-gallery',
+      6.5,
+      `Bright gallery ambient light with ${litLabel} on ${glowText} providing elevated luminance contrast.`,
+    )
   }
 
   if (plinthItems.length > 0 && printItems.length > 0) {
-    return {
-      mood: 'bright-daylight-gallery',
-      ambient_brightness_0_to_10: 7.5,
-      glowing_walls,
-      contrast_note: 'Bright gallery daylight across pale walls; matte prints and unlit plinth objects read in even reflected light.',
-    }
+    return makeProfile(
+      'bright-daylight-gallery',
+      7.5,
+      'Bright gallery daylight across pale walls; matte prints and unlit plinth objects read in even reflected light.',
+    )
   }
 
   if (printItems.length > 0) {
-    return {
-      mood: 'bright-daylight-gallery',
-      ambient_brightness_0_to_10: 7.5,
-      glowing_walls,
-      contrast_note: 'Bright gallery daylight across pale walls; matte prints read evenly through reflected ambient light.',
-    }
+    return makeProfile(
+      'bright-daylight-gallery',
+      7.5,
+      'Bright gallery daylight across pale walls; matte prints read evenly through reflected ambient light.',
+    )
   }
 
-  return {
-    mood: 'bright-daylight-gallery',
-    ambient_brightness_0_to_10: 7.0,
-    glowing_walls,
-    contrast_note: 'Even gallery daylight across pale walls and framed wall texts.',
-  }
+  return makeProfile(
+    'bright-daylight-gallery',
+    7.0,
+    'Even gallery daylight across pale walls and framed wall texts.',
+  )
 }
 
 function firstHeaderToken(val) {
@@ -778,7 +822,14 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         const pos = Array.isArray(it.pos) ? it.pos : [0, 1.58, -3.85]
         const sz = Array.isArray(it.size) ? it.size : [0.92, 0.92]
         const itemKind = it.entityKind ?? 'work'
-        const hasCounterpart = Boolean(w?.counterpartImage || w?.counterpart || it.wall === 'pair-beside' || it.paired_display)
+        const hasCounterpart = Boolean(
+          w?.counterpartImage ||
+            w?.counterpart ||
+            w?.presentation?.paired_display ||
+            it.wall === 'pair-beside' ||
+            it.paired_display ||
+            it.presentation?.paired_display,
+        )
         rawItems.push({
           id: it.entityId ?? it.id,
           kind: itemKind,
@@ -927,7 +978,12 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
           it.epistemicNote,
       )
       const hasCounterpart = Boolean(
-        entity?.counterpartImage || entity?.counterpart || it.wall === 'pair-beside' || it.paired_display,
+        entity?.counterpartImage ||
+          entity?.counterpart ||
+          entity?.presentation?.paired_display ||
+          it.wall === 'pair-beside' ||
+          it.paired_display ||
+          it.presentation?.paired_display,
       )
 
       rawItems.push({
@@ -1150,6 +1206,7 @@ function concisePresentationFor(it) {
       surface: p.surface ?? 'print',
       lit: Boolean(p.lit),
       relative_brightness_0_to_10: round1(Number.isFinite(Number(p.relative_brightness_0_to_10)) ? Number(p.relative_brightness_0_to_10) : 5.5),
+      brightness_estimated: true,
       ...(p.paired_display ? { paired_display: p.paired_display } : {}),
     }
   }
@@ -1158,6 +1215,7 @@ function concisePresentationFor(it) {
 
 function buildFirstEyeCatchReason(winner, ambient) {
   const pres = winner.presentation ?? SURFACE_DEFAULTS.print
+  const pairedArr = pres.paired_display?.arrangement
   const surfacePhrase =
     pres.surface === 'lightbox'
       ? 'Backlit lightbox'
@@ -1170,23 +1228,28 @@ function buildFirstEyeCatchReason(winner, ambient) {
             : pres.surface === 'text'
               ? 'Framed text'
               : pres.paired_display
-                ? 'Paired diptych print'
+                ? pairedArr === 'facing-walls'
+                  ? 'Paired print (facing walls)'
+                  : pairedArr === 'side-by-side'
+                    ? 'Paired print (side-by-side)'
+                    : 'Paired print'
                 : 'Matte print'
 
   const cue = winner.position_cue || 'ahead'
+  const bEst = round1(Number(pres.relative_brightness_0_to_10) || 5.5)
   if (pres.lit && ambient <= 4.5) {
-    return `${surfacePhrase} ${cue} in low ambient light`
+    return `${surfacePhrase} ${cue} in low ambient light (est. ${bEst}/10)`
   }
   if (pres.lit) {
-    return `${surfacePhrase} ${cue} drawing primary luminance focus`
+    return `${surfacePhrase} ${cue} drawing primary luminance focus (est. ${bEst}/10)`
   }
   if (winner.distance_m <= 2.6 && Math.abs(winner.bearing_deg) <= 12) {
-    return `${surfacePhrase} ${cue} at close reading range`
+    return `${surfacePhrase} ${cue} at close reading range (est. ${bEst}/10)`
   }
   if (winner.angular_width_deg >= 18) {
-    return `${surfacePhrase} ${cue} dominating the forward sightline`
+    return `${surfacePhrase} ${cue} dominating the forward sightline (est. ${bEst}/10)`
   }
-  return `${surfacePhrase} ${cue} anchoring the forward sightline`
+  return `${surfacePhrase} ${cue} anchoring the forward sightline (est. ${bEst}/10)`
 }
 
 function computeFirstEyeCatch(inView, roomView, halfFov) {
@@ -1241,6 +1304,7 @@ function computeFirstEyeCatch(inView, roomView, halfFov) {
     surface: pres.surface,
     lit: Boolean(pres.lit),
     relative_brightness_0_to_10: pres.relative_brightness_0_to_10,
+    brightness_estimated: true,
     distance_m: best.distance_m,
     position_cue: best.position_cue,
     reason: buildFirstEyeCatchReason(best, ambient),

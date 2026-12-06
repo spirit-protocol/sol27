@@ -450,8 +450,21 @@ test('export-agent-walk-packet.mjs generates dynamic all-rooms programmatic pack
     assert.match(md, /Entrance Sightline/)
     assert.match(md, /Lighting & First-Eye-Catch:/)
     assert.match(md, /First eye-catch:/)
+    assert.match(md, /ambient est\.\s*\d+(?:\.\d+)?\/10/)
+    assert.match(md, /est\.\s*8\.5\/10/)
+    assert.match(md, /\*\(paired with Jonas Lindqvist\)\*/)
+    assert.doesNotMatch(md, /paired side-by-side with Jonas Lindqvist/)
+    assert.doesNotMatch(md, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
     assert.match(md, /Legend:/)
-    assert.ok(res.audit.rooms.every((r) => r.lighting_profile && typeof r.lighting_profile.mood === 'string'))
+    assert.ok(
+      res.audit.rooms.every(
+        (r) =>
+          r.lighting_profile &&
+          typeof r.lighting_profile.mood === 'string' &&
+          r.lighting_profile.estimated === true &&
+          r.lighting_profile.measurement_basis === 'estimated',
+      ),
+    )
   } finally {
     rmSync(tmp, { recursive: true, force: true })
     await new Promise((r) => server.close(r))
@@ -469,6 +482,8 @@ test('Light, Surface Materiality (presentation), lighting_profile & first_eye_ca
   const lc = buildRoomView(built.rec, 'light-chambers', { commit: 'abc1234' })
   assert.equal(lc.room.atmosphere.lighting_profile.mood, 'bright-daylight-gallery')
   assert.equal(lc.room.atmosphere.lighting_profile.ambient_brightness_0_to_10, 7.5)
+  assert.equal(lc.room.atmosphere.lighting_profile.estimated, true)
+  assert.equal(lc.room.atmosphere.lighting_profile.measurement_basis, 'estimated')
   assert.deepEqual(lc.room.atmosphere.lighting_profile.glowing_walls, [])
   assert.match(lc.room.atmosphere.lighting_profile.contrast_note, /daylight|matte prints/i)
 
@@ -477,41 +492,65 @@ test('Light, Surface Materiality (presentation), lighting_profile & first_eye_ca
     surface: 'print',
     lit: false,
     relative_brightness_0_to_10: 5.5,
+    brightness_estimated: true,
   })
   const lcPlaque = lc.walls.west.find((it) => it.kind === 'plaque')
   assert.deepEqual(lcPlaque.presentation, {
     surface: 'plaque',
     lit: false,
     relative_brightness_0_to_10: 4.5,
+    brightness_estimated: true,
   })
-  assert.ok(lc.default_perception.in_view.every((v) => v.presentation && typeof v.presentation.surface === 'string'))
+  assert.ok(
+    lc.default_perception.in_view.every(
+      (v) => v.presentation && typeof v.presentation.surface === 'string' && v.presentation.brightness_estimated === true,
+    ),
+  )
 
-  // 2. Paired display metadata in `Threshold Studies` (ONLY on paired diptychs, never solo prints)
+  // 2. Paired display metadata in `Threshold Studies` (ONLY on paired diptychs, never solo prints; never assumes side-by-side when unspecified)
   const ts = buildRoomView(built.rec, 'threshold-studies', { commit: 'abc1234' })
   const pairWork = ts.walls.west.find((it) => it.id === 'ts-01-rhine-footbridge-pair')
   assert.equal(pairWork.presentation.surface, 'print')
-  assert.equal(pairWork.presentation.paired_display?.side_by_side, true)
+  assert.equal(pairWork.presentation.brightness_estimated, true)
+  assert.equal(pairWork.presentation.paired_display?.arrangement, 'unspecified')
+  assert.equal(pairWork.presentation.paired_display?.side_by_side, null)
   assert.equal(pairWork.presentation.paired_display?.counterpart_credit, 'Jonas Lindqvist')
   assert.match(pairWork.presentation.paired_display?.counterpart_title ?? '', /Jonas Lindqvist/i)
 
   const soloWork = ts.walls.north.find((it) => it.id === 'ts-04-equinox-lintel')
   assert.equal(soloWork.presentation.paired_display, undefined)
   assert.equal(ts.default_perception.first_eye_catch.id, 'ts-04-equinox-lintel')
+  assert.equal(ts.default_perception.first_eye_catch.brightness_estimated, true)
   assert.equal(ts.default_perception.first_eye_catch.position_cue, 'dead ahead')
+  assert.match(ts.default_perception.first_eye_catch.reason, /est\.\s*5\.5\/10/)
 
   // 3. `Presence Chamber` backlit quartz frame & `What Light Remembers` reading room
   const pc = buildRoomView(built.rec, 'presence-chamber', { commit: 'abc1234' })
+  assert.equal(pc.room.atmosphere.lighting_profile.estimated, true)
+  assert.equal(pc.room.atmosphere.lighting_profile.measurement_basis, 'estimated')
   assert.deepEqual(pc.room.atmosphere.lighting_profile.glowing_walls, ['north'])
   assert.equal(pc.walls.north[0].presentation.surface, 'lightbox')
   assert.equal(pc.walls.north[0].presentation.lit, true)
   assert.equal(pc.walls.north[0].presentation.relative_brightness_0_to_10, 8.5)
+  assert.equal(pc.walls.north[0].presentation.brightness_estimated, true)
   assert.equal(pc.default_perception.first_eye_catch.id, 'presence-chamber-2026')
   assert.equal(pc.default_perception.first_eye_catch.surface, 'lightbox')
   assert.equal(pc.default_perception.first_eye_catch.lit, true)
+  assert.equal(pc.default_perception.first_eye_catch.brightness_estimated, true)
+  assert.match(pc.default_perception.first_eye_catch.reason, /est\.\s*8\.5\/10/)
 
   const rr = buildRoomView(built.rec, 'reading-room', { commit: 'abc1234' })
   assert.equal(rr.room.atmosphere.lighting_profile.mood, 'quiet-reading-room')
-  assert.ok(rr.walls.west.every((it) => it.presentation.surface === 'text' && it.presentation.relative_brightness_0_to_10 === 4.5))
+  assert.equal(rr.room.atmosphere.lighting_profile.estimated, true)
+  assert.equal(rr.room.atmosphere.lighting_profile.measurement_basis, 'estimated')
+  assert.ok(
+    rr.walls.west.every(
+      (it) =>
+        it.presentation.surface === 'text' &&
+        it.presentation.relative_brightness_0_to_10 === 4.5 &&
+        it.presentation.brightness_estimated === true,
+    ),
+  )
 
   // 4. Synthetic dark-lightbox gallery + screen + plinth-box + explicit overrides + archive-vault + dark-screening
   const syntheticRecord = {
@@ -587,6 +626,8 @@ test('Light, Surface Materiality (presentation), lighting_profile & first_eye_ca
   const darkRv = buildRoomView(syntheticRecord, 'dark-gallery', { commit: '1234567' })
   assert.equal(darkRv.room.atmosphere.lighting_profile.mood, 'dark-lightbox-gallery')
   assert.equal(darkRv.room.atmosphere.lighting_profile.ambient_brightness_0_to_10, 3.5)
+  assert.equal(darkRv.room.atmosphere.lighting_profile.estimated, true)
+  assert.equal(darkRv.room.atmosphere.lighting_profile.measurement_basis, 'estimated')
   assert.deepEqual(darkRv.room.atmosphere.lighting_profile.glowing_walls, ['west', 'north', 'east'])
   assert.match(darkRv.room.atmosphere.lighting_profile.contrast_note, /low ambient gallery light/i)
 
@@ -595,16 +636,19 @@ test('Light, Surface Materiality (presentation), lighting_profile & first_eye_ca
     surface: 'lightbox',
     lit: true,
     relative_brightness_0_to_10: 8.5,
+    brightness_estimated: true,
   })
   assert.deepEqual(allDarkItems.find((i) => i.id === 'w-plinth-box').presentation, {
     surface: 'plinth-box',
     lit: false,
     relative_brightness_0_to_10: 3.5,
+    brightness_estimated: true,
   })
   assert.deepEqual(allDarkItems.find((i) => i.id === 'w-override').presentation, {
     surface: 'print',
     lit: true,
     relative_brightness_0_to_10: 7.2,
+    brightness_estimated: true,
   })
 
   // Backlit lightbox dead ahead (~4.8m) MUST beat closer unlit plinth-box (~2.4m) in low ambient light
@@ -614,30 +658,40 @@ test('Light, Surface Materiality (presentation), lighting_profile & first_eye_ca
   assert.equal(fec.surface, 'lightbox')
   assert.equal(fec.lit, true)
   assert.equal(fec.relative_brightness_0_to_10, 8.5)
+  assert.equal(fec.brightness_estimated, true)
   assert.equal(fec.position_cue, 'dead ahead')
   assert.match(fec.reason, /backlit lightbox dead ahead in low ambient light/i)
+  assert.match(fec.reason, /est\.\s*8\.5\/10/)
 
   // Approaching any work makes it the first_eye_catch
   const appEast = approachTarget(darkRv, 'w-lb-east')
   assert.equal(appEast.perception.first_eye_catch.id, 'w-lb-east')
   assert.equal(appEast.perception.first_eye_catch.position_cue, 'dead ahead')
+  assert.equal(appEast.perception.first_eye_catch.brightness_estimated, true)
 
   // Dark screening room & Archive vault moods
   const screenRv = buildRoomView(syntheticRecord, 'screening-chamber', { commit: '1234567' })
   assert.equal(screenRv.room.atmosphere.lighting_profile.mood, 'dark-screening')
   assert.equal(screenRv.room.atmosphere.lighting_profile.ambient_brightness_0_to_10, 1.5)
+  assert.equal(screenRv.room.atmosphere.lighting_profile.estimated, true)
+  assert.equal(screenRv.room.atmosphere.lighting_profile.measurement_basis, 'estimated')
   assert.deepEqual(screenRv.room.atmosphere.lighting_profile.glowing_walls, ['north'])
   assert.deepEqual(screenRv.walls.north[0].presentation, {
     surface: 'screen',
     lit: true,
     relative_brightness_0_to_10: 8.0,
+    brightness_estimated: true,
   })
   assert.equal(screenRv.default_perception.first_eye_catch.surface, 'screen')
+  assert.equal(screenRv.default_perception.first_eye_catch.brightness_estimated, true)
+  assert.match(screenRv.default_perception.first_eye_catch.reason, /est\.\s*8\/10/)
 
   const vaultRv = buildRoomView(syntheticRecord, 'vault', { commit: '1234567' })
   assert.equal(vaultRv.room.atmosphere.lighting_profile.mood, 'archive-vault')
+  assert.equal(vaultRv.room.atmosphere.lighting_profile.estimated, true)
+  assert.equal(vaultRv.room.atmosphere.lighting_profile.measurement_basis, 'estimated')
 
-  // MCP `look` and `walk_room` expose lighting_profile, first_eye_catch, and summary line
+  // MCP `look` and `walk_room` expose lighting_profile, first_eye_catch, and summary line with `est.` & honest paired labels
   const localSource = createSpatialRecordSource({
     recordDir: EXAMPLE_RECORD,
     casDir: existsSync(EXAMPLE_CAS) ? EXAMPLE_CAS : '',
@@ -648,17 +702,210 @@ test('Light, Surface Materiality (presentation), lighting_profile & first_eye_ca
     mcp.handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'look', arguments: { room: 'presence-chamber' } } })
       .result.content[0].text,
   )
+  assert.equal(lookRes.lighting_profile.estimated, true)
+  assert.equal(lookRes.lighting_profile.measurement_basis, 'estimated')
   assert.deepEqual(lookRes.lighting_profile.glowing_walls, ['north'])
   assert.equal(lookRes.first_eye_catch.surface, 'lightbox')
-  assert.match(lookRes.lighting_and_eye_catch_summary, /Lighting:.*First eye-catch:/i)
+  assert.equal(lookRes.first_eye_catch.brightness_estimated, true)
+  assert.match(lookRes.lighting_and_eye_catch_summary, /Lighting:.*ambient est\.\s*6\.5\/10.*First eye-catch:.*est\.\s*8\.5\/10/i)
+  assert.doesNotMatch(lookRes.lighting_and_eye_catch_summary, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
 
   const walkRes = JSON.parse(
     mcp.handleRequest({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'walk_room', arguments: { room: 'threshold-studies' } } })
       .result.content[0].text,
   )
   assert.equal(walkRes.lighting_profile.mood, 'bright-daylight-gallery')
+  assert.equal(walkRes.lighting_profile.estimated, true)
+  assert.equal(walkRes.lighting_profile.measurement_basis, 'estimated')
   assert.equal(walkRes.first_eye_catch.id, 'ts-04-equinox-lintel')
-  assert.match(walkRes.lighting_and_eye_catch_summary, /Lighting:.*First eye-catch:/i)
+  assert.equal(walkRes.first_eye_catch.brightness_estimated, true)
+  assert.match(walkRes.lighting_and_eye_catch_summary, /Lighting:.*ambient est\.\s*7\.5\/10.*First eye-catch:.*est\.\s*5\.5\/10/i)
+  assert.match(walkRes.lighting_and_eye_catch_summary, /Paired display: 2 works \(paired\)/)
+  assert.doesNotMatch(walkRes.lighting_and_eye_catch_summary, /side-by-side/i)
+  assert.doesNotMatch(walkRes.lighting_and_eye_catch_summary, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
+})
+
+test('Honest paired_display.arrangement (facing-walls, side-by-side, unspecified) across universal-compiler, room-view, MCP, and WALK-PACKET.md', async () => {
+  // 1. Direct unit check of arrangement resolution & fallback rules in room-view.mjs
+  const pairedRecord = {
+    agent: { id: 'pair-demo', name: 'PAIR DEMO' },
+    skin: { id: 'obsidian-gallery', room: { wall: '#26282e', floor: '#17181c' } },
+    works: [
+      {
+        id: 'p-facing-explicit',
+        title: 'Facing Walls Pair (Explicit)',
+        medium: { value: 'Backlit lightbox' },
+        counterpart: { title: 'Counterpart Print A', credit: 'Artist A', arrangement: 'facing-walls' },
+        created: { value: '2026-01-10', status: 'checked', date: '2026-01-10' },
+      },
+      {
+        id: 'p-side-explicit',
+        title: 'Side-by-Side Pair (Explicit)',
+        medium: { value: 'Matte pigment print' },
+        presentation: { arrangement: 'side-by-side' },
+        counterpart: { title: 'Counterpart Print B', credit: 'Artist B' },
+        created: { value: '2026-01-11', status: 'checked', date: '2026-01-11' },
+      },
+      {
+        id: 'p-facing-bool',
+        title: 'Facing Walls Pair (Boolean Fallback)',
+        medium: { value: 'Matte pigment print' },
+        counterpart: { title: 'Counterpart Print C', credit: 'Artist C', side_by_side: false },
+        created: { value: '2026-01-12', status: 'checked', date: '2026-01-12' },
+      },
+      {
+        id: 'p-side-bool',
+        title: 'Side-by-Side Pair (Boolean Fallback)',
+        medium: { value: 'Matte pigment print' },
+        counterpart: { title: 'Counterpart Print D', credit: 'Artist D', side_by_side: true },
+        created: { value: '2026-01-13', status: 'checked', date: '2026-01-13' },
+      },
+      {
+        id: 'p-unspecified',
+        title: 'Unspecified Pair',
+        medium: { value: 'Matte pigment print' },
+        counterpart: { title: 'Counterpart Print E', credit: 'Artist E' },
+        created: { value: '2026-01-14', status: 'checked', date: '2026-01-14' },
+      },
+    ],
+    places: [
+      {
+        id: 'paired-hall',
+        title: 'Paired Hall',
+        kind: 'restaged-room',
+        geometry: { width: 6.0, depth: 10.0, height: 3.4 },
+        items: [
+          { entityKind: 'work', entityId: 'p-facing-explicit', wall: 'pair-beside', pos: [-2.94, 1.6, -3.0], size: [1.0, 1.3] },
+          { entityKind: 'work', entityId: 'p-side-explicit', wall: 'pair-beside', pos: [-2.94, 1.6, -5.5], size: [1.0, 1.3] },
+          { entityKind: 'work', entityId: 'p-facing-bool', wall: 'west', pos: [-2.94, 1.6, -8.0], size: [1.0, 1.3] },
+          { entityKind: 'work', entityId: 'p-side-bool', wall: 'east', pos: [2.94, 1.6, -3.0], size: [1.0, 1.3] },
+          { entityKind: 'work', entityId: 'p-unspecified', wall: 'pair-beside', pos: [2.94, 1.6, -6.0], size: [1.0, 1.3] },
+        ],
+      },
+    ],
+  }
+
+  const rv = buildRoomView(pairedRecord, 'paired-hall', { commit: 'abc1234' })
+  const byId = new Map([...rv.walls.west, ...rv.walls.north, ...rv.walls.east, ...rv.walls.south].map((it) => [it.id, it]))
+
+  assert.equal(byId.get('p-facing-explicit').presentation.paired_display.arrangement, 'facing-walls')
+  assert.equal(byId.get('p-facing-explicit').presentation.paired_display.side_by_side, false)
+
+  assert.equal(byId.get('p-side-explicit').presentation.paired_display.arrangement, 'side-by-side')
+  assert.equal(byId.get('p-side-explicit').presentation.paired_display.side_by_side, true)
+
+  assert.equal(byId.get('p-facing-bool').presentation.paired_display.arrangement, 'facing-walls')
+  assert.equal(byId.get('p-facing-bool').presentation.paired_display.side_by_side, false)
+
+  assert.equal(byId.get('p-side-bool').presentation.paired_display.arrangement, 'side-by-side')
+  assert.equal(byId.get('p-side-bool').presentation.paired_display.side_by_side, true)
+
+  assert.equal(byId.get('p-unspecified').presentation.paired_display.arrangement, 'unspecified')
+  assert.equal(byId.get('p-unspecified').presentation.paired_display.side_by_side, null)
+
+  // 2. End-to-end plain-Git record compilation -> MCP summary + WALK-PACKET.md honest arrangement & `est.` formatting
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-arrangement-'))
+  try {
+    const recDir = join(tmp, 'record')
+    mkdirSync(join(recDir, 'works'), { recursive: true })
+    mkdirSync(join(recDir, 'self'), { recursive: true })
+    writeFileSync(
+      join(recDir, 'agent.json'),
+      JSON.stringify({ agentId: 'pair-agent', displayName: 'PAIR AGENT', practiceSummary: 'Paired dialogue gallery' }, null, 2),
+      'utf8',
+    )
+    writeFileSync(join(recDir, 'self', 'page.md'), '# PAIR AGENT\n\nStatement.\n', 'utf8')
+    const rows = [
+      {
+        id: 'pair-w1',
+        title: 'Backlit Dialogue I',
+        modality: 'artwork',
+        kind: 'artwork',
+        body_id: 'dialogue-wing',
+        body_title: 'Dialogue Wing',
+        date: '2026-02-01',
+        medium: 'Backlit Duratrans lightbox',
+        counterpart: { title: 'Counterpart Photo I', credit: 'Collaborator One', arrangement: 'facing-walls' },
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+      {
+        id: 'pair-w2',
+        title: 'Side Study II',
+        modality: 'artwork',
+        kind: 'artwork',
+        body_id: 'dialogue-wing',
+        body_title: 'Dialogue Wing',
+        date: '2026-02-02',
+        medium: 'Archival pigment print',
+        presentation: { arrangement: 'side-by-side' },
+        counterpart: { title: 'Counterpart Photo II', credit: 'Collaborator Two' },
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+      {
+        id: 'pair-w3',
+        title: 'Open Pairing III',
+        modality: 'artwork',
+        kind: 'artwork',
+        body_id: 'dialogue-wing',
+        body_title: 'Dialogue Wing',
+        date: '2026-02-03',
+        medium: 'Archival pigment print',
+        counterpart: { title: 'Counterpart Photo III', credit: 'Collaborator Three' },
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+    ]
+    writeFileSync(join(recDir, 'works', 'works.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+
+    const compiled = loadGitAgentRecord({ recordDir: recDir, includeStewards: false })
+    assert.equal(compiled.rec.works.find((w) => w.id === 'pair-w1').counterpart?.arrangement, 'facing-walls')
+    assert.equal(compiled.rec.works.find((w) => w.id === 'pair-w2').presentation?.arrangement, 'side-by-side')
+
+    const { server } = createSpatialPackServer({
+      palaceRoot: ROOT,
+      recordDir: recDir,
+      enableLegacyRoutes: false,
+      publicOnly: true,
+      authorizeStewards: () => false,
+    })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const base = `http://127.0.0.1:${server.address().port}`
+    try {
+      const firstRoom = compiled.rec.places.find((p) => !p.unlisted && p.items?.length)
+      assert.ok(firstRoom, 'compiled paired record must include a gallery room')
+      const mcpDisp = createMcpDispatcher(createSpatialRecordSource({ recordDir: recDir, publicOnly: true }))
+      const wRes = JSON.parse(
+        mcpDisp.handleRequest({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'walk_room', arguments: { room: firstRoom.id } },
+        }).result.content[0].text,
+      )
+      assert.match(wRes.lighting_and_eye_catch_summary, /facing walls/)
+      assert.match(wRes.lighting_and_eye_catch_summary, /side-by-side/)
+      assert.match(wRes.lighting_and_eye_catch_summary, /ambient est\./)
+      assert.doesNotMatch(wRes.lighting_and_eye_catch_summary, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
+
+      const pktOut = join(tmp, 'packet')
+      await exportAgentWalkPacket({ url: base, outDir: pktOut })
+      const md = readFileSync(join(pktOut, 'WALK-PACKET.md'), 'utf8')
+      assert.match(md, /\*\(paired facing walls with Collaborator One\)\*/)
+      assert.match(md, /\*\(paired side-by-side with Collaborator Two\)\*/)
+      assert.match(md, /\*\(paired with Collaborator Three\)\*/)
+      assert.match(md, /est\.\s*8\.5\/10/)
+      assert.doesNotMatch(md, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
+    } finally {
+      await new Promise((r) => server.close(r))
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
 })
 
 test('Canonical Public Origin in /llms.txt: SOLWORLD_PUBLIC_ORIGIN / SOL27_PUBLIC_ORIGIN, X-Forwarded-Proto + X-Forwarded-Host, and Host fallback', async () => {

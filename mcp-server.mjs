@@ -455,6 +455,16 @@ export function createMcpDispatcher(source) {
     return null
   }
 
+  function formatPairedArrangementLabel(pd) {
+    if (!pd) return ''
+    if (pd.arrangement === 'facing-walls') return 'facing walls'
+    if (pd.arrangement === 'side-by-side') return 'side-by-side'
+    if (pd.arrangement === 'unspecified') return 'paired'
+    if (pd.side_by_side === true) return 'side-by-side'
+    if (pd.side_by_side === false) return 'facing walls'
+    return 'paired'
+  }
+
   function formatLightingAndEyeCatchSummary(rv, perception) {
     const lp = rv?.room?.atmosphere?.lighting_profile
     const fec = perception?.first_eye_catch
@@ -462,12 +472,28 @@ export function createMcpDispatcher(source) {
       ? `, glowing walls: ${lp.glowing_walls.join(', ')}`
       : ''
     const lightPart = lp
-      ? `Lighting: ${lp.mood} (ambient ${lp.ambient_brightness_0_to_10}/10${glowPart}) — ${lp.contrast_note}`
+      ? `Lighting: ${lp.mood} (ambient est. ${lp.ambient_brightness_0_to_10}/10${glowPart}) — ${lp.contrast_note}`
       : `Lighting: ${rv?.room?.atmosphere?.lighting ?? 'gallery-daylight'}`
+    const fecItem = fec && Array.isArray(perception?.in_view)
+      ? perception.in_view.find((v) => v.id === fec.id)
+      : null
+    const fecPairPart = fecItem?.presentation?.paired_display
+      ? `, ${formatPairedArrangementLabel(fecItem.presentation.paired_display)}`
+      : ''
     const eyePart = fec
-      ? `First eye-catch: [${fec.marker}] ${fec.title} (${fec.surface}${fec.lit ? ', lit' : ''}, ${fec.relative_brightness_0_to_10}/10, ${fec.distance_m}m, ${fec.position_cue} — ${fec.reason})`
+      ? `First eye-catch: [${fec.marker}] ${fec.title} (${fec.surface}${fec.lit ? ', lit' : ''}${fecPairPart}, est. ${fec.relative_brightness_0_to_10}/10, ${fec.distance_m}m, ${fec.position_cue} — ${fec.reason})`
       : 'First eye-catch: none in current FOV'
-    return `${lightPart} | ${eyePart}`
+    const allItems = [
+      ...(rv?.walls?.west ?? []),
+      ...(rv?.walls?.north ?? []),
+      ...(rv?.walls?.east ?? []),
+      ...(rv?.walls?.south ?? []),
+    ]
+    const pairedItems = allItems.filter((it) => it?.presentation?.paired_display)
+    const pairedPart = pairedItems.length
+      ? ` | Paired display: ${pairedItems.length} ${pairedItems.length === 1 ? 'work' : 'works'} (${[...new Set(pairedItems.map((it) => formatPairedArrangementLabel(it.presentation.paired_display)))].join(', ')})`
+      : ''
+    return `${lightPart} | ${eyePart}${pairedPart}`
   }
 
   function enrichRoomLook(manifest, roomRequested, exhibitionSlug = '') {

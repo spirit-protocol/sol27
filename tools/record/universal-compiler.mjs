@@ -1384,6 +1384,26 @@ export function loadGitAgentRecord({
               ...(row.presentation.relative_brightness_0_to_10 !== undefined && row.presentation.relative_brightness_0_to_10 !== null && row.presentation.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.presentation.relative_brightness_0_to_10))
                 ? { relative_brightness_0_to_10: Number(row.presentation.relative_brightness_0_to_10) }
                 : {}),
+              ...(typeof row.presentation.arrangement === 'string' && row.presentation.arrangement.trim()
+                ? { arrangement: scrubPublic(row.presentation.arrangement.trim()) }
+                : {}),
+              ...(row.presentation.paired_display && typeof row.presentation.paired_display === 'object' && !Array.isArray(row.presentation.paired_display)
+                ? {
+                    paired_display: {
+                      ...(typeof row.presentation.paired_display.arrangement === 'string' && row.presentation.paired_display.arrangement.trim()
+                        ? { arrangement: scrubPublic(row.presentation.paired_display.arrangement.trim()) }
+                        : {}),
+                      ...(typeof row.presentation.paired_display.side_by_side === 'boolean' ? { side_by_side: row.presentation.paired_display.side_by_side } : {}),
+                      ...(typeof row.presentation.paired_display.sideBySide === 'boolean' ? { sideBySide: row.presentation.paired_display.sideBySide } : {}),
+                      ...(typeof row.presentation.paired_display.counterpart_title === 'string' && row.presentation.paired_display.counterpart_title.trim()
+                        ? { counterpart_title: scrubPublic(row.presentation.paired_display.counterpart_title.trim()) }
+                        : {}),
+                      ...(typeof row.presentation.paired_display.counterpart_credit === 'string' && row.presentation.paired_display.counterpart_credit.trim()
+                        ? { counterpart_credit: scrubPublic(row.presentation.paired_display.counterpart_credit.trim()) }
+                        : {}),
+                    },
+                  }
+                : {}),
             },
           }
         : {}),
@@ -1392,6 +1412,9 @@ export function loadGitAgentRecord({
             counterpart: {
               ...(typeof row.counterpart.title === 'string' ? { title: scrubPublic(row.counterpart.title.trim()) } : {}),
               ...(typeof row.counterpart.credit === 'string' ? { credit: scrubPublic(row.counterpart.credit.trim()) } : {}),
+              ...(typeof row.counterpart.arrangement === 'string' && row.counterpart.arrangement.trim()
+                ? { arrangement: scrubPublic(row.counterpart.arrangement.trim()) }
+                : {}),
               ...(typeof row.counterpart.side_by_side === 'boolean' ? { side_by_side: row.counterpart.side_by_side } : {}),
               ...(typeof row.counterpart.sideBySide === 'boolean' ? { sideBySide: row.counterpart.sideBySide } : {}),
             },
@@ -1676,6 +1699,26 @@ export function loadGitAgentRecord({
               ...(row.presentation.relative_brightness_0_to_10 !== undefined && row.presentation.relative_brightness_0_to_10 !== null && row.presentation.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.presentation.relative_brightness_0_to_10))
                 ? { relative_brightness_0_to_10: Number(row.presentation.relative_brightness_0_to_10) }
                 : {}),
+              ...(typeof row.presentation.arrangement === 'string' && row.presentation.arrangement.trim()
+                ? { arrangement: scrubPublic(row.presentation.arrangement.trim()) }
+                : {}),
+              ...(row.presentation.paired_display && typeof row.presentation.paired_display === 'object' && !Array.isArray(row.presentation.paired_display)
+                ? {
+                    paired_display: {
+                      ...(typeof row.presentation.paired_display.arrangement === 'string' && row.presentation.paired_display.arrangement.trim()
+                        ? { arrangement: scrubPublic(row.presentation.paired_display.arrangement.trim()) }
+                        : {}),
+                      ...(typeof row.presentation.paired_display.side_by_side === 'boolean' ? { side_by_side: row.presentation.paired_display.side_by_side } : {}),
+                      ...(typeof row.presentation.paired_display.sideBySide === 'boolean' ? { sideBySide: row.presentation.paired_display.sideBySide } : {}),
+                      ...(typeof row.presentation.paired_display.counterpart_title === 'string' && row.presentation.paired_display.counterpart_title.trim()
+                        ? { counterpart_title: scrubPublic(row.presentation.paired_display.counterpart_title.trim()) }
+                        : {}),
+                      ...(typeof row.presentation.paired_display.counterpart_credit === 'string' && row.presentation.paired_display.counterpart_credit.trim()
+                        ? { counterpart_credit: scrubPublic(row.presentation.paired_display.counterpart_credit.trim()) }
+                        : {}),
+                    },
+                  }
+                : {}),
             },
           }
         : {}),
@@ -1684,6 +1727,9 @@ export function loadGitAgentRecord({
             counterpart: {
               ...(typeof row.counterpart.title === 'string' ? { title: scrubPublic(row.counterpart.title.trim()) } : {}),
               ...(typeof row.counterpart.credit === 'string' ? { credit: scrubPublic(row.counterpart.credit.trim()) } : {}),
+              ...(typeof row.counterpart.arrangement === 'string' && row.counterpart.arrangement.trim()
+                ? { arrangement: scrubPublic(row.counterpart.arrangement.trim()) }
+                : {}),
               ...(typeof row.counterpart.side_by_side === 'boolean' ? { side_by_side: row.counterpart.side_by_side } : {}),
               ...(typeof row.counterpart.sideBySide === 'boolean' ? { sideBySide: row.counterpart.sideBySide } : {}),
             },

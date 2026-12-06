@@ -48,6 +48,32 @@ async function fetchJsonOrNull(url, fetchImpl = fetch) {
   }
 }
 
+function resolvePairedArrangement(pd) {
+  if (!pd) return 'unspecified'
+  if (pd.arrangement === 'facing-walls' || pd.arrangement === 'side-by-side' || pd.arrangement === 'unspecified') {
+    return pd.arrangement
+  }
+  if (pd.side_by_side === true) return 'side-by-side'
+  if (pd.side_by_side === false) return 'facing-walls'
+  return 'unspecified'
+}
+
+function formatPairedArrangementLabel(pd) {
+  const arr = resolvePairedArrangement(pd)
+  if (arr === 'facing-walls') return 'facing walls'
+  if (arr === 'side-by-side') return 'side-by-side'
+  return 'paired'
+}
+
+function formatPairedTag(pd) {
+  if (!pd) return ''
+  const arr = resolvePairedArrangement(pd)
+  const credit = pd.counterpart_credit ? ` with ${pd.counterpart_credit}` : ''
+  if (arr === 'facing-walls') return ` *(paired facing walls${credit})*`
+  if (arr === 'side-by-side') return ` *(paired side-by-side${credit})*`
+  return ` *(paired${credit})*`
+}
+
 function formatWallSection(wallName, items) {
   if (!Array.isArray(items) || items.length === 0) return ''
   const lines = [`- **${wallName.toUpperCase()} wall (${items.length}):**`]
@@ -55,10 +81,10 @@ function formatWallSection(wallName, items) {
     const excerptPart = it.excerpt ? ` — ${it.excerpt}` : ''
     const pres = it.presentation
     const surfaceTag = pres
-      ? `, \`${pres.surface}\`${pres.lit ? ' lit' : ''} ${pres.relative_brightness_0_to_10}/10`
+      ? `, \`${pres.surface}\`${pres.lit ? ' lit' : ''} est. ${pres.relative_brightness_0_to_10}/10`
       : ''
     const pairTag = pres?.paired_display
-      ? ` *(paired ${pres.paired_display.side_by_side ? 'side-by-side' : 'opposite'} with ${pres.paired_display.counterpart_credit})*`
+      ? formatPairedTag(pres.paired_display)
       : it.hasCounterpart
         ? ' *(paired)*'
         : ''
@@ -72,10 +98,10 @@ function formatLightingAndEyeCatchLine(rv, perc) {
   const fec = perc?.first_eye_catch
   const glowStr = lp?.glowing_walls?.length ? `glowing walls: ${lp.glowing_walls.join(', ')}` : 'no backlit walls'
   const lightingPart = lp
-    ? `\`${lp.mood}\` (ambient ${lp.ambient_brightness_0_to_10}/10, ${glowStr}) — ${lp.contrast_note}`
+    ? `\`${lp.mood}\` (ambient est. ${lp.ambient_brightness_0_to_10}/10, ${glowStr}) — ${lp.contrast_note}`
     : `\`${rv.room.atmosphere?.lighting ?? 'gallery-daylight'}\``
   const eyeCatchPart = fec
-    ? `\`[${fec.marker}] ${fec.title}\` (${fec.surface}${fec.lit ? ', lit' : ''}, ${fec.relative_brightness_0_to_10}/10, ${fec.distance_m}m, ${fec.position_cue} — ${fec.reason})`
+    ? `\`[${fec.marker}] ${fec.title}\` (${fec.surface}${fec.lit ? ', lit' : ''}, est. ${fec.relative_brightness_0_to_10}/10, ${fec.distance_m}m, ${fec.position_cue} — ${fec.reason})`
     : 'none in entrance FOV'
   return `- **Lighting & First-Eye-Catch:** ${lightingPart} | **First eye-catch:** ${eyeCatchPart}`
 }
@@ -260,7 +286,11 @@ export async function exportAgentWalkPacket({
     const sightlineLines = perc.in_view.length
       ? perc.in_view
           .map((v) => {
-            const surf = v.presentation ? `, \`${v.presentation.surface}\`${v.presentation.lit ? ' lit' : ''}` : ''
+            const surf = v.presentation
+              ? `, \`${v.presentation.surface}\`${v.presentation.lit ? ' lit' : ''} est. ${v.presentation.relative_brightness_0_to_10}/10${
+                  v.presentation.paired_display ? `, ${formatPairedArrangementLabel(v.presentation.paired_display)}` : ''
+                }`
+              : ''
             return `  - \`${v.label}\` — ${v.distance_m}m, ${v.position_cue} (\`${v.wall}\` wall${surf}, \`${v.address}\`)`
           })
           .join('\n')
