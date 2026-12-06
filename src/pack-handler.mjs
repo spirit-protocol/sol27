@@ -17,7 +17,7 @@ import { createSpatialRecordSource } from '../tools/record-adapter.mjs'
 import { isValidSha256 } from '../tools/media-resolver.mjs'
 import { loadPrivacyPatterns, scrubStreetAddress, scrubText } from '../tools/record/privacy-fence.mjs'
 import { clampThumbWidth } from '../tools/thumb.mjs'
-import { approachTarget, projectRoomView } from '../tools/room-view.mjs'
+import { approachTarget, projectRoomView, resolvePublicOrigin } from '../tools/room-view.mjs'
 import { createMcpDispatcher } from '../mcp-server.mjs'
 
 const PALACE_ROOT = join(import.meta.dirname, '..')
@@ -123,6 +123,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
     legacyPackDir = '',
     blobHost = '',
     mountPrefix = '',
+    publicOrigin = '',
     allowHosts = [],
     enableLegacyRoutes = false,
     studioPreviewMode = false,
@@ -799,12 +800,13 @@ export function createSpatialPackHandler(rawOptions = {}) {
       const agentKey = url.searchParams.get('agent') ?? ''
       const exhibitionSlug = url.searchParams.get('exhibition') ?? ''
       const targetSrc = sourceForAgent(agentKey) ?? source
-      const hostHeader = String(req.headers.host ?? '').trim()
-      const safeFallbackOrigin = /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(hostHeader)
-        ? `${String(req.headers['x-forwarded-proto'] ?? '').toLowerCase() === 'https' ? 'https' : 'http'}://${hostHeader}${mountPrefix ? mountPrefix.replace(/\/+$/, '') : ''}`
-        : ''
       const activeBuilt = resolveActiveRecordForHtml(url)
-      const origin = String(activeBuilt?.rec?.agent?.site ?? '').trim() || safeFallbackOrigin
+      const origin = resolvePublicOrigin({
+        origin: publicOrigin,
+        headers: req.headers,
+        mountPrefix,
+        record: activeBuilt?.rec ?? null,
+      })
       const text = typeof targetSrc.getLlmsTxt === 'function'
         ? targetSrc.getLlmsTxt({ origin, exhibitionSlug })
         : source.getLlmsTxt({ origin, exhibitionSlug })

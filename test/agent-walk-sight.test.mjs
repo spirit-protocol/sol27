@@ -13,6 +13,7 @@ import {
   buildLlmsTxt,
   buildRoomView,
   projectRoomView,
+  resolvePublicOrigin,
   ROOM_VIEW_SCHEMA_VERSION,
 } from '../tools/room-view.mjs'
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
@@ -447,9 +448,312 @@ test('export-agent-walk-packet.mjs generates dynamic all-rooms programmatic pack
     assert.match(md, /Field Notes & Essays/)
     assert.match(md, /What Light Remembers/)
     assert.match(md, /Entrance Sightline/)
+    assert.match(md, /Lighting & First-Eye-Catch:/)
+    assert.match(md, /First eye-catch:/)
     assert.match(md, /Legend:/)
+    assert.ok(res.audit.rooms.every((r) => r.lighting_profile && typeof r.lighting_profile.mood === 'string'))
   } finally {
     rmSync(tmp, { recursive: true, force: true })
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('Light, Surface Materiality (presentation), lighting_profile & first_eye_catch across all surfaces and room moods', () => {
+  const built = loadGitAgentRecord({
+    recordDir: EXAMPLE_RECORD,
+    casDir: existsSync(EXAMPLE_CAS) ? EXAMPLE_CAS : '',
+    includeStewards: false,
+  })
+
+  // 1. Clara Voss daylight gallery (`Light Chambers`): matte prints + wall plaque + bright-daylight-gallery
+  const lc = buildRoomView(built.rec, 'light-chambers', { commit: 'abc1234' })
+  assert.equal(lc.room.atmosphere.lighting_profile.mood, 'bright-daylight-gallery')
+  assert.equal(lc.room.atmosphere.lighting_profile.ambient_brightness_0_to_10, 7.5)
+  assert.deepEqual(lc.room.atmosphere.lighting_profile.glowing_walls, [])
+  assert.match(lc.room.atmosphere.lighting_profile.contrast_note, /daylight|matte prints/i)
+
+  const lcPrint = lc.walls.west.find((it) => it.id === 'lc-01-north-oculus')
+  assert.deepEqual(lcPrint.presentation, {
+    surface: 'print',
+    lit: false,
+    relative_brightness_0_to_10: 5.5,
+  })
+  const lcPlaque = lc.walls.west.find((it) => it.kind === 'plaque')
+  assert.deepEqual(lcPlaque.presentation, {
+    surface: 'plaque',
+    lit: false,
+    relative_brightness_0_to_10: 4.5,
+  })
+  assert.ok(lc.default_perception.in_view.every((v) => v.presentation && typeof v.presentation.surface === 'string'))
+
+  // 2. Paired display metadata in `Threshold Studies` (ONLY on paired diptychs, never solo prints)
+  const ts = buildRoomView(built.rec, 'threshold-studies', { commit: 'abc1234' })
+  const pairWork = ts.walls.west.find((it) => it.id === 'ts-01-rhine-footbridge-pair')
+  assert.equal(pairWork.presentation.surface, 'print')
+  assert.equal(pairWork.presentation.paired_display?.side_by_side, true)
+  assert.equal(pairWork.presentation.paired_display?.counterpart_credit, 'Jonas Lindqvist')
+  assert.match(pairWork.presentation.paired_display?.counterpart_title ?? '', /Jonas Lindqvist/i)
+
+  const soloWork = ts.walls.north.find((it) => it.id === 'ts-04-equinox-lintel')
+  assert.equal(soloWork.presentation.paired_display, undefined)
+  assert.equal(ts.default_perception.first_eye_catch.id, 'ts-04-equinox-lintel')
+  assert.equal(ts.default_perception.first_eye_catch.position_cue, 'dead ahead')
+
+  // 3. `Presence Chamber` backlit quartz frame & `What Light Remembers` reading room
+  const pc = buildRoomView(built.rec, 'presence-chamber', { commit: 'abc1234' })
+  assert.deepEqual(pc.room.atmosphere.lighting_profile.glowing_walls, ['north'])
+  assert.equal(pc.walls.north[0].presentation.surface, 'lightbox')
+  assert.equal(pc.walls.north[0].presentation.lit, true)
+  assert.equal(pc.walls.north[0].presentation.relative_brightness_0_to_10, 8.5)
+  assert.equal(pc.default_perception.first_eye_catch.id, 'presence-chamber-2026')
+  assert.equal(pc.default_perception.first_eye_catch.surface, 'lightbox')
+  assert.equal(pc.default_perception.first_eye_catch.lit, true)
+
+  const rr = buildRoomView(built.rec, 'reading-room', { commit: 'abc1234' })
+  assert.equal(rr.room.atmosphere.lighting_profile.mood, 'quiet-reading-room')
+  assert.ok(rr.walls.west.every((it) => it.presentation.surface === 'text' && it.presentation.relative_brightness_0_to_10 === 4.5))
+
+  // 4. Synthetic dark-lightbox gallery + screen + plinth-box + explicit overrides + archive-vault + dark-screening
+  const syntheticRecord = {
+    agent: { id: 'studio-demo', name: 'STUDIO DEMO' },
+    skin: { id: 'obsidian-gallery', room: { wall: '#26282e', floor: '#17181c' } },
+    works: [
+      {
+        id: 'w-lb-west',
+        title: 'Backlit Study West',
+        medium: { value: 'Backlit Duratrans lightbox in anodized aluminum frame' },
+        created: { value: '2026-01-10', status: 'checked', date: '2026-01-10' },
+      },
+      {
+        id: 'w-lb-north',
+        title: 'North Lightbox Focal',
+        medium: { value: 'LED backlit lightbox transparency' },
+        created: { value: '2026-01-12', status: 'checked', date: '2026-01-12' },
+      },
+      {
+        id: 'w-lb-east',
+        title: 'Backlit Study East',
+        displaySurface: 'lightbox',
+        created: { value: '2026-01-15', status: 'checked', date: '2026-01-15' },
+      },
+      {
+        id: 'w-plinth-box',
+        title: 'Archival Linen Clamshell Edition',
+        medium: { value: 'Linen portfolio box with twelve numbered plates' },
+        dimensions: { value: '36 × 28 × 6 cm' },
+        created: { value: '2026-01-18', status: 'checked', date: '2026-01-18' },
+      },
+      {
+        id: 'w-override',
+        title: 'Custom Luminance Print',
+        medium: { value: 'Matte pigment print' },
+        surface: 'print',
+        lit: true,
+        relative_brightness_0_to_10: 7.2,
+        created: { value: '2026-01-20', status: 'checked', date: '2026-01-20' },
+      },
+    ],
+    places: [
+      {
+        id: 'dark-gallery',
+        title: 'Nocturne Lightbox Hall',
+        kind: 'restaged-room',
+        geometry: { width: 6.0, depth: 9.0, height: 3.4 },
+        items: [
+          { entityKind: 'work', entityId: 'w-lb-west', wall: 'west', pos: [-2.94, 1.6, -4.0], size: [1.1, 1.4] },
+          { entityKind: 'work', entityId: 'w-lb-north', wall: 'north', pos: [0, 1.6, -5.7], size: [1.2, 1.5] },
+          { entityKind: 'work', entityId: 'w-lb-east', wall: 'east', pos: [2.94, 1.6, -4.0], size: [1.1, 1.4] },
+          { entityKind: 'work', entityId: 'w-plinth-box', wall: 'center-plinth', pos: [0, 1.05, -3.3], size: [0.9, 0.4] },
+          { entityKind: 'work', entityId: 'w-override', wall: 'east', pos: [2.94, 1.6, -6.5], size: [1.0, 1.2] },
+        ],
+      },
+      {
+        id: 'screening-chamber',
+        title: 'Screening Chamber',
+        kind: 'viewing-room',
+        geometry: { width: 7.0, depth: 8.5, height: 3.6 },
+        films: [{ id: 'film-01', title: 'Nocturne Study (4K)', date: '2026-02-01', logline: 'Single-channel study.' }],
+      },
+      {
+        id: 'vault',
+        title: 'Archive Vault',
+        kind: 'archive-vault',
+        geometry: { width: 6.0, depth: 8.0, height: 3.2 },
+        items: [],
+      },
+    ],
+  }
+
+  const darkRv = buildRoomView(syntheticRecord, 'dark-gallery', { commit: '1234567' })
+  assert.equal(darkRv.room.atmosphere.lighting_profile.mood, 'dark-lightbox-gallery')
+  assert.equal(darkRv.room.atmosphere.lighting_profile.ambient_brightness_0_to_10, 3.5)
+  assert.deepEqual(darkRv.room.atmosphere.lighting_profile.glowing_walls, ['west', 'north', 'east'])
+  assert.match(darkRv.room.atmosphere.lighting_profile.contrast_note, /low ambient gallery light/i)
+
+  const allDarkItems = [...darkRv.walls.west, ...darkRv.walls.north, ...darkRv.walls.east, ...darkRv.walls.south]
+  assert.deepEqual(allDarkItems.find((i) => i.id === 'w-lb-west').presentation, {
+    surface: 'lightbox',
+    lit: true,
+    relative_brightness_0_to_10: 8.5,
+  })
+  assert.deepEqual(allDarkItems.find((i) => i.id === 'w-plinth-box').presentation, {
+    surface: 'plinth-box',
+    lit: false,
+    relative_brightness_0_to_10: 3.5,
+  })
+  assert.deepEqual(allDarkItems.find((i) => i.id === 'w-override').presentation, {
+    surface: 'print',
+    lit: true,
+    relative_brightness_0_to_10: 7.2,
+  })
+
+  // Backlit lightbox dead ahead (~4.8m) MUST beat closer unlit plinth-box (~2.4m) in low ambient light
+  const fec = darkRv.default_perception.first_eye_catch
+  assert.equal(fec.id, 'w-lb-north')
+  assert.equal(fec.wall, 'north')
+  assert.equal(fec.surface, 'lightbox')
+  assert.equal(fec.lit, true)
+  assert.equal(fec.relative_brightness_0_to_10, 8.5)
+  assert.equal(fec.position_cue, 'dead ahead')
+  assert.match(fec.reason, /backlit lightbox dead ahead in low ambient light/i)
+
+  // Approaching any work makes it the first_eye_catch
+  const appEast = approachTarget(darkRv, 'w-lb-east')
+  assert.equal(appEast.perception.first_eye_catch.id, 'w-lb-east')
+  assert.equal(appEast.perception.first_eye_catch.position_cue, 'dead ahead')
+
+  // Dark screening room & Archive vault moods
+  const screenRv = buildRoomView(syntheticRecord, 'screening-chamber', { commit: '1234567' })
+  assert.equal(screenRv.room.atmosphere.lighting_profile.mood, 'dark-screening')
+  assert.equal(screenRv.room.atmosphere.lighting_profile.ambient_brightness_0_to_10, 1.5)
+  assert.deepEqual(screenRv.room.atmosphere.lighting_profile.glowing_walls, ['north'])
+  assert.deepEqual(screenRv.walls.north[0].presentation, {
+    surface: 'screen',
+    lit: true,
+    relative_brightness_0_to_10: 8.0,
+  })
+  assert.equal(screenRv.default_perception.first_eye_catch.surface, 'screen')
+
+  const vaultRv = buildRoomView(syntheticRecord, 'vault', { commit: '1234567' })
+  assert.equal(vaultRv.room.atmosphere.lighting_profile.mood, 'archive-vault')
+
+  // MCP `look` and `walk_room` expose lighting_profile, first_eye_catch, and summary line
+  const localSource = createSpatialRecordSource({
+    recordDir: EXAMPLE_RECORD,
+    casDir: existsSync(EXAMPLE_CAS) ? EXAMPLE_CAS : '',
+    publicOnly: true,
+  })
+  const mcp = createMcpDispatcher(localSource)
+  const lookRes = JSON.parse(
+    mcp.handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'look', arguments: { room: 'presence-chamber' } } })
+      .result.content[0].text,
+  )
+  assert.deepEqual(lookRes.lighting_profile.glowing_walls, ['north'])
+  assert.equal(lookRes.first_eye_catch.surface, 'lightbox')
+  assert.match(lookRes.lighting_and_eye_catch_summary, /Lighting:.*First eye-catch:/i)
+
+  const walkRes = JSON.parse(
+    mcp.handleRequest({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'walk_room', arguments: { room: 'threshold-studies' } } })
+      .result.content[0].text,
+  )
+  assert.equal(walkRes.lighting_profile.mood, 'bright-daylight-gallery')
+  assert.equal(walkRes.first_eye_catch.id, 'ts-04-equinox-lintel')
+  assert.match(walkRes.lighting_and_eye_catch_summary, /Lighting:.*First eye-catch:/i)
+})
+
+test('Canonical Public Origin in /llms.txt: SOLWORLD_PUBLIC_ORIGIN / SOL27_PUBLIC_ORIGIN, X-Forwarded-Proto + X-Forwarded-Host, and Host fallback', async () => {
+  // Unit verification of resolvePublicOrigin priority chain
+  assert.equal(
+    resolvePublicOrigin({
+      env: { SOLWORLD_PUBLIC_ORIGIN: 'https://museum.example.org/' },
+      headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'proxy.example.org', host: 'internal-alb.local:8080' },
+      record: { agent: { site: 'https://artist.example.org' } },
+    }),
+    'https://museum.example.org',
+  )
+  assert.equal(
+    resolvePublicOrigin({
+      env: { SOL27_PUBLIC_ORIGIN: 'https://archive.example.org/wing/' },
+      headers: { 'x-forwarded-proto': 'http', 'x-forwarded-host': 'proxy.example.org', host: 'internal-alb.local' },
+    }),
+    'https://archive.example.org/wing',
+  )
+  assert.equal(
+    resolvePublicOrigin({
+      env: {},
+      headers: { 'x-forwarded-proto': 'https, http', 'x-forwarded-host': 'public.example.org, internal-alb.local', host: 'internal-alb.local:8080' },
+    }),
+    'https://public.example.org',
+  )
+  assert.equal(
+    resolvePublicOrigin({
+      env: {},
+      headers: { host: '127.0.0.1:4838' },
+    }),
+    'http://127.0.0.1:4838',
+  )
+
+  // Live HTTP /llms.txt integration check behind simulated CloudFront/ALB proxy headers & env override
+  const prevSolworldOrigin = process.env.SOLWORLD_PUBLIC_ORIGIN
+  const prevSol27Origin = process.env.SOL27_PUBLIC_ORIGIN
+  delete process.env.SOLWORLD_PUBLIC_ORIGIN
+  delete process.env.SOL27_PUBLIC_ORIGIN
+
+  const { server } = createSpatialPackServer({
+    palaceRoot: ROOT,
+    recordDir: EXAMPLE_RECORD,
+    casDir: existsSync(EXAMPLE_CAS) ? EXAMPLE_CAS : '',
+    enableLegacyRoutes: false,
+    publicOnly: true,
+    authorizeStewards: () => false,
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const port = server.address().port
+  const base = `http://127.0.0.1:${port}`
+  try {
+    // 1. No env var, no X-Forwarded-Host -> uses req.headers.host
+    const directTxt = await (await fetch(`${base}/llms.txt`)).text()
+    assert.match(directTxt, new RegExp(`Museum URL: http://127\\.0\\.0\\.1:${port}`))
+    assert.match(directTxt, new RegExp(`http://127\\.0\\.0\\.1:${port}/api/room-view/light-chambers\\.json`))
+
+    // 2. Behind reverse proxy (X-Forwarded-Proto + X-Forwarded-Host) -> prints public HTTPS URL, NOT internal host
+    const proxyTxt = await (
+      await fetch(`${base}/llms.txt`, {
+        headers: {
+          'x-forwarded-proto': 'https',
+          'x-forwarded-host': 'museum.clara-voss.example',
+        },
+      })
+    ).text()
+    assert.match(proxyTxt, /Museum URL: https:\/\/museum\.clara-voss\.example\b/)
+    assert.match(proxyTxt, /https:\/\/museum\.clara-voss\.example\/api\/room-view\/light-chambers\.json/)
+    assert.doesNotMatch(proxyTxt, /127\.0\.0\.1/)
+
+    // 3. SOLWORLD_PUBLIC_ORIGIN env override -> ALWAYS wins over proxy & ALB host headers
+    process.env.SOLWORLD_PUBLIC_ORIGIN = 'https://world.clara-voss.example/'
+    const envTxt = await (
+      await fetch(`${base}/llms.txt`, {
+        headers: {
+          'x-forwarded-proto': 'http',
+          'x-forwarded-host': 'internal-alb-12345.us-east-1.elb.amazonaws.com',
+        },
+      })
+    ).text()
+    assert.match(envTxt, /Museum URL: https:\/\/world\.clara-voss\.example\b/)
+    assert.match(envTxt, /https:\/\/world\.clara-voss\.example\/api\/room-view\/light-chambers\.json/)
+    assert.match(envTxt, /mcp-server\.mjs --url https:\/\/world\.clara-voss\.example\b/)
+    assert.doesNotMatch(envTxt, /internal-alb-12345/)
+
+    // 4. SOL27_PUBLIC_ORIGIN fallback env override
+    delete process.env.SOLWORLD_PUBLIC_ORIGIN
+    process.env.SOL27_PUBLIC_ORIGIN = 'https://gallery.clara-voss.example'
+    const sol27EnvTxt = await (await fetch(`${base}/llms.txt`)).text()
+    assert.match(sol27EnvTxt, /Museum URL: https:\/\/gallery\.clara-voss\.example\b/)
+  } finally {
+    if (prevSolworldOrigin === undefined) delete process.env.SOLWORLD_PUBLIC_ORIGIN
+    else process.env.SOLWORLD_PUBLIC_ORIGIN = prevSolworldOrigin
+    if (prevSol27Origin === undefined) delete process.env.SOL27_PUBLIC_ORIGIN
+    else process.env.SOL27_PUBLIC_ORIGIN = prevSol27Origin
     await new Promise((r) => server.close(r))
   }
 })

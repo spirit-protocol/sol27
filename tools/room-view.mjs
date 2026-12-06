@@ -200,6 +200,430 @@ function classifyWall(item, W, D) {
   return 'west'
 }
 
+const SURFACE_DEFAULTS = {
+  lightbox: { surface: 'lightbox', lit: true, relative_brightness_0_to_10: 8.5 },
+  screen: { surface: 'screen', lit: true, relative_brightness_0_to_10: 8.0 },
+  'plinth-box': { surface: 'plinth-box', lit: false, relative_brightness_0_to_10: 3.5 },
+  print: { surface: 'print', lit: false, relative_brightness_0_to_10: 5.5 },
+  plaque: { surface: 'plaque', lit: false, relative_brightness_0_to_10: 4.5 },
+  text: { surface: 'text', lit: false, relative_brightness_0_to_10: 4.5 },
+}
+
+const SURFACE_ALIASES = {
+  lightbox: 'lightbox',
+  'light-box': 'lightbox',
+  light_box: 'lightbox',
+  backlit: 'lightbox',
+  'backlit-lightbox': 'lightbox',
+  duratrans: 'lightbox',
+  screen: 'screen',
+  video: 'screen',
+  monitor: 'screen',
+  projection: 'screen',
+  display: 'screen',
+  'plinth-box': 'plinth-box',
+  plinth_box: 'plinth-box',
+  plinth: 'plinth-box',
+  box: 'plinth-box',
+  vitrine: 'plinth-box',
+  object: 'plinth-box',
+  edition: 'plinth-box',
+  print: 'print',
+  'matte-print': 'print',
+  photograph: 'print',
+  drawing: 'print',
+  paper: 'print',
+  plaque: 'plaque',
+  text: 'text',
+  ruling: 'text',
+}
+
+function normalizeSurfaceName(raw) {
+  if (typeof raw !== 'string') return null
+  const key = raw.trim().toLowerCase().replace(/\s+/g, '-')
+  return SURFACE_ALIASES[key] ?? null
+}
+
+function claimText(v) {
+  if (typeof v === 'string') return v.trim()
+  if (v && typeof v === 'object') {
+    if (typeof v.value === 'string') return v.value.trim()
+    return Object.values(v)
+      .filter((x) => typeof x === 'string')
+      .join(' ')
+      .trim()
+  }
+  return ''
+}
+
+function firstDefinedBoolean(...vals) {
+  for (const v of vals) {
+    if (typeof v === 'boolean') return v
+  }
+  return null
+}
+
+function firstFiniteNumber(...vals) {
+  for (const v of vals) {
+    if (v === undefined || v === null || v === '') continue
+    const n = Number(v)
+    if (Number.isFinite(n)) return n
+  }
+  return null
+}
+
+function extractPairedDisplay({ item = null, entity = null, hasCounterpart = false }) {
+  if (!hasCounterpart) return null
+  const explicit = item?.presentation?.paired_display ?? item?.paired_display ?? entity?.presentation?.paired_display ?? null
+  const counterpartObj =
+    (item?.counterpart && typeof item.counterpart === 'object' ? item.counterpart : null) ??
+    (entity?.counterpart && typeof entity.counterpart === 'object' ? entity.counterpart : null)
+
+  const sideBySide =
+    firstDefinedBoolean(
+      explicit?.side_by_side,
+      explicit?.sideBySide,
+      counterpartObj?.side_by_side,
+      counterpartObj?.sideBySide,
+    ) ?? (item?.wall !== 'corridor')
+
+  const rawLabel =
+    explicit?.counterpart_title ??
+    counterpartObj?.title ??
+    entity?.counterpartTitle ??
+    entity?.counterpartLabel ??
+    entity?.counterpartMediaPointer?.label ??
+    'Counterpart work'
+
+  let credit =
+    explicit?.counterpart_credit ??
+    counterpartObj?.credit ??
+    entity?.counterpartCredit ??
+    entity?.counterpartMediaPointer?.credit ??
+    ''
+
+  if (!credit && typeof rawLabel === 'string') {
+    const byMatch = /\bby\s+([^(\n,·;]+)/i.exec(rawLabel)
+    if (byMatch?.[1]) credit = byMatch[1].trim()
+  }
+  if (!credit && typeof entity?.subtitle === 'string') {
+    const withMatch = /\bwith\s+([^(\n,·;]+)/i.exec(entity.subtitle)
+    if (withMatch?.[1]) credit = withMatch[1].trim()
+  }
+  if (!credit && Array.isArray(entity?.provenance?.contributors)) {
+    const collab = entity.provenance.contributors.find(
+      (c) => c?.name && /sitter|collaborator|counterpart|photographer|co-author/i.test(String(c.role ?? '')),
+    )
+    if (collab?.name) credit = String(collab.name).trim()
+  }
+
+  return {
+    side_by_side: Boolean(sideBySide),
+    counterpart_title: String(rawLabel).trim() || 'Counterpart work',
+    counterpart_credit: String(credit || 'Counterpart collaborator').trim(),
+  }
+}
+
+export function inferItemPresentation({ kind = 'work', item = null, entity = null, place = null, hasCounterpart = false } = {}) {
+  const explicitSurface =
+    normalizeSurfaceName(item?.presentation?.surface) ??
+    normalizeSurfaceName(item?.displaySurface) ??
+    normalizeSurfaceName(item?.surface) ??
+    normalizeSurfaceName(entity?.presentation?.surface) ??
+    normalizeSurfaceName(entity?.displaySurface) ??
+    normalizeSurfaceName(entity?.surface)
+
+  const explicitLit = firstDefinedBoolean(
+    item?.presentation?.lit,
+    item?.lit,
+    entity?.presentation?.lit,
+    entity?.lit,
+  )
+
+  const explicitBrightness = firstFiniteNumber(
+    item?.presentation?.relative_brightness_0_to_10,
+    item?.relative_brightness_0_to_10,
+    item?.relativeBrightness,
+    entity?.presentation?.relative_brightness_0_to_10,
+    entity?.relative_brightness_0_to_10,
+    entity?.relativeBrightness,
+  )
+
+  let surface = explicitSurface
+  if (!surface) {
+    const rawKind = String(kind ?? 'work').trim().toLowerCase()
+    const modality = String(entity?.modality ?? '').trim().toLowerCase()
+    const medium = claimText(entity?.medium)
+    const format = claimText(entity?.format ?? item?.format)
+    const dims = claimText(entity?.dimensions)
+    const physSpec = claimText(entity?.physicalSpec)
+    const placeSpec =
+      rawKind === 'exhibition' || (place?.kind === 'encounter-pavilion' && rawKind !== 'plaque')
+        ? [claimText(place?.physicalSpec), claimText(place?.premise), claimText(place?.description)].filter(Boolean).join(' ')
+        : ''
+    const metaText = [medium, format, physSpec, placeSpec].filter(Boolean).join(' ')
+
+    const isFilmOrVideo =
+      rawKind === 'film' ||
+      modality === 'film' ||
+      modality === 'video' ||
+      modality === 'motion' ||
+      Boolean(entity?.videoUrl)
+    const isLightboxText =
+      /\b(?:light\s*-?\s*box(?:es)?|back\s*-?\s*lit|duratrans|translite|illuminated\s+(?:transparency|plate|panel|frame|box|photograph|print)|translucent\s+acrylic|led\s+panel|quartz\s+diffuser)\b/i.test(
+        metaText,
+      )
+    const isScreenText =
+      Boolean(entity?.liveEndpoint) ||
+      (rawKind === 'exhibition' && Boolean(place?.liveEndpoint)) ||
+      /\b(?:screen|monitor|projection|oled|lcd|crt|led\s+(?:wall|display)|digital\s+display|single-channel\s+video|multi-channel\s+video|moving\s+image|video\s+installation)\b/i.test(
+        metaText,
+      )
+    const isPlinthBoxText =
+      item?.wall === 'center-plinth' ||
+      modality === 'object' ||
+      modality === 'sculpture' ||
+      modality === 'installation' ||
+      modality === 'edition' ||
+      /\b(?:plinth|vitrine|clamshell|portfolio\s+box|boxed\s+(?:set|edition|archive)|archival\s+box|linen\s+box|slipcase|edition\s+box|book\s+object|sculpture|vessel|artifact)\b/i.test(
+        metaText,
+      ) ||
+      (/\d+\s*[×x]\s*\d+\s*[×x]\s*\d+/i.test(dims) &&
+        !/\b(?:print|photograph|rag|paper|vellum|drawing|canvas|panel|painting|frame)\b/i.test(metaText))
+
+    if (rawKind === 'plaque') {
+      surface = 'plaque'
+    } else if (rawKind === 'text' || rawKind === 'ruling' || rawKind === 'correction') {
+      surface = 'text'
+    } else if (isFilmOrVideo) {
+      surface = 'screen'
+    } else if (isLightboxText) {
+      surface = 'lightbox'
+    } else if (isScreenText) {
+      surface = 'screen'
+    } else if (isPlinthBoxText) {
+      surface = 'plinth-box'
+    } else {
+      surface = 'print'
+    }
+  }
+
+  const base = SURFACE_DEFAULTS[surface] ?? SURFACE_DEFAULTS.print
+  const lit = explicitLit !== null ? explicitLit : base.lit
+  let brightness =
+    explicitBrightness !== null
+      ? round1(clamp(explicitBrightness, 0, 10))
+      : base.relative_brightness_0_to_10
+
+  if (explicitBrightness === null && explicitLit !== null && explicitLit !== base.lit) {
+    brightness = explicitLit ? Math.max(base.relative_brightness_0_to_10, 7.5) : Math.min(base.relative_brightness_0_to_10, 4.5)
+  }
+
+  const paired_display = extractPairedDisplay({ item, entity, hasCounterpart })
+  return {
+    surface: base.surface,
+    lit,
+    relative_brightness_0_to_10: round1(brightness),
+    ...(paired_display ? { paired_display } : {}),
+  }
+}
+
+function hexLuminance01(hex) {
+  if (typeof hex !== 'string') return null
+  const m = /^#?([a-f0-9]{6})$/i.exec(hex.trim())
+  if (!m) return null
+  const n = parseInt(m[1], 16)
+  const r = (n >> 16) & 255
+  const g = (n >> 8) & 255
+  const b = n & 255
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+}
+
+function formatWallList(walls) {
+  if (!walls.length) return ''
+  if (walls.length === 1) return `the ${walls[0]} wall`
+  if (walls.length === 2) return `${walls[0]} & ${walls[1]} walls`
+  return `${walls.slice(0, -1).join(', ')} & ${walls.at(-1)} walls`
+}
+
+export function buildLightingProfile({ place, skin = null, walls = {} }) {
+  const wallOrder = ['west', 'north', 'east', 'south']
+  const allItems = wallOrder.flatMap((w) => walls[w] ?? [])
+  const glowing_walls = wallOrder.filter((w) => (walls[w] ?? []).some((it) => it.presentation?.lit === true))
+
+  const litItems = allItems.filter((it) => it.presentation?.lit === true)
+  const lightboxItems = litItems.filter((it) => it.presentation?.surface === 'lightbox')
+  const screenItems = litItems.filter((it) => it.presentation?.surface === 'screen')
+  const printItems = allItems.filter((it) => it.presentation?.surface === 'print')
+  const plinthItems = allItems.filter((it) => it.presentation?.surface === 'plinth-box')
+
+  const wallLum = hexLuminance01(skin?.room?.wall)
+  const isDarkSkin =
+    wallLum !== null
+      ? wallLum < 0.38
+      : /\b(?:obsidian|dark|nocturne|night|black|shadow)\b/i.test(String(skin?.id ?? ''))
+
+  const kind = String(place?.kind ?? 'restaged-room')
+  const glowText = formatWallList(glowing_walls)
+
+  if (kind === 'viewing-room') {
+    return {
+      mood: 'dark-screening',
+      ambient_brightness_0_to_10: 1.5,
+      glowing_walls,
+      contrast_note: glowing_walls.length
+        ? `Darkened screening room; illuminated projection screen on ${glowText} provides the sole focal glow.`
+        : 'Darkened screening room with minimal ambient light for projected moving-image works.',
+    }
+  }
+
+  if (kind === 'archive-vault') {
+    return {
+      mood: 'archive-vault',
+      ambient_brightness_0_to_10: isDarkSkin ? 3.0 : 4.5,
+      glowing_walls,
+      contrast_note: glowing_walls.length
+        ? `Controlled archival vault illumination with illuminated display surfaces on ${glowText}.`
+        : 'Controlled archival vault illumination calibrated for index browsing and conservation.',
+    }
+  }
+
+  if (kind === 'reading-room') {
+    return {
+      mood: 'quiet-reading-room',
+      ambient_brightness_0_to_10: isDarkSkin ? 4.5 : 6.5,
+      glowing_walls,
+      contrast_note: isDarkSkin
+        ? 'Subdued reading room with low-glare lighting across standing texts and rulings.'
+        : 'Even, calm reading-room daylight calibrated for extended text and ruling legibility.',
+    }
+  }
+
+  const predominantlyLightbox =
+    lightboxItems.length >= 2 && lightboxItems.length >= printItems.length
+
+  if ((isDarkSkin && litItems.length > 0) || predominantlyLightbox) {
+    const litLabel =
+      lightboxItems.length > 0 && screenItems.length > 0
+        ? 'backlit lightboxes and illuminated screens'
+        : lightboxItems.length > 0
+          ? lightboxItems.length === 1 ? 'a backlit lightbox' : 'backlit lightboxes'
+          : screenItems.length === 1 ? 'an illuminated screen' : 'illuminated screens'
+    const verb = (lightboxItems.length + screenItems.length === 1) ? 'provides' : 'provide'
+    return {
+      mood: 'dark-lightbox-gallery',
+      ambient_brightness_0_to_10: 3.5,
+      glowing_walls,
+      contrast_note: `Low ambient gallery light; ${litLabel} on ${glowText} ${verb} the dominant glow.`,
+    }
+  }
+
+  if (isDarkSkin) {
+    return {
+      mood: 'dark-lightbox-gallery',
+      ambient_brightness_0_to_10: 4.0,
+      glowing_walls,
+      contrast_note: 'Low-key dark-walled gallery; unlit surfaces read under focused ambient wash.',
+    }
+  }
+
+  // Bright daylight gallery
+  if (litItems.length > 0) {
+    const litLabel =
+      lightboxItems.length > 0 && screenItems.length === 0
+        ? (lightboxItems.length === 1 ? 'a backlit lightbox' : 'backlit lightboxes')
+        : screenItems.length > 0 && lightboxItems.length === 0
+          ? (screenItems.length === 1 ? 'an illuminated screen' : 'illuminated screens')
+          : 'backlit lightboxes and screens'
+    return {
+      mood: 'bright-daylight-gallery',
+      ambient_brightness_0_to_10: 6.5,
+      glowing_walls,
+      contrast_note: `Bright gallery ambient light with ${litLabel} on ${glowText} providing elevated luminance contrast.`,
+    }
+  }
+
+  if (plinthItems.length > 0 && printItems.length > 0) {
+    return {
+      mood: 'bright-daylight-gallery',
+      ambient_brightness_0_to_10: 7.5,
+      glowing_walls,
+      contrast_note: 'Bright gallery daylight across pale walls; matte prints and unlit plinth objects read in even reflected light.',
+    }
+  }
+
+  if (printItems.length > 0) {
+    return {
+      mood: 'bright-daylight-gallery',
+      ambient_brightness_0_to_10: 7.5,
+      glowing_walls,
+      contrast_note: 'Bright gallery daylight across pale walls; matte prints read evenly through reflected ambient light.',
+    }
+  }
+
+  return {
+    mood: 'bright-daylight-gallery',
+    ambient_brightness_0_to_10: 7.0,
+    glowing_walls,
+    contrast_note: 'Even gallery daylight across pale walls and framed wall texts.',
+  }
+}
+
+function firstHeaderToken(val) {
+  if (Array.isArray(val)) return String(val[0] ?? '').split(',')[0].trim()
+  if (typeof val !== 'string') return ''
+  return val.split(',')[0].trim()
+}
+
+function normalizeOriginUrl(raw) {
+  const s = String(raw ?? '').trim()
+  if (!/^https?:\/\//i.test(s)) return ''
+  try {
+    const u = new URL(s)
+    if (u.username || u.password) return ''
+    const cleanPath = u.pathname.replace(/\/+$/, '')
+    return `${u.origin}${cleanPath}`
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Resolve the canonical public origin for `/llms.txt` and machine-readable discovery links.
+ * Priority:
+ *   1. Explicit `origin` argument
+ *   2. `SOLWORLD_PUBLIC_ORIGIN` or `SOL27_PUBLIC_ORIGIN` environment variable
+ *   3. `X-Forwarded-Proto` + `X-Forwarded-Host` request headers (CloudFront / ALB / reverse proxy)
+ *   4. `X-Forwarded-Proto` (or `http`) + `Host` request header
+ *   5. `record.agent.site` fallback (for static exports / offline calls)
+ */
+export function resolvePublicOrigin({ origin = '', headers = null, mountPrefix = '', record = null, env = process.env } = {}) {
+  const explicit = normalizeOriginUrl(origin)
+  if (explicit) return explicit
+
+  const envOrigin = normalizeOriginUrl(env?.SOLWORLD_PUBLIC_ORIGIN || env?.SOL27_PUBLIC_ORIGIN || '')
+  if (envOrigin) return envOrigin
+
+  if (headers && typeof headers === 'object') {
+    const cleanMount = String(mountPrefix ?? '').trim().replace(/\/+$/, '')
+    const fwdProtoRaw = firstHeaderToken(headers['x-forwarded-proto']).toLowerCase()
+    const proto = fwdProtoRaw === 'https' ? 'https' : 'http'
+    const hostRe = /^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?$/i
+
+    const fwdHost = firstHeaderToken(headers['x-forwarded-host'])
+    if (fwdHost && hostRe.test(fwdHost)) {
+      return `${proto}://${fwdHost}${cleanMount}`
+    }
+
+    const host = firstHeaderToken(headers.host)
+    if (host && hostRe.test(host)) {
+      return `${proto}://${host}${cleanMount}`
+    }
+  }
+
+  return normalizeOriginUrl(record?.agent?.site)
+}
+
 function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById }) {
   const worksById = new Map((record?.works ?? []).map((w) => [w.id, w]))
   const textsById = new Map((record?.texts ?? []).map((t) => [t.id, t]))
@@ -263,6 +687,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         size_m: { w: 1.16, h: 1.5 },
         wall: 'west',
         hasCounterpart: false,
+        presentation: inferItemPresentation({ kind: 'text', entity: t, place, hasCounterpart: false }),
         excerpt: cleanExcerpt(full || t.subtitle),
         image: t.thumbUrl ?? t.image ?? null,
       })
@@ -282,6 +707,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         size_m: { w: 1.16, h: 1.5 },
         wall: 'east',
         hasCounterpart: false,
+        presentation: inferItemPresentation({ kind: 'text', entity: t, place, hasCounterpart: false }),
         excerpt: cleanExcerpt(full || t.subtitle),
         image: t.thumbUrl ?? t.image ?? null,
       })
@@ -316,6 +742,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         size_m: { w: 1.26, h: 1.4 },
         wall,
         hasCounterpart: false,
+        presentation: inferItemPresentation({ kind, item: layer, entity: ruling ?? txt, place, hasCounterpart: false }),
         excerpt: cleanExcerpt(layer.text ?? ruling?.ruling ?? txt?.excerpt),
         image: txt?.image ?? null,
       })
@@ -337,6 +764,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         size_m: { w: 1.36, h: 1.2 },
         wall: 'north',
         hasCounterpart: false,
+        presentation: inferItemPresentation({ kind, item: rev, place, hasCounterpart: false }),
         excerpt: cleanExcerpt(`${rev.beforeText ?? ''} -> ${rev.afterText ?? ''}`),
         image: null,
       })
@@ -349,17 +777,20 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         const w = it.entityKind === 'work' ? worksById.get(it.entityId) : null
         const pos = Array.isArray(it.pos) ? it.pos : [0, 1.58, -3.85]
         const sz = Array.isArray(it.size) ? it.size : [0.92, 0.92]
+        const itemKind = it.entityKind ?? 'work'
+        const hasCounterpart = Boolean(w?.counterpartImage || w?.counterpart || it.wall === 'pair-beside' || it.paired_display)
         rawItems.push({
           id: it.entityId ?? it.id,
-          kind: it.entityKind ?? 'work',
+          kind: itemKind,
           title: w?.title ?? place.title,
           date: w?.created?.value ?? place.opens ?? place.dates ?? 'undated',
-          address: `#/${it.entityKind ?? 'work'}/${it.entityId ?? it.id}`,
-          permalink: `#/${it.entityKind ?? 'work'}/${it.entityId ?? it.id}@${shortCommit}`,
+          address: `#/${itemKind}/${it.entityId ?? it.id}`,
+          permalink: `#/${itemKind}/${it.entityId ?? it.id}@${shortCommit}`,
           pos_m: { x: round2(pos[0]), y: round2(pos[1]), z: round2(pos[2]) },
           size_m: { w: round2(sz[0]), h: round2(sz[1]) },
           wall: classifyWall(it, W, effectiveDepth),
-          hasCounterpart: Boolean(w?.counterpartImage),
+          hasCounterpart,
+          presentation: inferItemPresentation({ kind: itemKind, item: it, entity: w ?? exh, place, hasCounterpart }),
           excerpt: cleanExcerpt(w?.note?.value ?? w?.medium?.value ?? place.premise ?? place.description),
           image: w?.wallImage ?? w?.image ?? place.frameImage ?? null,
         })
@@ -376,6 +807,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         size_m: { w: 0.96, h: 0.96 },
         wall: 'north',
         hasCounterpart: false,
+        presentation: inferItemPresentation({ kind: 'exhibition', entity: exh ?? place, place, hasCounterpart: false }),
         excerpt: cleanExcerpt(place.premise ?? place.description ?? exh?.description),
         image: place.frameImage ?? null,
       })
@@ -394,6 +826,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       size_m: { w: 1.8, h: 1.2 },
       wall: 'west',
       hasCounterpart: false,
+      presentation: inferItemPresentation({ kind: 'plaque', place, hasCounterpart: false }),
       excerpt: cleanExcerpt(colophonParts.join(' · ')),
       image: null,
     })
@@ -412,6 +845,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         size_m: { w: 1.8, h: 1.2 },
         wall: 'east',
         hasCounterpart: false,
+        presentation: inferItemPresentation({ kind: 'plaque', place, hasCounterpart: false }),
         excerpt: cleanExcerpt(contextLines.join(' · ')),
         image: null,
       })
@@ -430,6 +864,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         size_m: { w: Math.min(4.8, W - 1.6), h: 2.2 },
         wall: 'north',
         hasCounterpart: false,
+        presentation: inferItemPresentation({ kind: 'film', item: f, entity: f, place, hasCounterpart: false }),
         excerpt: cleanExcerpt(f.logline ?? f.summary ?? f.status),
         image: f.posterUrl ?? null,
       })
@@ -491,6 +926,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
           entity?.ruling ??
           it.epistemicNote,
       )
+      const hasCounterpart = Boolean(
+        entity?.counterpartImage || entity?.counterpart || it.wall === 'pair-beside' || it.paired_display,
+      )
 
       rawItems.push({
         id: eid,
@@ -502,7 +940,8 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         pos_m: { x, y, z },
         size_m: { w: wM, h: hM },
         wall,
-        hasCounterpart: Boolean(entity?.counterpartImage || it.wall === 'pair-beside'),
+        hasCounterpart,
+        presentation: inferItemPresentation({ kind, item: it, entity, place, hasCounterpart }),
         excerpt,
         image: entity?.wallImage ?? entity?.image ?? it.wallImage ?? it.image ?? null,
       })
@@ -523,6 +962,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
           size_m: { w: 1.08, h: 0.72 },
           wall: 'west',
           hasCounterpart: false,
+          presentation: inferItemPresentation({ kind: 'plaque', place, hasCounterpart: false }),
           excerpt: cleanExcerpt(place.wallPlaque),
           image: null,
         })
@@ -703,6 +1143,110 @@ function renderAsciiFloorplan(roomView, pose) {
   return lines.join('\n')
 }
 
+function concisePresentationFor(it) {
+  if (it?.presentation && typeof it.presentation === 'object') {
+    const p = it.presentation
+    return {
+      surface: p.surface ?? 'print',
+      lit: Boolean(p.lit),
+      relative_brightness_0_to_10: round1(Number.isFinite(Number(p.relative_brightness_0_to_10)) ? Number(p.relative_brightness_0_to_10) : 5.5),
+      ...(p.paired_display ? { paired_display: p.paired_display } : {}),
+    }
+  }
+  return inferItemPresentation({ kind: it?.kind ?? 'work', item: it, hasCounterpart: Boolean(it?.hasCounterpart) })
+}
+
+function buildFirstEyeCatchReason(winner, ambient) {
+  const pres = winner.presentation ?? SURFACE_DEFAULTS.print
+  const surfacePhrase =
+    pres.surface === 'lightbox'
+      ? 'Backlit lightbox'
+      : pres.surface === 'screen'
+        ? 'Illuminated screen'
+        : pres.surface === 'plinth-box'
+          ? 'Plinth object'
+          : pres.surface === 'plaque'
+            ? 'Wall plaque'
+            : pres.surface === 'text'
+              ? 'Framed text'
+              : pres.paired_display
+                ? 'Paired diptych print'
+                : 'Matte print'
+
+  const cue = winner.position_cue || 'ahead'
+  if (pres.lit && ambient <= 4.5) {
+    return `${surfacePhrase} ${cue} in low ambient light`
+  }
+  if (pres.lit) {
+    return `${surfacePhrase} ${cue} drawing primary luminance focus`
+  }
+  if (winner.distance_m <= 2.6 && Math.abs(winner.bearing_deg) <= 12) {
+    return `${surfacePhrase} ${cue} at close reading range`
+  }
+  if (winner.angular_width_deg >= 18) {
+    return `${surfacePhrase} ${cue} dominating the forward sightline`
+  }
+  return `${surfacePhrase} ${cue} anchoring the forward sightline`
+}
+
+function computeFirstEyeCatch(inView, roomView, halfFov) {
+  if (!Array.isArray(inView) || inView.length === 0) return null
+  const ambient =
+    Number.isFinite(Number(roomView?.room?.atmosphere?.lighting_profile?.ambient_brightness_0_to_10))
+      ? Number(roomView.room.atmosphere.lighting_profile.ambient_brightness_0_to_10)
+      : 6.5
+
+  let best = null
+  let bestScore = -Infinity
+
+  for (const v of inView) {
+    const absBearing = Math.abs(Number(v.bearing_deg) || 0)
+    const centerScore =
+      absBearing <= 18
+        ? 1.0 - (absBearing / 18) * 0.22
+        : Math.max(0.1, 0.52 * (1 - (absBearing - 18) / Math.max(1, halfFov - 18)))
+
+    const pres = v.presentation ?? SURFACE_DEFAULTS.print
+    const brightness = Number(pres.relative_brightness_0_to_10) || 5.5
+    const isLit = Boolean(pres.lit)
+    const contrastDelta = Math.max(0, brightness - ambient)
+    const lumScore = (isLit ? 0.45 : 0) + (contrastDelta / 10) * 0.45 + (brightness / 10) * 0.15
+
+    const sizeScore = Math.min(1.0, (Number(v.angular_width_deg) || 5) / 36)
+    const proxScore = 1 / (1 + Math.max(0, Number(v.distance_m) || 1) / 4.0)
+    const kindPenalty = v.kind === 'plaque' ? -0.18 : 0
+
+    const score = centerScore * 2.2 + lumScore * 2.0 + sizeScore * 1.1 + proxScore * 0.9 + kindPenalty
+
+    if (
+      score > bestScore + 1e-9 ||
+      (Math.abs(score - bestScore) <= 1e-9 &&
+        best &&
+        (absBearing < Math.abs(best.bearing_deg) ||
+          (absBearing === Math.abs(best.bearing_deg) && v.distance_m < best.distance_m) ||
+          (absBearing === Math.abs(best.bearing_deg) && v.distance_m === best.distance_m && String(v.id).localeCompare(String(best.id)) < 0)))
+    ) {
+      bestScore = score
+      best = v
+    }
+  }
+
+  if (!best) return null
+  const pres = best.presentation ?? SURFACE_DEFAULTS.print
+  return {
+    marker: best.marker,
+    id: best.id,
+    title: best.title,
+    wall: best.wall,
+    surface: pres.surface,
+    lit: Boolean(pres.lit),
+    relative_brightness_0_to_10: pres.relative_brightness_0_to_10,
+    distance_m: best.distance_m,
+    position_cue: best.position_cue,
+    reason: buildFirstEyeCatchReason(best, ambient),
+  }
+}
+
 /**
  * Project a first-person FOV frustum + bird's-eye ASCII floorplan from any (x, z, yawDeg) pose.
  */
@@ -761,6 +1305,7 @@ export function projectRoomView(roomView, poseOpts = {}) {
     const absBearing = Math.abs(bearing)
     const widthM = Number(it.size_m?.w) || 1.0
     const angWidth = round1((2 * Math.atan2(widthM / 2, Math.max(0.25, dist)) * 180) / Math.PI)
+    const presentation = concisePresentationFor(it)
 
     const projected = {
       marker: it.marker ?? markerForIndex(it.index),
@@ -773,6 +1318,7 @@ export function projectRoomView(roomView, poseOpts = {}) {
       bearing_deg: bearing,
       position_cue: positionCueForBearing(bearing),
       angular_width_deg: angWidth,
+      presentation,
       address: it.address,
       permalink: it.permalink,
       excerpt: it.excerpt,
@@ -789,6 +1335,8 @@ export function projectRoomView(roomView, poseOpts = {}) {
 
   in_view.sort((a, b) => Math.abs(a.bearing_deg) - Math.abs(b.bearing_deg) || a.distance_m - b.distance_m)
   peripheral.sort((a, b) => Math.abs(a.bearing_deg) - Math.abs(b.bearing_deg) || a.distance_m - b.distance_m)
+
+  const first_eye_catch = computeFirstEyeCatch(in_view, roomView, halfFov)
 
   const behindWallCounts = {}
   for (const b of behindItems) {
@@ -830,6 +1378,7 @@ export function projectRoomView(roomView, poseOpts = {}) {
 
   return {
     pose,
+    first_eye_catch,
     in_view,
     peripheral,
     behind,
@@ -961,11 +1510,13 @@ export function buildRoomView(record, placeOrSlug, opts = {}) {
         ? place.guideNote.audioUrl.trim()
         : null
 
+  const lightingProfile = buildLightingProfile({ place, skin: record.skin ?? null, walls })
   const atmosphere = {
     skin: record.skin?.id ?? null,
     wall_color: record.skin?.room?.wall ?? null,
     floor_color: record.skin?.room?.floor ?? null,
-    lighting: place.kind === 'viewing-room' ? 'dark-screening' : 'gallery-daylight',
+    lighting: lightingProfile.mood === 'bright-daylight-gallery' ? 'gallery-daylight' : lightingProfile.mood,
+    lighting_profile: lightingProfile,
     ...(place.wallPlaque ? { wall_plaque: place.wallPlaque } : {}),
     ...(place.guideNote ? { guide_note: place.guideNote } : {}),
     ...(resolvedAudioUrl
@@ -1009,11 +1560,11 @@ export function buildRoomView(record, placeOrSlug, opts = {}) {
  * Build a concise, machine-readable `/llms.txt` agent guidebook from a compiled public record.
  * Strictly public-fenced: never reads private/embargoed data or local filesystem paths.
  */
-export function buildLlmsTxt(record, { origin = '', commit = '' } = {}) {
+export function buildLlmsTxt(record, { origin = '', commit = '', headers = null, mountPrefix = '', env = process.env } = {}) {
   const agentName = String(record?.agent?.name ?? 'Cultural Agent').trim()
   const agentId = String(record?.agent?.id ?? 'agent').trim()
   const tagline = String(record?.agent?.tagline ?? '').trim()
-  const resolvedOrigin = String(origin || record?.agent?.site || '').trim().replace(/\/+$/, '')
+  const resolvedOrigin = resolvePublicOrigin({ origin, headers, mountPrefix, record, env })
   const commitPin = formatCommitPin(commit || record?.syncMeta?.gitHead || 'local')
   const basePrefix = resolvedOrigin ? `${resolvedOrigin}/` : './'
 

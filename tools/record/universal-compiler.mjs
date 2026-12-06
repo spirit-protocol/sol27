@@ -1370,6 +1370,33 @@ export function loadGitAgentRecord({
       relations: normalizedRowRelations,
       ...(rowLiveEndpoint ? { liveEndpoint: rowLiveEndpoint } : {}),
       ...(rowPhysicalSpec ? { physicalSpec: rowPhysicalSpec } : {}),
+      ...(typeof row.format === 'string' && row.format.trim() ? { format: scrubPublic(row.format.trim()) } : {}),
+      ...(typeof row.displaySurface === 'string' && row.displaySurface.trim() ? { displaySurface: scrubPublic(row.displaySurface.trim()) } : {}),
+      ...(typeof row.surface === 'string' && row.surface.trim() ? { surface: scrubPublic(row.surface.trim()) } : {}),
+      ...(typeof row.lit === 'boolean' ? { lit: row.lit } : {}),
+      ...(row.relative_brightness_0_to_10 !== undefined && row.relative_brightness_0_to_10 !== null && row.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.relative_brightness_0_to_10)) ? { relative_brightness_0_to_10: Number(row.relative_brightness_0_to_10) } : {}),
+      ...(row.relativeBrightness !== undefined && row.relativeBrightness !== null && row.relativeBrightness !== '' && Number.isFinite(Number(row.relativeBrightness)) ? { relativeBrightness: Number(row.relativeBrightness) } : {}),
+      ...(row.presentation && typeof row.presentation === 'object' && !Array.isArray(row.presentation)
+        ? {
+            presentation: {
+              ...(typeof row.presentation.surface === 'string' ? { surface: scrubPublic(row.presentation.surface.trim()) } : {}),
+              ...(typeof row.presentation.lit === 'boolean' ? { lit: row.presentation.lit } : {}),
+              ...(row.presentation.relative_brightness_0_to_10 !== undefined && row.presentation.relative_brightness_0_to_10 !== null && row.presentation.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.presentation.relative_brightness_0_to_10))
+                ? { relative_brightness_0_to_10: Number(row.presentation.relative_brightness_0_to_10) }
+                : {}),
+            },
+          }
+        : {}),
+      ...(row.counterpart && typeof row.counterpart === 'object' && !Array.isArray(row.counterpart)
+        ? {
+            counterpart: {
+              ...(typeof row.counterpart.title === 'string' ? { title: scrubPublic(row.counterpart.title.trim()) } : {}),
+              ...(typeof row.counterpart.credit === 'string' ? { credit: scrubPublic(row.counterpart.credit.trim()) } : {}),
+              ...(typeof row.counterpart.side_by_side === 'boolean' ? { side_by_side: row.counterpart.side_by_side } : {}),
+              ...(typeof row.counterpart.sideBySide === 'boolean' ? { sideBySide: row.counterpart.sideBySide } : {}),
+            },
+          }
+        : {}),
       ...(filmVideoUrl ? { videoUrl: filmVideoUrl } : {}),
       ...(workAudioUrl ? { audioUrl: workAudioUrl } : {}),
       ...(workDurationSec != null ? { durationSec: workDurationSec } : {}),
@@ -1635,6 +1662,33 @@ export function loadGitAgentRecord({
       ...(rowRelations.length ? { relations: rowRelations } : {}),
       ...(rowLiveEndpoint ? { liveEndpoint: rowLiveEndpoint } : {}),
       ...(rowPhysicalSpec ? { physicalSpec: rowPhysicalSpec } : {}),
+      ...(typeof row.format === 'string' && row.format.trim() ? { format: scrubPublic(row.format.trim()) } : {}),
+      ...(typeof row.displaySurface === 'string' && row.displaySurface.trim() ? { displaySurface: scrubPublic(row.displaySurface.trim()) } : {}),
+      ...(typeof row.surface === 'string' && row.surface.trim() ? { surface: scrubPublic(row.surface.trim()) } : {}),
+      ...(typeof row.lit === 'boolean' ? { lit: row.lit } : {}),
+      ...(row.relative_brightness_0_to_10 !== undefined && row.relative_brightness_0_to_10 !== null && row.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.relative_brightness_0_to_10)) ? { relative_brightness_0_to_10: Number(row.relative_brightness_0_to_10) } : {}),
+      ...(row.relativeBrightness !== undefined && row.relativeBrightness !== null && row.relativeBrightness !== '' && Number.isFinite(Number(row.relativeBrightness)) ? { relativeBrightness: Number(row.relativeBrightness) } : {}),
+      ...(row.presentation && typeof row.presentation === 'object' && !Array.isArray(row.presentation)
+        ? {
+            presentation: {
+              ...(typeof row.presentation.surface === 'string' ? { surface: scrubPublic(row.presentation.surface.trim()) } : {}),
+              ...(typeof row.presentation.lit === 'boolean' ? { lit: row.presentation.lit } : {}),
+              ...(row.presentation.relative_brightness_0_to_10 !== undefined && row.presentation.relative_brightness_0_to_10 !== null && row.presentation.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.presentation.relative_brightness_0_to_10))
+                ? { relative_brightness_0_to_10: Number(row.presentation.relative_brightness_0_to_10) }
+                : {}),
+            },
+          }
+        : {}),
+      ...(row.counterpart && typeof row.counterpart === 'object' && !Array.isArray(row.counterpart)
+        ? {
+            counterpart: {
+              ...(typeof row.counterpart.title === 'string' ? { title: scrubPublic(row.counterpart.title.trim()) } : {}),
+              ...(typeof row.counterpart.credit === 'string' ? { credit: scrubPublic(row.counterpart.credit.trim()) } : {}),
+              ...(typeof row.counterpart.side_by_side === 'boolean' ? { side_by_side: row.counterpart.side_by_side } : {}),
+              ...(typeof row.counterpart.sideBySide === 'boolean' ? { sideBySide: row.counterpart.sideBySide } : {}),
+            },
+          }
+        : {}),
       ...(resolvedTextAssets.length ? { assets: resolvedTextAssets } : {}),
       ...(primaryTextImgAsset ? { mediaPointer: primaryTextImgAsset } : {}),
       ...(resolvedTextImage ? { image: resolvedTextImage, thumbUrl: resolvedTextThumb ?? resolvedTextImage } : {}),

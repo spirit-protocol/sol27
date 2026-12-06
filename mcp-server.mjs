@@ -327,7 +327,7 @@ export function createRemoteSpatialSource(remoteUrl, { timeoutMs = 10000, cacheT
 export const MCP_TOOLS = [
   {
     name: 'look',
-    description: 'Walk the spatial archive as structured data. Omit arguments to list all rooms; pass `room` (id or slug) or `target` (e.g. "#/room/light-chambers" or "#/work/lc-01-north-oculus") to inspect a room (including ASCII floorplan + entrance sightline) or entity.',
+    description: 'Walk the spatial archive as structured data. Omit arguments to list all rooms; pass `room` (id or slug) or `target` (e.g. "#/room/light-chambers" or "#/work/lc-01-north-oculus") to inspect a room (including ASCII floorplan, lighting_profile, first_eye_catch, and entrance sightline) or entity.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -340,7 +340,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'walk_room',
-    description: 'Programmatically walk inside a museum room without a browser or PNGs. Move to (x, z), turn toward any cardinal wall (face: "north"|"east"|"west"|"south") or yaw_deg, approach a work/plaque (approach: id or marker), or step through a doorway (enter_exit: slug or "next"/"prev"). Returns pose, in_view sightline, exits_nearby, bird\'s-eye ASCII floorplan (plan_ascii), and wall excerpts.',
+    description: 'Programmatically walk inside a museum room without a browser or PNGs. Move to (x, z), turn toward any cardinal wall (face: "north"|"east"|"west"|"south") or yaw_deg, approach a work/plaque (approach: id or marker), or step through a doorway (enter_exit: slug or "next"/"prev"). Returns pose, lighting_profile, first_eye_catch, in_view sightline (with surface presentation), exits_nearby, bird\'s-eye ASCII floorplan (plan_ascii), and wall excerpts.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -455,6 +455,21 @@ export function createMcpDispatcher(source) {
     return null
   }
 
+  function formatLightingAndEyeCatchSummary(rv, perception) {
+    const lp = rv?.room?.atmosphere?.lighting_profile
+    const fec = perception?.first_eye_catch
+    const glowPart = lp?.glowing_walls?.length
+      ? `, glowing walls: ${lp.glowing_walls.join(', ')}`
+      : ''
+    const lightPart = lp
+      ? `Lighting: ${lp.mood} (ambient ${lp.ambient_brightness_0_to_10}/10${glowPart}) — ${lp.contrast_note}`
+      : `Lighting: ${rv?.room?.atmosphere?.lighting ?? 'gallery-daylight'}`
+    const eyePart = fec
+      ? `First eye-catch: [${fec.marker}] ${fec.title} (${fec.surface}${fec.lit ? ', lit' : ''}, ${fec.relative_brightness_0_to_10}/10, ${fec.distance_m}m, ${fec.position_cue} — ${fec.reason})`
+      : 'First eye-catch: none in current FOV'
+    return `${lightPart} | ${eyePart}`
+  }
+
   function enrichRoomLook(manifest, roomRequested, exhibitionSlug = '') {
     if (!manifest) return toolResult({ error: 'walk manifest unavailable' }, true)
     const rooms = Array.isArray(manifest.rooms) ? manifest.rooms : []
@@ -462,11 +477,15 @@ export function createMcpDispatcher(source) {
       const targetSlug = rooms[0].slug || rooms[0].id
       return thenable(resolveRoomView(targetSlug, exhibitionSlug), (rv) => {
         if (!rv) return toolResult(manifest)
+        const defPerc = rv.default_perception ?? null
         return toolResult({
           ...manifest,
           roomViewUrl: roomViewUrlFor(rv.room.slug),
-          plan_ascii: rv.default_perception?.plan_ascii ?? null,
-          in_view: rv.default_perception?.in_view ?? [],
+          lighting_profile: rv.room?.atmosphere?.lighting_profile ?? null,
+          first_eye_catch: defPerc?.first_eye_catch ?? null,
+          lighting_and_eye_catch_summary: formatLightingAndEyeCatchSummary(rv, defPerc),
+          plan_ascii: defPerc?.plan_ascii ?? null,
+          in_view: defPerc?.in_view ?? [],
           exits: rv.exits ?? [],
         })
       })
@@ -527,6 +546,9 @@ export function createMcpDispatcher(source) {
         roomViewUrl: roomViewUrlFor(rv.room.slug),
         room: rv.room,
         pose: perception.pose,
+        lighting_profile: rv.room?.atmosphere?.lighting_profile ?? null,
+        first_eye_catch: perception.first_eye_catch ?? null,
+        lighting_and_eye_catch_summary: formatLightingAndEyeCatchSummary(rv, perception),
         ...(enteredFrom ? { entered_from: enteredFrom } : {}),
         ...(approached ? { approached } : {}),
         in_view: perception.in_view,

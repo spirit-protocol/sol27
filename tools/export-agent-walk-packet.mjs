@@ -53,10 +53,31 @@ function formatWallSection(wallName, items) {
   const lines = [`- **${wallName.toUpperCase()} wall (${items.length}):**`]
   for (const it of items) {
     const excerptPart = it.excerpt ? ` — ${it.excerpt}` : ''
-    const pairTag = it.hasCounterpart ? ' *(paired)*' : ''
-    lines.push(`  - \`[${it.marker}]\` **${it.title}** (\`${it.kind}\`, ${it.date || 'undated'}, \`${it.address}\`)${pairTag}${excerptPart}`)
+    const pres = it.presentation
+    const surfaceTag = pres
+      ? `, \`${pres.surface}\`${pres.lit ? ' lit' : ''} ${pres.relative_brightness_0_to_10}/10`
+      : ''
+    const pairTag = pres?.paired_display
+      ? ` *(paired ${pres.paired_display.side_by_side ? 'side-by-side' : 'opposite'} with ${pres.paired_display.counterpart_credit})*`
+      : it.hasCounterpart
+        ? ' *(paired)*'
+        : ''
+    lines.push(`  - \`[${it.marker}]\` **${it.title}** (\`${it.kind}\`${surfaceTag}, ${it.date || 'undated'}, \`${it.address}\`)${pairTag}${excerptPart}`)
   }
   return lines.join('\n')
+}
+
+function formatLightingAndEyeCatchLine(rv, perc) {
+  const lp = rv.room.atmosphere?.lighting_profile
+  const fec = perc?.first_eye_catch
+  const glowStr = lp?.glowing_walls?.length ? `glowing walls: ${lp.glowing_walls.join(', ')}` : 'no backlit walls'
+  const lightingPart = lp
+    ? `\`${lp.mood}\` (ambient ${lp.ambient_brightness_0_to_10}/10, ${glowStr}) — ${lp.contrast_note}`
+    : `\`${rv.room.atmosphere?.lighting ?? 'gallery-daylight'}\``
+  const eyeCatchPart = fec
+    ? `\`[${fec.marker}] ${fec.title}\` (${fec.surface}${fec.lit ? ', lit' : ''}, ${fec.relative_brightness_0_to_10}/10, ${fec.distance_m}m, ${fec.position_cue} — ${fec.reason})`
+    : 'none in entrance FOV'
+  return `- **Lighting & First-Eye-Catch:** ${lightingPart} | **First eye-catch:** ${eyeCatchPart}`
 }
 
 export async function exportAgentWalkPacket({
@@ -209,6 +230,8 @@ export async function exportAgentWalkPacket({
         title: rv.room.title,
         kind: rv.room.kind,
         dimensions_m: rv.room.dimensions_m,
+        lighting_profile: rv.room.atmosphere?.lighting_profile ?? null,
+        first_eye_catch: rv.default_perception?.first_eye_catch ?? null,
         itemCount: totalItems,
         exitCount: rv.exits.length,
         roomViewFile: entry.file,
@@ -235,7 +258,12 @@ export async function exportAgentWalkPacket({
     const perc = rv.default_perception
     const dims = rv.room.dimensions_m
     const sightlineLines = perc.in_view.length
-      ? perc.in_view.map((v) => `  - \`${v.label}\` — ${v.distance_m}m, ${v.position_cue} (\`${v.wall}\` wall, \`${v.address}\`)`).join('\n')
+      ? perc.in_view
+          .map((v) => {
+            const surf = v.presentation ? `, \`${v.presentation.surface}\`${v.presentation.lit ? ' lit' : ''}` : ''
+            return `  - \`${v.label}\` — ${v.distance_m}m, ${v.position_cue} (\`${v.wall}\` wall${surf}, \`${v.address}\`)`
+          })
+          .join('\n')
       : '  - *(Entrance view is clear down the central axis; turn left/right or step forward to inspect side walls.)*'
     const wallSections = [
       formatWallSection('west', rv.walls.west),
@@ -254,6 +282,7 @@ export async function exportAgentWalkPacket({
       `### ${idx + 1}. ${rv.room.title} (\`${rv.room.slug}\` · \`${rv.room.kind}\`)`,
       '',
       `- **Dimensions:** ${dims.width}m × ${dims.depth}m × ${dims.height}m · **Room View JSON:** \`${entry.file}\``,
+      formatLightingAndEyeCatchLine(rv, perc),
       ...(rv.room.label ? [`- **Label:** ${rv.room.label}`] : []),
       plaqueLine,
       '```text',
