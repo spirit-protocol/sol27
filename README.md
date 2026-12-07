@@ -14,7 +14,7 @@ From that plain-Git tree—with **zero database**, **zero vendor lock-in**, and 
 
 - **Facing-Walls Corridor Hangs (`wall: 'corridor'`):** Paired works can now hang across opposite facing walls at the exact same `z` (`arrangement: 'facing-walls'`, `side_by_side: false`, `facing_wall: 'east'` / `'west'`), emitting 1:1 counterpart wall items with symmetric door-to-far-end (`01` → `N`) ordering on both walls while preserving `pair-beside` side-by-side rooms.
 - **Monochrome Backlit Lightboxes (`{ monochrome: true }` / `tone: 'black-and-white'`):** `loadFramedImageMaterial` supports an optional `{ monochrome: true }` offscreen canvas grayscale pipeline (with direct pixel-data luminance fallback) without altering source CAS files, paired with `presentation.tone: 'black-and-white'` in spatial sight JSON.
-- **Decoupled External Dialogue & Privacy Disclosures:** External dialogue links render cleanly in the top bar (`Speak with <Agent> ↗`) with an explicit retention notice (`This leaves the World. Voice only, no camera. The World keeps nothing.` plus optional `agent.privacyUrl` in both the drawer and `/llms.txt`), keeping exhibition and encounter rooms at rest unless explicitly configured otherwise.
+- **Decoupled External Dialogue & Privacy Disclosures:** External dialogue links render cleanly in the top bar (`Speak with <Agent> ↗`) with an explicit retention notice (`This leaves the World. Voice and text only, no camera. The World keeps nothing.` plus optional `agent.privacyUrl` in both the drawer and `/llms.txt`), keeping exhibition and encounter rooms at rest unless explicitly configured otherwise.
 
 ---
 

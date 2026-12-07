@@ -5,7 +5,7 @@
 //     or explicitly coupled encounter-pavilion places.
 //   - Syncing #btn-encounter label ("Speak with <Agent> ↗" or custom record.agent.talkLabel)
 //     and #encountermodal aria-label ("Speak with <Agent>").
-//   - Explicit privacy/retention notice ("This leaves the World. Voice only, no camera. The World keeps nothing."
+//   - Explicit privacy/retention notice ("This leaves the World. Voice and text only, no camera. The World keeps nothing."
 //     + optional record.agent.privacyUrl link) with exhibition/encounter rooms kept at rest
 //     unless explicitly configured otherwise (liveInRoom / coupleEncounterRoom).
 
@@ -13,7 +13,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 export const EXTERNAL_DIALOGUE_BASE_NOTICE =
-  'This leaves the World. Voice only, no camera. The World keeps nothing.'
+  'This leaves the World. Voice and text only, no camera. The World keeps nothing.'
 
 function formatTalkDisplayName(record) {
   const raw = String(

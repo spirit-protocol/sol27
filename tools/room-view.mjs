@@ -1979,7 +1979,7 @@ export function buildLlmsTxt(record, { origin = '', commit = '', headers = null,
       ? [
           `## ${dialogueLabel}`,
           '',
-          `- Top-bar button (\`${dialogueLabel}\`)${dialogueUrl ? ` → ${dialogueUrl}` : ''}. This leaves the World. Voice only, no camera. The World keeps nothing.${customPrivacyNotice ? ` ${customPrivacyNotice}` : ''}${privacyUrl ? ` Privacy & retention: ${privacyUrl}` : ''}`,
+          `- Top-bar button (\`${dialogueLabel}\`)${dialogueUrl ? ` → ${dialogueUrl}` : ''}. This leaves the World. Voice and text only, no camera. The World keeps nothing.${customPrivacyNotice ? ` ${customPrivacyNotice}` : ''}${privacyUrl ? ` Privacy & retention: ${privacyUrl}` : ''}`,
           ...(hasRestEncounterRoom
             ? ['- Exhibition and encounter rooms stay at rest unless explicitly configured otherwise.']
             : []),

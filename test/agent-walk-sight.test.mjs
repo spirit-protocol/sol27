@@ -1428,10 +1428,10 @@ test('sol27 v1.3: Facing-walls corridor 1:1 counterpart emission, symmetric east
 
   const notice = buildExternalDialogueNotice(corridorRecord)
   assert.equal(notice.baseText, EXTERNAL_DIALOGUE_BASE_NOTICE)
-  assert.equal(notice.baseText, 'This leaves the World. Voice only, no camera. The World keeps nothing.')
+  assert.equal(notice.baseText, 'This leaves the World. Voice and text only, no camera. The World keeps nothing.')
   assert.equal(notice.privacyUrl, 'https://dialogue.kestrel.example/privacy')
   assert.equal(notice.privacyHostLabel, 'dialogue.kestrel.example/privacy')
-  assert.match(notice.plainText, /This leaves the World\. Voice only, no camera\. The World keeps nothing\./)
+  assert.match(notice.plainText, /This leaves the World\. Voice and text only, no camera\. The World keeps nothing\./)
   assert.match(notice.plainText, /https:\/\/dialogue\.kestrel\.example\/privacy/)
 
   const badUrlNotice = buildExternalDialogueNotice({ agent: { privacyUrl: 'javascript:alert(1)' } })
@@ -1454,7 +1454,7 @@ test('sol27 v1.3: Facing-walls corridor 1:1 counterpart emission, symmetric east
   const llms = buildLlmsTxt(corridorRecord, { origin: 'https://world.kestrel.example', commit: 'v130000' })
   assert.match(llms, /## Speak with KESTREL ARCHIVE ↗/)
   assert.match(llms, /https:\/\/dialogue\.kestrel\.example\/voice/)
-  assert.match(llms, /This leaves the World\. Voice only, no camera\. The World keeps nothing\./)
+  assert.match(llms, /This leaves the World\. Voice and text only, no camera\. The World keeps nothing\./)
   assert.match(llms, /Privacy & retention: https:\/\/dialogue\.kestrel\.example\/privacy/)
   assert.match(llms, /Exhibition and encounter rooms stay at rest unless explicitly configured otherwise\./)
 
