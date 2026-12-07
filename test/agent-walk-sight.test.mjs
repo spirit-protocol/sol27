@@ -12,6 +12,8 @@ import {
   approachTarget,
   buildLlmsTxt,
   buildRoomView,
+  displayRoomKind,
+  parsePhysicalSizeCm,
   projectRoomView,
   resolvePublicOrigin,
   ROOM_VIEW_SCHEMA_VERSION,
@@ -1003,4 +1005,209 @@ test('Canonical Public Origin in /llms.txt: SOLWORLD_PUBLIC_ORIGIN / SOL27_PUBLI
     else process.env.SOL27_PUBLIC_ORIGIN = prevSol27Origin
     await new Promise((r) => server.close(r))
   }
+})
+
+test('Spatial Sight v1.2: 1:1 paired work parity in walls/in_view/plan_ascii, physical_size_cm vs render_size_m, and "gallery" labels', async () => {
+  const built = loadGitAgentRecord({
+    recordDir: EXAMPLE_RECORD,
+    casDir: existsSync(EXAMPLE_CAS) ? EXAMPLE_CAS : '',
+    includeStewards: false,
+  })
+
+  // 1. 1:1 paired work parity in Threshold Studies (2 paired works = 4 hung halves + 2 solo north works = 6 works!)
+  const ts = buildRoomView(built.rec, 'threshold-studies', {
+    commit: 'abc1234',
+    fullTextById: built.fullTextById,
+  })
+  assert.equal(ts.room.kind, 'restaged-room', 'internal kind stays compatible')
+  assert.equal(ts.room.display_kind, 'gallery', 'human-facing display_kind maps restaged-room -> gallery')
+  assert.equal(displayRoomKind('restaged-room'), 'gallery')
+  assert.equal(displayRoomKind('reading-room'), 'reading-room')
+
+  const allTsItems = [...ts.walls.west, ...ts.walls.north, ...ts.walls.east, ...ts.walls.south]
+  const allTsWorks = allTsItems.filter((it) => it.kind === 'work')
+  assert.equal(allTsWorks.length, 6, 'Threshold Studies must emit all 6 hung works (2 primary + 2 counterparts + 2 solo)')
+
+  const westPrimary = ts.walls.west.find((it) => it.id === 'ts-01-rhine-footbridge-pair')
+  const westCounterpart = ts.walls.west.find((it) => it.id === 'ts-01-rhine-footbridge-pair--counterpart')
+  assert.ok(westPrimary && westCounterpart, 'West wall must emit BOTH halves of Rhine Footbridge pair')
+  assert.equal(westPrimary.pair_role, 'primary')
+  assert.equal(westPrimary.paired_with, westCounterpart.id)
+  assert.equal(westCounterpart.is_counterpart, true)
+  assert.equal(westCounterpart.pair_role, 'counterpart')
+  assert.equal(westCounterpart.paired_with, westPrimary.id)
+  assert.equal(westCounterpart.credit, 'Jonas Lindqvist')
+  assert.match(westCounterpart.title, /Jonas Lindqvist/i)
+
+  const eastPrimary = ts.walls.east.find((it) => it.id === 'ts-02-lagoon-cistern-pair')
+  const eastCounterpart = ts.walls.east.find((it) => it.id === 'ts-02-lagoon-cistern-pair--counterpart')
+  assert.ok(eastPrimary && eastCounterpart, 'East wall must emit BOTH halves of Lagoon Cistern pair')
+  assert.equal(eastCounterpart.is_counterpart, true)
+  assert.equal(eastCounterpart.credit, 'Mei-Ling Chen')
+
+  // Both halves appear in plan_ascii Legend AND in_view when facing West
+  assert.match(ts.default_perception.plan_ascii, /Threshold Study I — Rhine Footbridge/)
+  assert.match(ts.default_perception.plan_ascii, /Jonas Lindqvist/)
+  assert.match(ts.default_perception.plan_ascii, /Mei-Ling Chen/)
+
+  const facingWest = projectRoomView(ts, { x: 0, z: -3.2, face: 'west', fovDeg: 78 })
+  assert.ok(facingWest.in_view.some((v) => v.id === westPrimary.id), 'primary half must appear in_view')
+  assert.ok(facingWest.in_view.some((v) => v.id === westCounterpart.id), 'counterpart half must appear in_view')
+
+  // Can approach the counterpart directly!
+  const appCp = approachTarget(ts, westCounterpart.id)
+  assert.ok(appCp)
+  assert.equal(appCp.item.id, westCounterpart.id)
+  assert.equal(appCp.perception.in_view[0].id, westCounterpart.id)
+  assert.equal(appCp.perception.in_view[0].position_cue, 'dead ahead')
+
+  // 2. physical_size_cm vs render_size_m separation across ALL wall items
+  assert.deepEqual(westPrimary.physical_size_cm, { w: 112, h: 90, raw: 'Two plates, each 112 × 90 cm' })
+  assert.deepEqual(westCounterpart.physical_size_cm, { w: 112, h: 90, raw: 'Two plates, each 112 × 90 cm' })
+  assert.ok(westPrimary.render_size_m.w > 0 && westPrimary.render_size_m.h > 0)
+  assert.notEqual(westPrimary.render_size_m.w, westPrimary.physical_size_cm.w, 'render_size_m is meters, physical_size_cm is cm')
+
+  const tsPlaque = ts.walls.west.find((it) => it.kind === 'plaque')
+  assert.ok(tsPlaque)
+  assert.equal(tsPlaque.physical_size_cm, null, 'plaque without physical dimensions must have physical_size_cm === null')
+  assert.ok(tsPlaque.render_size_m.w > 0 && tsPlaque.render_size_m.h > 0)
+
+  const pc = buildRoomView(built.rec, 'presence-chamber', { commit: 'abc1234' })
+  assert.deepEqual(pc.walls.north[0].physical_size_cm, { w: 60, h: 60, d: 5, raw: '60 × 60 × 5 cm' })
+  assert.equal(pc.walls.west[0].physical_size_cm, null)
+
+  // Unit tests for parsePhysicalSizeCm across units and non-dimension strings
+  assert.deepEqual(parsePhysicalSizeCm({ entity: { dimensions: '24 × 36 in' } }), { w: 61, h: 91.4, raw: '24 × 36 in' })
+  assert.deepEqual(parsePhysicalSizeCm({ entity: { dimensions: '1.2 × 0.8 m' } }), { w: 120, h: 80, raw: '1.2 × 0.8 m' })
+  assert.deepEqual(parsePhysicalSizeCm({ entity: { dimensions: '300 × 400 mm' } }), { w: 30, h: 40, raw: '300 × 400 mm' })
+  assert.equal(parsePhysicalSizeCm({ entity: { dimensions: '14m 22s' } }), null)
+
+  // Every wall item across all 6 rooms exposes both render_size_m and physical_size_cm (object or null)
+  for (const place of built.rec.places) {
+    const rv = buildRoomView(built.rec, place.id, { commit: 'abc1234', fullTextById: built.fullTextById })
+    const items = [...rv.walls.west, ...rv.walls.north, ...rv.walls.east, ...rv.walls.south]
+    for (const it of items) {
+      assert.ok(it.render_size_m && Number.isFinite(it.render_size_m.w) && Number.isFinite(it.render_size_m.h))
+      assert.ok(it.physical_size_cm === null || (typeof it.physical_size_cm === 'object' && Number.isFinite(it.physical_size_cm.w)))
+    }
+    for (const v of rv.default_perception.in_view) {
+      assert.ok(v.render_size_m && Number.isFinite(v.render_size_m.w))
+      assert.ok('physical_size_cm' in v)
+    }
+  }
+
+  // 3. Human-facing `/llms.txt` & `WALK-PACKET.md` display `"gallery"` (never `"restaged-room"`)
+  const llms = buildLlmsTxt(built.rec, { origin: 'https://clara-voss.example', commit: 'abc1234' })
+  assert.match(llms, /\*\*Light Chambers\*\*\s*\(`gallery`\)/)
+  assert.match(llms, /\*\*Threshold Studies\*\*\s*\(`gallery`\)/)
+  assert.doesNotMatch(llms, /\(`restaged-room`\)/)
+
+  const { server } = createSpatialPackServer({
+    palaceRoot: ROOT,
+    recordDir: EXAMPLE_RECORD,
+    casDir: existsSync(EXAMPLE_CAS) ? EXAMPLE_CAS : '',
+    enableLegacyRoutes: false,
+    publicOnly: true,
+    authorizeStewards: () => false,
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-v12-packet-'))
+  try {
+    const outDir = join(tmp, 'packet')
+    await exportAgentWalkPacket({ url: base, outDir })
+    const md = readFileSync(join(outDir, 'WALK-PACKET.md'), 'utf8')
+    assert.match(md, /Light Chambers \(`light-chambers` · `gallery`\)/)
+    assert.match(md, /Threshold Studies \(`threshold-studies` · `gallery`\)/)
+    assert.doesNotMatch(md, /`restaged-room`/)
+    assert.match(md, /Counterpart photograph by Jonas Lindqvist/)
+    assert.match(md, /physical 112×90 cm \/ render/)
+    assert.doesNotMatch(md, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+    await new Promise((r) => server.close(r))
+  }
+})
+
+test('Equal Backlit Lightbox Lighting for Paired Transparencies (src/room-kit.js & src/record-room.js)', async () => {
+  const THREE = await import('three')
+  const {
+    buildBacklitLightboxAssembly,
+    computeLightboxRoomLighting,
+    isBacklitLightboxWork,
+    makeLightboxGlowTexture,
+  } = await import('../src/room-kit.js')
+
+  // 1. Lightbox detection across explicit surface, medium text, and non-lightbox works
+  assert.equal(isBacklitLightboxWork({ medium: { value: 'Backlit Duratrans lightbox in aluminum frame' } }), true)
+  assert.equal(isBacklitLightboxWork({ presentation: { surface: 'lightbox' } }), true)
+  assert.equal(isBacklitLightboxWork({ medium: { value: 'Archival pigment print on cotton rag' } }), false)
+  assert.equal(isBacklitLightboxWork({ modality: 'film', videoUrl: './clip.mp4', medium: { value: 'Backlit video' } }), false)
+
+  // 2. Proportional overhead corridor ceiling dimming when paired backlit lightboxes are present
+  const daylight = computeLightboxRoomLighting({
+    totalWallWorks: 4,
+    lightboxCount: 0,
+    hasPairedLightboxes: false,
+    baseCeilingColor: '#f3f2ee',
+  })
+  assert.equal(daylight.dimFactor, 0)
+  assert.equal(daylight.ambientIntensity, 0.72)
+  assert.equal(daylight.skylightOpacity, 1)
+  assert.equal(daylight.ceilingColor, '#f3f2ee')
+
+  const pairedCorridor = computeLightboxRoomLighting({
+    totalWallWorks: 4,
+    lightboxCount: 4,
+    hasPairedLightboxes: true,
+    baseCeilingColor: '#f3f2ee',
+  })
+  assert.equal(pairedCorridor.isLightboxGallery, true)
+  assert.ok(pairedCorridor.dimFactor >= 0.68, 'paired lightbox corridor must strongly dim overhead light')
+  assert.ok(pairedCorridor.ambientIntensity < daylight.ambientIntensity * 0.5)
+  assert.ok(pairedCorridor.keyIntensity < daylight.keyIntensity * 0.5)
+  assert.ok(pairedCorridor.skylightOpacity < 0.5, 'overhead corridor ceiling skylights must dim proportionally')
+  assert.notEqual(pairedCorridor.ceilingColor, '#f3f2ee')
+
+  // 3. Equal backlit lightbox assemblies for primary AND paired counterpart (ZERO unlit flat white border!)
+  const glowTex = makeLightboxGlowTexture(null)
+  const primaryMat = new THREE.MeshBasicMaterial({ color: 0xffffff })
+  const counterpartMat = new THREE.MeshBasicMaterial({ color: 0xffffff })
+  const primaryLb = buildBacklitLightboxAssembly({
+    width: 0.92,
+    height: 1.15,
+    depth: 0.095,
+    faceMat: primaryMat,
+    glowTex,
+    addPointLight: true,
+    lightIntensity: pairedCorridor.lightboxPointIntensity,
+    lightDistance: pairedCorridor.lightboxPointDistance,
+  })
+  const counterpartLb = buildBacklitLightboxAssembly({
+    width: 0.57,
+    height: 0.71,
+    depth: 0.095,
+    faceMat: counterpartMat,
+    glowTex,
+    addPointLight: true,
+    lightIntensity: pairedCorridor.lightboxPointIntensity,
+    lightDistance: pairedCorridor.lightboxPointDistance,
+  })
+
+  assert.equal(primaryLb.group.userData.backlitLightbox, true)
+  assert.equal(counterpartLb.group.userData.backlitLightbox, true)
+  assert.equal(primaryLb.group.userData.hasUnlitWhiteBorder, false)
+  assert.equal(counterpartLb.group.userData.hasUnlitWhiteBorder, false)
+  assert.equal(primaryLb.light.intensity, counterpartLb.light.intensity, 'both halves must be lit equally')
+  assert.equal(primaryLb.light.distance, counterpartLb.light.distance, 'both halves must share equal throw distance')
+  assert.equal(primaryLb.face.material.toneMapped, false)
+  assert.equal(counterpartLb.face.material.toneMapped, false)
+  assert.ok(primaryLb.group.getObjectByName('lightbox-diffuser') && counterpartLb.group.getObjectByName('lightbox-diffuser'))
+  assert.ok(primaryLb.group.getObjectByName('lightbox-halo') && counterpartLb.group.getObjectByName('lightbox-halo'))
+
+  // 4. Verify src/record-room.js wires equal backlit assemblies for primary, pair-beside, and corridor counterparts
+  const recordRoomSrc = readFileSync(join(ROOT, 'src', 'record-room.js'), 'utf8')
+  const assemblyCalls = recordRoomSrc.match(/buildBacklitLightboxAssembly\s*\(/g) ?? []
+  assert.equal(assemblyCalls.length, 3, 'record-room.js must use buildBacklitLightboxAssembly for primary, pair-beside, and corridor counterparts')
+  assert.match(recordRoomSrc, /computeLightboxRoomLighting\s*\(/)
 })

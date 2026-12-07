@@ -156,6 +156,35 @@ export function stripPrices(str) {
   return cleaned.replace(CURRENCY_RE, '[price omitted]').trim()
 }
 
+export function redactEmbargoPatterns(text, embargoPatterns = []) {
+  if (typeof text !== 'string' || !text || !Array.isArray(embargoPatterns) || embargoPatterns.length === 0) {
+    return text
+  }
+  let out = text
+  for (const re of embargoPatterns) {
+    if (!(re instanceof RegExp)) continue
+    const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`
+    const gre = new RegExp(re.source, flags)
+    out = out.replace(gre, '[redacted]')
+  }
+  return out
+}
+
+// Published prose & rulings fence: scrubs privacy markers, zero-width chars, local filesystem
+// paths, street addresses, and embargoed venues — while preserving currency figures verbatim
+// (e.g. "$15 an hour", "$100" inside published manifestos, essays, writings, and rulings).
+export function scrubPublishedText(text, patterns = [], embargoPatterns = []) {
+  if (typeof text !== 'string') return text
+  return redactEmbargoPatterns(scrubStreetAddress(scrubText(text, patterns)), embargoPatterns)
+}
+
+// Price-sensitive metadata fence: strictly for artwork price/valuation/sale/colophon,
+// exhibition, relation, and claim fields where currency figures must be redacted.
+export function scrubPriceMetadata(text, patterns = [], embargoPatterns = []) {
+  if (typeof text !== 'string') return text
+  return redactEmbargoPatterns(stripPrices(scrubStreetAddress(scrubText(text, patterns))), embargoPatterns)
+}
+
 export function scrubRetiredPublicCopy(str) {
   if (typeof str !== 'string') return str
   return str.replace(/\s{2,}/g, ' ').trim()

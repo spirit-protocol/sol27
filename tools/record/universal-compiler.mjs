@@ -48,7 +48,10 @@ import {
   isStreetVenue,
   loadPrivacyPatterns,
   PRIVATE_SCOPE_RE,
+  redactEmbargoPatterns,
   sanitizePublicClaimRow,
+  scrubPriceMetadata,
+  scrubPublishedText,
   scrubRetiredPublicCopy,
   scrubStreetAddress,
   scrubText,
@@ -769,21 +772,15 @@ export function loadGitAgentRecord({
 
   // Build embargoed venue patterns BEFORE claims, relations, works, texts, and rulings
   const embargoedVenuePatterns = buildEmbargoedVenuePatterns(rawExhList, heldExhibitionSlugs)
-  const redactEmbargo = (s) => {
-    if (includeStewards || typeof s !== 'string' || !s || embargoedVenuePatterns.length === 0) return s
-    let out = s
-    for (const re of embargoedVenuePatterns) {
-      if (!(re instanceof RegExp)) continue
-      const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`
-      const gre = new RegExp(re.source, flags)
-      out = out.replace(gre, '[redacted]')
-    }
-    return out
-  }
-  const scrubPublic = (s) => {
-    if (typeof s !== 'string') return s
-    return redactEmbargo(stripPrices(scrubStreetAddress(scrub(s))))
-  }
+  const activeEmbargoPatterns = includeStewards ? [] : embargoedVenuePatterns
+  const redactEmbargo = (s) => redactEmbargoPatterns(s, activeEmbargoPatterns)
+  // Published writings (self/page.md, manifestos, essays, publications) & rulings:
+  // scrub markers, zero-width chars, local FS paths, street addresses, and embargoed venues,
+  // while preserving currency figures verbatim (never corrupting prose with "[price omitted]").
+  const scrubPublished = (s) => scrubPublishedText(s, privacyPatterns, activeEmbargoPatterns)
+  // Artwork metadata, colophons, exhibitions, relations, and claims:
+  // keep currency/price scrubbing strictly on price/valuation/sale/colophon metadata.
+  const scrubPublic = (s) => scrubPriceMetadata(s, privacyPatterns, activeEmbargoPatterns)
   const scrubPublicValue = (val) => {
     if (typeof val === 'string') return scrubRetiredPublicCopy(scrubPublic(val))
     if (Array.isArray(val)) return val.map(scrubPublicValue)
@@ -1524,7 +1521,7 @@ export function loadGitAgentRecord({
         continue
       }
       const raw = readFileSync(join(selfDir, fn), 'utf8')
-      const clean = scrubPublic(raw)
+      const clean = scrubPublished(raw)
       const relPath = `self/${fn}`
       const manifestMeta = crossing?.self_files?.[relPath]
       const digest = manifestMeta?.sha256 ?? sha256Text(raw)
@@ -1589,7 +1586,7 @@ export function loadGitAgentRecord({
     }
     let tid = slugify(row.id ?? row.title, `text-${texts.length + 1}`)
     while (textIds.has(tid)) tid = `${tid}-${texts.length + 1}`
-    const cleanBody = scrubPublic(rawBody)
+    const cleanBody = scrubPublished(rawBody)
     const publishedDate = toIsoDate(row.date, recordDate)
 
     const isPublication = row.kind === 'publication'
@@ -1647,8 +1644,8 @@ export function loadGitAgentRecord({
     const rowPhysicalSpec = normalizePhysicalSpec(row.physicalSpec ?? row.physical_spec, scrub, stripPrices)
 
     const cleanTitle = isPublication
-      ? scrubPublic(resolveCleanPublicationTitle(row.title, tid, cleanBody))
-      : scrubPublic(row.title ?? tid)
+      ? scrubPublished(resolveCleanPublicationTitle(row.title, tid, cleanBody))
+      : scrubPublished(row.title ?? tid)
     const isCorrespondence =
       row.subkind === 'letter' ||
       row.sub_kind === 'letter' ||
@@ -1662,7 +1659,7 @@ export function loadGitAgentRecord({
     const { subtitle: cleanSubtitle, externalUrl: textExternalUrl } = sanitizeTextSubtitle(
       row.subtitle,
       row.external_url ?? row.externalUrl ?? row.url ?? null,
-      scrubPublic,
+      scrubPublished,
     )
 
     const resolvedTextImage = primaryTextImgAsset?.url ?? manMedia?.imgUrl ?? null
@@ -1845,11 +1842,11 @@ export function loadGitAgentRecord({
     rulingIds.add(rid)
     const rDate = toIsoDate(row.date ?? row.created_at, recordDate)
     const rawFact = row.fact ?? row.decision ?? row.ruling ?? row.summary ?? row.text ?? ''
-    const factText = scrubPublic(String(rawFact))
-    const summaryText = typeof row.summary === 'string' && row.summary.trim() ? scrubPublic(row.summary.trim()) : null
+    const factText = scrubPublished(String(rawFact))
+    const summaryText = typeof row.summary === 'string' && row.summary.trim() ? scrubPublished(row.summary.trim()) : null
     const rawReason = String(row.superseded_reason ?? '')
     const title = (typeof row.title === 'string' && row.title.trim())
-      ? scrubPublic(row.title.trim())
+      ? scrubPublished(row.title.trim())
       : (factText.split(/[:.\n]/)[0].slice(0, 72) || rid)
     const byId = row.decided_by
       ? addPerson(row.decided_by, row.decided_by.toUpperCase(), row.decided_by === agent.id ? 'agent' : 'person', 'Ruling authority', 'rulings/register.jsonl')
@@ -1881,7 +1878,7 @@ export function loadGitAgentRecord({
           date: toIsoDate(row.decided_at ?? row.date, recordDate),
           status: 'corrected',
           before: { text: factText.slice(0, 260) || 'Prior standing ruling', date: rDate, source: { label: 'rulings/register.jsonl', kind: 'record' } },
-          after: { text: scrubPublic(rawReason || `Superseded by ruling ${row.superseded_by ?? 'later entry'}`), date: toIsoDate(row.decided_at ?? row.date, recordDate), source: { label: 'rulings/register.jsonl', kind: 'record' } },
+          after: { text: scrubPublished(rawReason || `Superseded by ruling ${row.superseded_by ?? 'later entry'}`), date: toIsoDate(row.decided_at ?? row.date, recordDate), source: { label: 'rulings/register.jsonl', kind: 'record' } },
           sources: [{ label: 'rulings/register.jsonl', kind: 'record' }],
         })
       }
@@ -2049,7 +2046,7 @@ export function loadGitAgentRecord({
     const replacementRaw = row.superseded_by ? rawRulingById.get(row.superseded_by) : null
     const rawReplacementFact = replacementRaw?.fact ?? replacementRaw?.decision ?? replacementRaw?.ruling ?? replacementRaw?.summary ?? replacementRaw?.text ?? ''
     if (!rawReplacementFact) continue
-    const replacementFact = scrubPublic(String(rawReplacementFact))
+    const replacementFact = scrubPublished(String(rawReplacementFact))
     selfRevisions.push({
       id: `rev-${standingRulingObj.id}`,
       kind: 'SUPERSEDED RULING',

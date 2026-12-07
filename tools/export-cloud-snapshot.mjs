@@ -429,11 +429,14 @@ export async function exportCloudSnapshot({
     delete cleanRow.localPath
     delete cleanRow.path
 
-    if (cleanRow.title) cleanRow.title = scrubRetiredPublicCopy(sc(stripPrices(String(cleanRow.title))))
-    if (cleanRow.subtitle) cleanRow.subtitle = scrubRetiredPublicCopy(sc(stripPrices(String(cleanRow.subtitle))))
+    const scrubField = isArt
+      ? (v) => scrubRetiredPublicCopy(sc(stripPrices(String(v))))
+      : (v) => scrubRetiredPublicCopy(sc(String(v)))
+    if (cleanRow.title) cleanRow.title = scrubField(cleanRow.title)
+    if (cleanRow.subtitle) cleanRow.subtitle = scrubField(cleanRow.subtitle)
     if (cleanRow.medium) cleanRow.medium = scrubRetiredPublicCopy(sc(stripPrices(String(cleanRow.medium))))
-    if (cleanRow.note) cleanRow.note = scrubRetiredPublicCopy(sc(stripPrices(String(cleanRow.note))))
-    if (cleanRow.text) cleanRow.text = stripPrices(sc(String(cleanRow.text)))
+    if (cleanRow.note) cleanRow.note = scrubField(cleanRow.note)
+    if (cleanRow.text) cleanRow.text = isArt ? stripPrices(sc(String(cleanRow.text))) : sc(String(cleanRow.text))
     if (Array.isArray(cleanRow.exhibitions)) {
       cleanRow.exhibitions = cleanRow.exhibitions
         .map((s) => slugify(s ?? '', ''))
@@ -581,6 +584,7 @@ export async function exportCloudSnapshot({
     .map((c) => scrubRowStrings(c, cleanRowText))
   writeFileSync(join(outRecDir, 'claims', 'claims.jsonl'), publicClaims.map((c) => JSON.stringify(c)).join('\n') + (publicClaims.length ? '\n' : ''))
 
+  const cleanPublishedRowText = (s) => scrubRetiredPublicCopy(sc(s))
   const allowedRulingIds = new Set(rec.rulings.map((r) => r.id))
   const publicRulings = readJsonlSafe(join(absRecordDir, 'rulings', 'register.jsonl'))
     .filter((r) => {
@@ -590,7 +594,7 @@ export async function exportCloudSnapshot({
       const ridDirect = slugify(r.id ?? '', '')
       return allowedRulingIds.has(ridFromRef) || (ridDirect && allowedRulingIds.has(ridDirect))
     })
-    .map((r) => scrubRowStrings(r, cleanRowText))
+    .map((r) => scrubRowStrings(r, cleanPublishedRowText))
   writeFileSync(join(outRecDir, 'rulings', 'register.jsonl'), publicRulings.map((r) => JSON.stringify(r)).join('\n') + (publicRulings.length ? '\n' : ''))
 
   const layoutSrc = spatialLayoutPath && existsSync(spatialLayoutPath)

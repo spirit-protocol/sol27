@@ -15,6 +15,12 @@ import { slugify } from './record/normalizers.mjs'
 
 export const ROOM_VIEW_SCHEMA_VERSION = 'cultural-agent.room-view/v1'
 
+export function displayRoomKind(kind) {
+  const k = String(kind ?? '').trim()
+  if (!k || k === 'restaged-room') return 'gallery'
+  return k
+}
+
 const HEX_SHA_RE = /^[a-f0-9]{7,40}$/i
 const CARDINAL_TO_YAW = {
   north: 0,
@@ -668,6 +674,190 @@ export function resolvePublicOrigin({ origin = '', headers = null, mountPrefix =
   return normalizeOriginUrl(record?.agent?.site)
 }
 
+const PHYSICAL_DIM_RE =
+  /(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(?:cm|mm|m|in(?:ch(?:es)?)?|")?\s*[×xX]\s*(\d+(?:\.\d+)?)(?:\s*(?:cm|mm|m|in(?:ch(?:es)?)?|")?\s*[×xX]\s*(\d+(?:\.\d+)?))?\s*(cm|mm|m|in(?:ch(?:es)?)?|")(?![a-zA-Z])/i
+
+function unitScaleToCm(rawUnit) {
+  const u = String(rawUnit ?? '').trim().toLowerCase()
+  if (u === 'cm') return 1
+  if (u === 'mm') return 0.1
+  if (u === 'm') return 100
+  if (u === '"' || u.startsWith('in')) return 2.54
+  return null
+}
+
+function normalizeStructuredPhysicalCm(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null
+  const w = Number(obj.w ?? obj.width)
+  const h = Number(obj.h ?? obj.height)
+  const d = obj.d !== undefined || obj.depth !== undefined ? Number(obj.d ?? obj.depth) : null
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null
+  return {
+    w: round1(w),
+    h: round1(h),
+    ...(Number.isFinite(d) && d > 0 ? { d: round1(d) } : {}),
+    ...(typeof obj.raw === 'string' && obj.raw.trim() ? { raw: obj.raw.trim() } : {}),
+  }
+}
+
+export function parsePhysicalSizeCm({ entity = null, item = null, place = null, kind = 'work' } = {}) {
+  const direct =
+    normalizeStructuredPhysicalCm(item?.physical_size_cm) ??
+    normalizeStructuredPhysicalCm(entity?.physical_size_cm)
+  if (direct) return direct
+
+  const candidates = [
+    claimText(item?.dimensions),
+    claimText(entity?.dimensions),
+    claimText(entity?.physicalSpec),
+    ...(kind === 'exhibition' ? [claimText(place?.physicalSpec)] : []),
+  ].filter(Boolean)
+
+  for (const src of candidates) {
+    const m = PHYSICAL_DIM_RE.exec(src)
+    if (!m) continue
+    const scale = unitScaleToCm(m[4])
+    if (!scale) continue
+    const a = Number(m[1])
+    const b = Number(m[2])
+    const c = m[3] !== undefined ? Number(m[3]) : null
+    if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) continue
+    const matchedSnippet = `${m[1]} × ${m[2]}${m[3] ? ` × ${m[3]}` : ''} ${m[4]}`
+    return {
+      w: round1(a * scale),
+      h: round1(b * scale),
+      ...(Number.isFinite(c) && c > 0 ? { d: round1(c * scale) } : {}),
+      raw: src.length <= 48 ? src : matchedSnippet,
+    }
+  }
+  return null
+}
+
+function shouldEmitCounterpartWallItem({ hasCounterpart, rawPlaceItem, entity, presentation }) {
+  if (!hasCounterpart) return false
+  const arr = presentation?.paired_display?.arrangement
+  return Boolean(
+    rawPlaceItem?.wall === 'pair-beside' ||
+      rawPlaceItem?.wall === 'corridor' ||
+      entity?.counterpartImage ||
+      arr === 'side-by-side' ||
+      arr === 'facing-walls',
+  )
+}
+
+function defaultRotYForWall(wall) {
+  if (wall === 'west') return Math.PI / 2
+  if (wall === 'east') return -Math.PI / 2
+  if (wall === 'north') return 0
+  return Math.PI
+}
+
+function oppositeWallFor(wall) {
+  if (wall === 'west') return 'east'
+  if (wall === 'east') return 'west'
+  if (wall === 'north') return 'south'
+  return 'north'
+}
+
+function buildCounterpartWallItem({ primaryItem, rawPlaceItem, entity, record, W, effectiveDepth }) {
+  const pd = primaryItem.presentation?.paired_display ?? null
+  const isFacingWalls = rawPlaceItem?.wall === 'corridor' || pd?.arrangement === 'facing-walls'
+  const isLightbox = primaryItem.presentation?.surface === 'lightbox'
+  const wM = Number(primaryItem.render_size_m?.w ?? primaryItem.size_m?.w) || 1.0
+  const hM = Number(primaryItem.render_size_m?.h ?? primaryItem.size_m?.h) || 1.3
+  const { x, y, z } = primaryItem.pos_m
+  const wall = primaryItem.wall
+
+  let cpWall
+  let cpW
+  let cpH
+  let cpX
+  let cpY
+  let cpZ
+
+  if (isFacingWalls) {
+    cpWall = oppositeWallFor(wall)
+    cpW = isLightbox ? round2(wM) : round2(wM * 0.56)
+    cpH = isLightbox ? round2(hM) : round2(hM * 0.56)
+    if (wall === 'west' || wall === 'east') {
+      cpX = round2(-x)
+      cpZ = z
+    } else if (wall === 'north') {
+      cpX = x
+      cpZ = -0.07
+    } else {
+      cpX = x
+      cpZ = round2(-effectiveDepth + 0.07)
+    }
+    cpY = y
+  } else {
+    cpWall = wall
+    cpW = round2(wM * 0.62)
+    cpH = round2(hM * 0.62)
+    const gap = wM / 2 + cpW / 2 + 0.14
+    const dy = -(hM - cpH) * 0.08
+    const rotY = Number.isFinite(Number(rawPlaceItem?.rotY))
+      ? Number(rawPlaceItem.rotY)
+      : defaultRotYForWall(wall)
+    const rawCpX = x + gap * Math.cos(rotY)
+    const rawCpZ = z - gap * Math.sin(rotY)
+    cpX = wall === 'west' || wall === 'east' ? x : round2(clamp(rawCpX, -W / 2 + 0.3, W / 2 - 0.3))
+    cpZ = wall === 'north' || wall === 'south' ? z : round2(clamp(rawCpZ, -effectiveDepth + 0.3, -0.3))
+    cpY = round2(y + dy)
+  }
+
+  const cpId = `${primaryItem.id}--counterpart`
+  const cpTitle =
+    pd?.counterpart_title ||
+    entity?.counterpartLabel ||
+    `${primaryItem.title} (Counterpart)`
+  const cpCredit = pd?.counterpart_credit || 'Counterpart collaborator'
+  const cpPhysical =
+    parsePhysicalSizeCm({ entity: entity?.counterpart ?? null, kind: primaryItem.kind }) ??
+    primaryItem.physical_size_cm ??
+    null
+  const cpPresentation = {
+    surface: primaryItem.presentation.surface,
+    lit: primaryItem.presentation.lit,
+    relative_brightness_0_to_10: primaryItem.presentation.relative_brightness_0_to_10,
+    brightness_estimated: true,
+    ...(pd
+      ? {
+          paired_display: {
+            arrangement: pd.arrangement,
+            side_by_side: pd.side_by_side,
+            counterpart_title: primaryItem.title,
+            counterpart_credit: String(record?.agent?.name ?? 'Primary artist').trim(),
+          },
+        }
+      : {}),
+  }
+
+  return {
+    id: cpId,
+    kind: primaryItem.kind,
+    title: cpTitle,
+    credit: cpCredit,
+    date: primaryItem.date,
+    address: primaryItem.address,
+    permalink: primaryItem.permalink,
+    pos_m: { x: cpX, y: cpY, z: cpZ },
+    size_m: { w: cpW, h: cpH },
+    render_size_m: { w: cpW, h: cpH },
+    physical_size_cm: cpPhysical,
+    wall: cpWall,
+    hasCounterpart: true,
+    is_counterpart: true,
+    pair_role: 'counterpart',
+    paired_with: primaryItem.id,
+    presentation: cpPresentation,
+    excerpt: cleanExcerpt(
+      `Counterpart work by ${cpCredit}, paired with ${primaryItem.title}.`,
+    ),
+    image: entity?.counterpartWallImage ?? entity?.counterpartImage ?? null,
+  }
+}
+
 function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById }) {
   const worksById = new Map((record?.works ?? []).map((w) => [w.id, w]))
   const textsById = new Map((record?.texts ?? []).map((t) => [t.id, t]))
@@ -720,6 +910,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
     const leftStep = Math.max(2.4, (effectiveDepth - 4.4) / Math.max(leftEntries.length, 1))
     leftEntries.forEach((t, idx) => {
       const full = fullTextById?.get?.(t.id) ?? t.excerpt ?? t.subtitle ?? ''
+      const renderSize = { w: 1.16, h: 1.5 }
       rawItems.push({
         id: t.id,
         kind: 'text',
@@ -728,7 +919,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         address: `#/text/${t.id}`,
         permalink: `#/text/${t.id}@${shortCommit}`,
         pos_m: { x: round2(-W / 2 + 0.06), y: 1.58, z: round2(-2.4 - idx * leftStep) },
-        size_m: { w: 1.16, h: 1.5 },
+        size_m: renderSize,
+        render_size_m: renderSize,
+        physical_size_cm: parsePhysicalSizeCm({ entity: t, place, kind: 'text' }),
         wall: 'west',
         hasCounterpart: false,
         presentation: inferItemPresentation({ kind: 'text', entity: t, place, hasCounterpart: false }),
@@ -740,6 +933,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
     const rightStep = Math.max(2.4, (effectiveDepth - 4.4) / Math.max(rightEntries.length, 1))
     rightEntries.forEach((t, idx) => {
       const full = fullTextById?.get?.(t.id) ?? t.excerpt ?? t.subtitle ?? ''
+      const renderSize = { w: 1.16, h: 1.5 }
       rawItems.push({
         id: t.id,
         kind: 'text',
@@ -748,7 +942,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         address: `#/text/${t.id}`,
         permalink: `#/text/${t.id}@${shortCommit}`,
         pos_m: { x: round2(W / 2 - 0.06), y: 1.58, z: round2(-2.4 - idx * rightStep) },
-        size_m: { w: 1.16, h: 1.5 },
+        size_m: renderSize,
+        render_size_m: renderSize,
+        physical_size_cm: parsePhysicalSizeCm({ entity: t, place, kind: 'text' }),
         wall: 'east',
         hasCounterpart: false,
         presentation: inferItemPresentation({ kind: 'text', entity: t, place, hasCounterpart: false }),
@@ -775,6 +971,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       const txt = kind === 'text' ? textsById.get(eid) : null
       const rawTitle = layer.title ?? ruling?.title ?? txt?.title ?? eid
       const displayTitle = /(?:^|\/)page\.md$/i.test(String(rawTitle)) ? 'Artist Statement' : String(rawTitle)
+      const renderSize = { w: 1.26, h: 1.4 }
       rawItems.push({
         id: eid,
         kind,
@@ -783,7 +980,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         address: `#/${kind}/${eid}`,
         permalink: `#/${kind}/${eid}@${shortCommit}`,
         pos_m: { x, y: 1.58, z },
-        size_m: { w: 1.26, h: 1.4 },
+        size_m: renderSize,
+        render_size_m: renderSize,
+        physical_size_cm: parsePhysicalSizeCm({ item: layer, entity: ruling ?? txt, place, kind }),
         wall,
         hasCounterpart: false,
         presentation: inferItemPresentation({ kind, item: layer, entity: ruling ?? txt, place, hasCounterpart: false }),
@@ -797,6 +996,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       const x = round2((idx - (selfRevs.length - 1) / 2) * 1.65)
       const eid = rev.entityId ?? `revision-${idx + 1}`
       const kind = rev.entityKind ?? 'correction'
+      const renderSize = { w: 1.36, h: 1.2 }
       rawItems.push({
         id: eid,
         kind,
@@ -805,7 +1005,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         address: `#/${kind}/${eid}`,
         permalink: `#/${kind}/${eid}@${shortCommit}`,
         pos_m: { x, y: 1.18, z: round2(-effectiveDepth + 0.07) },
-        size_m: { w: 1.36, h: 1.2 },
+        size_m: renderSize,
+        render_size_m: renderSize,
+        physical_size_cm: null,
         wall: 'north',
         hasCounterpart: false,
         presentation: inferItemPresentation({ kind, item: rev, place, hasCounterpart: false }),
@@ -827,10 +1029,14 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
             w?.counterpart ||
             w?.presentation?.paired_display ||
             it.wall === 'pair-beside' ||
+            it.wall === 'corridor' ||
             it.paired_display ||
             it.presentation?.paired_display,
         )
-        rawItems.push({
+        const renderSize = { w: round2(sz[0]), h: round2(sz[1]) }
+        const presentation = inferItemPresentation({ kind: itemKind, item: it, entity: w ?? exh, place, hasCounterpart })
+        const emitCounterpart = shouldEmitCounterpartWallItem({ hasCounterpart, rawPlaceItem: it, entity: w, presentation })
+        const primaryItem = {
           id: it.entityId ?? it.id,
           kind: itemKind,
           title: w?.title ?? place.title,
@@ -838,15 +1044,23 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
           address: `#/${itemKind}/${it.entityId ?? it.id}`,
           permalink: `#/${itemKind}/${it.entityId ?? it.id}@${shortCommit}`,
           pos_m: { x: round2(pos[0]), y: round2(pos[1]), z: round2(pos[2]) },
-          size_m: { w: round2(sz[0]), h: round2(sz[1]) },
+          size_m: renderSize,
+          render_size_m: renderSize,
+          physical_size_cm: parsePhysicalSizeCm({ item: it, entity: w ?? exh, place, kind: itemKind }),
           wall: classifyWall(it, W, effectiveDepth),
           hasCounterpart,
-          presentation: inferItemPresentation({ kind: itemKind, item: it, entity: w ?? exh, place, hasCounterpart }),
+          ...(emitCounterpart ? { pair_role: 'primary', paired_with: `${it.entityId ?? it.id}--counterpart` } : {}),
+          presentation,
           excerpt: cleanExcerpt(w?.note?.value ?? w?.medium?.value ?? place.premise ?? place.description),
           image: w?.wallImage ?? w?.image ?? place.frameImage ?? null,
-        })
+        }
+        rawItems.push(primaryItem)
+        if (emitCounterpart) {
+          rawItems.push(buildCounterpartWallItem({ primaryItem, rawPlaceItem: it, entity: w, record, W, effectiveDepth }))
+        }
       }
     } else {
+      const renderSize = { w: 0.96, h: 0.96 }
       rawItems.push({
         id: place.exhibitionId ?? place.id,
         kind: 'exhibition',
@@ -855,7 +1069,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         address: `#/exhibition/${place.exhibitionId ?? place.id}`,
         permalink: `#/exhibition/${place.exhibitionId ?? place.id}@${shortCommit}`,
         pos_m: { x: 0, y: 1.58, z: round2(-effectiveDepth * 0.48) },
-        size_m: { w: 0.96, h: 0.96 },
+        size_m: renderSize,
+        render_size_m: renderSize,
+        physical_size_cm: parsePhysicalSizeCm({ entity: exh ?? place, place, kind: 'exhibition' }),
         wall: 'north',
         hasCounterpart: false,
         presentation: inferItemPresentation({ kind: 'exhibition', entity: exh ?? place, place, hasCounterpart: false }),
@@ -866,6 +1082,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
 
     // West wall colophon plaque
     const colophonParts = [place.venue, place.city, place.dates, place.premise ?? place.description].filter(Boolean)
+    const colophonSize = { w: 1.8, h: 1.2 }
     rawItems.push({
       id: `${place.id}-colophon`,
       kind: 'plaque',
@@ -874,7 +1091,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       address: `#/exhibition/${place.exhibitionId ?? place.id}`,
       permalink: `#/exhibition/${place.exhibitionId ?? place.id}@${shortCommit}`,
       pos_m: { x: round2(-W / 2 + 0.06), y: 1.58, z: round2(-effectiveDepth * 0.5) },
-      size_m: { w: 1.8, h: 1.2 },
+      size_m: colophonSize,
+      render_size_m: colophonSize,
+      physical_size_cm: null,
       wall: 'west',
       hasCounterpart: false,
       presentation: inferItemPresentation({ kind: 'plaque', place, hasCounterpart: false }),
@@ -885,6 +1104,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
     // East wall onView / publicFacts vitrine plaque
     const contextLines = [...(place.onView ?? []), ...(place.publicFacts ?? [])].filter(Boolean)
     if (contextLines.length > 0) {
+      const ctxSize = { w: 1.8, h: 1.2 }
       rawItems.push({
         id: `${place.id}-context`,
         kind: 'plaque',
@@ -893,7 +1113,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         address: `#/exhibition/${place.exhibitionId ?? place.id}`,
         permalink: `#/exhibition/${place.exhibitionId ?? place.id}@${shortCommit}`,
         pos_m: { x: round2(W / 2 - 0.06), y: 1.58, z: round2(-effectiveDepth * 0.5) },
-        size_m: { w: 1.8, h: 1.2 },
+        size_m: ctxSize,
+        render_size_m: ctxSize,
+        physical_size_cm: null,
         wall: 'east',
         hasCounterpart: false,
         presentation: inferItemPresentation({ kind: 'plaque', place, hasCounterpart: false }),
@@ -904,6 +1126,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
   } else if (place.kind === 'viewing-room') {
     const films = Array.isArray(place.films) ? place.films : []
     films.forEach((f, idx) => {
+      const renderSize = { w: Math.min(4.8, W - 1.6), h: 2.2 }
       rawItems.push({
         id: f.id ?? `film-${idx + 1}`,
         kind: 'film',
@@ -912,7 +1135,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         address: `#/film/${f.id ?? `film-${idx + 1}`}`,
         permalink: `#/film/${f.id ?? `film-${idx + 1}`}@${shortCommit}`,
         pos_m: { x: 0, y: 1.85, z: round2(-effectiveDepth + 0.15) },
-        size_m: { w: Math.min(4.8, W - 1.6), h: 2.2 },
+        size_m: renderSize,
+        render_size_m: renderSize,
+        physical_size_cm: parsePhysicalSizeCm({ item: f, entity: f, place, kind: 'film' }),
         wall: 'north',
         hasCounterpart: false,
         presentation: inferItemPresentation({ kind: 'film', item: f, entity: f, place, hasCounterpart: false }),
@@ -921,7 +1146,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       })
     })
   } else {
-    // Default / restaged-room: read compiled place.items[]
+    // Default / gallery (`restaged-room`): read compiled place.items[]
     const items = Array.isArray(place.items) ? place.items : []
     let westFallbackSlot = 0
     let eastFallbackSlot = 0
@@ -965,6 +1190,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
 
       const wM = Array.isArray(it.size) && Number.isFinite(Number(it.size[0])) ? round2(it.size[0]) : 1.05
       const hM = Array.isArray(it.size) && Number.isFinite(Number(it.size[1])) ? round2(it.size[1]) : 1.38
+      const renderSize = { w: wM, h: hM }
       const date =
         entity?.created?.status === 'checked'
           ? entity.created.date
@@ -982,11 +1208,14 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
           entity?.counterpart ||
           entity?.presentation?.paired_display ||
           it.wall === 'pair-beside' ||
+          it.wall === 'corridor' ||
           it.paired_display ||
           it.presentation?.paired_display,
       )
+      const presentation = inferItemPresentation({ kind, item: it, entity, place, hasCounterpart })
+      const emitCounterpart = shouldEmitCounterpartWallItem({ hasCounterpart, rawPlaceItem: it, entity, presentation })
 
-      rawItems.push({
+      const primaryItem = {
         id: eid,
         kind,
         title: entity?.title ?? it.title ?? eid,
@@ -994,19 +1223,27 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         address: `#/${kind}/${eid}`,
         permalink: `#/${kind}/${eid}@${shortCommit}`,
         pos_m: { x, y, z },
-        size_m: { w: wM, h: hM },
+        size_m: renderSize,
+        render_size_m: renderSize,
+        physical_size_cm: parsePhysicalSizeCm({ item: it, entity, place, kind }),
         wall,
         hasCounterpart,
-        presentation: inferItemPresentation({ kind, item: it, entity, place, hasCounterpart }),
+        ...(emitCounterpart ? { pair_role: 'primary', paired_with: `${eid}--counterpart` } : {}),
+        presentation,
         excerpt,
         image: entity?.wallImage ?? entity?.image ?? it.wallImage ?? it.image ?? null,
-      })
+      }
+      rawItems.push(primaryItem)
+      if (emitCounterpart) {
+        rawItems.push(buildCounterpartWallItem({ primaryItem, rawPlaceItem: it, entity, record, W, effectiveDepth }))
+      }
     }
 
     // Include declarative entrance wall plaque if clear of West wall hangs
     if (typeof place.wallPlaque === 'string' && place.wallPlaque.trim()) {
       const westConflict = rawItems.some((it) => it.wall === 'west' && it.pos_m.z > -2.05)
       if (!westConflict) {
+        const plaqueSize = { w: 1.08, h: 0.72 }
         rawItems.push({
           id: `${place.id}-plaque`,
           kind: 'plaque',
@@ -1015,7 +1252,9 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
           address: `#/place/${place.id}`,
           permalink: `#/place/${place.id}@${shortCommit}`,
           pos_m: { x: round2(-W / 2 + 0.06), y: 1.55, z: -1.35 },
-          size_m: { w: 1.08, h: 0.72 },
+          size_m: plaqueSize,
+          render_size_m: plaqueSize,
+          physical_size_cm: null,
           wall: 'west',
           hasCounterpart: false,
           presentation: inferItemPresentation({ kind: 'plaque', place, hasCounterpart: false }),
@@ -1055,10 +1294,10 @@ function buildExitsForPlace(record, place, { W, D, walls }) {
   const exits = []
   const northObstacles = (walls.north ?? [])
     .filter((it) => it.pos_m.z <= -D + 0.65)
-    .map((it) => ({ x: it.pos_m.x, w: (it.size_m?.w ?? 1.0) + 0.25 }))
+    .map((it) => ({ x: it.pos_m.x, w: (it.render_size_m?.w ?? it.size_m?.w ?? 1.0) + 0.25 }))
   const southObstacles = (walls.south ?? [])
     .filter((it) => it.pos_m.z >= -0.65)
-    .map((it) => ({ x: it.pos_m.x, w: (it.size_m?.w ?? 1.0) + 0.25 }))
+    .map((it) => ({ x: it.pos_m.x, w: (it.render_size_m?.w ?? it.size_m?.w ?? 1.0) + 0.25 }))
 
   if (idx < railPlaces.length - 1) {
     const next = railPlaces[idx + 1]
@@ -1367,7 +1606,7 @@ export function projectRoomView(roomView, poseOpts = {}) {
     const targetYaw = (Math.atan2(dx, -dz) * 180) / Math.PI
     const bearing = round1(wrapBearingDeg(targetYaw - yaw_deg))
     const absBearing = Math.abs(bearing)
-    const widthM = Number(it.size_m?.w) || 1.0
+    const widthM = Number(it.render_size_m?.w ?? it.size_m?.w) || 1.0
     const angWidth = round1((2 * Math.atan2(widthM / 2, Math.max(0.25, dist)) * 180) / Math.PI)
     const presentation = concisePresentationFor(it)
 
@@ -1382,6 +1621,10 @@ export function projectRoomView(roomView, poseOpts = {}) {
       bearing_deg: bearing,
       position_cue: positionCueForBearing(bearing),
       angular_width_deg: angWidth,
+      render_size_m: it.render_size_m ?? it.size_m ?? null,
+      physical_size_cm: it.physical_size_cm ?? null,
+      ...(it.is_counterpart ? { is_counterpart: true, pair_role: 'counterpart', paired_with: it.paired_with } : {}),
+      ...(it.pair_role === 'primary' ? { pair_role: 'primary', paired_with: it.paired_with } : {}),
       presentation,
       address: it.address,
       permalink: it.permalink,
@@ -1607,6 +1850,7 @@ export function buildRoomView(record, placeOrSlug, opts = {}) {
       slug,
       title: place.title,
       kind: place.kind,
+      display_kind: displayRoomKind(place.kind),
       label: place.roomLabel ?? null,
       dimensions_m: { width: W, depth: D, height: H },
       spawn_pose: { x: 0, z: startZ, yaw_deg: 0 },
@@ -1659,8 +1903,9 @@ export function buildLlmsTxt(record, { origin = '', commit = '', headers = null,
     '',
     ...publicPlaces.map((p, idx) => {
       const sl = slugify(p.title, p.id)
+      const kindLabel = displayRoomKind(p.kind)
       const label = p.roomLabel ? ` — ${p.roomLabel}` : ''
-      return `${idx + 1}. **${p.title}** (\`${p.kind}\`)${label}: ${basePrefix}api/room-view/${sl}.json`
+      return `${idx + 1}. **${p.title}** (\`${kindLabel}\`)${label}: ${basePrefix}api/room-view/${sl}.json`
     }),
     '',
     '## Walk Programmatically via MCP (Zero-Clone Remote Mode)',

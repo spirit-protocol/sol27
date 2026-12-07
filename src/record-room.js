@@ -9,11 +9,15 @@ import * as THREE from 'three'
 import { addRoomDoorways } from './room-doorways.js'
 import { getRoomGuide } from './guided-tour.js'
 import {
+  buildBacklitLightboxAssembly,
   buildRoomShell,
+  computeLightboxRoomLighting,
   createRoomScope,
   fitCanvasLine,
+  isBacklitLightboxWork,
   loadFramedImageMaterial,
   makeCanvasTexture,
+  makeLightboxGlowTexture,
   makePlasterTexture,
   makeWireBorder,
   wrapCanvasText,
@@ -139,15 +143,47 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
   const threadLines = []       // { line, personId, baseOpacity }
   const extraFrontObstacles = []
 
-  // ── Gallery Lighting ───────────────────────────────────────────────────────
-  root.add(new THREE.AmbientLight(0xffffff, 0.72))
-  const keyLight = new THREE.DirectionalLight(0xfffaf0, 0.62)
+  // ── Scan Backlit Lightboxes for Proportional Corridor Ceiling Dimming ──────
+  let totalWallWorks = 0
+  let lightboxWorkCount = 0
+  let totalLightboxPanels = 0
+  let hasPairedLightboxes = false
+  for (const item of placeDef.items ?? []) {
+    if (item.entityKind !== 'work' || item.wall === 'center-plinth') continue
+    const w = store.get('work', item.entityId)
+    if (!w) continue
+    totalWallWorks++
+    if (isBacklitLightboxWork(w, item)) {
+      lightboxWorkCount++
+      const isPairedLightbox = Boolean(
+        w.counterpartImage && (item.wall === 'pair-beside' || item.wall === 'corridor'),
+      )
+      totalLightboxPanels += isPairedLightbox ? 2 : 1
+      if (isPairedLightbox) hasPairedLightboxes = true
+    }
+  }
+  const roomLighting = computeLightboxRoomLighting({
+    totalWallWorks,
+    lightboxCount: lightboxWorkCount,
+    hasPairedLightboxes,
+    baseCeilingColor: pal.ceiling,
+  })
+  const lightboxGlowTex = lightboxWorkCount > 0 ? makeLightboxGlowTexture(scope) : null
+  const maxLightboxLights = 6
+  const lightStride = totalLightboxPanels > maxLightboxLights
+    ? Math.ceil(totalLightboxPanels / maxLightboxLights)
+    : 1
+  let lightboxPairBayIdx = 0
+
+  // ── Gallery Lighting (dimmed proportionally when backlit lightboxes lead) ──
+  root.add(new THREE.AmbientLight(0xffffff, roomLighting.ambientIntensity))
+  const keyLight = new THREE.DirectionalLight(0xfffaf0, roomLighting.keyIntensity)
   keyLight.position.set(1.4, H + 1.8, -D * 0.35)
   root.add(keyLight)
-  const fillLight = new THREE.DirectionalLight(0xd9e4f2, 0.38)
+  const fillLight = new THREE.DirectionalLight(0xd9e4f2, roomLighting.fillIntensity)
   fillLight.position.set(-1.6, H, -D * 0.78)
   root.add(fillLight)
-  const warmAccent = new THREE.PointLight(0xfff4e0, 1.4, 10, 1.6)
+  const warmAccent = new THREE.PointLight(0xfff4e0, roomLighting.warmAccentIntensity, 10, 1.6)
   warmAccent.position.set(0, H - 0.3, -D * 0.5)
   root.add(warmAccent)
 
@@ -183,14 +219,18 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
     wallMat: sideWallMat,
     endWallMat,
     floorMat: new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.68, metalness: 0.08 }),
-    ceilingColor: pal.ceiling,
+    ceilingColor: roomLighting.ceilingColor,
     ceilingRoughness: 0.95,
   })
 
-  // Luminous ceiling skylight bays + brushed-steel gallery hanging rail + shadow gap skirting
-  const stripMat = new THREE.MeshBasicMaterial({ color: 0xfdfcf8 })
+  // Luminous ceiling skylight bays (dimmed proportionally in lightbox galleries) + hanging rail + skirting
+  const stripMat = new THREE.MeshBasicMaterial({
+    color: roomLighting.skylightColor,
+    ...(roomLighting.skylightOpacity < 1 ? { transparent: true, opacity: roomLighting.skylightOpacity } : {}),
+  })
   for (let z = -1.6; z > -D + 1; z -= 2.4) {
     const s = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 1.55), stripMat)
+    s.name = 'ceiling-skylight-strip'
     s.rotation.x = Math.PI / 2
     s.position.set(0, H - 0.01, z)
     root.add(s)
@@ -428,20 +468,39 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
         interactables.push({ mesh: topPlate, kind: 'work', id: work.id, item, title: work.title, sub: work.subtitle ?? '' })
         workAnchors.set(work.id, new THREE.Vector3(item.pos[0], item.pos[1] + 0.1, item.pos[2]))
       } else {
-        const boxDepth = work.imageKind === 'none' ? 0.02 : 0.075
-        const frame = new THREE.Mesh(
-          new THREE.BoxGeometry(iw + 0.06, ih + 0.06, boxDepth),
-          new THREE.MeshStandardMaterial({
-            color: work.imageKind === 'none' ? pal.inferred : 0x141518,
-            roughness: 0.55,
-            transparent: work.imageKind === 'none',
-            opacity: work.imageKind === 'none' ? 0.25 : 1,
-          }),
-        )
-        g.add(frame)
-        const face = new THREE.Mesh(new THREE.PlaneGeometry(iw, ih), mat)
-        face.position.z = boxDepth / 2 + 0.006
-        g.add(face)
+        const isLightbox = work.imageKind !== 'none' && isBacklitLightboxWork(work, item)
+        const emitPairPointLight = isLightbox && (lightboxPairBayIdx++ % lightStride === 0)
+        const boxDepth = work.imageKind === 'none' ? 0.02 : (isLightbox ? 0.095 : 0.075)
+        let face
+        if (isLightbox) {
+          const lb = buildBacklitLightboxAssembly({
+            width: iw,
+            height: ih,
+            depth: boxDepth,
+            faceMat: mat,
+            glowTex: lightboxGlowTex,
+            addPointLight: emitPairPointLight,
+            lightIntensity: roomLighting.lightboxPointIntensity,
+            lightDistance: roomLighting.lightboxPointDistance,
+            scope,
+          })
+          g.add(lb.group)
+          face = lb.face
+        } else {
+          const frame = new THREE.Mesh(
+            new THREE.BoxGeometry(iw + 0.06, ih + 0.06, boxDepth),
+            new THREE.MeshStandardMaterial({
+              color: work.imageKind === 'none' ? pal.inferred : 0x141518,
+              roughness: 0.55,
+              transparent: work.imageKind === 'none',
+              opacity: work.imageKind === 'none' ? 0.25 : 1,
+            }),
+          )
+          g.add(frame)
+          face = new THREE.Mesh(new THREE.PlaneGeometry(iw, ih), mat)
+          face.position.z = boxDepth / 2 + 0.006
+          g.add(face)
+        }
         if (work.videoUrl) {
           const badgeW = Math.min(iw * 0.34, 0.32)
           const badgeH = badgeW * (72 / 220)
@@ -456,7 +515,9 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
           vBadge.position.set(iw / 2 - badgeW / 2 - 0.04, -ih / 2 + badgeH / 2 + 0.04, boxDepth / 2 + 0.014)
           g.add(vBadge)
         }
-        addEpistemicBorder(g, iw, ih, item.epistemicSource)
+        if (!isLightbox) {
+          addEpistemicBorder(g, iw, ih, item.epistemicSource)
+        }
 
         const cap = new THREE.Mesh(
           new THREE.PlaneGeometry(iw * 0.96, 0.14),
@@ -468,14 +529,14 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
         interactables.push({ mesh: face, kind: 'work', id: work.id, item, title: work.title, sub: work.subtitle ?? '' })
         workAnchors.set(work.id, new THREE.Vector3(item.pos[0], item.pos[1] + ih / 2, item.pos[2]))
 
-        // Beside-pair hanging: counterpart hangs BESIDE the portrait on the SAME wall (full colour,
-        // sitter name & country underneath, ZERO mycelium threads attached to the counterpart).
+        // Beside-pair hanging: counterpart hangs BESIDE the primary work on the SAME wall
+        // (full colour, equal backlit lightbox transparency when paired lightboxes, zero mycelium threads).
         if (work.counterpartImage && item.wall === 'pair-beside') {
           const hw = iw * 0.62
           const hh = ih * 0.62
           const gap = iw / 2 + hw / 2 + 0.14
           const cp = new THREE.Group()
-          cp.position.set(gap, -(ih - hh) * 0.08, 0.008)
+          cp.position.set(gap, -(ih - hh) * 0.08, isLightbox ? 0 : 0.008)
           const hMat = loadFramedImageMaterial(
             work.counterpartWallImage ?? work.counterpartImage,
             makeLoadingFrame(work.counterpartLabel ?? 'Counterpart', '', skin, scope),
@@ -483,30 +544,49 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
             hh,
             scope,
           )
-          const hFrame = new THREE.Mesh(
-            new THREE.BoxGeometry(hw + 0.04, hh + 0.04, 0.03),
-            new THREE.MeshStandardMaterial({ color: 0x1d1e22, roughness: 0.6 }),
-          )
-          const hFace = new THREE.Mesh(new THREE.PlaneGeometry(hw, hh), hMat)
-          hFace.position.z = 0.02
+          let hFace
+          if (isLightbox) {
+            const cpLb = buildBacklitLightboxAssembly({
+              width: hw,
+              height: hh,
+              depth: boxDepth,
+              faceMat: hMat,
+              glowTex: lightboxGlowTex,
+              addPointLight: emitPairPointLight,
+              lightIntensity: roomLighting.lightboxPointIntensity,
+              lightDistance: roomLighting.lightboxPointDistance,
+              scope,
+            })
+            cp.add(cpLb.group)
+            hFace = cpLb.face
+          } else {
+            const hFrame = new THREE.Mesh(
+              new THREE.BoxGeometry(hw + 0.04, hh + 0.04, 0.03),
+              new THREE.MeshStandardMaterial({ color: 0x1d1e22, roughness: 0.6 }),
+            )
+            hFace = new THREE.Mesh(new THREE.PlaneGeometry(hw, hh), hMat)
+            hFace.position.z = 0.02
+            cp.add(hFrame, hFace)
+          }
           const sitterLine = (work.subtitle ?? work.counterpartLabel ?? 'Counterpart').replace(/^Pair\s+\d+\s*·\s*/i, '')
           const hCap = new THREE.Mesh(
             new THREE.PlaneGeometry(Math.max(hw * 1.18, 0.68), 0.12),
-            new THREE.MeshBasicMaterial({ map: makeCaptionTexture(sitterLine, 'Sitter photograph', skin.ink, skin.surface, scope), transparent: true }),
+            new THREE.MeshBasicMaterial({ map: makeCaptionTexture(sitterLine, work.counterpartCaption ?? 'Counterpart photograph', skin.ink, skin.surface, scope), transparent: true }),
           )
           hCap.position.set(0, -hh / 2 - 0.1, 0.02)
-          cp.add(hFrame, hFace, hCap)
+          cp.add(hCap)
           g.add(cp)
           interactables.push({ mesh: hFace, kind: 'work', id: work.id, item, title: sitterLine, sub: `Beside ${work.title}` })
         }
 
-        // Opposite right-wall counterpart photograph suspended on thin nylon wires (`corridor` layout)
+        // Opposite-wall counterpart (`corridor` layout): equal backlit lightbox transparency when paired
+        // lightboxes (zero unlit flat white border!), or wire-suspended print for unlit print corridors.
         if (work.counterpartImage && item.wall === 'corridor') {
           const opp = new THREE.Group()
           opp.position.set(-item.pos[0], item.pos[1], item.pos[2])
           opp.rotation.y = -item.rotY
-          const hw = iw * 0.56
-          const hh = ih * 0.56
+          const hw = isLightbox ? iw : iw * 0.56
+          const hh = isLightbox ? ih : ih * 0.56
           const hMat = loadFramedImageMaterial(
             work.counterpartWallImage ?? work.counterpartImage,
             makeLoadingFrame(work.counterpartLabel ?? 'Subject', '', skin, scope),
@@ -514,17 +594,34 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
             hh,
             scope,
           )
-          const hFace = new THREE.Mesh(new THREE.PlaneGeometry(hw, hh), hMat)
-          hFace.position.z = 0.015
-          opp.add(hFace)
-          const wireH = (H - 0.14) - (item.pos[1] + hh / 2)
-          const wireMat = new THREE.MeshBasicMaterial({ color: 0x8a8d94, transparent: true, opacity: 0.65 })
-          for (const wx of [-hw * 0.36, hw * 0.36]) {
-            const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, wireH, 4), wireMat)
-            wire.position.set(wx, hh / 2 + wireH / 2, 0.01)
-            opp.add(wire)
+          let hFace
+          if (isLightbox) {
+            const oppLb = buildBacklitLightboxAssembly({
+              width: hw,
+              height: hh,
+              depth: boxDepth,
+              faceMat: hMat,
+              glowTex: lightboxGlowTex,
+              addPointLight: emitPairPointLight,
+              lightIntensity: roomLighting.lightboxPointIntensity,
+              lightDistance: roomLighting.lightboxPointDistance,
+              scope,
+            })
+            opp.add(oppLb.group)
+            hFace = oppLb.face
+          } else {
+            hFace = new THREE.Mesh(new THREE.PlaneGeometry(hw, hh), hMat)
+            hFace.position.z = 0.015
+            opp.add(hFace)
+            const wireH = (H - 0.14) - (item.pos[1] + hh / 2)
+            const wireMat = new THREE.MeshBasicMaterial({ color: 0x8a8d94, transparent: true, opacity: 0.65 })
+            for (const wx of [-hw * 0.36, hw * 0.36]) {
+              const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, wireH, 4), wireMat)
+              wire.position.set(wx, hh / 2 + wireH / 2, 0.01)
+              opp.add(wire)
+            }
+            addEpistemicBorder(opp, hw, hh, item.epistemicSource)
           }
-          addEpistemicBorder(opp, hw, hh, item.epistemicSource)
           const hCap = new THREE.Mesh(
             new THREE.PlaneGeometry(hw * 1.45, 0.11),
             new THREE.MeshBasicMaterial({ map: makeCaptionTexture(work.counterpartLabel?.split('—')[0]?.trim() ?? 'Subject', work.counterpartCaption ?? 'Counterpart photograph', skin.ink, skin.surface, scope), transparent: true }),
@@ -533,7 +630,7 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
           opp.add(hCap)
           root.add(opp)
           timeItems.push({ group: opp, sinceDate: item.sinceDate ?? null, contributorIds })
-          interactables.push({ mesh: hFace, kind: 'work', id: work.id, item, title: `${work.title} (Sitter)`, sub: work.counterpartLabel ?? '' })
+          interactables.push({ mesh: hFace, kind: 'work', id: work.id, item, title: `${work.title} (Counterpart)`, sub: work.counterpartLabel ?? '' })
         }
       }
     } else if (item.entityKind === 'text') {

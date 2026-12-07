@@ -489,7 +489,7 @@ export function createMcpDispatcher(source) {
       ...(rv?.walls?.east ?? []),
       ...(rv?.walls?.south ?? []),
     ]
-    const pairedItems = allItems.filter((it) => it?.presentation?.paired_display)
+    const pairedItems = allItems.filter((it) => it?.presentation?.paired_display && !it.is_counterpart)
     const pairedPart = pairedItems.length
       ? ` | Paired display: ${pairedItems.length} ${pairedItems.length === 1 ? 'work' : 'works'} (${[...new Set(pairedItems.map((it) => formatPairedArrangementLabel(it.presentation.paired_display)))].join(', ')})`
       : ''

@@ -13,7 +13,7 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { slugify } from './record/normalizers.mjs'
-import { buildRoomView } from './room-view.mjs'
+import { buildRoomView, displayRoomKind } from './room-view.mjs'
 
 const PALACE_ROOT = resolve(import.meta.dirname, '..')
 
@@ -74,6 +74,20 @@ function formatPairedTag(pd) {
   return ` *(paired${credit})*`
 }
 
+function formatSizeTag(it) {
+  const parts = []
+  const phys = it.physical_size_cm
+  if (phys && Number.isFinite(phys.w) && Number.isFinite(phys.h)) {
+    const dim = phys.d ? `${phys.w}×${phys.h}×${phys.d} cm` : `${phys.w}×${phys.h} cm`
+    parts.push(`physical ${dim}`)
+  }
+  const rend = it.render_size_m ?? it.size_m
+  if (rend && Number.isFinite(rend.w) && Number.isFinite(rend.h)) {
+    parts.push(`render ${rend.w}×${rend.h}m`)
+  }
+  return parts.length ? `, ${parts.join(' / ')}` : ''
+}
+
 function formatWallSection(wallName, items) {
   if (!Array.isArray(items) || items.length === 0) return ''
   const lines = [`- **${wallName.toUpperCase()} wall (${items.length}):**`]
@@ -83,12 +97,15 @@ function formatWallSection(wallName, items) {
     const surfaceTag = pres
       ? `, \`${pres.surface}\`${pres.lit ? ' lit' : ''} est. ${pres.relative_brightness_0_to_10}/10`
       : ''
-    const pairTag = pres?.paired_display
-      ? formatPairedTag(pres.paired_display)
-      : it.hasCounterpart
-        ? ' *(paired)*'
-        : ''
-    lines.push(`  - \`[${it.marker}]\` **${it.title}** (\`${it.kind}\`${surfaceTag}, ${it.date || 'undated'}, \`${it.address}\`)${pairTag}${excerptPart}`)
+    const sizeTag = formatSizeTag(it)
+    const pairTag = it.is_counterpart
+      ? ` *(counterpart to \`${it.paired_with}\`)*`
+      : pres?.paired_display
+        ? formatPairedTag(pres.paired_display)
+        : it.hasCounterpart
+          ? ' *(paired)*'
+          : ''
+    lines.push(`  - \`[${it.marker}]\` **${it.title}** (\`${it.kind}\`${surfaceTag}${sizeTag}, ${it.date || 'undated'}, \`${it.address}\`)${pairTag}${excerptPart}`)
   }
   return lines.join('\n')
 }
@@ -192,7 +209,7 @@ export async function exportAgentWalkPacket({
           place: r.id,
           slug: r.slug,
           file: `${String(idx + 1).padStart(2, '0')}-${safeSlugSegment(r.slug || r.id)}.png`,
-          label: `${r.title} (${r.kind})`,
+          label: `${r.title} (${displayRoomKind(r.kind)})`,
           pose: r.kind === 'reading-room' ? [0.0, -1.2, 0, -2 * D] : [0.2, -1.5, 8 * D, 0],
         }))
 
@@ -309,7 +326,7 @@ export async function exportAgentWalkPacket({
       : ''
 
     return [
-      `### ${idx + 1}. ${rv.room.title} (\`${rv.room.slug}\` · \`${rv.room.kind}\`)`,
+      `### ${idx + 1}. ${rv.room.title} (\`${rv.room.slug}\` · \`${displayRoomKind(rv.room.kind)}\`)`,
       '',
       `- **Dimensions:** ${dims.width}m × ${dims.depth}m × ${dims.height}m · **Room View JSON:** \`${entry.file}\``,
       formatLightingAndEyeCatchLine(rv, perc),

@@ -199,6 +199,228 @@ export function makeWireBorder(w, h, d, color, opacity = 1) {
   )
 }
 
+const LIGHTBOX_SURFACE_SET = new Set([
+  'lightbox',
+  'light-box',
+  'light_box',
+  'backlit',
+  'backlit-lightbox',
+  'duratrans',
+])
+
+const NON_LIGHTBOX_SURFACE_SET = new Set([
+  'print',
+  'matte-print',
+  'photograph',
+  'drawing',
+  'paper',
+  'screen',
+  'video',
+  'monitor',
+  'projection',
+  'display',
+  'plinth-box',
+  'plinth_box',
+  'plinth',
+  'box',
+  'vitrine',
+  'plaque',
+  'text',
+  'ruling',
+])
+
+const LIGHTBOX_META_RE =
+  /\b(?:light\s*-?\s*box(?:es)?|back\s*-?\s*lit|duratrans|translite|illuminated\s+(?:transparency|plate|panel|frame|box|photograph|print)|translucent\s+acrylic|led\s+panel|quartz\s+diffuser)\b/i
+
+function claimValText(v) {
+  if (typeof v === 'string') return v.trim()
+  if (v && typeof v === 'object') {
+    if (typeof v.value === 'string') return v.value.trim()
+    return Object.values(v).filter((x) => typeof x === 'string').join(' ').trim()
+  }
+  return ''
+}
+
+export function isBacklitLightboxWork(work, item = null) {
+  if (!work && !item) return false
+  const explicitRaw =
+    item?.presentation?.surface ??
+    item?.displaySurface ??
+    item?.surface ??
+    work?.presentation?.surface ??
+    work?.displaySurface ??
+    work?.surface
+  if (typeof explicitRaw === 'string' && explicitRaw.trim()) {
+    const key = explicitRaw.trim().toLowerCase().replace(/\s+/g, '-')
+    if (LIGHTBOX_SURFACE_SET.has(key)) return true
+    if (NON_LIGHTBOX_SURFACE_SET.has(key)) return false
+  }
+  const modality = String(work?.modality ?? '').trim().toLowerCase()
+  if (work?.videoUrl || modality === 'film' || modality === 'video' || modality === 'motion') {
+    return false
+  }
+  const meta = [
+    claimValText(work?.medium),
+    claimValText(work?.format ?? item?.format),
+    claimValText(work?.physicalSpec),
+  ]
+    .filter(Boolean)
+    .join(' ')
+  if (LIGHTBOX_META_RE.test(meta)) return true
+  const explicitLit =
+    typeof item?.presentation?.lit === 'boolean'
+      ? item.presentation.lit
+      : typeof item?.lit === 'boolean'
+        ? item.lit
+        : typeof work?.presentation?.lit === 'boolean'
+          ? work.presentation.lit
+          : typeof work?.lit === 'boolean'
+            ? work.lit
+            : null
+  if (explicitLit === true && !work?.liveEndpoint) return true
+  return false
+}
+
+function round2(n) {
+  return Math.round(Number(n) * 100) / 100
+}
+
+function blendHexColor(fromHex, toHex, t) {
+  const f = /^#?([a-f0-9]{6})$/i.exec(String(fromHex ?? '').trim())
+  const b = /^#?([a-f0-9]{6})$/i.exec(String(toHex ?? '').trim())
+  if (!f || !b) return fromHex
+  const ratio = Math.max(0, Math.min(1, Number(t) || 0))
+  const n1 = parseInt(f[1], 16)
+  const n2 = parseInt(b[1], 16)
+  const r = Math.round(((n1 >> 16) & 255) * (1 - ratio) + ((n2 >> 16) & 255) * ratio)
+  const g = Math.round(((n1 >> 8) & 255) * (1 - ratio) + ((n2 >> 8) & 255) * ratio)
+  const bl = Math.round((n1 & 255) * (1 - ratio) + (n2 & 255) * ratio)
+  return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`
+}
+
+export function computeLightboxRoomLighting({
+  totalWallWorks = 0,
+  lightboxCount = 0,
+  hasPairedLightboxes = false,
+  baseCeilingColor = '#f4f4f2',
+} = {}) {
+  const total = Math.max(0, Number(totalWallWorks) || 0)
+  const lb = Math.max(0, Number(lightboxCount) || 0)
+  const ratio = total > 0 ? Math.min(1, lb / total) : 0
+  const dimFactor =
+    lb > 0
+      ? Math.min(0.92, hasPairedLightboxes ? Math.max(0.68, ratio) : ratio * 0.85)
+      : 0
+
+  return {
+    lightboxCount: lb,
+    hasPairedLightboxes: Boolean(hasPairedLightboxes),
+    isLightboxGallery: lb > 0 && (Boolean(hasPairedLightboxes) || ratio >= 0.5),
+    dimFactor: round2(dimFactor),
+    ambientIntensity: round2(0.72 - 0.5 * dimFactor),
+    keyIntensity: round2(0.62 - 0.44 * dimFactor),
+    fillIntensity: round2(0.38 - 0.24 * dimFactor),
+    warmAccentIntensity: round2(1.4 - 1.08 * dimFactor),
+    ceilingColor: dimFactor > 0 ? blendHexColor(baseCeilingColor, '#1c1e24', dimFactor * 0.85) : baseCeilingColor,
+    skylightColor: dimFactor > 0 ? blendHexColor('#fdfcf8', '#2a2d34', dimFactor * 0.9) : '#fdfcf8',
+    skylightOpacity: round2(1.0 - 0.72 * dimFactor),
+    lightboxPointIntensity: round2(0.55 + 0.55 * dimFactor),
+    lightboxPointDistance: round2(3.0 + 1.4 * dimFactor),
+  }
+}
+
+export function makeLightboxGlowTexture(scope = null) {
+  if (typeof document === 'undefined') {
+    const data = new Uint8Array([255, 248, 236, 180])
+    const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat)
+    tex.needsUpdate = true
+    scope?.trackTexture?.(tex)
+    return tex
+  }
+  return makeCanvasTexture(128, 128, (ctx, w, h) => {
+    const grad = ctx.createRadialGradient(w / 2, h / 2, w * 0.08, w / 2, h / 2, w * 0.5)
+    grad.addColorStop(0, 'rgba(255, 251, 242, 0.85)')
+    grad.addColorStop(0.55, 'rgba(255, 248, 235, 0.28)')
+    grad.addColorStop(1, 'rgba(255, 248, 235, 0)')
+    ctx.clearRect(0, 0, w, h)
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, w, h)
+  }, scope)
+}
+
+export function buildBacklitLightboxAssembly({
+  width,
+  height,
+  depth = 0.095,
+  faceMat,
+  glowTex = null,
+  addPointLight = true,
+  lightIntensity = 0.85,
+  lightDistance = 3.8,
+  scope = null,
+} = {}) {
+  const group = new THREE.Group()
+  group.name = 'backlit-lightbox'
+  group.userData = {
+    backlitLightbox: true,
+    hasUnlitWhiteBorder: false,
+    lightIntensity,
+    lightDistance,
+  }
+
+  const housing = new THREE.Mesh(
+    new THREE.BoxGeometry(width + 0.06, height + 0.06, depth),
+    new THREE.MeshStandardMaterial({ color: 0x16171b, roughness: 0.44, metalness: 0.34 }),
+  )
+  housing.name = 'lightbox-housing'
+  group.add(housing)
+
+  const diffuser = new THREE.Mesh(
+    new THREE.PlaneGeometry(width + 0.022, height + 0.022),
+    new THREE.MeshBasicMaterial({
+      color: 0xf7f5ee,
+      transparent: true,
+      opacity: 0.32,
+      toneMapped: false,
+    }),
+  )
+  diffuser.name = 'lightbox-diffuser'
+  diffuser.position.z = depth / 2 + 0.002
+  group.add(diffuser)
+
+  if (faceMat) faceMat.toneMapped = false
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(width, height), faceMat)
+  face.name = 'lightbox-face'
+  face.position.z = depth / 2 + 0.008
+  group.add(face)
+
+  const resolvedGlowTex = glowTex ?? makeLightboxGlowTexture(scope)
+  const halo = new THREE.Mesh(
+    new THREE.PlaneGeometry(width + 0.38, height + 0.38),
+    new THREE.MeshBasicMaterial({
+      map: resolvedGlowTex,
+      color: 0xfff8eb,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+      toneMapped: false,
+    }),
+  )
+  halo.name = 'lightbox-halo'
+  halo.position.z = -depth / 2 + 0.004
+  group.add(halo)
+
+  let light = null
+  if (addPointLight) {
+    light = new THREE.PointLight(0xfff8ec, lightIntensity, lightDistance, 2.0)
+    light.name = 'lightbox-point-light'
+    light.position.set(0, 0, depth / 2 + 0.32)
+    group.add(light)
+  }
+
+  return { group, face, light, housing, diffuser, halo }
+}
+
 export function buildRoomShell(root, { width, depth, height, wallMat, endWallMat = null, floorMat, ceilingColor = '#f4f4f2', ceilingRoughness = 0.95 }) {
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), floorMat)
   floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, -depth / 2); root.add(floor)

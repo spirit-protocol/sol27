@@ -672,3 +672,185 @@ test('Cold-audit P0/P1 regressions: CAS privacy gate, ratification/embargo/marke
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('P0 Privacy-Fence Split: published writings & rulings preserve currency figures ("$15 an hour", "$100") while artwork price metadata is still scrubbed', async () => {
+  const { mkdirSync } = await import('node:fs')
+  const { createSpatialRecordSource } = await import('../tools/record-adapter.mjs')
+  const { scrubPublishedText, scrubPriceMetadata } = await import('../tools/record/privacy-fence.mjs')
+
+  // Direct unit verification of the split helpers
+  assert.equal(
+    scrubPublishedText('Studio labor costs $15 an hour and a $100 stipend near 142 Mercer Street in New York.'),
+    'Studio labor costs $15 an hour and a $100 stipend near [address withheld] in New York.',
+  )
+  assert.equal(
+    scrubPriceMetadata('Sold for $25,000 (1.200 €) near 142 Mercer Street in New York.'),
+    'Sold for [price omitted] ([price omitted]) near [address withheld] in New York.',
+  )
+
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-privacy-split-'))
+  try {
+    const recDir = join(tmp, 'prose-record')
+    execFileSync(
+      process.execPath,
+      [
+        join(ROOT, 'tools/scaffold-agent.mjs'),
+        '--id', 'vera-lin',
+        '--name', 'Vera Lin',
+        '--dir', recDir,
+      ],
+      { encoding: 'utf8' },
+    )
+
+    mkdirSync(join(recDir, 'privacy'), { recursive: true })
+    writeFileSync(join(recDir, 'privacy', 'markers.json'), JSON.stringify({ patterns: ['DOOR_PIN_8821'] }))
+
+    writeFileSync(
+      join(recDir, 'memory', 'exhibitions.json'),
+      JSON.stringify({
+        EXHIBITIONS: [
+          { id: 'exh-secret', title: 'Embargoed Wing', venue: 'Secret Kunsthalle Annex', date: '2026-12-01', public: false, embargo: true },
+        ],
+      }, null, 2),
+    )
+
+    writeFileSync(
+      join(recDir, 'self', 'page.md'),
+      '# Vera Lin\n\nFair studio wages begin at $15 an hour and a $100 materials grant. Never publish 221B Baker Street or DOOR\u200B_PIN_8821 or Secret Kunsthalle Annex.\n',
+    )
+
+    writeFileSync(
+      join(recDir, 'rulings', 'register.jsonl'),
+      JSON.stringify({
+        id: 'r-wage-001',
+        ref: 'R-010',
+        title: 'Minimum $15 an Hour Studio Floor',
+        decision: 'Every studio assistant earns at least $15 an hour plus a $100 transit stipend; home address 142 Mercer Street stays sealed.',
+        summary: 'Mandates $15 an hour and $100 stipend.',
+        date: '2026-07-10',
+        public: true,
+        telling: 'public',
+        ratified: true,
+        written_by: 'self',
+        standing: true,
+      }) + '\n',
+    )
+
+    const worksRows = [
+      {
+        id: 'manifesto-wage-15',
+        kind: 'manifesto',
+        modality: 'writing',
+        title: 'On $15 an Hour and the $100 Edition',
+        subtitle: 'Notes on $15 an hour studio labor',
+        date: '2026-07-12',
+        text: 'An artist who pays $15 an hour or sells a zine for $100 in public prose must not have those numbers erased. Street 14, Rue des Martyrs and DOOR\u200B_PIN_8821 stay redacted.',
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+      {
+        id: 'essay-hundred-dollars',
+        kind: 'essay',
+        modality: 'writing',
+        title: 'The $100 Commons Essay',
+        date: '2026-07-13',
+        text: 'In 2026 a $100 studio grant covers four days of darkroom chemistry at $15 an hour.',
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+      {
+        id: 'work-priced-plate',
+        kind: 'artwork',
+        modality: 'artwork',
+        body_id: 'plates',
+        body_title: 'Plates',
+        title: 'Silver Plate Study',
+        date: '2026-07-14',
+        medium: 'Archival pigment print',
+        dimensions: '80 × 100 cm',
+        note: 'Primary gallery valuation $18,500 and collector invoice 4.200 € at 221B Baker Street.',
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+    ]
+    writeFileSync(join(recDir, 'works', 'works.jsonl'), worksRows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+
+    const gitRun = (...args) =>
+      execFileSync('git', ['-C', recDir, ...args], { encoding: 'utf8' }).trim()
+    gitRun('add', '-A')
+    gitRun('-c', 'user.name=test', '-c', 'user.email=test@sol27.local', 'commit', '-m', 'add prose and priced work')
+    const headSha = gitRun('rev-parse', 'HEAD')
+    const prevSha = gitRun('rev-parse', 'HEAD~1')
+
+    // 1. Compiler check: published prose & rulings keep "$15 an hour" & "$100" intact while scrubbing addresses/markers/embargo
+    const built = loadGitAgentRecord({ recordDir: recDir, includeStewards: false })
+    const manifesto = built.rec.texts.find((t) => t.id === 'manifesto-wage-15')
+    const manifestoFull = built.fullTextById.get('manifesto-wage-15')
+    assert.ok(manifesto && manifestoFull)
+    assert.match(manifesto.title, /\$15 an Hour.*\$100/)
+    assert.match(manifesto.subtitle ?? '', /\$15 an hour/)
+    assert.match(manifestoFull, /\$15 an hour/)
+    assert.match(manifestoFull, /\$100/)
+    assert.doesNotMatch(manifestoFull, /\[price omitted\]|Rue des Martyrs|DOOR_PIN_8821/)
+
+    const essayFull = built.fullTextById.get('essay-hundred-dollars')
+    assert.match(essayFull ?? '', /\$100.*\$15 an hour/)
+    assert.doesNotMatch(essayFull ?? '', /\[price omitted\]/)
+
+    const selfPageFull = built.fullTextById.get('self-page')
+    assert.match(selfPageFull ?? '', /\$15 an hour.*\$100/)
+    assert.doesNotMatch(selfPageFull ?? '', /\[price omitted\]|221B Baker Street|DOOR_PIN_8821|Secret Kunsthalle Annex/)
+
+    const ruling = built.rec.rulings.find((r) => r.ref === 'R-010')
+    assert.ok(ruling)
+    assert.match(ruling.title, /\$15 an Hour/)
+    assert.match(ruling.ruling, /\$15 an hour.*\$100/)
+    assert.doesNotMatch(ruling.ruling, /\[price omitted\]|142 Mercer Street/)
+
+    // Artwork price metadata MUST STILL be scrubbed!
+    const pricedWork = built.rec.works.find((w) => w.id === 'work-priced-plate')
+    assert.ok(pricedWork)
+    assert.doesNotMatch(pricedWork.note?.value ?? '', /\$18,500|4\.200 €|221B Baker Street/)
+    assert.match(pricedWork.note?.value ?? '', /\[price omitted\]/)
+
+    // 2. Query engine JSON-LD & diff check
+    const source = createSpatialRecordSource({ recordDir: recDir, publicOnly: true })
+    const manEntity = source.getEntity('text', 'manifesto-wage-15')
+    assert.match(manEntity.articleBody ?? '', /\$15 an hour.*\$100/)
+    assert.doesNotMatch(manEntity.articleBody ?? '', /\[price omitted\]/)
+
+    const diff = source.getDiff(prevSha, headSha)
+    const diffManifesto = diff.worksDiff.added.find((a) => a.id === 'manifesto-wage-15')
+    assert.ok(diffManifesto && /\$15 an Hour/.test(diffManifesto.title) && !/\[price omitted\]/.test(diffManifesto.title))
+
+    // 3. Cloud snapshot export check: writings & rulings keep "$15 an hour" & "$100"; artwork prices stay scrubbed
+    const snapOut = join(tmp, 'snap')
+    const snap = await exportCloudSnapshot({
+      recordDir: recDir,
+      casDir: join(recDir, 'cas', 'sha256'),
+      outDir: snapOut,
+      clean: true,
+      precacheManifestos: false,
+    })
+    assert.equal(snap.manifest.privacyFence.passed, true)
+    const snapWorks = readFileSync(join(snapOut, 'record', 'works', 'works.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l))
+    const snapMan = snapWorks.find((w) => w.id === 'manifesto-wage-15')
+    const snapArt = snapWorks.find((w) => w.id === 'work-priced-plate')
+    assert.match(snapMan.text, /\$15 an hour.*\$100/)
+    assert.doesNotMatch(snapMan.text, /\[price omitted\]|Rue des Martyrs|DOOR_PIN_8821/)
+    assert.doesNotMatch(snapArt.note, /\$18,500|4\.200 €/)
+    assert.match(snapArt.note, /\[price omitted\]/)
+
+    const snapRulings = readFileSync(join(snapOut, 'record', 'rulings', 'register.jsonl'), 'utf8')
+    assert.match(snapRulings, /\$15 an hour.*\$100/)
+    assert.doesNotMatch(snapRulings, /\[price omitted\]|142 Mercer Street/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})

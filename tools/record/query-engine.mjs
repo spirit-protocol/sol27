@@ -17,6 +17,7 @@ import {
   isEmbargoedExhibition,
   loadPrivacyPatterns,
   PRIVATE_SCOPE_RE,
+  scrubPublishedText,
   scrubStreetAddress,
   scrubText,
   stripPrices,
@@ -1247,15 +1248,7 @@ export function createSpatialRecordSource({
       if (sl && isEmbargoedExhibition(ex, sl, null)) headHeldExhSlugs.add(sl)
     }
     const embargoedVenuePatterns = buildEmbargoedVenuePatterns(headRawExhList, headHeldExhSlugs)
-    const scrub = (s) => {
-      let out = scrubStreetAddress(scrubText(s, patterns))
-      for (const re of embargoedVenuePatterns) {
-        if (!(re instanceof RegExp)) continue
-        const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`
-        out = out.replace(new RegExp(re.source, flags), '[redacted]')
-      }
-      return out
-    }
+    const scrub = (s) => scrubPublishedText(s, patterns, embargoedVenuePatterns)
 
     // Build retroactive HEAD privacy/embargo/consent withdrawal fence:
     // any work currently withheld/private/excluded/unconsented at HEAD MUST NOT leak from historical commits.
@@ -1343,10 +1336,11 @@ export function createSpatialRecordSource({
             ) {
               continue
             }
+            const entryKind = row.kind === 'artwork' || !row.kind ? 'work' : 'text'
             map.set(id, {
               id,
-              kind: row.kind === 'artwork' || !row.kind ? 'work' : 'text',
-              title: scrub(stripPrices(row.title ?? id)),
+              kind: entryKind,
+              title: entryKind === 'work' ? scrub(stripPrices(row.title ?? id)) : scrub(row.title ?? id),
               date: row.date ?? null,
               hash: createHash('sha256').update(s).digest('hex').slice(0, 12),
             })
