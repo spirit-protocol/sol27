@@ -301,7 +301,39 @@ function normalizeArrangement(raw) {
   return ARRANGEMENT_ALIASES[key] ?? null
 }
 
-function extractPairedDisplay({ item = null, entity = null, hasCounterpart = false }) {
+function extractTone({ item = null, entity = null, isCounterpart = false } = {}) {
+  const cpObj =
+    (item?.counterpart && typeof item.counterpart === 'object' ? item.counterpart : null) ??
+    (entity?.counterpart && typeof entity.counterpart === 'object' ? entity.counterpart : null)
+  const rawTone = isCounterpart
+    ? (cpObj?.tone ?? item?.presentation?.tone ?? item?.tone ?? entity?.presentation?.tone ?? entity?.tone)
+    : (item?.presentation?.tone ?? item?.tone ?? entity?.presentation?.tone ?? entity?.tone)
+  if (typeof rawTone === 'string' && rawTone.trim()) {
+    const key = rawTone.trim().toLowerCase().replace(/\s+/g, '-')
+    if (
+      key === 'black-and-white' ||
+      key === 'b&w' ||
+      key === 'bw' ||
+      key === 'monochrome' ||
+      key === 'grayscale' ||
+      key === 'greyscale'
+    ) {
+      return 'black-and-white'
+    }
+    return rawTone.trim()
+  }
+  const mono = firstDefinedBoolean(
+    isCounterpart ? cpObj?.monochrome : null,
+    item?.presentation?.monochrome,
+    item?.monochrome,
+    entity?.presentation?.monochrome,
+    entity?.monochrome,
+  )
+  if (mono === true) return 'black-and-white'
+  return null
+}
+
+function extractPairedDisplay({ item = null, entity = null, hasCounterpart = false, wall = null }) {
   if (!hasCounterpart) return null
   const explicit = item?.presentation?.paired_display ?? item?.paired_display ?? entity?.presentation?.paired_display ?? null
   const counterpartObj =
@@ -321,11 +353,13 @@ function extractPairedDisplay({ item = null, entity = null, hasCounterpart = fal
     counterpartObj?.sideBySide,
   )
 
+  const isCorridorHang = String(item?.wall ?? '').trim().toLowerCase() === 'corridor'
+
   const arrangement =
     explicitArrangement ??
     (explicitSideBySide === true
       ? 'side-by-side'
-      : explicitSideBySide === false
+      : explicitSideBySide === false || isCorridorHang
         ? 'facing-walls'
         : 'unspecified')
 
@@ -335,6 +369,11 @@ function extractPairedDisplay({ item = null, entity = null, hasCounterpart = fal
       : arrangement === 'facing-walls'
         ? false
         : null
+
+  const facingWall =
+    arrangement === 'facing-walls' && (wall === 'west' || wall === 'east' || wall === 'north' || wall === 'south')
+      ? oppositeWallFor(wall)
+      : null
 
   const rawLabel =
     explicit?.counterpart_title ??
@@ -369,12 +408,13 @@ function extractPairedDisplay({ item = null, entity = null, hasCounterpart = fal
   return {
     arrangement,
     side_by_side: sideBySide,
+    ...(facingWall ? { facing_wall: facingWall } : {}),
     counterpart_title: String(rawLabel).trim() || 'Counterpart work',
     counterpart_credit: String(credit || 'Counterpart collaborator').trim(),
   }
 }
 
-export function inferItemPresentation({ kind = 'work', item = null, entity = null, place = null, hasCounterpart = false } = {}) {
+export function inferItemPresentation({ kind = 'work', item = null, entity = null, place = null, hasCounterpart = false, wall = null } = {}) {
   const explicitSurface =
     normalizeSurfaceName(item?.presentation?.surface) ??
     normalizeSurfaceName(item?.displaySurface) ??
@@ -469,10 +509,12 @@ export function inferItemPresentation({ kind = 'work', item = null, entity = nul
     brightness = explicitLit ? Math.max(base.relative_brightness_0_to_10, 7.5) : Math.min(base.relative_brightness_0_to_10, 4.5)
   }
 
-  const paired_display = extractPairedDisplay({ item, entity, hasCounterpart })
+  const paired_display = extractPairedDisplay({ item, entity, hasCounterpart, wall })
+  const tone = extractTone({ item, entity, isCounterpart: false })
   return {
     surface: base.surface,
     lit,
+    ...(tone ? { tone } : {}),
     relative_brightness_0_to_10: round1(brightness),
     brightness_estimated: true,
     ...(paired_display ? { paired_display } : {}),
@@ -816,16 +858,26 @@ function buildCounterpartWallItem({ primaryItem, rawPlaceItem, entity, record, W
     parsePhysicalSizeCm({ entity: entity?.counterpart ?? null, kind: primaryItem.kind }) ??
     primaryItem.physical_size_cm ??
     null
+  const cpTone = extractTone({ item: rawPlaceItem, entity, isCounterpart: true }) ?? primaryItem.presentation?.tone ?? null
+  const cpArrangement = isFacingWalls ? 'facing-walls' : (pd?.arrangement ?? 'unspecified')
+  const cpSideBySide =
+    cpArrangement === 'side-by-side'
+      ? true
+      : cpArrangement === 'facing-walls'
+        ? false
+        : null
   const cpPresentation = {
     surface: primaryItem.presentation.surface,
     lit: primaryItem.presentation.lit,
+    ...(cpTone ? { tone: cpTone } : {}),
     relative_brightness_0_to_10: primaryItem.presentation.relative_brightness_0_to_10,
     brightness_estimated: true,
     ...(pd
       ? {
           paired_display: {
-            arrangement: pd.arrangement,
-            side_by_side: pd.side_by_side,
+            arrangement: cpArrangement,
+            side_by_side: cpSideBySide,
+            ...(isFacingWalls ? { facing_wall: wall } : {}),
             counterpart_title: primaryItem.title,
             counterpart_credit: String(record?.agent?.name ?? 'Primary artist').trim(),
           },
@@ -850,6 +902,8 @@ function buildCounterpartWallItem({ primaryItem, rawPlaceItem, entity, record, W
     is_counterpart: true,
     pair_role: 'counterpart',
     paired_with: primaryItem.id,
+    ...(cpArrangement !== 'unspecified' ? { arrangement: cpArrangement } : {}),
+    ...(isFacingWalls ? { facing_wall: wall } : {}),
     presentation: cpPresentation,
     excerpt: cleanExcerpt(
       `Counterpart work by ${cpCredit}, paired with ${primaryItem.title}.`,
@@ -1034,8 +1088,11 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
             it.presentation?.paired_display,
         )
         const renderSize = { w: round2(sz[0]), h: round2(sz[1]) }
-        const presentation = inferItemPresentation({ kind: itemKind, item: it, entity: w ?? exh, place, hasCounterpart })
+        const wall = classifyWall(it, W, effectiveDepth)
+        const presentation = inferItemPresentation({ kind: itemKind, item: it, entity: w ?? exh, place, hasCounterpart, wall })
         const emitCounterpart = shouldEmitCounterpartWallItem({ hasCounterpart, rawPlaceItem: it, entity: w, presentation })
+        const pairedArr = presentation?.paired_display?.arrangement ?? null
+        const facingWall = presentation?.paired_display?.facing_wall ?? null
         const primaryItem = {
           id: it.entityId ?? it.id,
           kind: itemKind,
@@ -1047,9 +1104,11 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
           size_m: renderSize,
           render_size_m: renderSize,
           physical_size_cm: parsePhysicalSizeCm({ item: it, entity: w ?? exh, place, kind: itemKind }),
-          wall: classifyWall(it, W, effectiveDepth),
+          wall,
           hasCounterpart,
           ...(emitCounterpart ? { pair_role: 'primary', paired_with: `${it.entityId ?? it.id}--counterpart` } : {}),
+          ...(pairedArr && pairedArr !== 'unspecified' ? { arrangement: pairedArr } : {}),
+          ...(facingWall ? { facing_wall: facingWall } : {}),
           presentation,
           excerpt: cleanExcerpt(w?.note?.value ?? w?.medium?.value ?? place.premise ?? place.description),
           image: w?.wallImage ?? w?.image ?? place.frameImage ?? null,
@@ -1212,8 +1271,10 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
           it.paired_display ||
           it.presentation?.paired_display,
       )
-      const presentation = inferItemPresentation({ kind, item: it, entity, place, hasCounterpart })
+      const presentation = inferItemPresentation({ kind, item: it, entity, place, hasCounterpart, wall })
       const emitCounterpart = shouldEmitCounterpartWallItem({ hasCounterpart, rawPlaceItem: it, entity, presentation })
+      const pairedArr = presentation?.paired_display?.arrangement ?? null
+      const facingWall = presentation?.paired_display?.facing_wall ?? null
 
       const primaryItem = {
         id: eid,
@@ -1229,6 +1290,8 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
         wall,
         hasCounterpart,
         ...(emitCounterpart ? { pair_role: 'primary', paired_with: `${eid}--counterpart` } : {}),
+        ...(pairedArr && pairedArr !== 'unspecified' ? { arrangement: pairedArr } : {}),
+        ...(facingWall ? { facing_wall: facingWall } : {}),
         presentation,
         excerpt,
         image: entity?.wallImage ?? entity?.image ?? it.wallImage ?? it.image ?? null,
@@ -1274,8 +1337,16 @@ function sortWallLeftToRight(wallName, list) {
     // Facing North (-Z): left is West (-x), right is East (+x)
     copy.sort((a, b) => a.pos_m.x - b.pos_m.x || a.pos_m.y - b.pos_m.y || a.id.localeCompare(b.id))
   } else if (wallName === 'east') {
-    // Facing East (+X): left is North (-z), right is South (0)
-    copy.sort((a, b) => a.pos_m.z - b.pos_m.z || a.pos_m.y - b.pos_m.y || a.id.localeCompare(b.id))
+    const isFacingCorridor =
+      copy.length > 0 &&
+      copy.every((it) => (it.arrangement ?? it.presentation?.paired_display?.arrangement) === 'facing-walls')
+    if (isFacingCorridor) {
+      // Facing-walls corridor: run door-to-far-end (01 -> N), matching west wall order
+      copy.sort((a, b) => b.pos_m.z - a.pos_m.z || a.pos_m.y - b.pos_m.y || a.id.localeCompare(b.id))
+    } else {
+      // Facing East (+X): left is North (-z), right is South (0)
+      copy.sort((a, b) => a.pos_m.z - b.pos_m.z || a.pos_m.y - b.pos_m.y || a.id.localeCompare(b.id))
+    }
   } else if (wallName === 'south') {
     // Facing South (+Z): left is East (+x), right is West (-x)
     copy.sort((a, b) => b.pos_m.x - a.pos_m.x || a.pos_m.y - b.pos_m.y || a.id.localeCompare(b.id))
@@ -1338,7 +1409,12 @@ function allWallItems(roomView) {
 function renderAsciiFloorplan(roomView, pose) {
   const { width: W, depth: D } = roomView.room.dimensions_m
   const cols = 17
-  const rows = clamp(Math.round((D / Math.max(W, 2.5)) * 6.5), 9, 13)
+  const maxSideItems = Math.max(
+    (roomView.walls?.west ?? []).length,
+    (roomView.walls?.east ?? []).length,
+  )
+  const baseRows = clamp(Math.round((D / Math.max(W, 2.5)) * 6.5), 9, 13)
+  const rows = maxSideItems > 6 ? clamp(Math.max(baseRows, maxSideItems + 4), baseRows, 23) : baseRows
   const grid = Array.from({ length: rows }, (_, r) => {
     const row = Array(cols).fill(' ')
     if (r === 0 || r === rows - 1) {
@@ -1444,12 +1520,13 @@ function concisePresentationFor(it) {
     return {
       surface: p.surface ?? 'print',
       lit: Boolean(p.lit),
+      ...(p.tone ? { tone: p.tone } : {}),
       relative_brightness_0_to_10: round1(Number.isFinite(Number(p.relative_brightness_0_to_10)) ? Number(p.relative_brightness_0_to_10) : 5.5),
       brightness_estimated: true,
       ...(p.paired_display ? { paired_display: p.paired_display } : {}),
     }
   }
-  return inferItemPresentation({ kind: it?.kind ?? 'work', item: it, hasCounterpart: Boolean(it?.hasCounterpart) })
+  return inferItemPresentation({ kind: it?.kind ?? 'work', item: it, hasCounterpart: Boolean(it?.hasCounterpart), wall: it?.wall ?? null })
 }
 
 function buildFirstEyeCatchReason(winner, ambient) {
@@ -1625,6 +1702,8 @@ export function projectRoomView(roomView, poseOpts = {}) {
       physical_size_cm: it.physical_size_cm ?? null,
       ...(it.is_counterpart ? { is_counterpart: true, pair_role: 'counterpart', paired_with: it.paired_with } : {}),
       ...(it.pair_role === 'primary' ? { pair_role: 'primary', paired_with: it.paired_with } : {}),
+      ...(it.arrangement ? { arrangement: it.arrangement } : {}),
+      ...(it.facing_wall ? { facing_wall: it.facing_wall } : {}),
       presentation,
       address: it.address,
       permalink: it.permalink,
@@ -1880,6 +1959,34 @@ export function buildLlmsTxt(record, { origin = '', commit = '', headers = null,
     (p) => !p.unlisted && !p.railHidden && p.kind !== 'archive-vault',
   )
 
+  const dialogueUrlRaw = String(record?.encounter?.url || record?.agent?.encounterUrl || '').trim()
+  const privacyUrlRaw = String(record?.agent?.privacyUrl || record?.encounter?.privacyUrl || '').trim()
+  const dialogueUrl = /^https?:\/\//i.test(dialogueUrlRaw) ? dialogueUrlRaw : ''
+  const privacyUrl = /^https?:\/\//i.test(privacyUrlRaw) ? privacyUrlRaw : ''
+  const customPrivacyNotice = String(record?.agent?.privacyNotice ?? record?.encounter?.privacyNotice ?? '').trim()
+  const dialogueLabel =
+    String(record?.agent?.talkLabel ?? '').trim() || `Speak with ${agentName} ↗`
+  const hasRestEncounterRoom = publicPlaces.some(
+    (p) =>
+      p.kind === 'encounter-pavilion' &&
+      p.liveInRoom !== true &&
+      p.coupleEncounterRoom !== true &&
+      record?.agent?.coupleEncounterRoom !== true &&
+      record?.encounter?.coupleRoom !== true,
+  )
+  const dialogueSection =
+    dialogueUrl || privacyUrl
+      ? [
+          `## ${dialogueLabel}`,
+          '',
+          `- Top-bar button (\`${dialogueLabel}\`)${dialogueUrl ? ` → ${dialogueUrl}` : ''}. This leaves the World. Voice only, no camera. The World keeps nothing.${customPrivacyNotice ? ` ${customPrivacyNotice}` : ''}${privacyUrl ? ` Privacy & retention: ${privacyUrl}` : ''}`,
+          ...(hasRestEncounterRoom
+            ? ['- Exhibition and encounter rooms stay at rest unless explicitly configured otherwise.']
+            : []),
+          '',
+        ]
+      : []
+
   const lines = [
     `# ${agentName} — Walkable Spatial Museum & Canonical Record`,
     '',
@@ -1899,6 +2006,7 @@ export function buildLlmsTxt(record, { origin = '', commit = '', headers = null,
     `- Provenance Lineage: ${basePrefix}api/lineage/<id>.json`,
     `- Cross-Modal Search: ${basePrefix}api/search.json`,
     '',
+    ...dialogueSection,
     '## Rooms',
     '',
     ...publicPlaces.map((p, idx) => {

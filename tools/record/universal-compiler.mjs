@@ -537,14 +537,25 @@ export function loadGitAgentRecord({
     ? scrub(rawWelcomeIntro.trim())
     : null
 
+  const safeHttpUrl = (raw) => {
+    const s = typeof raw === 'string' ? raw.trim() : ''
+    return /^https?:\/\//i.test(s) ? s : ''
+  }
+  const agentEncounterUrl = safeHttpUrl(agentCfg.encounterUrl)
+  const agentPrivacyUrl = safeHttpUrl(agentCfg.privacyUrl)
+
   const agent = {
     id: inferredId,
     name: inferredName,
     tagline: inferredTagline,
     ...(creditClaim?.value ? { creditLine: scrub(creditClaim.value) } : {}),
     ...(agentCfg.site ? { site: agentCfg.site } : {}),
+    ...(agentEncounterUrl ? { encounterUrl: agentEncounterUrl } : {}),
+    ...(agentPrivacyUrl ? { privacyUrl: agentPrivacyUrl } : {}),
+    ...(typeof agentCfg.privacyNotice === 'string' && agentCfg.privacyNotice.trim() ? { privacyNotice: scrub(agentCfg.privacyNotice.trim()) } : {}),
     ...(typeof agentCfg.pronouns === 'string' && agentCfg.pronouns.trim() ? { pronouns: scrub(agentCfg.pronouns.trim()) } : {}),
     ...(typeof agentCfg.talkLabel === 'string' && agentCfg.talkLabel.trim() ? { talkLabel: scrub(agentCfg.talkLabel.trim()) } : {}),
+    ...(agentCfg.coupleEncounterRoom === true ? { coupleEncounterRoom: true } : {}),
     ...(cleanWelcomeIntro ? { welcomeIntro: cleanWelcomeIntro } : {}),
   }
 
@@ -1370,6 +1381,8 @@ export function loadGitAgentRecord({
       ...(typeof row.format === 'string' && row.format.trim() ? { format: scrubPublic(row.format.trim()) } : {}),
       ...(typeof row.displaySurface === 'string' && row.displaySurface.trim() ? { displaySurface: scrubPublic(row.displaySurface.trim()) } : {}),
       ...(typeof row.surface === 'string' && row.surface.trim() ? { surface: scrubPublic(row.surface.trim()) } : {}),
+      ...(typeof row.tone === 'string' && row.tone.trim() ? { tone: scrubPublic(row.tone.trim()) } : {}),
+      ...(typeof row.monochrome === 'boolean' ? { monochrome: row.monochrome } : {}),
       ...(typeof row.lit === 'boolean' ? { lit: row.lit } : {}),
       ...(row.relative_brightness_0_to_10 !== undefined && row.relative_brightness_0_to_10 !== null && row.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.relative_brightness_0_to_10)) ? { relative_brightness_0_to_10: Number(row.relative_brightness_0_to_10) } : {}),
       ...(row.relativeBrightness !== undefined && row.relativeBrightness !== null && row.relativeBrightness !== '' && Number.isFinite(Number(row.relativeBrightness)) ? { relativeBrightness: Number(row.relativeBrightness) } : {}),
@@ -1377,6 +1390,8 @@ export function loadGitAgentRecord({
         ? {
             presentation: {
               ...(typeof row.presentation.surface === 'string' ? { surface: scrubPublic(row.presentation.surface.trim()) } : {}),
+              ...(typeof row.presentation.tone === 'string' && row.presentation.tone.trim() ? { tone: scrubPublic(row.presentation.tone.trim()) } : {}),
+              ...(typeof row.presentation.monochrome === 'boolean' ? { monochrome: row.presentation.monochrome } : {}),
               ...(typeof row.presentation.lit === 'boolean' ? { lit: row.presentation.lit } : {}),
               ...(row.presentation.relative_brightness_0_to_10 !== undefined && row.presentation.relative_brightness_0_to_10 !== null && row.presentation.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.presentation.relative_brightness_0_to_10))
                 ? { relative_brightness_0_to_10: Number(row.presentation.relative_brightness_0_to_10) }
@@ -1409,6 +1424,8 @@ export function loadGitAgentRecord({
             counterpart: {
               ...(typeof row.counterpart.title === 'string' ? { title: scrubPublic(row.counterpart.title.trim()) } : {}),
               ...(typeof row.counterpart.credit === 'string' ? { credit: scrubPublic(row.counterpart.credit.trim()) } : {}),
+              ...(typeof row.counterpart.tone === 'string' && row.counterpart.tone.trim() ? { tone: scrubPublic(row.counterpart.tone.trim()) } : {}),
+              ...(typeof row.counterpart.monochrome === 'boolean' ? { monochrome: row.counterpart.monochrome } : {}),
               ...(typeof row.counterpart.arrangement === 'string' && row.counterpart.arrangement.trim()
                 ? { arrangement: scrubPublic(row.counterpart.arrangement.trim()) }
                 : {}),
@@ -1685,6 +1702,8 @@ export function loadGitAgentRecord({
       ...(typeof row.format === 'string' && row.format.trim() ? { format: scrubPublic(row.format.trim()) } : {}),
       ...(typeof row.displaySurface === 'string' && row.displaySurface.trim() ? { displaySurface: scrubPublic(row.displaySurface.trim()) } : {}),
       ...(typeof row.surface === 'string' && row.surface.trim() ? { surface: scrubPublic(row.surface.trim()) } : {}),
+      ...(typeof row.tone === 'string' && row.tone.trim() ? { tone: scrubPublic(row.tone.trim()) } : {}),
+      ...(typeof row.monochrome === 'boolean' ? { monochrome: row.monochrome } : {}),
       ...(typeof row.lit === 'boolean' ? { lit: row.lit } : {}),
       ...(row.relative_brightness_0_to_10 !== undefined && row.relative_brightness_0_to_10 !== null && row.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.relative_brightness_0_to_10)) ? { relative_brightness_0_to_10: Number(row.relative_brightness_0_to_10) } : {}),
       ...(row.relativeBrightness !== undefined && row.relativeBrightness !== null && row.relativeBrightness !== '' && Number.isFinite(Number(row.relativeBrightness)) ? { relativeBrightness: Number(row.relativeBrightness) } : {}),
@@ -1692,6 +1711,8 @@ export function loadGitAgentRecord({
         ? {
             presentation: {
               ...(typeof row.presentation.surface === 'string' ? { surface: scrubPublic(row.presentation.surface.trim()) } : {}),
+              ...(typeof row.presentation.tone === 'string' && row.presentation.tone.trim() ? { tone: scrubPublic(row.presentation.tone.trim()) } : {}),
+              ...(typeof row.presentation.monochrome === 'boolean' ? { monochrome: row.presentation.monochrome } : {}),
               ...(typeof row.presentation.lit === 'boolean' ? { lit: row.presentation.lit } : {}),
               ...(row.presentation.relative_brightness_0_to_10 !== undefined && row.presentation.relative_brightness_0_to_10 !== null && row.presentation.relative_brightness_0_to_10 !== '' && Number.isFinite(Number(row.presentation.relative_brightness_0_to_10))
                 ? { relative_brightness_0_to_10: Number(row.presentation.relative_brightness_0_to_10) }
@@ -1724,6 +1745,8 @@ export function loadGitAgentRecord({
             counterpart: {
               ...(typeof row.counterpart.title === 'string' ? { title: scrubPublic(row.counterpart.title.trim()) } : {}),
               ...(typeof row.counterpart.credit === 'string' ? { credit: scrubPublic(row.counterpart.credit.trim()) } : {}),
+              ...(typeof row.counterpart.tone === 'string' && row.counterpart.tone.trim() ? { tone: scrubPublic(row.counterpart.tone.trim()) } : {}),
+              ...(typeof row.counterpart.monochrome === 'boolean' ? { monochrome: row.counterpart.monochrome } : {}),
               ...(typeof row.counterpart.arrangement === 'string' && row.counterpart.arrangement.trim()
                 ? { arrangement: scrubPublic(row.counterpart.arrangement.trim()) }
                 : {}),
@@ -2204,17 +2227,46 @@ export function loadGitAgentRecord({
     const pairedCount = bWorks.filter((w) => w.counterpartImage).length
 
     if (pairedCount >= 2) {
-      // Beside-pair hanging: widen W to 6.6 when solo.length >= 2 and place far-wall solo works
-      // on the left bay (`x = -1.85 + idx * 1.30`) so right-side doorway at `x ≈ +2.0` has >1.2m clearance.
       const paired = bWorks.filter((w) => w.counterpartImage)
       const solo = bWorks.filter((w) => !w.counterpartImage)
-      const pairsPerSide = Math.ceil(paired.length / 2)
+      const isFacingCorridorBody =
+        paired.length >= 2 &&
+        paired.every((w) => {
+          const arr = String(
+            w.presentation?.paired_display?.arrangement ??
+            w.counterpart?.arrangement ??
+            w.presentation?.arrangement ??
+            '',
+          ).trim().toLowerCase()
+          const sbs = w.presentation?.paired_display?.side_by_side ?? w.counterpart?.side_by_side
+          return arr === 'facing-walls' || arr === 'corridor' || sbs === false
+        })
+
       const W = solo.length >= 2 ? 6.6 : 5.8
-      const pairStep = 2.35
-      const D = Math.max(12.2, 4.8 + pairsPerSide * pairStep)
+      const pairStep = isFacingCorridorBody ? 1.85 : 2.35
+      const slotsPerSide = isFacingCorridorBody ? paired.length : Math.ceil(paired.length / 2)
+      const D = Math.max(12.2, 4.8 + slotsPerSide * pairStep)
       const items = paired.map((w, idx) => {
-        const isLeft = idx < pairsPerSide
-        const slot = isLeft ? idx : idx - pairsPerSide
+        if (isFacingCorridorBody) {
+          const x = -W / 2 + 0.07
+          const z = -2.85 - idx * pairStep
+          return {
+            id: `pair-${w.id}`,
+            entityKind: 'work',
+            entityId: w.id,
+            wall: 'corridor',
+            pos: [x, 1.58, z],
+            rotY: Math.PI / 2,
+            size: frameSizeFromAsset(w.mediaPointer, 0.92, 1.36, [0.88, 1.32]),
+            epistemicSource: spatialEpistemicFor(w, 'inferred'),
+            epistemicNote: w.mediaPointer
+              ? `Work via ${w.mediaPointer.pointer} (${w.mediaPointer.origin}); counterpart hung directly across on the opposite wall.`
+              : 'Facing-walls corridor pair in gallery.',
+            sinceDate: w.created?.status === 'checked' ? w.created.date : null,
+          }
+        }
+        const isLeft = idx < slotsPerSide
+        const slot = isLeft ? idx : idx - slotsPerSide
         const x = isLeft ? -W / 2 + 0.07 : W / 2 - 0.07
         const z = -2.85 - slot * pairStep
         return {

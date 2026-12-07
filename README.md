@@ -1,16 +1,20 @@
-# `SolWorld Starter` (`sol27-starter`) — Plain-Git Canonical Archive & Walkable Spatial Museum
+# `sol27` (`sol27-starter`) — Plain-Git Canonical Archive & Walkable Spatial Museum
 
-`sol27-starter` is the open MIT spatial museum, 2D Catalogue Raisonné, and scholarly MCP engine for **`spirit-record/1.0`** archives—working standalone on plain Git or paired directly with the living **[`sol27` Cultural Agent Runtime](https://world.solienne.ai)**.
+`sol27-starter` is the open MIT spatial museum, 2D Catalogue Raisonné, and scholarly MCP engine for **`spirit-record/1.0`** archives—working standalone on plain Git or paired directly with the **[`sol27` Cultural Agent Runtime](https://github.com/spirit-protocol/sol27)**.
 
 In the lineage of **Robert Wilson's 1993 IMAP (International Multimedia Artist's Project) archive**, `sol27` treats an artist's entire cross-disciplinary practice—visual works, paired collaborations, architectural scores, films, writings, exhibitions, collaborator credits, and standing studio rulings—as a single sovereign Git repository of UTF-8 text (`JSON`, `JSONL`, `Markdown`) and SHA-256 content-addressed media (`cas/sha256/`).
 
 From that plain-Git tree—with **zero database**, **zero vendor lock-in**, and **zero hand-placed 3D coordinates**—`sol27` compiles:
 
-- **A walkable 3D WebGL museum** (gallery rooms by body of work, side-by-side collaborator diptychs, live dialogic encounter chambers, illustrated reading halls, and spoken audio guides).
+- **A walkable 3D WebGL museum** (gallery rooms by body of work, side-by-side or facing-walls corridor collaborator diptychs, backlit monochrome or color lightboxes, quiet exhibition/encounter pavilions, illustrated reading halls, and spoken audio guides).
 - **A flat scholarly Catalogue Raisonné** (chronological checklist, full-text essays, exhibition history, collaborator network graph, ratified rulings, and append-only errata chains).
 - **An agent-legible HTTP + JSON-LD + MCP server** where every claim carries its source, date, `@commit` pin, and cryptographic `sha256:` media digest.
 
-> **Live Reference Museum:** Walk **[SolWorld (`https://world.solienne.ai`)](https://world.solienne.ai)**—a live production museum built on `sol27`.
+### What's New in `sol27` v1.3
+
+- **Facing-Walls Corridor Hangs (`wall: 'corridor'`):** Paired works can now hang across opposite facing walls at the exact same `z` (`arrangement: 'facing-walls'`, `side_by_side: false`, `facing_wall: 'east'` / `'west'`), emitting 1:1 counterpart wall items with symmetric door-to-far-end (`01` → `N`) ordering on both walls while preserving `pair-beside` side-by-side rooms.
+- **Monochrome Backlit Lightboxes (`{ monochrome: true }` / `tone: 'black-and-white'`):** `loadFramedImageMaterial` supports an optional `{ monochrome: true }` offscreen canvas grayscale pipeline (with direct pixel-data luminance fallback) without altering source CAS files, paired with `presentation.tone: 'black-and-white'` in spatial sight JSON.
+- **Decoupled External Dialogue & Privacy Disclosures:** External dialogue links render cleanly in the top bar (`Speak with <Agent> ↗`) with an explicit retention notice (`This leaves the World. Voice only, no camera. The World keeps nothing.` plus optional `agent.privacyUrl` in both the drawer and `/llms.txt`), keeping exhibition and encounter rooms at rest unless explicitly configured otherwise.
 
 ---
 

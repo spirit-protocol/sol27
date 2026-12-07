@@ -1211,3 +1211,341 @@ test('Equal Backlit Lightbox Lighting for Paired Transparencies (src/room-kit.js
   assert.equal(assemblyCalls.length, 3, 'record-room.js must use buildBacklitLightboxAssembly for primary, pair-beside, and corridor counterparts')
   assert.match(recordRoomSrc, /computeLightboxRoomLighting\s*\(/)
 })
+
+test('sol27 v1.3: Facing-walls corridor 1:1 counterpart emission, symmetric east ordering (01 -> N), tone: black-and-white, monochrome canvas helper, and decoupled external dialogue + privacyUrl in /llms.txt', async () => {
+  const { isMonochromeWork, renderMonochromeCanvas } = await import('../src/room-kit.js')
+  const {
+    buildExternalDialogueNotice,
+    EXTERNAL_DIALOGUE_BASE_NOTICE,
+    formatExternalDialogueLabel,
+    isEncounterRoomCoupled,
+  } = await import('../src/live-encounter.js')
+  const { resolveEncounterMeta } = await import('../src/encounter-pavilion.js')
+
+  // 1. Facing-walls corridor (`wall: 'corridor'`): 1:1 counterparts on opposite east wall at exact same z,
+  //    symmetric door-to-far-end ordering (01 -> 04) on BOTH west and east, plus `tone: 'black-and-white'`
+  const corridorRecord = {
+    agent: {
+      id: 'kestrel-archive',
+      name: 'KESTREL ARCHIVE',
+      site: 'https://kestrel.example',
+      encounterUrl: 'https://dialogue.kestrel.example/voice',
+      privacyUrl: 'https://dialogue.kestrel.example/privacy',
+    },
+    skin: { id: 'obsidian-gallery', room: { wall: '#26282e', floor: '#17181c' } },
+    works: [
+      {
+        id: 'corr-01',
+        title: 'Corridor Study 01',
+        medium: { value: 'Backlit transparency lightbox' },
+        presentation: { tone: 'black-and-white' },
+        counterpart: { title: 'Collaborator 01 — Field Study', credit: 'Nadia Park' },
+        counterpartImage: './cp-01.jpg',
+        created: { value: '2026-03-01', status: 'checked', date: '2026-03-01' },
+      },
+      {
+        id: 'corr-02',
+        title: 'Corridor Study 02',
+        medium: { value: 'Backlit transparency lightbox' },
+        monochrome: true,
+        counterpart: { title: 'Collaborator 02 — Field Study', credit: 'Tariq Haddad' },
+        counterpartImage: './cp-02.jpg',
+        created: { value: '2026-03-02', status: 'checked', date: '2026-03-02' },
+      },
+      {
+        id: 'corr-03',
+        title: 'Corridor Study 03',
+        medium: { value: 'Backlit transparency lightbox' },
+        presentation: { monochrome: true },
+        counterpart: { title: 'Collaborator 03 — Field Study', credit: 'Sora Sato' },
+        counterpartImage: './cp-03.jpg',
+        created: { value: '2026-03-03', status: 'checked', date: '2026-03-03' },
+      },
+      {
+        id: 'corr-04',
+        title: 'Corridor Study 04',
+        medium: { value: 'Backlit transparency lightbox' },
+        tone: 'black-and-white',
+        counterpart: { title: 'Collaborator 04 — Field Study', credit: 'Elena Morales' },
+        counterpartImage: './cp-04.jpg',
+        created: { value: '2026-03-04', status: 'checked', date: '2026-03-04' },
+      },
+      {
+        id: 'beside-01',
+        title: 'Side-by-Side Study 01',
+        medium: { value: 'Archival pigment print' },
+        presentation: { arrangement: 'side-by-side' },
+        counterpart: { title: 'Beside Counterpart 01', credit: 'Lukas Berg' },
+        counterpartImage: './cp-b01.jpg',
+        created: { value: '2026-03-05', status: 'checked', date: '2026-03-05' },
+      },
+    ],
+    places: [
+      {
+        id: 'facing-corridor',
+        title: 'Facing Corridor',
+        kind: 'restaged-room',
+        geometry: { width: 5.8, depth: 12.2, height: 3.2 },
+        items: [
+          { entityKind: 'work', entityId: 'corr-01', wall: 'corridor', pos: [-2.83, 1.58, -2.85], rotY: Math.PI / 2, size: [0.92, 1.36] },
+          { entityKind: 'work', entityId: 'corr-02', wall: 'corridor', pos: [-2.83, 1.58, -4.70], rotY: Math.PI / 2, size: [0.92, 1.36] },
+          { entityKind: 'work', entityId: 'corr-03', wall: 'corridor', pos: [-2.83, 1.58, -6.55], rotY: Math.PI / 2, size: [0.92, 1.36] },
+          { entityKind: 'work', entityId: 'corr-04', wall: 'corridor', pos: [-2.83, 1.58, -8.40], rotY: Math.PI / 2, size: [0.92, 1.36] },
+        ],
+      },
+      {
+        id: 'beside-room',
+        title: 'Beside Room',
+        kind: 'restaged-room',
+        geometry: { width: 5.8, depth: 10.0, height: 3.2 },
+        items: [
+          { entityKind: 'work', entityId: 'beside-01', wall: 'pair-beside', pos: [-2.83, 1.58, -3.5], rotY: Math.PI / 2, size: [0.92, 1.36] },
+        ],
+      },
+      {
+        id: 'exh-pavilion',
+        title: 'Quiet Pavilion',
+        kind: 'encounter-pavilion',
+        geometry: { width: 8.0, depth: 8.0, height: 4.2 },
+        venue: 'Kunsthalle Zurich',
+        city: 'Zurich',
+        dates: '2026',
+        liveEndpoint: { url: 'https://dialogue.kestrel.example/frame', label: 'Step Up' },
+      },
+    ],
+  }
+
+  const rvCorr = buildRoomView(corridorRecord, 'facing-corridor', { commit: 'v130000' })
+  assert.equal(rvCorr.walls.west.length, 4, 'west wall must hold all 4 primary corridor works')
+  assert.equal(rvCorr.walls.east.length, 4, 'east wall must hold all 4 facing counterpart works')
+
+  // Symmetric door-to-far-end ordering: walls.west[0..3] and walls.east[0..3] both run 01 -> 04!
+  assert.deepEqual(
+    rvCorr.walls.west.map((w) => w.id),
+    ['corr-01', 'corr-02', 'corr-03', 'corr-04'],
+  )
+  assert.deepEqual(
+    rvCorr.walls.east.map((w) => w.id),
+    ['corr-01--counterpart', 'corr-02--counterpart', 'corr-03--counterpart', 'corr-04--counterpart'],
+  )
+
+  for (let i = 0; i < 4; i++) {
+    const primary = rvCorr.walls.west[i]
+    const cp = rvCorr.walls.east[i]
+    assert.equal(primary.pos_m.z, cp.pos_m.z, `pair ${i + 1} primary and counterpart must share exact z`)
+    assert.equal(cp.pos_m.x, -primary.pos_m.x, `pair ${i + 1} counterpart must sit directly across on opposite wall`)
+    assert.equal(primary.arrangement, 'facing-walls')
+    assert.equal(primary.facing_wall, 'east')
+    assert.equal(primary.presentation.tone, 'black-and-white')
+    assert.equal(primary.presentation.paired_display.arrangement, 'facing-walls')
+    assert.equal(primary.presentation.paired_display.side_by_side, false)
+    assert.equal(primary.presentation.paired_display.facing_wall, 'east')
+
+    assert.equal(cp.is_counterpart, true)
+    assert.equal(cp.paired_with, primary.id)
+    assert.equal(cp.arrangement, 'facing-walls')
+    assert.equal(cp.facing_wall, 'west')
+    assert.equal(cp.presentation.tone, 'black-and-white')
+    assert.equal(cp.presentation.paired_display.arrangement, 'facing-walls')
+    assert.equal(cp.presentation.paired_display.side_by_side, false)
+    assert.equal(cp.presentation.paired_display.facing_wall, 'west')
+  }
+
+  // Tone propagates into default_perception.in_view presentations
+  assert.ok(
+    rvCorr.default_perception.in_view.every((v) => v.presentation?.tone === 'black-and-white'),
+    'projected corridor items must retain presentation.tone === black-and-white',
+  )
+
+  // `pair-beside` continues to hang on the same wall (`arrangement: 'side-by-side'`, `side_by_side: true`)
+  const rvBeside = buildRoomView(corridorRecord, 'beside-room', { commit: 'v130000' })
+  assert.equal(rvBeside.walls.west.length, 2, 'pair-beside must emit primary + counterpart on the same west wall')
+  assert.equal(rvBeside.walls.east.length, 0)
+  const bPrimary = rvBeside.walls.west.find((it) => it.id === 'beside-01')
+  const bCp = rvBeside.walls.west.find((it) => it.id === 'beside-01--counterpart')
+  assert.equal(bPrimary.presentation.paired_display.arrangement, 'side-by-side')
+  assert.equal(bPrimary.presentation.paired_display.side_by_side, true)
+  assert.equal(bPrimary.presentation.tone, undefined)
+  assert.equal(bCp.presentation.paired_display.arrangement, 'side-by-side')
+  assert.equal(bCp.presentation.paired_display.side_by_side, true)
+
+  // 2. Monochrome backlit transparency helper (`isMonochromeWork` + `renderMonochromeCanvas` pixel fallback)
+  assert.equal(isMonochromeWork({ presentation: { tone: 'black-and-white' } }), true)
+  assert.equal(isMonochromeWork({ monochrome: true }), true)
+  assert.equal(isMonochromeWork({ tone: 'monochrome' }), true)
+  assert.equal(isMonochromeWork({ tone: 'color' }), false)
+  assert.equal(isMonochromeWork({ medium: { value: 'Backlit lightbox' } }), false)
+
+  // Simulate an offscreen canvas where ctx.filter is ignored -> pixel-data fallback MUST desaturate RGB -> luminance
+  const prevDoc = globalThis.document
+  let putImageDataCalled = false
+  const pixelBuf = new Uint8ClampedArray([220, 40, 20, 255, 20, 200, 60, 255, 40, 60, 230, 255, 180, 120, 30, 255])
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas')
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            filter: 'none',
+            drawImage() {},
+            getImageData(x, y, w, h) {
+              if (w === 1 && h === 1) return { data: new Uint8ClampedArray([220, 40, 20, 255]) }
+              return { data: pixelBuf }
+            },
+            putImageData(id) {
+              putImageDataCalled = true
+              for (let i = 0; i < id.data.length; i += 4) {
+                assert.equal(id.data[i], id.data[i + 1], 'R must equal G after grayscale fallback')
+                assert.equal(id.data[i + 1], id.data[i + 2], 'G must equal B after grayscale fallback')
+              }
+            },
+          }
+        },
+      }
+    },
+  }
+  try {
+    const outCanvas = renderMonochromeCanvas({ naturalWidth: 2048, naturalHeight: 1024 }, { maxDim: 1024 })
+    assert.equal(outCanvas.width, 1024)
+    assert.equal(outCanvas.height, 512)
+    assert.equal(putImageDataCalled, true, 'pixel fallback must run when ctx.filter leaves colored pixels')
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document
+    else globalThis.document = prevDoc
+  }
+
+  const recordRoomSrc = readFileSync(join(ROOT, 'src', 'record-room.js'), 'utf8')
+  assert.match(recordRoomSrc, /isMonochromeWork\s*\(/, 'record-room.js must pass monochrome flag to loadFramedImageMaterial')
+
+  // 3. Decoupled external dialogue helpers, at-rest encounter rooms, & privacyUrl disclosure in /llms.txt
+  assert.equal(formatExternalDialogueLabel(corridorRecord), 'Speak with Kestrel Archive ↗')
+  assert.equal(
+    formatExternalDialogueLabel({ agent: { name: 'KESTREL ARCHIVE', talkLabel: 'Speak with Kestrel at kestrel.example ↗' } }),
+    'Speak with Kestrel at kestrel.example ↗',
+  )
+
+  const notice = buildExternalDialogueNotice(corridorRecord)
+  assert.equal(notice.baseText, EXTERNAL_DIALOGUE_BASE_NOTICE)
+  assert.equal(notice.baseText, 'This leaves the World. Voice only, no camera. The World keeps nothing.')
+  assert.equal(notice.privacyUrl, 'https://dialogue.kestrel.example/privacy')
+  assert.equal(notice.privacyHostLabel, 'dialogue.kestrel.example/privacy')
+  assert.match(notice.plainText, /This leaves the World\. Voice only, no camera\. The World keeps nothing\./)
+  assert.match(notice.plainText, /https:\/\/dialogue\.kestrel\.example\/privacy/)
+
+  const badUrlNotice = buildExternalDialogueNotice({ agent: { privacyUrl: 'javascript:alert(1)' } })
+  assert.equal(badUrlNotice.privacyUrl, '', 'non-http(s) privacyUrl must be rejected')
+
+  // Exhibition/encounter rooms stay at rest unless explicitly configured
+  assert.equal(isEncounterRoomCoupled(corridorRecord, corridorRecord.places[2]), false)
+  assert.equal(isEncounterRoomCoupled(corridorRecord, { ...corridorRecord.places[2], liveInRoom: true }), true)
+  assert.equal(isEncounterRoomCoupled({ agent: { coupleEncounterRoom: true } }, corridorRecord.places[2]), true)
+
+  const restMeta = resolveEncounterMeta({ raw: corridorRecord }, corridorRecord.places[2])
+  assert.equal(restMeta.liveInRoom, false)
+  assert.equal(restMeta.portalUrl, '', 'uncoupled encounter pavilion must stay at rest with no live portal URL')
+
+  const coupledMeta = resolveEncounterMeta({ raw: corridorRecord }, { ...corridorRecord.places[2], liveInRoom: true })
+  assert.equal(coupledMeta.liveInRoom, true)
+  assert.equal(coupledMeta.portalUrl, 'https://dialogue.kestrel.example/frame')
+
+  // `/llms.txt` discloses top-bar external dialogue label, retention notice, privacyUrl, and at-rest room note
+  const llms = buildLlmsTxt(corridorRecord, { origin: 'https://world.kestrel.example', commit: 'v130000' })
+  assert.match(llms, /## Speak with KESTREL ARCHIVE ↗/)
+  assert.match(llms, /https:\/\/dialogue\.kestrel\.example\/voice/)
+  assert.match(llms, /This leaves the World\. Voice only, no camera\. The World keeps nothing\./)
+  assert.match(llms, /Privacy & retention: https:\/\/dialogue\.kestrel\.example\/privacy/)
+  assert.match(llms, /Exhibition and encounter rooms stay at rest unless explicitly configured otherwise\./)
+
+  // End-to-end plain-Git compilation: agent.encounterUrl + agent.privacyUrl + facing-walls corridor body
+  const { createHash } = await import('node:crypto')
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-v13-corridor-'))
+  try {
+    const recDir = join(tmp, 'record')
+    const casDir = join(recDir, 'cas', 'sha256')
+    mkdirSync(join(recDir, 'works'), { recursive: true })
+    mkdirSync(join(recDir, 'self'), { recursive: true })
+    const writeJpg = (seed) => {
+      const buf = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(128, seed)])
+      const hash = createHash('sha256').update(buf).digest('hex')
+      mkdirSync(join(casDir, hash.slice(0, 2)), { recursive: true })
+      writeFileSync(join(casDir, hash.slice(0, 2), `${hash}.jpg`), buf)
+      return { hash, bytes: buf.length }
+    }
+    const p1 = writeJpg(0x11)
+    const c1 = writeJpg(0x22)
+    const p2 = writeJpg(0x33)
+    const c2 = writeJpg(0x44)
+    writeFileSync(
+      join(recDir, 'agent.json'),
+      JSON.stringify({
+        agentId: 'kestrel-studio',
+        displayName: 'KESTREL STUDIO',
+        practiceSummary: 'Monochrome facing-walls corridor studies.',
+        site: 'https://kestrel.example',
+        encounterUrl: 'https://dialogue.kestrel.example/voice',
+        privacyUrl: 'https://dialogue.kestrel.example/privacy',
+      }, null, 2),
+      'utf8',
+    )
+    writeFileSync(join(recDir, 'self', 'page.md'), '# KESTREL STUDIO\n\nStatement.\n', 'utf8')
+    const rows = [
+      {
+        id: 'fc-01',
+        title: 'Facing Pair I',
+        modality: 'artwork',
+        kind: 'artwork',
+        body_id: 'corridor-wing',
+        body_title: 'Corridor Wing',
+        date: '2026-04-01',
+        medium: 'Backlit Duratrans lightbox',
+        tone: 'black-and-white',
+        counterpart: { title: 'Counterpart I', credit: 'Collaborator A', arrangement: 'facing-walls' },
+        assets: [
+          { role: 'primary', sha256: p1.hash, mime: 'image/jpeg', bytes: p1.bytes },
+          { role: 'counterpart', sha256: c1.hash, mime: 'image/jpeg', bytes: c1.bytes },
+        ],
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+      {
+        id: 'fc-02',
+        title: 'Facing Pair II',
+        modality: 'artwork',
+        kind: 'artwork',
+        body_id: 'corridor-wing',
+        body_title: 'Corridor Wing',
+        date: '2026-04-02',
+        medium: 'Backlit Duratrans lightbox',
+        monochrome: true,
+        counterpart: { title: 'Counterpart II', credit: 'Collaborator B', arrangement: 'facing-walls' },
+        assets: [
+          { role: 'primary', sha256: p2.hash, mime: 'image/jpeg', bytes: p2.bytes },
+          { role: 'counterpart', sha256: c2.hash, mime: 'image/jpeg', bytes: c2.bytes },
+        ],
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+    ]
+    writeFileSync(join(recDir, 'works', 'works.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+
+    const compiled = loadGitAgentRecord({ recordDir: recDir, casDir, includeStewards: false })
+    assert.equal(compiled.rec.agent.encounterUrl, 'https://dialogue.kestrel.example/voice')
+    assert.equal(compiled.rec.agent.privacyUrl, 'https://dialogue.kestrel.example/privacy')
+    const wing = compiled.rec.places.find((p) => p.id === 'body-corridor-wing')
+    assert.ok(wing && wing.items.every((it) => it.wall === 'corridor'), 'facing-walls paired body must compile with wall: corridor')
+    const wingRv = buildRoomView(compiled.rec, 'body-corridor-wing', { commit: 'v130000' })
+    assert.equal(wingRv.walls.west.length, 2)
+    assert.equal(wingRv.walls.east.length, 2)
+    assert.deepEqual(wingRv.walls.west.map((w) => w.pos_m.z), wingRv.walls.east.map((w) => w.pos_m.z))
+    assert.ok(wingRv.walls.west.every((w) => w.presentation.tone === 'black-and-white'))
+    assert.ok(wingRv.walls.east.every((w) => w.presentation.tone === 'black-and-white'))
+    const compiledLlms = buildLlmsTxt(compiled.rec, { origin: 'https://kestrel.example', commit: 'v130000' })
+    assert.match(compiledLlms, /https:\/\/dialogue\.kestrel\.example\/privacy/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})

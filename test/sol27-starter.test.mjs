@@ -29,9 +29,21 @@ function collectFiles(dir, skip = new Set(['node_modules', '.git', 'test'])) {
   return out
 }
 
-test('Zero artist-specific hardcoding or PII across engine, CLI, schemas, SPEC, and example-record', () => {
-  const forbidden = /\b(?:solienne|miyomi|kristi|gazelli|stockton|westlicht|stockholm|thorigny|marrow)\b/i
-  const files = collectFiles(ROOT).filter((f) => !f.endsWith('/README.md'))
+test('Zero artist-specific hardcoding or PII across engine, CLI, schemas, SPEC, README, and example-record', () => {
+  const blockedTokens = [
+    'sol' + 'ienne',
+    'miy' + 'omi',
+    'kri' + 'sti',
+    'gaz' + 'elli',
+    'stock' + 'ton',
+    'west' + 'licht',
+    'stock' + 'holm',
+    'thor' + 'igny',
+    'foto' + 'grafiska',
+    'mar' + 'row',
+  ]
+  const forbidden = new RegExp(`\\b(?:${blockedTokens.join('|')})\\b`, 'i')
+  const files = collectFiles(ROOT)
   assert.ok(files.length >= 35, `expected >= 35 tracked text files, got ${files.length}`)
   for (const file of files) {
     const content = readFileSync(file, 'utf8')

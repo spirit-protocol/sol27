@@ -15,6 +15,7 @@ import {
   createRoomScope,
   fitCanvasLine,
   isBacklitLightboxWork,
+  isMonochromeWork,
   loadFramedImageMaterial,
   makeCanvasTexture,
   makeLightboxGlowTexture,
@@ -414,7 +415,8 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
         : makeLoadingFrame(work.title, work.subtitle ?? '', skin, scope)
 
       const displayUrl = work.wallImage ?? work.image ?? work.counterpartWallImage ?? work.counterpartImage
-      const mat = loadFramedImageMaterial(displayUrl, fallback, iw, ih, scope)
+      const primaryMono = isMonochromeWork(work, item)
+      const mat = loadFramedImageMaterial(displayUrl, fallback, iw, ih, scope, primaryMono ? { monochrome: true } : null)
 
       if (item.wall === 'center-plinth') {
         const plinth = new THREE.Mesh(
@@ -537,12 +539,14 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
           const gap = iw / 2 + hw / 2 + 0.14
           const cp = new THREE.Group()
           cp.position.set(gap, -(ih - hh) * 0.08, isLightbox ? 0 : 0.008)
+          const cpMono = isMonochromeWork(work, item, { isCounterpart: true })
           const hMat = loadFramedImageMaterial(
             work.counterpartWallImage ?? work.counterpartImage,
             makeLoadingFrame(work.counterpartLabel ?? 'Counterpart', '', skin, scope),
             hw,
             hh,
             scope,
+            cpMono ? { monochrome: true } : null,
           )
           let hFace
           if (isLightbox) {
@@ -587,12 +591,14 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
           opp.rotation.y = -item.rotY
           const hw = isLightbox ? iw : iw * 0.56
           const hh = isLightbox ? ih : ih * 0.56
+          const oppMono = isMonochromeWork(work, item, { isCounterpart: true })
           const hMat = loadFramedImageMaterial(
             work.counterpartWallImage ?? work.counterpartImage,
             makeLoadingFrame(work.counterpartLabel ?? 'Subject', '', skin, scope),
             hw,
             hh,
             scope,
+            oppMono ? { monochrome: true } : null,
           )
           let hFace
           if (isLightbox) {

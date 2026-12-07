@@ -1,16 +1,19 @@
-// In-World Live Encounter Controller for sol27.
+// Decoupled External Dialogue & Optional Live Encounter Controller for sol27.
 //
 // Manages:
-//   - Resolving live encounter URLs from record.encounter.url, record.agent.encounterUrl,
-//     or non-talk encounter-pavilion places.
-//   - Syncing #btn-encounter label ("Talk to <Agent>" or custom talkLabel / pronouns)
-//     and #encountermodal aria-label ("Live Encounter with <Agent>").
-//   - Seated 3D bench camera pose + stand-up glide, clean "Sitting with <Agent>" header,
-//     visualViewport (--vvh / --vv-top) binding for mobile virtual keyboards, and
-//     handlePortalAction guarding role !== 'talk' && exhibitionRole !== 'talk'.
+//   - Resolving external dialogue URLs from record.encounter.url, record.agent.encounterUrl,
+//     or explicitly coupled encounter-pavilion places.
+//   - Syncing #btn-encounter label ("Speak with <Agent> ↗" or custom record.agent.talkLabel)
+//     and #encountermodal aria-label ("Speak with <Agent>").
+//   - Explicit privacy/retention notice ("This leaves the World. Voice only, no camera. The World keeps nothing."
+//     + optional record.agent.privacyUrl link) with exhibition/encounter rooms kept at rest
+//     unless explicitly configured otherwise (liveInRoom / coupleEncounterRoom).
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+
+export const EXTERNAL_DIALOGUE_BASE_NOTICE =
+  'This leaves the World. Voice only, no camera. The World keeps nothing.'
 
 function formatTalkDisplayName(record) {
   const raw = String(
@@ -26,6 +29,56 @@ function formatTalkDisplayName(record) {
       .replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
   }
   return raw
+}
+
+export function formatExternalDialogueLabel(record) {
+  const customTalkLabel = String(record?.agent?.talkLabel ?? '').trim()
+  if (customTalkLabel) return customTalkLabel
+  return `Speak with ${formatTalkDisplayName(record)} ↗`
+}
+
+export function buildExternalDialogueNotice(record) {
+  const rawPrivacyUrl = String(record?.agent?.privacyUrl ?? record?.encounter?.privacyUrl ?? '').trim()
+  const privacyUrl = /^https?:\/\//i.test(rawPrivacyUrl) ? rawPrivacyUrl : ''
+  const customNotice = String(record?.agent?.privacyNotice ?? record?.encounter?.privacyNotice ?? '').trim()
+  let privacyHostLabel = ''
+  if (privacyUrl) {
+    try {
+      const u = new URL(privacyUrl)
+      const path = u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, '')
+      privacyHostLabel = `${u.host.replace(/^www\./i, '')}${path}`
+    } catch {
+      privacyHostLabel = privacyUrl.replace(/^https?:\/\//i, '')
+    }
+  }
+  const parts = [EXTERNAL_DIALOGUE_BASE_NOTICE]
+  if (customNotice) parts.push(customNotice)
+  if (privacyUrl) parts.push(`See ${privacyUrl}.`)
+  return {
+    baseText: EXTERNAL_DIALOGUE_BASE_NOTICE,
+    customNotice,
+    privacyUrl,
+    privacyHostLabel,
+    plainText: parts.join(' '),
+  }
+}
+
+export function isEncounterRoomCoupled(record, place = null) {
+  if (
+    place?.liveInRoom === true ||
+    place?.coupleEncounterRoom === true ||
+    place?.encounter?.liveInRoom === true ||
+    place?.encounter?.coupleEncounterRoom === true
+  ) {
+    return true
+  }
+  if (
+    record?.agent?.coupleEncounterRoom === true ||
+    record?.encounter?.coupleRoom === true
+  ) {
+    return true
+  }
+  return false
 }
 
 export function createLiveEncounter({
@@ -165,9 +218,10 @@ export function createLiveEncounter({
   function syncHudButton() {
     const record = getRecord()
     const url = resolveLiveEncounterUrl()
-    const agentUpper = String(record?.agent?.name || record?.agent?.displayName || 'Artist').trim()
+    const labelText = formatExternalDialogueLabel(record)
+    const labelNoArrow = labelText.replace(/\s*↗$/, '').trim()
     if (modalEl) {
-      modalEl.setAttribute('aria-label', url ? `Live Encounter with ${agentUpper}` : 'Live Encounter')
+      modalEl.setAttribute('aria-label', url ? labelNoArrow : 'External Dialogue')
     }
     if (!btnEl) return
     if (!url) {
@@ -175,12 +229,7 @@ export function createLiveEncounter({
       return
     }
     btnEl.style.display = ''
-    const customTalkLabel = String(record?.agent?.talkLabel ?? '').trim()
-    const pronouns = String(record?.agent?.pronouns ?? '').trim().toLowerCase()
-    const labelText =
-      customTalkLabel ||
-      (pronouns.startsWith('she/') ? 'Talk to Her' : pronouns.startsWith('he/') ? 'Talk to Him' : `Talk to ${formatTalkDisplayName(record)}`)
-    btnEl.title = `Talk live with ${agentUpper} [E]`
+    btnEl.title = `${labelNoArrow} [E]`
     const dot = document.createElement('i')
     dot.className = 'live-dot'
     dot.setAttribute('aria-hidden', 'true')
@@ -227,7 +276,15 @@ export function createLiveEncounter({
       pauseGuideAudio?.()
       onBeforeOpen?.({ fromPopstate })
 
-      const encPlaceId = findEncounterPlaceId()
+      const record = getRecord()
+      const candidateEncPlaceId = findEncounterPlaceId()
+      const candidatePlace = candidateEncPlaceId
+        ? (record?.places ?? []).find((p) => p.id === candidateEncPlaceId) ?? null
+        : null
+      // Decoupled by default: top-bar external dialogue opens right where the visitor stands
+      // without teleporting into or coupling with exhibition/encounter rooms unless explicitly configured.
+      const coupled = isEncounterRoomCoupled(record, candidatePlace)
+      const encPlaceId = coupled ? candidateEncPlaceId : null
       const canUse3D =
         (typeof innerWidth !== 'undefined' && innerWidth > 760) ||
         (Boolean(hasRenderer?.()) && !isCardOpen?.() && !isViewing2DOpen?.())
@@ -268,9 +325,9 @@ export function createLiveEncounter({
         selectRoomInCard?.(encPlaceId, { push: true })
       }
 
-      const record = getRecord()
       const agentName = record?.agent?.name || record?.agent?.displayName || 'Artist'
-      modalEl.setAttribute('aria-label', `Live Encounter with ${agentName}`)
+      const labelNoArrow = formatExternalDialogueLabel(record).replace(/\s*↗$/, '').trim()
+      modalEl.setAttribute('aria-label', labelNoArrow)
 
       const bar = document.createElement('header')
       bar.className = 'enc-bar'
@@ -280,7 +337,7 @@ export function createLiveEncounter({
       dot.className = 'enc-dot'
       const tEl = document.createElement('span')
       tEl.className = 'enc-title'
-      tEl.textContent = `Sitting with ${agentName}`
+      tEl.textContent = labelNoArrow
       left.append(dot, tEl)
 
       const acts = document.createElement('div')
@@ -289,19 +346,35 @@ export function createLiveEncounter({
       ext.href = target
       ext.target = '_blank'
       ext.rel = 'noopener noreferrer'
-      ext.textContent = 'Full screen ↗'
+      let targetHost = ''
+      try { targetHost = new URL(target).host.replace(/^www\./i, '') } catch { targetHost = '' }
+      ext.textContent = targetHost ? `Open ${targetHost} ↗` : 'Open in new tab ↗'
       const cls = document.createElement('button')
       cls.type = 'button'
       cls.className = 'enc-stand-btn'
-      cls.innerHTML = 'Stand up <span class="kb-hint">[Esc]</span>'
+      cls.innerHTML = coupled ? 'Stand up <span class="kb-hint">[Esc]</span>' : 'Close <span class="kb-hint">[Esc]</span>'
       cls.addEventListener('click', () => closeLiveEncounter())
       acts.append(ext, cls)
       bar.append(left, acts)
 
+      const notice = buildExternalDialogueNotice(record)
       const disclosure = document.createElement('div')
       disclosure.className = 'enc-disclosure'
-      disclosure.textContent =
-        'Voice only (no camera) · What you say or type is kept by the service; if signed in, with your account.'
+      const leadText = notice.customNotice ? `${notice.baseText} ${notice.customNotice}` : notice.baseText
+      if (notice.privacyUrl) {
+        const privacyLink = document.createElement('a')
+        privacyLink.href = notice.privacyUrl
+        privacyLink.target = '_blank'
+        privacyLink.rel = 'noopener noreferrer'
+        privacyLink.textContent = notice.privacyHostLabel || notice.privacyUrl
+        disclosure.append(
+          document.createTextNode(`${leadText} — see `),
+          privacyLink,
+          document.createTextNode('.'),
+        )
+      } else {
+        disclosure.textContent = leadText
+      }
 
       const wrap = document.createElement('div')
       wrap.className = 'enc-frame-wrap'

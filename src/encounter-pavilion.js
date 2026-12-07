@@ -98,13 +98,21 @@ export function resolveEncounterMeta(store, placeDef) {
   const publicFacts = sanitizePublicFacts(rawFacts)
 
   const liveEndpoint = placeDef.liveEndpoint ?? enc.liveEndpoint ?? null
+  const liveInRoom = Boolean(
+    placeDef.liveInRoom === true ||
+    placeDef.coupleEncounterRoom === true ||
+    enc.liveInRoom === true ||
+    enc.coupleEncounterRoom === true ||
+    rec?.agent?.coupleEncounterRoom === true ||
+    rec?.encounter?.coupleRoom === true,
+  )
   const rawHref =
     (typeof liveEndpoint === 'string' ? liveEndpoint : liveEndpoint?.url) ??
     placeDef.href ??
     enc.href ??
     exh?.href ??
     ''
-  const portalUrl = resolvePortalUrl(rawHref, rec.agent)
+  const portalUrl = liveInRoom || isTalk ? resolvePortalUrl(rawHref, rec.agent) : ''
   const portalLabel =
     (typeof liveEndpoint === 'object' && liveEndpoint?.label) ||
     placeDef.portalLabel ||
@@ -118,6 +126,7 @@ export function resolveEncounterMeta(store, placeDef) {
     exhId,
     role,
     isTalk,
+    liveInRoom,
     title,
     venue,
     booth,
@@ -400,7 +409,9 @@ function makeTombstoneTex(meta, skin, agentName = 'Artist', scope = null) {
     ctx.font = `600 17px ${skin.fontMono}`
     const cta = meta.isTalk
       ? (meta.portalUrl ? `${meta.portalLabel.toUpperCase()}  ↗` : 'CLICK TO INSPECT')
-      : 'CLICK FRAME TO TALK  →'
+      : meta.liveInRoom
+        ? 'CLICK FRAME TO TALK  →'
+        : 'AT REST · CLICK TO INSPECT'
     ctx.fillText(fitCanvasLine(ctx, cta, maxW), padX, 366)
   }, scope)
 }
@@ -967,26 +978,39 @@ export function buildEncounterPavilion(store, placeDef, opts = {}) {
     stretcher.position.set(0, 0.16, 0)
     benchGroup.add(stretcher)
 
-    const seatLabel = `Sit & Talk to ${agentName}`
+    // Keep exhibition/encounter rooms at rest unless explicitly configured with liveInRoom / coupleEncounterRoom.
     const seatFocus = { x: 0, z: steleZ + 1.32, yaw: 0, pitch: 0.09 }
-    const makeSeatInteractable = (mesh) => ({
-      mesh,
-      kind: 'encounter-seat',
-      action: 'live-encounter',
-      id: placeDef.id,
-      exhibitionId: meta.exhId ?? placeDef.id,
-      title: seatLabel,
-      sub: meta.title,
-      focus: seatFocus,
-      seatedCamera,
-      portalUrl: meta.portalUrl || null,
-      maxDist: 12,
-    })
+    const restSub = [meta.venue, meta.city, meta.dates].filter(Boolean).join(' · ') || 'At rest'
+    const makeFrameInteractable = (mesh) =>
+      meta.liveInRoom
+        ? {
+            mesh,
+            kind: 'encounter-seat',
+            action: 'live-encounter',
+            id: placeDef.id,
+            exhibitionId: meta.exhId ?? placeDef.id,
+            title: `Speak with ${agentName}`,
+            sub: meta.title,
+            focus: seatFocus,
+            seatedCamera,
+            portalUrl: meta.portalUrl || null,
+            maxDist: 12,
+          }
+        : {
+            mesh,
+            kind: 'exhibition',
+            id: meta.exhId ?? placeDef.id,
+            exhibitionId: meta.exhId ?? placeDef.id,
+            title: meta.title || 'Encounter Pavilion',
+            sub: `At rest · ${restSub}`,
+            focus: seatFocus,
+            maxDist: 12,
+          }
 
     interactables.push(
-      makeSeatInteractable(apertureMesh),
-      makeSeatInteractable(tombMesh),
-      makeSeatInteractable(benchTop),
+      makeFrameInteractable(apertureMesh),
+      makeFrameInteractable(tombMesh),
+      makeFrameInteractable(benchTop),
     )
   }
 

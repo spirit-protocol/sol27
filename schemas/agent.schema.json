@@ -91,7 +91,32 @@
     "encounterUrl": {
       "type": "string",
       "format": "uri",
-      "description": "Optional live dialogic encounter endpoint."
+      "description": "Optional external live dialogue endpoint launched from the top bar."
+    },
+    "privacyUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "description": "Optional public privacy and retention policy URL displayed alongside external dialogue notices and in /llms.txt."
+    },
+    "privacyNotice": {
+      "type": "string",
+      "maxLength": 400,
+      "description": "Optional additional retention or privacy disclosure appended after the base external dialogue notice."
+    },
+    "talkLabel": {
+      "type": "string",
+      "maxLength": 80,
+      "description": "Optional explicit top-bar external dialogue button label (defaults to 'Speak with <Agent> ↗')."
+    },
+    "pronouns": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "Optional artist pronouns."
+    },
+    "coupleEncounterRoom": {
+      "type": "boolean",
+      "description": "When true, explicitly couples top-bar dialogue to an in-world encounter room. Defaults to false (exhibition/encounter rooms stay at rest)."
     },
     "publicCredits": {
       "type": "array",

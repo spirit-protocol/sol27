@@ -136,7 +136,43 @@ export function applyCoverFraming(tex, frameW = 1, frameH = 1) {
   }
 }
 
-export function loadFramedImageMaterial(url, fallbackTex, frameW = 1, frameH = 1, scope = null) {
+export function renderMonochromeCanvas(img, { maxDim = 1024, contrast = 1.06 } = {}) {
+  if (!img || typeof document === 'undefined') return img
+  const natW = img.naturalWidth || img.width || 512
+  const natH = img.naturalHeight || img.height || 512
+  const scale = Math.min(1, maxDim / Math.max(natW, natH))
+  const w = Math.max(1, Math.round(natW * scale))
+  const h = Math.max(1, Math.round(natH * scale))
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const ctx = c.getContext('2d')
+  if (!ctx) return img
+  try {
+    ctx.filter = `grayscale(100%) contrast(${contrast})`
+    ctx.drawImage(img, 0, 0, w, h)
+    ctx.filter = 'none'
+    // Fallback check: if runtime/browser ignores ctx.filter, desaturate pixel data directly
+    const probe = ctx.getImageData(Math.floor(w / 2), Math.floor(h / 2), 1, 1).data
+    if (Math.abs(probe[0] - probe[1]) > 4 || Math.abs(probe[1] - probe[2]) > 4) {
+      const id = ctx.getImageData(0, 0, w, h)
+      const d = id.data
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = Math.min(
+          255,
+          Math.max(0, Math.round((0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] - 128) * contrast + 128)),
+        )
+        d[i] = d[i + 1] = d[i + 2] = lum
+      }
+      ctx.putImageData(id, 0, 0)
+    }
+    return c
+  } catch {
+    return img
+  }
+}
+
+export function loadFramedImageMaterial(url, fallbackTex, frameW = 1, frameH = 1, scope = null, opts = null) {
   if (fallbackTex && scope) scope.trackTexture(fallbackTex)
   const mat = new THREE.MeshBasicMaterial({ map: fallbackTex ?? null, toneMapped: false })
   if (!url || scope?.isDisposed?.()) return mat
@@ -147,7 +183,8 @@ export function loadFramedImageMaterial(url, fallbackTex, frameW = 1, frameH = 1
     scope?.untrackImage?.(img)
     if (scope?.isDisposed?.()) return
     if (mat.map) { scope?.untrackTexture?.(mat.map); mat.map.dispose?.() }
-    const tex = new THREE.Texture(img)
+    const source = opts?.monochrome ? renderMonochromeCanvas(img) : img
+    const tex = new THREE.Texture(source)
     tex.colorSpace = THREE.SRGBColorSpace
     tex.minFilter = THREE.LinearMipmapLinearFilter
     tex.magFilter = THREE.LinearFilter
@@ -239,6 +276,38 @@ function claimValText(v) {
     return Object.values(v).filter((x) => typeof x === 'string').join(' ').trim()
   }
   return ''
+}
+
+const MONOCHROME_TONE_SET = new Set([
+  'black-and-white',
+  'b&w',
+  'bw',
+  'monochrome',
+  'grayscale',
+  'greyscale',
+])
+
+export function isMonochromeWork(work, item = null, { isCounterpart = false } = {}) {
+  if (!work && !item) return false
+  const cpObj =
+    (item?.counterpart && typeof item.counterpart === 'object' ? item.counterpart : null) ??
+    (work?.counterpart && typeof work.counterpart === 'object' ? work.counterpart : null)
+  const rawTone = isCounterpart
+    ? (cpObj?.tone ?? item?.presentation?.tone ?? item?.tone ?? work?.presentation?.tone ?? work?.tone)
+    : (item?.presentation?.tone ?? item?.tone ?? work?.presentation?.tone ?? work?.tone)
+  if (typeof rawTone === 'string' && rawTone.trim()) {
+    const key = rawTone.trim().toLowerCase().replace(/\s+/g, '-')
+    if (MONOCHROME_TONE_SET.has(key)) return true
+    if (key === 'color' || key === 'colour' || key === 'full-color' || key === 'full-colour') return false
+  }
+  const explicitMono = [
+    isCounterpart ? cpObj?.monochrome : undefined,
+    item?.presentation?.monochrome,
+    item?.monochrome,
+    work?.presentation?.monochrome,
+    work?.monochrome,
+  ].find((v) => typeof v === 'boolean')
+  return explicitMono === true
 }
 
 export function isBacklitLightboxWork(work, item = null) {
