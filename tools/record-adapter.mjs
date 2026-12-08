@@ -71,6 +71,10 @@ export {
 } from './record/universal-compiler.mjs'
 
 export {
+  SPATIAL_PACK_VERSION,
+  stemSearchToken,
+  tokenizeNaturalQuery,
+  matchNaturalQuery,
   findPlacement,
   buildRecordEntityJsonLd,
   buildRecordLineage,

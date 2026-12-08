@@ -41,6 +41,7 @@ import {
   filterSelfFocusedPublicFacts,
   hasValidHybridConsent,
   isClaimAllowedForMode,
+  isCommercialClaimAttribute,
   isCrossingOrExcludedWork,
   isEmbargoedExhibition,
   isEmbargoedSlug,
@@ -802,6 +803,16 @@ export function loadGitAgentRecord({
     }
     return val
   }
+  const scrubPublishedValue = (val) => {
+    if (typeof val === 'string') return scrubRetiredPublicCopy(scrubPublished(val))
+    if (Array.isArray(val)) return val.map(scrubPublishedValue)
+    if (val && typeof val === 'object') {
+      const out = {}
+      for (const [k, v] of Object.entries(val)) out[k] = scrubPublishedValue(v)
+      return out
+    }
+    return val
+  }
 
   // Finalize public/stewards claims after heldExhibitionSlugs & embargoedVenuePatterns are known
   const supersededClaimIds = new Set(
@@ -819,11 +830,11 @@ export function loadGitAgentRecord({
       if (heldExhibitionSlugs.has(subjSlug)) continue
       if (objectMatchesEmbargo(c, embargoedVenuePatterns)) continue
     }
-    const cid = typeof c.claim_id === 'string' && c.claim_id.trim() ? c.claim_id.trim() : ''
+    const cid = typeof (c.claim_id ?? c.id) === 'string' && String(c.claim_id ?? c.id).trim() ? String(c.claim_id ?? c.id).trim() : ''
     if (cid) allowedRawClaimById.set(cid, c)
   }
   const visibleClaims = rawClaims
-    .map((c) => sanitizePublicClaimRow(c, { includeStewards, heldExhibitionSlugs, supersededClaimIds }))
+    .map((c) => sanitizePublicClaimRow(c, { includeStewards, heldExhibitionSlugs, supersededClaimIds, privacyPatterns, embargoedVenuePatterns }))
     .filter((c) => Boolean(c) && (includeStewards || !objectMatchesEmbargo(c, embargoedVenuePatterns)))
 
   // ── 3B. Relations (relations/relations.jsonl with fallback to memory/relations.jsonl; NEVER people/) ──
@@ -1297,6 +1308,7 @@ export function loadGitAgentRecord({
       }
 
       const roleMap = {
+        'co-creator': 'Co-creator',
         'emotional-trainer': 'Emotional trainer',
         'technical-trainer': 'Technical trainer',
         gallery: 'Presented by',
@@ -1308,10 +1320,27 @@ export function loadGitAgentRecord({
         'sitter-cohort': 'Subjects & counterpart photographers (sitters keep their photographs)',
         sitter: 'Subject & Counterpart Photographer (photograph stays theirs)',
       }
+      const isCoCreator = rawRole === 'co-creator' || allRelRoles.includes('co-creator')
       const roleLabel = roleMap[rawRole] ?? rel.role ?? 'Collaborator'
       const pid = addPerson(rel.id, rel.displayName, pKind, roleLabel, srcLabel)
       addWorkContrib(pid, roleLabel)
+      if (isCoCreator) {
+        const added = workContributors.find((c) => c.personId === pid)
+        if (added) added.coCreator = true
+      }
     }
+
+    const workMakingClaim = visibleClaims.find(
+      (c) =>
+        (slugify(c?.subject ?? c?.entityId ?? '', '') === wid || slugify(c?.subject ?? c?.entityId ?? '', '') === bodyId) &&
+        /^(?:making_and_hang|making_credit|credit_text)$/i.test(String(c?.attribute ?? c?.field ?? '')),
+    )
+    const rawRowCredit = row.credit_text ?? row.creditText
+    const workCreditText = typeof rawRowCredit === 'string' && rawRowCredit.trim()
+      ? scrubPublished(rawRowCredit.trim())
+      : typeof workMakingClaim?.value === 'string' && workMakingClaim.value.trim()
+        ? scrubPublishedValue(workMakingClaim.value.trim())
+        : null
 
     let workTitle = scrubRetiredPublicCopy(scrubPublic(row.title ?? wid))
     let workSubtitle = row.subtitle ? scrubRetiredPublicCopy(scrubPublic(row.subtitle)) : null
@@ -1352,6 +1381,7 @@ export function loadGitAgentRecord({
       title: workTitle,
       ...(workSubtitle ? { subtitle: workSubtitle } : {}),
       ...(typeof row.seriesContext === 'string' && row.seriesContext.trim() ? { seriesContext: scrubPublic(row.seriesContext.trim()) } : {}),
+      ...(workCreditText ? { creditText: workCreditText } : {}),
       medium: claim(
         explicitMedium || defaultMediumLabel,
         srcLabel,
@@ -1871,9 +1901,39 @@ export function loadGitAgentRecord({
     const title = (typeof row.title === 'string' && row.title.trim())
       ? scrubPublished(row.title.trim())
       : (factText.split(/[:.\n]/)[0].slice(0, 72) || rid)
-    const byId = row.decided_by
-      ? addPerson(row.decided_by, row.decided_by.toUpperCase(), row.decided_by === agent.id ? 'agent' : 'person', 'Ruling authority', 'rulings/register.jsonl')
+    const rawDecider = row.decided_by ?? row.decidedBy ?? (row.written_by && row.written_by !== 'self' ? row.by : null)
+    const decidedByRaw = typeof rawDecider === 'string' && rawDecider.trim() ? scrub(rawDecider.trim()) : null
+    const overruledBy = typeof (row.overruled_by ?? row.overruledBy) === 'string' && String(row.overruled_by ?? row.overruledBy).trim()
+      ? scrub(String(row.overruled_by ?? row.overruledBy).trim())
+      : null
+    const rawDissent = row.agentDissent ?? row.agent_dissent ?? row.dissent
+    const agentDissent = typeof rawDissent === 'string' && String(rawDissent).trim()
+      ? scrubPublished(String(rawDissent).trim())
+      : null
+    const rawRulingStatus = String(row.status ?? '').trim().toLowerCase()
+    const isOverruledOrNonSelf = Boolean(
+      row.overruled === true ||
+      (row.written_by && row.written_by !== 'self') ||
+      (decidedByRaw && decidedByRaw.toLowerCase() !== agent.id.toLowerCase() && decidedByRaw !== 'self') ||
+      overruledBy ||
+      rawRulingStatus === 'overruled' ||
+      agentDissent,
+    )
+    const attributionPrefix = isOverruledOrNonSelf
+      ? `${overruledBy || decidedByRaw || 'Steward'} ruling (${agent.name} position noted alongside)`
+      : null
+    const byId = decidedByRaw
+      ? addPerson(decidedByRaw, decidedByRaw === agent.id ? agent.name : String(decidedByRaw).toUpperCase(), decidedByRaw === agent.id ? 'agent' : 'person', 'Ruling authority', 'rulings/register.jsonl')
       : agent.id
+    const inlineSupersedesRefs = []
+    const supMatchRe = /\bsupersedes\s+([a-f0-9]{4,40}|R-\d+)\b/gi
+    let supM
+    while ((supM = supMatchRe.exec(factText)) !== null) {
+      const refCandidate = supM[1]
+      if (refCandidate.toLowerCase() !== String(rawRulingRef ?? '').toLowerCase() && !inlineSupersedesRefs.includes(refCandidate)) {
+        inlineSupersedesRefs.push(refCandidate)
+      }
+    }
     const rulingObj = {
       id: rid,
       ...(rawRulingRef ? { ref: rawRulingRef } : {}),
@@ -1882,7 +1942,16 @@ export function loadGitAgentRecord({
       ruling: factText,
       ...(summaryText ? { summary: summaryText } : {}),
       standing: row.standing !== false && row.status !== 'superseded' && row.status !== 'retired',
-      authorshipLayer: 'primary-agent',
+      written_by: row.written_by ?? (isOverruledOrNonSelf ? 'steward' : 'self'),
+      ...(decidedByRaw ? { decidedBy: decidedByRaw } : {}),
+      ...(isOverruledOrNonSelf ? { overruled: true, equalSizePosition: true } : {}),
+      ...(overruledBy ? { overruledBy } : {}),
+      ...(agentDissent ? { agentDissent } : {}),
+      ...(attributionPrefix ? { attributionPrefix } : {}),
+      ...(row.supersedes ? { supersedes: String(row.supersedes) } : {}),
+      ...(inlineSupersedesRefs.length ? { supersedesRefs: inlineSupersedesRefs } : {}),
+      ...((row.superseded_by ?? row.supersededBy) ? { supersededBy: String(row.superseded_by ?? row.supersededBy) } : {}),
+      authorshipLayer: isOverruledOrNonSelf ? 'steward-override' : 'primary-agent',
       byPersonId: byId,
       source: { label: row.source ?? 'rulings/register.jsonl', kind: 'record' },
       status: 'checked',
@@ -2145,6 +2214,30 @@ export function loadGitAgentRecord({
         status: 'checked',
       })
       noteDate(ex.opens, ex.role === 'talk' ? `${ex.title} · ${venueSummary}` : `${ex.title} opens — ${venueSummary}`, 10)
+    }
+  }
+
+  // Deduplicate mis-ID'd numbered manifesto duplicates (e.g. manifesto-126 whose title explicitly cites (#124) on the same date as manifesto-124)
+  {
+    const canonicalManByKey = new Set()
+    for (const t of texts) {
+      if (t.kind !== 'manifesto') continue
+      const idM = /^manifesto-(\d+)$/i.exec(String(t.id ?? ''))
+      const titleM = /\(#(\d+)\)/.exec(String(t.title ?? ''))
+      if (idM && (!titleM || Number(idM[1]) === Number(titleM[1]))) {
+        canonicalManByKey.add(`${Number(idM[1])}|${t.publishedDate ?? ''}`)
+      }
+    }
+    for (let i = texts.length - 1; i >= 0; i--) {
+      const t = texts[i]
+      if (t.kind !== 'manifesto') continue
+      const idM = /^manifesto-(\d+)(?:$|-)/i.exec(String(t.id ?? ''))
+      const titleM = /\(#(\d+)\)/.exec(String(t.title ?? ''))
+      if (idM && titleM && Number(idM[1]) !== Number(titleM[1])) {
+        if (canonicalManByKey.has(`${Number(titleM[1])}|${t.publishedDate ?? ''}`)) {
+          texts.splice(i, 1)
+        }
+      }
     }
   }
 
@@ -2608,9 +2701,28 @@ export function loadGitAgentRecord({
   }
 
   if (primaryWritingTexts.length > 0) {
+    const manList = primaryWritingTexts.filter((t) => t.kind === 'manifesto')
+    const edNums = manList
+      .map((t) => Number(
+        /\(#(\d+)\)/.exec(String(t.title ?? ''))?.[1] ??
+        /Edition\s+#(\d+)/i.exec(String(t.subtitle ?? ''))?.[1] ??
+        /^manifesto-(\d+)$/i.exec(String(t.id ?? ''))?.[1] ??
+        NaN,
+      ))
+      .filter((n) => Number.isFinite(n) && n >= 0)
+    const uniqueEdNums = new Set(edNums)
+    const minEd = edNums.length ? Math.min(...edNums) : 0
+    const maxEd = edNums.length ? Math.max(...edNums) : 0
+    const spanCount = uniqueEdNums.size > 0 ? (maxEd - minEd + 1) : 0
+    const notIndexed = spanCount > 0 ? Math.max(0, spanCount - uniqueEdNums.size) : 0
+    const otherWritings = primaryWritingTexts.length - manList.length
+    const autoPracticeLabel = manList.length > 0 && edNums.length > 0
+      ? `${primaryWritingTexts.length} writings · ${manList.length} manifestos (#${minEd}–#${maxEd}${notIndexed > 0 ? ` — ${notIndexed} not indexed here` : ''})${otherWritings > 0 ? ` · ${otherWritings} essays/dispatches` : ''}`
+      : null
     places.push({
       id: 'practice-hall',
       title: 'Writing',
+      ...(autoPracticeLabel ? { roomLabel: autoPracticeLabel } : {}),
       ...(manifestoOriginNote ? { manifestoOriginNote } : {}),
       kind: 'practice-hall',
       authorshipLayer: 'primary-agent',
@@ -2781,9 +2893,11 @@ export function loadGitAgentRecord({
 
   function resolveWalkStop(rawStop) {
     if (!rawStop || typeof rawStop !== 'object') return null
-    const kind = String(rawStop.kind ?? '').toLowerCase()
-    const rawId = String(rawStop.id ?? '').trim()
-    const customCaption = typeof rawStop.caption === 'string' && rawStop.caption.trim() ? scrubPublic(rawStop.caption.trim()) : null
+    const rawKind = String(rawStop.kind ?? (rawStop.placeId || rawStop.room ? 'place' : '')).toLowerCase()
+    const kind = rawKind === 'room' ? 'place' : rawKind
+    const rawId = String(rawStop.id ?? rawStop.placeId ?? rawStop.room ?? '').trim()
+    const rawCaption = rawStop.caption ?? rawStop.note
+    const customCaption = typeof rawCaption === 'string' && rawCaption.trim() ? scrubPublic(rawCaption.trim()) : null
     if (!rawId) return null
     const shortCommit = formatCommitPin(gitHead)
 
@@ -2950,23 +3064,28 @@ export function loadGitAgentRecord({
     entities: [{ id: agent.id, name: agent.name, kind: 'agent', layer: 'reviewed', body: 'self' }],
     sources: [{ id: 'git-record', ref: 'claims/claims.jsonl', layer: 'reviewed' }],
     claims: visibleClaims.map((c) => {
-      const cleanVal = scrubPublicValue(c.value)
+      const isComm = isCommercialClaimAttribute(c.attribute ?? c.field ?? c.predicate)
+      const cleanVal = isComm ? scrubPublicValue(c.value) : scrubPublishedValue(c.value)
+      const claimSources = Array.isArray(c.sources) && c.sources.length > 0
+        ? c.sources.map((s) => String(s ?? '').trim()).filter(Boolean)
+        : [c.source ?? 'claims/claims.jsonl']
       return {
-        id: c.claim_id ?? slugify(`${c.subject}-${c.attribute}`),
+        id: c.claim_id ?? c.id ?? slugify(`${c.subject ?? c.entityId ?? agent.id}-${c.attribute ?? c.field ?? 'claim'}`),
         body: 'self',
-        entity: c.subject ?? agent.id,
+        entity: c.subject ?? c.entityId ?? agent.id,
         entityName: agent.name,
         entityKind: 'agent',
-        predicate: c.attribute ?? 'claim',
+        predicate: c.attribute ?? c.field ?? 'claim',
         value: cleanVal,
-        valueText: typeof cleanVal === 'string' ? cleanVal : scrubPublic(String(cleanVal ?? '')),
+        valueText: typeof cleanVal === 'string' ? cleanVal : (isComm ? scrubPublic(String(cleanVal ?? '')) : scrubPublished(String(cleanVal ?? ''))),
         status: c.status === 'settled' ? 'checked' : (c.status ?? 'unverified'),
-        stated_by: c.author_kind ?? null,
-        sources: [c.source ?? 'claims/claims.jsonl'],
-        sourceDetails: [{ id: c.source ?? 'claims', ref: c.source ?? 'claims/claims.jsonl' }],
+        stated_by: c.author_kind ?? c.stated_by ?? null,
+        sources: claimSources,
+        sourceDetails: claimSources.map((src) => ({ id: src === 'claims/claims.jsonl' ? 'claims' : src, ref: src })),
         visibility: c.telling ?? 'public',
-        recorded_at: toIsoDate(c.ts_recorded, recordDate),
+        recorded_at: toIsoDate(c.ts_recorded ?? c.date, recordDate),
         supersedes: c.supersedes ?? null,
+        ...(c.recall_only ? { recall_only: true } : {}),
         retired_wordings: [],
         layer: 'reviewed',
         sourceFile: 'claims/claims.jsonl',

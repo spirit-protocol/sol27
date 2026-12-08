@@ -27,7 +27,7 @@ export const AXIS_META = {
   exhibition: {
     id: 'exhibition',
     label: 'Exhibitions',
-    subtitle: 'Shows, fairs, talks & encounters',
+    subtitle: 'Shows, fairs & encounters',
   },
   chronology: {
     id: 'chronology',
@@ -208,12 +208,19 @@ export function itemCountLabel(place, { texts = [], genSummary = null } = {}) {
     return facts > 0 ? `Live Installation · ${facts} notes` : 'Live Installation'
   }
   if (place.kind === 'practice-hall') {
-    const n = texts.filter((t) => t.kind !== 'self-canon').length
-    return `${n.toLocaleString()} texts`
+    const primaryTexts = texts.filter((t) => t.kind !== 'self-canon')
+    const manifestos = primaryTexts.filter((t) => t.kind === 'manifesto').length
+    const others = primaryTexts.length - manifestos
+    if (manifestos > 0) {
+      return others > 0
+        ? `${manifestos.toLocaleString()} manifestos · ${others.toLocaleString()} writings`
+        : `${manifestos.toLocaleString()} manifestos`
+    }
+    return `${primaryTexts.length.toLocaleString()} texts`
   }
   if (place.kind === 'archive-vault') {
     const n = Number(genSummary?.total ?? 0)
-    return n > 0 ? `${n.toLocaleString()} studio outputs` : 'Studio Archive'
+    return n > 0 ? `Outside walk · ${n.toLocaleString()} studio outputs` : 'Outside walk · Studio Archive'
   }
   if (place.kind === 'reading-room') {
     const n = place.readingLayers?.length ?? 0
@@ -426,7 +433,7 @@ function projectBodyAxis(rec) {
       ...(countOverride ? { countLabel: countOverride } : {}),
       ...(subOverride ? { subtitle: subOverride } : {}),
       ...(isViewing ? { badge: 'Screening' } : {}),
-      ...(isEncounter ? { badge: 'Live Encounter' } : {}),
+      ...(isEncounter ? { badge: 'Installation' } : {}),
       axis: 'body',
       isVirtual: false,
       targetPlaceId: p.id,

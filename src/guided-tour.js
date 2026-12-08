@@ -22,7 +22,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
 
 function storageGet(key) {
   try {
-    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage.getItem(key) : null
   } catch {
     return null
   }
@@ -30,7 +30,7 @@ function storageGet(key) {
 
 function storageSet(key, val) {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, val)
+    if (typeof window !== 'undefined' && window.localStorage) window.localStorage.setItem(key, val)
   } catch {
     // Ignore private-mode / sandboxed storage errors
   }

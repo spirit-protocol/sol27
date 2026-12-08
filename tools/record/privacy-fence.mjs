@@ -355,7 +355,21 @@ export function isRulingAllowedForMode(row, includeStewards = false) {
   const t = String(row.telling ?? '').trim()
   if (PRIVATE_SCOPE_RE.test(t)) return false
   if (!includeStewards) {
-    return isRowPublicRuling(row) && row.ratified === true && row.written_by === 'self'
+    if (!isRowPublicRuling(row) || row.ratified !== true) return false
+    if (row.written_by === 'self') return true
+    const rawStatus = String(row.status ?? '').trim().toLowerCase()
+    const isExplicitPublicOverride = Boolean(
+      row.overruled === true ||
+      row.overruled_by ||
+      row.overruledBy ||
+      rawStatus === 'overruled' ||
+      row.agentDissent ||
+      row.agent_dissent ||
+      row.dissent ||
+      (row.written_by === 'steward' &&
+        (row.decided_by || row.decidedBy || row.by || /override|against my ruling/i.test(String(row.fact ?? row.decision ?? '')))),
+    )
+    return isExplicitPublicOverride
   }
   if (isRowPublicRuling(row)) return true
   if (!t || t === 'stewards') return true
@@ -394,6 +408,12 @@ function scrubDeepValue(val, cleanFn, seen = new WeakSet()) {
   return out
 }
 
+export const COMMERCIAL_CLAIM_ATTR_RE = /^(?:price|prices|valuation|sale|sales|collector|collectors|invoice|note|edition_price|retail_price|asking_price)$/i
+
+export function isCommercialClaimAttribute(rawAttr) {
+  return COMMERCIAL_CLAIM_ATTR_RE.test(String(rawAttr ?? '').trim())
+}
+
 export function sanitizePublicClaimRow(
   row,
   {
@@ -408,7 +428,11 @@ export function sanitizePublicClaimRow(
   if (!row || typeof row !== 'object') return null
   if (!isClaimAllowedForMode(row, includeStewards)) return null
   const applyScrub = typeof scrub === 'function' ? scrub : (s) => scrubText(s, privacyPatterns)
-  const cleanStr = (s) => scrubRetiredPublicCopy(stripPrices(scrubStreetAddress(applyScrub(s))))
+  const shouldStripPrices = isCommercialClaimAttribute(row.attribute ?? row.field ?? row.predicate)
+  const cleanStr = (s) => {
+    const base = scrubStreetAddress(applyScrub(s))
+    return scrubRetiredPublicCopy(shouldStripPrices ? stripPrices(base) : base)
+  }
   if (!includeStewards) {
     if (isFalsyFlag(row.public)) return null
     if (row.claim_id && supersededClaimIds.has(String(row.claim_id).trim())) return null

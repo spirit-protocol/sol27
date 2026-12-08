@@ -29,6 +29,115 @@ const SAFE_GIT_REF_RE = /^(?:HEAD(?:~\d{1,3})?|[a-f0-9]{4,40})$/i
 const HEX_SHA_RE = /^[a-f0-9]{7,40}$/i
 const SHA256_EXTRACT_RE = /\/media\/(?:sha256|cas)\/([a-f0-9]{64})/i
 const PUBLIC_DIFF_PATHS = ['agent.json', 'practice.json', 'self/page.md', 'works/works.jsonl', 'spatial']
+export const SPATIAL_PACK_VERSION = '1.4.0'
+
+const SEARCH_STOPWORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'by', 'can', 'could', 'did', 'do', 'does',
+  'find', 'for', 'from', 'give', 'had', 'has', 'have', 'her', 'his', 'how', 'i', 'if', 'in',
+  'into', 'is', 'it', 'its', 'list', 'me', 'my', 'of', 'on', 'onto', 'or', 'our', 'say', 'says',
+  'she', 'show', 'so', 'tell', 'than', 'that', 'the', 'their', 'them', 'then', 'there', 'these',
+  'they', 'this', 'those', 'to', 'was', 'we', 'were', 'what', 'when', 'where', 'whether',
+  'which', 'who', 'whom', 'whose', 'why', 'will', 'with', 'would', 'you', 'your',
+])
+
+export function stemSearchToken(raw) {
+  let w = String(raw ?? '').toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '')
+  if (w.length < 4 || !/^[a-z]+$/.test(w)) return w
+  if (w.endsWith('ies') && w.length >= 5) return w.slice(0, -3)
+  if (w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') && !w.endsWith('is')) {
+    w = w.slice(0, -1)
+  }
+  if (w.length < 4) return w
+  if (w.endsWith('ing') && w.length >= 6) return w.slice(0, -3)
+  if ((w.endsWith('ire') || w.endsWith('iry')) && w.length >= 6) return w.slice(0, -1)
+  if (w.endsWith('ed') && w.length >= 5) return w.slice(0, -2)
+  if (w.endsWith('es') && w.length >= 5 && /(?:ches|shes|xes|zes|ses)$/.test(w)) return w.slice(0, -2)
+  if (w.endsWith('y') && w.length >= 6) return w.slice(0, -1)
+  return w
+}
+
+export function tokenizeNaturalQuery(rawQuery) {
+  const phrase = String(rawQuery ?? '').trim().toLowerCase()
+  if (!phrase) return { phrase: '', tokens: [], snippetAnchor: '' }
+  const rawParts = phrase
+    .split(/[\s/?!;()"'[\]{}<>]+/)
+    .map((p) => p.replace(/^[.,:]+|[.,:]+$/g, '').trim())
+    .filter(Boolean)
+  const buildEntry = (tok) => {
+    const noPrefix = tok.replace(/^[$€£¥#]+/, '')
+    const digitsNorm = noPrefix.replace(/(\d),(\d)/g, '$1$2')
+    const alphaCore = digitsNorm.replace(/[^a-z0-9]/g, '')
+    const stem = stemSearchToken(noPrefix)
+    return {
+      raw: tok,
+      clean: digitsNorm || tok,
+      alpha: alphaCore,
+      stem: stem && stem.length >= 3 ? stem : '',
+    }
+  }
+  const allTokens = rawParts.map(buildEntry).filter((e) => e.raw.length > 0)
+  const contentTokens = allTokens.filter((e) => {
+    const check = e.alpha || e.clean
+    return !SEARCH_STOPWORDS.has(check)
+  })
+  const tokens = contentTokens.length > 0 ? contentTokens : allTokens
+  return {
+    phrase,
+    tokens,
+    snippetAnchor: tokens[0]?.stem || tokens[0]?.clean || tokens[0]?.raw || '',
+  }
+}
+
+export function matchNaturalQuery(title, hay, parsed) {
+  const tokens = parsed?.tokens ?? []
+  if (!tokens.length) return { matched: true, score: 1, snippetNeedle: '' }
+  const lowTitle = String(title ?? '').toLowerCase()
+  const lowHay = `${lowTitle} ${String(hay ?? '').toLowerCase()}`
+  const normHay = lowHay.replace(/(\d),(\d)/g, '$1$2')
+  const normTitle = lowTitle.replace(/(\d),(\d)/g, '$1$2')
+
+  let exactHits = 0
+  let stemHits = 0
+  let score = 1
+  let firstMatchedNeedle = ''
+
+  for (const tok of tokens) {
+    const exactInTitle = lowTitle.includes(tok.raw) || (tok.clean && normTitle.includes(tok.clean))
+    const exactInHay = exactInTitle || lowHay.includes(tok.raw) || (tok.clean && normHay.includes(tok.clean))
+    if (exactInHay) {
+      exactHits++
+      score += exactInTitle ? 6 : 2.2
+      if (lowTitle.startsWith(tok.raw) || (tok.clean && normTitle.startsWith(tok.clean))) score += 3
+      if (!firstMatchedNeedle) firstMatchedNeedle = lowHay.includes(tok.raw) ? tok.raw : tok.clean
+      continue
+    }
+    const stemInTitle = Boolean(tok.stem && lowTitle.includes(tok.stem))
+    const stemInHay = stemInTitle || Boolean(tok.stem && lowHay.includes(tok.stem))
+    if (stemInHay) {
+      stemHits++
+      score += stemInTitle ? 4 : 1.4
+      if (!firstMatchedNeedle) firstMatchedNeedle = tok.stem
+    }
+  }
+
+  const totalMatched = exactHits + stemHits
+  const minRequired = tokens.length <= 2
+    ? tokens.length
+    : Math.max(2, Math.ceil(tokens.length * 0.6))
+  if (totalMatched < minRequired) {
+    return { matched: false, score: 0, snippetNeedle: '' }
+  }
+  if (totalMatched === tokens.length) score += 8
+  if (exactHits === tokens.length) score += 6
+  if (parsed.phrase && lowTitle === parsed.phrase) score += 12
+  else if (parsed.phrase && tokens.length >= 2 && lowHay.includes(parsed.phrase)) score += 8
+
+  return {
+    matched: true,
+    score: score + (lowHay.length > 0 ? 0.5 : 0),
+    snippetNeedle: firstMatchedNeedle || parsed.snippetAnchor,
+  }
+}
 
 function formatCommitPin(commit) {
   const s = String(commit ?? '').trim()
@@ -36,7 +145,9 @@ function formatCommitPin(commit) {
   return s || 'uncommitted'
 }
 
-function siteOriginFor(rec) {
+function siteOriginFor(rec, publicOrigin = '') {
+  const explicit = typeof publicOrigin === 'string' ? publicOrigin.trim() : ''
+  if (/^https?:\/\//i.test(explicit)) return explicit.replace(/\/+$/, '')
   const raw = typeof rec?.agent?.site === 'string' ? rec.agent.site.trim() : ''
   return /^https?:\/\//i.test(raw) ? raw.replace(/\/+$/, '') : ''
 }
@@ -172,16 +283,36 @@ export function findPlacement(rec, kind, id) {
   return null
 }
 
-export function buildRecordEntityJsonLd(built, kind, id) {
+function findClaimById(claims, rawId) {
+  const q = String(rawId ?? '').trim()
+  if (!q) return null
+  const qLow = q.toLowerCase()
+  const qSlug = slugify(q, '')
+  const qStripped = qSlug.replace(/^claim-/, '')
+  return (claims ?? []).find((c) => {
+    const cId = String(c.id ?? '').trim()
+    const cSlug = slugify(cId, '')
+    return (
+      cId === q ||
+      cId.toLowerCase() === qLow ||
+      (cSlug && cSlug === qSlug) ||
+      (qStripped && (cSlug === qStripped || cSlug === `claim-${qStripped}`))
+    )
+  }) ?? null
+}
+
+export function buildRecordEntityJsonLd(built, kind, id, { publicOrigin = '' } = {}) {
   const rec = built?.rec
   if (!rec) return null
   const commit = built?.sourceInfo?.gitHead ?? 'local'
   const shortCommit = formatCommitPin(commit)
-  const siteBase = siteOriginFor(rec)
+  const siteBase = siteOriginFor(rec, publicOrigin)
+  const allClaims = rec.claimsGraph?.claims ?? []
   const tableMap = {
     work: rec.works ?? [],
     text: rec.texts ?? [],
     ruling: rec.rulings ?? [],
+    claim: allClaims,
     person: rec.people ?? [],
     relation: rec.relations ?? [],
     witness: rec.witness ?? [],
@@ -194,6 +325,8 @@ export function buildRecordEntityJsonLd(built, kind, id) {
   let found = null
   if (kind === 'ruling') {
     found = findRulingByIdOrRef(rec.rulings, id)
+  } else if (kind === 'claim') {
+    found = findClaimById(allClaims, id)
   } else if (kind === 'person') {
     found = findPersonByIdOrRel(rec.people, id)
   } else if (kind === 'relation') {
@@ -222,7 +355,17 @@ export function buildRecordEntityJsonLd(built, kind, id) {
           ? (found.entityType === 'institution' ? 'Organization' : 'Person')
           : kind === 'exhibition'
             ? 'ExhibitionEvent'
-            : 'Thing'
+            : kind === 'ruling'
+              ? 'DigitalDocument'
+              : kind === 'claim'
+                ? 'Claim'
+                : kind === 'correction'
+                  ? 'CorrectionComment'
+                  : kind === 'place'
+                    ? 'Room'
+                    : kind === 'body'
+                      ? 'Collection'
+                      : 'Thing'
 
   const fragmentId = `#/${kind}/${canonicalId}`
   const atId = siteBase ? `${siteBase}/${fragmentId}` : fragmentId
@@ -236,15 +379,49 @@ export function buildRecordEntityJsonLd(built, kind, id) {
   }
 
   const topLevelProps = {
-    name: found.title ?? found.name ?? found.displayName ?? canonicalId,
+    name: kind === 'claim'
+      ? `${found.entity ?? rec.agent?.id ?? 'record'} · ${found.predicate ?? 'claim'}`
+      : (found.title ?? found.name ?? found.displayName ?? canonicalId),
   }
   if (kind === 'work') {
-    if (rec.agent?.name) {
-      topLevelProps.creator = {
-        '@type': 'Person',
-        name: rec.agent.name,
-        ...(siteBase && rec.agent.id ? { '@id': `${siteBase}/#/person/${rec.agent.id}` } : {}),
+    const agentCreator = rec.agent?.name
+      ? {
+          '@type': 'Person',
+          name: rec.agent.name,
+          ...(siteBase && rec.agent.id ? { '@id': `${siteBase}/#/person/${rec.agent.id}` } : {}),
+        }
+      : null
+    const coCreators = []
+    const contributorNodes = []
+    for (const c of found.provenance?.contributors ?? []) {
+      if (!c?.personId || c.personId === rec.agent?.id) continue
+      const p = findPersonByIdOrRel(rec.people, c.personId)
+      const pType = p?.entityType === 'institution' ? 'Organization' : 'Person'
+      const pName = p?.name ?? c.personId
+      const pId = p?.id ?? c.personId
+      const pAtId = siteBase ? `${siteBase}/#/person/${pId}` : undefined
+      contributorNodes.push({
+        '@type': pType,
+        name: pName,
+        ...(c.role ? { roleName: c.role } : {}),
+        ...(pAtId ? { '@id': pAtId } : {}),
+      })
+      if (c.coCreator === true || /\bco-creator\b/i.test(String(c.role ?? ''))) {
+        coCreators.push({
+          '@type': pType,
+          name: pName,
+          ...(pAtId ? { '@id': pAtId } : {}),
+        })
       }
+    }
+    if (agentCreator) {
+      topLevelProps.creator = coCreators.length > 0 ? [agentCreator, ...coCreators] : agentCreator
+    }
+    if (contributorNodes.length > 0) {
+      topLevelProps.contributor = contributorNodes
+    }
+    if (found.creditText) {
+      topLevelProps.creditText = found.creditText
     }
     if (found.created?.status === 'checked' && found.created.date) topLevelProps.dateCreated = found.created.date
     if (schemaType === 'VisualArtwork' && found.medium?.value) topLevelProps.artMedium = found.medium.value
@@ -286,9 +463,32 @@ export function buildRecordEntityJsonLd(built, kind, id) {
     if (found.role ?? found.roles?.[0]) topLevelProps.jobTitle = found.role ?? found.roles[0]
     if (found.url) topLevelProps.sameAs = found.url
   } else if (kind === 'ruling') {
+    topLevelProps.additionalType = 'https://spiritprotocol.io/schema/Ruling'
     if (found.date) topLevelProps.datePublished = found.date
     if (found.ruling) topLevelProps.text = found.ruling
     if (found.ref ?? found.id) topLevelProps.identifier = found.ref ?? found.id
+    if (found.byPersonId || found.decidedBy) {
+      const decider = findPersonByIdOrRel(rec.people, found.byPersonId ?? found.decidedBy)
+      topLevelProps.author = {
+        '@type': 'Person',
+        name: decider?.name ?? found.overruledBy ?? found.decidedBy ?? rec.agent?.name ?? canonicalId,
+      }
+    }
+  } else if (kind === 'claim') {
+    if (found.recorded_at) topLevelProps.datePublished = found.recorded_at
+    if (found.valueText) {
+      topLevelProps.text = found.valueText
+      topLevelProps.claimReviewed = found.valueText
+    }
+    topLevelProps.identifier = canonicalId
+    if (found.status) topLevelProps.creativeWorkStatus = found.status
+    if (found.sources?.[0]) topLevelProps.isBasedOn = found.sources[0]
+    if (found.stated_by) {
+      topLevelProps.author = {
+        '@type': 'Person',
+        name: found.stated_by === 'self' ? (rec.agent?.name ?? 'self') : found.stated_by,
+      }
+    }
   }
 
   const sanitizedEntity = kind === 'text'
@@ -313,8 +513,16 @@ export function buildRecordEntityJsonLd(built, kind, id) {
   }
 }
 
-export function buildRecordLineage(rec, id, baseLineage = null) {
+export function buildRecordLineage(rec, id, baseLineage = null, { publicOrigin = '' } = {}) {
   const base = baseLineage ?? { id, derivedFrom: [], derivedInto: [], siblingPosts: [] }
+  const siteBase = siteOriginFor(rec, publicOrigin)
+  const resolveMediaUrl = (rawUrl, sha) => {
+    const fallback = `./media/sha256/${sha}`
+    const u = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : fallback
+    if (/^https?:\/\//i.test(u)) return u
+    if (siteBase) return `${siteBase}/${u.replace(/^\.?\//, '')}`
+    return u
+  }
   const recordLinks = []
   const seenLink = new Set()
   const pushLink = (link) => {
@@ -347,7 +555,7 @@ export function buildRecordLineage(rec, id, baseLineage = null) {
         rel: a.role ? `media-${a.role}` : 'media-asset',
         ...(a.role ? { role: a.role } : {}),
         ...(a.mime ? { mime: a.mime } : {}),
-        ...(a.url ? { url: a.url } : { url: `./media/sha256/${sha}` }),
+        url: resolveMediaUrl(a.url, sha),
       })
     }
     if (typeof obj?.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(obj.sha256) && !seenSha.has(obj.sha256.toLowerCase())) {
@@ -358,6 +566,7 @@ export function buildRecordLineage(rec, id, baseLineage = null) {
         sha256: sha,
         pointer: `sha256:${sha}`,
         rel: 'content-digest',
+        url: resolveMediaUrl('', sha),
       })
     }
   }
@@ -454,6 +663,19 @@ export function buildRecordLineage(rec, id, baseLineage = null) {
           ...(corr.supersedesClaimId ? { supersedesClaimId: corr.supersedesClaimId } : {}),
         })
       }
+      for (const cl of rec.claimsGraph?.claims ?? []) {
+        const clSubj = slugify(cl.entity ?? '', '')
+        if (cl.entity === work.id || clSubj === work.id || (work.bodyId && clSubj === work.bodyId)) {
+          pushLink({
+            kind: 'claim',
+            id: cl.id,
+            rel: 'has-claim',
+            predicate: cl.predicate,
+            title: `${cl.entity} · ${cl.predicate}`,
+            ...(cl.recorded_at ? { date: cl.recorded_at } : {}),
+          })
+        }
+      }
     }
 
     const txt = (rec.texts ?? []).find((t) => t.id === id)
@@ -480,9 +702,16 @@ export function buildRecordLineage(rec, id, baseLineage = null) {
 
     // Claims & Errata supersession chains (e.g. lineage("claim-005") or lineage("claim-004"))
     const allClaims = rec.claimsGraph?.claims ?? []
-    const matchedClaim = allClaims.find((c) => c.id === id)
+    const matchedClaim = findClaimById(allClaims, id)
+    const claimLookupId = matchedClaim?.id ?? id
     const matchedCorrections = (rec.corrections ?? []).filter(
-      (c) => c.id === id || c.claimId === id || c.supersedesClaimId === id,
+      (c) =>
+        c.id === id ||
+        c.id === claimLookupId ||
+        c.claimId === id ||
+        c.claimId === claimLookupId ||
+        c.supersedesClaimId === id ||
+        c.supersedesClaimId === claimLookupId,
     )
     if (matchedClaim) {
       if (matchedClaim.supersedes) {
@@ -495,15 +724,18 @@ export function buildRecordLineage(rec, id, baseLineage = null) {
       }
       if (matchedClaim.entity) {
         const entId = matchedClaim.entity
-        const entKind = (rec.works ?? []).some((w) => w.id === entId)
+        const entSlug = slugify(entId, '')
+        const entKind = (rec.works ?? []).some((w) => w.id === entId || w.id === entSlug)
           ? 'work'
-          : (rec.exhibitions ?? []).some((e) => e.id === entId)
+          : (rec.exhibitions ?? []).some((e) => e.id === entId || e.id === entSlug)
             ? 'exhibition'
-            : (rec.texts ?? []).some((t) => t.id === entId)
-              ? 'text'
-              : (rec.rulings ?? []).some((r) => r.id === entId)
-                ? 'ruling'
-                : 'person'
+            : (rec.bodies ?? []).some((b) => b.id === entId || b.id === entSlug)
+              ? 'body'
+              : (rec.texts ?? []).some((t) => t.id === entId || t.id === entSlug)
+                ? 'text'
+                : findRulingByIdOrRef(rec.rulings, entId)
+                  ? 'ruling'
+                  : 'person'
         pushLink({ kind: entKind, id: entId, rel: 'claim-about' })
       }
     }
@@ -518,10 +750,10 @@ export function buildRecordLineage(rec, id, baseLineage = null) {
           after: corr.after?.text,
         })
       }
-      if (corr.supersedesClaimId && corr.supersedesClaimId !== id) {
+      if (corr.supersedesClaimId && corr.supersedesClaimId !== id && corr.supersedesClaimId !== claimLookupId) {
         pushLink({ kind: 'claim', id: corr.supersedesClaimId, rel: 'supersedes' })
       }
-      if (corr.claimId && corr.claimId !== id) {
+      if (corr.claimId && corr.claimId !== id && corr.claimId !== claimLookupId) {
         pushLink({ kind: 'claim', id: corr.claimId, rel: 'superseded-by' })
       }
       if (corr.targetKind && corr.targetId) {
@@ -529,11 +761,89 @@ export function buildRecordLineage(rec, id, baseLineage = null) {
       }
     }
 
-    // Ruling lineage (supports R-002 / ruling-002 / ruling-r-002)
+    // Ruling lineage (supports R-002 / ruling-002 / ruling-r-002, steward overrides, and supersedes chains)
     const ruling = findRulingByIdOrRef(rec.rulings, id)
     if (ruling) {
       const pl = findPlacement(rec, 'ruling', ruling.id)
       if (pl) pushLink({ kind: 'place', id: pl.placeId, rel: 'housed-in-room', title: pl.roomTitle, roomSlug: pl.roomSlug })
+      if (ruling.byPersonId || ruling.decidedBy) {
+        const decider = findPersonByIdOrRel(rec.people, ruling.byPersonId ?? ruling.decidedBy)
+        if (decider) {
+          pushLink({
+            kind: 'person',
+            id: decider.id,
+            ...(decider.relationId ? { relationId: decider.relationId } : {}),
+            rel: ruling.overruled ? 'overruled-by' : 'decided-by',
+            title: decider.name,
+          })
+        }
+      }
+      if (ruling.overruled && rec.agent?.id && ruling.byPersonId !== rec.agent.id) {
+        const selfPerson = findPersonByIdOrRel(rec.people, rec.agent.id)
+        pushLink({
+          kind: 'person',
+          id: selfPerson?.id ?? rec.agent.id,
+          rel: 'dissent-recorded-by',
+          title: selfPerson?.name ?? rec.agent.name ?? rec.agent.id,
+        })
+      }
+      const priorRefs = [
+        ...(ruling.supersedes ? [ruling.supersedes] : []),
+        ...(Array.isArray(ruling.supersedesRefs) ? ruling.supersedesRefs : []),
+      ]
+      for (const pRef of priorRefs) {
+        const priorRuling = findRulingByIdOrRef(rec.rulings, pRef)
+        if (priorRuling && priorRuling.id !== ruling.id) {
+          pushLink({
+            kind: 'ruling',
+            id: priorRuling.id,
+            ...(priorRuling.ref ? { ref: priorRuling.ref } : {}),
+            rel: 'supersedes',
+            title: priorRuling.title,
+            date: priorRuling.date,
+          })
+        }
+      }
+      if (ruling.supersededBy) {
+        const nextRuling = findRulingByIdOrRef(rec.rulings, ruling.supersededBy)
+        if (nextRuling && nextRuling.id !== ruling.id) {
+          pushLink({
+            kind: 'ruling',
+            id: nextRuling.id,
+            ...(nextRuling.ref ? { ref: nextRuling.ref } : {}),
+            rel: 'superseded-by',
+            title: nextRuling.title,
+            date: nextRuling.date,
+          })
+        }
+      }
+      for (const other of rec.rulings ?? []) {
+        if (other.id === ruling.id) continue
+        if (other.supersededBy && findRulingByIdOrRef([ruling], other.supersededBy)) {
+          pushLink({
+            kind: 'ruling',
+            id: other.id,
+            ...(other.ref ? { ref: other.ref } : {}),
+            rel: 'supersedes',
+            title: other.title,
+            date: other.date,
+          })
+        }
+        const otherPriorRefs = [
+          ...(other.supersedes ? [other.supersedes] : []),
+          ...(Array.isArray(other.supersedesRefs) ? other.supersedesRefs : []),
+        ]
+        if (otherPriorRefs.some((ref) => findRulingByIdOrRef([ruling], ref))) {
+          pushLink({
+            kind: 'ruling',
+            id: other.id,
+            ...(other.ref ? { ref: other.ref } : {}),
+            rel: 'superseded-by',
+            title: other.title,
+            date: other.date,
+          })
+        }
+      }
       for (const w of rec.works ?? []) {
         const refs = [
           w.consent?.rulingId,
@@ -547,6 +857,21 @@ export function buildRecordLineage(rec, id, baseLineage = null) {
       for (const corr of rec.corrections ?? []) {
         if (corr.targetKind === 'ruling' && corr.targetId === ruling.id) {
           pushLink({ kind: 'correction', id: corr.id, rel: 'superseded-by-erratum', date: corr.date })
+        }
+      }
+      for (const cl of allClaims) {
+        const srcText = (cl.sources ?? []).join(' ')
+        if (
+          cl.entity === ruling.id ||
+          (ruling.ref && (cl.entity === ruling.ref || srcText.includes(ruling.ref)))
+        ) {
+          pushLink({
+            kind: 'claim',
+            id: cl.id,
+            rel: 'referenced-by-claim',
+            predicate: cl.predicate,
+            title: `${cl.entity} · ${cl.predicate}`,
+          })
         }
       }
     }
@@ -712,6 +1037,7 @@ export function createSpatialRecordSource({
   allowHosts = [],
   viewingRoom = null,
   publicOnly = false,
+  publicOrigin = process.env.SOLWORLD_PUBLIC_ORIGIN ?? process.env.SOL27_PUBLIC_ORIGIN ?? '',
 } = {}) {
   const hasGitRecord = Boolean(recordDir && existsSync(recordDir))
   const effectiveCasDir = casDir || (hasGitRecord && existsSync(join(recordDir, 'cas', 'sha256')) ? join(recordDir, 'cas', 'sha256') : '')
@@ -819,7 +1145,7 @@ export function createSpatialRecordSource({
   function getEntity(kind, id, { includeStewards = false, chapter = null, timeRange = null, includeTranscript = true } = {}) {
     if (hasGitRecord) {
       const built = loadGitCached(includeStewards)
-      const entityDoc = buildRecordEntityJsonLd(built, kind, id)
+      const entityDoc = buildRecordEntityJsonLd(built, kind, id, { publicOrigin })
       if (entityDoc) return entityDoc
     }
     if (kind === 'film' && viewingRoom?.available) {
@@ -879,12 +1205,13 @@ export function createSpatialRecordSource({
       ? generations.getLineage({ id })
       : { id, derivedFrom: [], derivedInto: [], siblingPosts: [] }
     const rec = hasGitRecord ? loadGitCached(false).rec : null
-    return buildRecordLineage(rec, id, base)
+    return buildRecordLineage(rec, id, base, { publicOrigin })
   }
 
   function search({ q = '', kinds = null, month = '', limit = 40, includeStewards = false } = {}) {
     const needle = String(q ?? '').trim()
-    const terms = needle.toLowerCase().split(/\s+/).filter(Boolean)
+    const parsedQuery = tokenizeNaturalQuery(needle)
+    const terms = parsedQuery.tokens.map((t) => t.clean || t.raw)
     const allowedKinds = Array.isArray(kinds) && kinds.length
       ? new Set(kinds.map((k) => String(k).toLowerCase()))
       : null
@@ -896,7 +1223,7 @@ export function createSpatialRecordSource({
     const rec = built?.rec ?? null
     const commit = built?.sourceInfo?.gitHead ?? 'local'
     const shortCommit = formatCommitPin(commit)
-    const siteBase = siteOriginFor(rec)
+    const siteBase = siteOriginFor(rec, publicOrigin)
     const makeUrl = (kind, id) => {
       const permalink = `#/${kind}/${id}@${shortCommit}`
       return {
@@ -911,6 +1238,7 @@ export function createSpatialRecordSource({
       text: 0,
       exhibition: 0,
       ruling: 0,
+      claim: 0,
       person: 0,
       ...(generations.available
         ? {
@@ -923,30 +1251,17 @@ export function createSpatialRecordSource({
     }
     const items = []
 
-    const matchesAll = (hay) => {
-      if (!terms.length) return true
-      const low = String(hay ?? '').toLowerCase()
-      return terms.every((t) => low.includes(t))
-    }
-    const scoreText = (title, hay) => {
-      if (!terms.length) return 1
-      const lowTitle = String(title ?? '').toLowerCase()
-      let s = 1
-      for (const t of terms) {
-        if (lowTitle.includes(t)) s += 5
-        if (lowTitle.startsWith(t)) s += 3
-      }
-      if (needle && lowTitle === needle.toLowerCase()) s += 10
-      return s + (String(hay ?? '').length > 0 ? 0.5 : 0)
-    }
+    const evalMatch = (title, hay) => matchNaturalQuery(title, hay, parsedQuery)
+    const scoreText = (title, hay) => evalMatch(title, hay).score
 
     if (rec) {
       if (wantKind('work')) {
         for (const w of rec.works) {
           const wDate = w.created?.status === 'checked' ? w.created.date : ''
           if (monthPrefix && !wDate.startsWith(monthPrefix)) continue
-          const hay = [w.id, w.title, w.subtitle, w.bodyId, w.medium?.value, w.note?.value].filter(Boolean).join(' ')
-          if (!matchesAll(hay)) continue
+          const hay = [w.id, w.title, w.subtitle, w.bodyId, w.medium?.value, w.note?.value, w.creditText].filter(Boolean).join(' ')
+          const m = evalMatch(w.title, hay)
+          if (!m.matched) continue
           counts.work++
           if (items.filter((x) => x.kind === 'work').length < maxItems) {
             const pl = findPlacement(rec, 'work', w.id)
@@ -957,14 +1272,14 @@ export function createSpatialRecordSource({
               title: w.title,
               subtitle: w.subtitle ?? w.bodyId,
               date: wDate || 'undated',
-              snippet: makeSnippet(w.note?.value ?? w.medium?.value ?? '', terms[0]),
+              snippet: makeSnippet(w.note?.value ?? w.creditText ?? w.medium?.value ?? '', m.snippetNeedle),
               thumbUrl: w.wallImage ?? w.image ?? null,
               imgUrl: w.image ?? null,
               ...(w.videoUrl ? { videoUrl: w.videoUrl } : {}),
               ...(w.audioUrl ? { audioUrl: w.audioUrl } : {}),
               placeId: pl?.placeId ?? null,
               roomSlug: pl?.roomSlug ?? null,
-              score: scoreText(w.title, hay) + 3,
+              score: m.score + 3,
             })
           }
         }
@@ -975,7 +1290,8 @@ export function createSpatialRecordSource({
           if (monthPrefix && !(t.publishedDate ?? '').startsWith(monthPrefix)) continue
           const full = built.fullTextById?.get(t.id) ?? t.excerpt ?? ''
           const hay = [t.id, t.title, t.subtitle, t.kind, t.publishedDate, full, t.imagePrompt].filter(Boolean).join(' ')
-          if (!matchesAll(hay)) continue
+          const m = evalMatch(t.title, hay)
+          if (!m.matched) continue
           counts.text++
           if (items.filter((x) => x.kind === 'text').length < maxItems) {
             const pl = findPlacement(rec, 'text', t.id)
@@ -986,12 +1302,12 @@ export function createSpatialRecordSource({
               title: t.title,
               subtitle: `${t.kind} · ${t.publishedDate}`,
               date: t.publishedDate ?? '',
-              snippet: makeSnippet(full || t.imagePrompt || t.excerpt, terms[0]),
+              snippet: makeSnippet(full || t.imagePrompt || t.excerpt, m.snippetNeedle),
               thumbUrl: t.thumbUrl ?? t.image ?? null,
               imgUrl: t.image ?? null,
               placeId: pl?.placeId ?? null,
               roomSlug: pl?.roomSlug ?? null,
-              score: scoreText(t.title, hay) + (t.kind === 'essay' || t.kind === 'publication' ? 2.5 : 2),
+              score: m.score + (t.kind === 'essay' || t.kind === 'publication' ? 2.5 : 2),
             })
           }
         }
@@ -1001,8 +1317,9 @@ export function createSpatialRecordSource({
         for (const ex of rec.exhibitions) {
           if (monthPrefix && !(ex.opens ?? '').startsWith(monthPrefix)) continue
           const desc = typeof ex.description === 'string' ? ex.description : ex.description?.value
-          const hay = [ex.id, ex.title, ex.venue, ex.city, ex.dates, desc].filter(Boolean).join(' ')
-          if (!matchesAll(hay)) continue
+          const hay = [ex.id, ex.title, ex.venue, ex.city, ex.dates, desc, ...(ex.onView ?? [])].filter(Boolean).join(' ')
+          const m = evalMatch(ex.title, hay)
+          if (!m.matched) continue
           counts.exhibition++
           if (items.filter((x) => x.kind === 'exhibition').length < 16) {
             items.push({
@@ -1012,9 +1329,9 @@ export function createSpatialRecordSource({
               title: ex.title,
               subtitle: `${ex.venue}${ex.city ? `, ${ex.city}` : ''}`,
               date: ex.dates ?? ex.opens ?? '',
-              snippet: makeSnippet(desc ?? `${ex.venue} · ${ex.dates}`, terms[0]),
+              snippet: makeSnippet(desc ?? `${ex.venue} · ${ex.dates}`, m.snippetNeedle),
               thumbUrl: null,
-              score: scoreText(ex.title, hay) + 1.5,
+              score: m.score + 1.5,
             })
           }
         }
@@ -1024,7 +1341,8 @@ export function createSpatialRecordSource({
         for (const r of rec.rulings) {
           if (monthPrefix && !(r.date ?? '').startsWith(monthPrefix)) continue
           const hay = [r.id, r.ref, r.title, r.ruling, r.date].filter(Boolean).join(' ')
-          if (!matchesAll(hay)) continue
+          const m = evalMatch(r.title, hay)
+          if (!m.matched) continue
           counts.ruling++
           if (items.filter((x) => x.kind === 'ruling').length < 16) {
             items.push({
@@ -1034,9 +1352,34 @@ export function createSpatialRecordSource({
               title: r.title,
               subtitle: `ruling · ${r.date}`,
               date: r.date ?? '',
-              snippet: makeSnippet(r.ruling, terms[0]),
+              snippet: makeSnippet(r.ruling, m.snippetNeedle),
               thumbUrl: null,
-              score: scoreText(r.title, hay) + 2,
+              score: m.score + 2,
+            })
+          }
+        }
+      }
+
+      if (wantKind('claim')) {
+        const claimCap = allowedKinds?.has('claim') && allowedKinds.size === 1 ? maxItems : 20
+        for (const c of rec.claimsGraph?.claims ?? []) {
+          if (monthPrefix && !(c.recorded_at ?? '').startsWith(monthPrefix)) continue
+          const claimTitle = `${c.entity ?? rec.agent?.id ?? 'record'} · ${c.predicate ?? 'claim'}`
+          const hay = [c.id, c.entity, c.predicate, c.valueText, ...(c.sources ?? [])].filter(Boolean).join(' ')
+          const m = evalMatch(claimTitle, hay)
+          if (!m.matched) continue
+          counts.claim++
+          if (items.filter((x) => x.kind === 'claim').length < claimCap) {
+            items.push({
+              kind: 'claim',
+              id: c.id,
+              ...makeUrl('claim', c.id),
+              title: claimTitle,
+              subtitle: `claim · ${c.status ?? 'checked'}${c.recorded_at ? ` · ${c.recorded_at}` : ''}`,
+              date: c.recorded_at ?? '',
+              snippet: makeSnippet(c.valueText, m.snippetNeedle),
+              thumbUrl: null,
+              score: m.score + 2,
             })
           }
         }
@@ -1045,7 +1388,8 @@ export function createSpatialRecordSource({
       if (wantKind('person')) {
         for (const p of rec.people) {
           const hay = [p.id, p.relationId, p.name, ...(p.roles ?? []), p.publicBio, p.agentNote, p.note].filter(Boolean).join(' ')
-          if (!matchesAll(hay)) continue
+          const m = evalMatch(p.name, hay)
+          if (!m.matched) continue
           counts.person++
           if (items.filter((x) => x.kind === 'person').length < 16) {
             items.push({
@@ -1055,9 +1399,9 @@ export function createSpatialRecordSource({
               title: p.name,
               subtitle: (p.roles ?? []).join(' · '),
               date: '',
-              snippet: makeSnippet(p.publicBio ?? p.agentNote ?? p.note ?? (p.roles ?? []).join('; '), terms[0]),
+              snippet: makeSnippet(p.publicBio ?? p.agentNote ?? p.note ?? (p.roles ?? []).join('; '), m.snippetNeedle),
               thumbUrl: null,
-              score: scoreText(p.name, hay) + 1,
+              score: m.score + 1,
             })
           }
         }
@@ -1494,7 +1838,7 @@ export function createSpatialRecordSource({
     return {
       pack: 'spatial-palace',
       layer: 3,
-      version: '0.3.0',
+      version: SPATIAL_PACK_VERSION,
       frameworkUrl: process.env.SOL27_FRAMEWORK_URL || 'https://github.com/spirit-protocol/sol27',
       frameworkLabel: 'Built on sol27',
       studioPreviewMode: false,

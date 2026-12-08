@@ -49,6 +49,8 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
     const isVideo = Boolean(w.videoUrl)
     const isAudio = Boolean(w.audioUrl)
     const isFilm = w.modality === 'film' || isVideo
+    const isMonoPair = w.tone === 'black-and-white'
+    const monoFilterAttr = isMonoPair ? ' style="filter:grayscale(1) contrast(1.06);"' : ''
     const durLabel = formatDuration(w.durationSec)
 
     let mediaHtml = ''
@@ -59,10 +61,10 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
     } else if (hasPair) {
       mediaHtml += `<div class="cv-pair">
         <figure>
-          ${primarySrc ? `<img src="${esc(primarySrc)}" loading="lazy" decoding="async" alt="${esc(w.title)}" />` : `<div class="cv-empty-frame"><strong>${esc(w.title)}</strong><span>Documentation pending</span></div>`}
+          ${primarySrc ? `<img src="${esc(primarySrc)}" loading="lazy" decoding="async" alt="${esc(w.title)}"${monoFilterAttr} />` : `<div class="cv-empty-frame"><strong>${esc(w.title)}</strong><span>Documentation pending</span></div>`}
         </figure>
         <figure>
-          <img src="${esc(cpSrc)}" loading="lazy" decoding="async" alt="${esc(sitterLine || w.counterpartLabel || 'Counterpart')}" />
+          <img src="${esc(cpSrc)}" loading="lazy" decoding="async" alt="${esc(sitterLine || w.counterpartLabel || 'Counterpart')}"${monoFilterAttr} />
         </figure>
       </div>`
     } else if (primarySrc) {

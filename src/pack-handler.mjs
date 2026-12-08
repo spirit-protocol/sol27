@@ -161,6 +161,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
     allowHosts,
     viewingRoom,
     publicOnly,
+    publicOrigin: publicOrigin || process.env.SOLWORLD_PUBLIC_ORIGIN || process.env.SOL27_PUBLIC_ORIGIN || '',
   })
 
   const extraAgentMap = new Map()
@@ -183,10 +184,13 @@ export function createSpatialPackHandler(rawOptions = {}) {
   const genQueryRateBuckets = new Map()
   const genImgRateBuckets = new Map()
 
-  const SECURITY_HEADERS = {
+  const MCP_SECURITY_HEADERS = {
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'strict-origin-when-cross-origin',
     'x-frame-options': 'SAMEORIGIN',
+  }
+  const SECURITY_HEADERS = {
+    ...MCP_SECURITY_HEADERS,
     'x-robots-tag': 'noai, noimageai',
   }
   const GENERATIONS_ROBOTS_HEADER = {
@@ -228,12 +232,25 @@ export function createSpatialPackHandler(rawOptions = {}) {
     const scrubMarkersOnly = (val) => (typeof val === 'string' ? scrubText(val, recordPrivacyPatterns) : val)
     const next = { ...doc }
     if (kind === 'text') {
-      for (const k of ['text', 'description', 'excerpt', 'fullText', 'name', 'title', 'subtitle']) {
+      for (const k of ['text', 'articleBody', 'description', 'excerpt', 'fullText', 'name', 'title', 'subtitle']) {
         if (typeof next[k] === 'string') next[k] = scrubFence(next[k])
       }
       if (next.entity && typeof next.entity === 'object') {
         const ent = { ...next.entity }
         for (const k of ['fullText', 'excerpt', 'title', 'subtitle', 'note', 'description', 'text']) {
+          if (typeof ent[k] === 'string') ent[k] = scrubFence(ent[k])
+        }
+        next.entity = ent
+      }
+      return next
+    }
+    if (kind === 'claim') {
+      for (const k of ['text', 'claimReviewed', 'name', 'title']) {
+        if (typeof next[k] === 'string') next[k] = scrubFence(next[k])
+      }
+      if (next.entity && typeof next.entity === 'object') {
+        const ent = { ...next.entity }
+        for (const k of ['valueText', 'value', 'note', 'description', 'text']) {
           if (typeof ent[k] === 'string') ent[k] = scrubFence(ent[k])
         }
         next.entity = ent
@@ -592,7 +609,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
       }
       const outBuf = Buffer.from(JSON.stringify(resp))
       res.writeHead(200, {
-        ...SECURITY_HEADERS,
+        ...MCP_SECURITY_HEADERS,
         'content-type': TYPES['.json'],
         'content-length': outBuf.length,
         'cache-control': 'no-store',

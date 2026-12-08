@@ -866,3 +866,384 @@ test('P0 Privacy-Fence Split: published writings & rulings preserve currency fig
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('sol27 v1.4 protocol hardening: searchable/citable claims, natural-language search, ruling/claim lineage, compact/validated look, canonical URLs, noai-free /mcp, and edition span dedup', async () => {
+  const { createHash } = await import('node:crypto')
+  const { mkdirSync } = await import('node:fs')
+  const { createSpatialRecordSource } = await import('../tools/record-adapter.mjs')
+
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-v14-hardening-'))
+  try {
+    const recDir = join(tmp, 'market-archivist-record')
+    execFileSync(
+      process.execPath,
+      [
+        join(ROOT, 'tools/scaffold-agent.mjs'),
+        '--id', 'kael-orin',
+        '--name', 'Kael Orin',
+        '--skin', 'obsidian',
+        '--dir', recDir,
+      ],
+      { encoding: 'utf8' },
+    )
+
+    const casDir = join(recDir, 'cas', 'sha256')
+    const pngBuf = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(240, 0x7a),
+    ])
+    const pngSha = createHash('sha256').update(pngBuf).digest('hex')
+    mkdirSync(join(casDir, pngSha.slice(0, 2)), { recursive: true })
+    writeFileSync(join(casDir, pngSha.slice(0, 2), `${pngSha}.png`), pngBuf)
+
+    // Configure agent.site + privacyUrl to test cloud export & canonical URL resolution
+    const agentCfg = JSON.parse(readFileSync(join(recDir, 'agent.json'), 'utf8'))
+    writeFileSync(
+      join(recDir, 'agent.json'),
+      JSON.stringify(
+        {
+          ...agentCfg,
+          site: 'https://world.kael-orin.example',
+          privacyUrl: 'https://kael-orin.example/privacy',
+        },
+        null,
+        2,
+      ) + '\n',
+    )
+
+    // Relations: co-creator + steward decider
+    writeFileSync(
+      join(recDir, 'relations', 'relations.jsonl'),
+      [
+        JSON.stringify({
+          id: 'rel-anya-chen',
+          personId: 'anya-chen',
+          name: 'Anya Chen',
+          role: 'Co-Creator & Sitter',
+          publicBio: 'Co-created paired market studies with Kael Orin.',
+          works: ['pair-study-01'],
+          telling: 'public',
+        }),
+        JSON.stringify({
+          id: 'rel-devon-park',
+          personId: 'devon-park',
+          name: 'Devon Park',
+          role: 'Lead Steward',
+          publicBio: 'Technical steward and governance signer.',
+          telling: 'public',
+        }),
+      ].join('\n') + '\n',
+    )
+
+    // Rulings: R-100 superseded by R-101, plus ratified public steward-override R-102
+    writeFileSync(
+      join(recDir, 'rulings', 'register.jsonl'),
+      [
+        JSON.stringify({
+          id: 'ruling-100',
+          ref: 'R-100',
+          title: 'Initial Chamber Retention Window',
+          decision: 'Chamber session rows expire after ninety days.',
+          date: '2026-09-01',
+          public: true,
+          telling: 'public',
+          ratified: true,
+          written_by: 'self',
+          standing: false,
+          status: 'superseded',
+          supersededBy: 'R-101',
+        }),
+        JSON.stringify({
+          id: 'ruling-101',
+          ref: 'R-101',
+          title: 'Thirty-Day Chamber Expiry & Zero Training Policy',
+          decision: 'All open chamber rows carry a thirty-day expiry and are never used as training data.',
+          date: '2026-10-01',
+          public: true,
+          telling: 'public',
+          ratified: true,
+          written_by: 'self',
+          standing: true,
+          supersedes: 'R-100',
+        }),
+        JSON.stringify({
+          id: 'ruling-102',
+          ref: 'R-102',
+          title: 'Emergency Feed Bandwidth Cap',
+          decision: 'Public raster plates cap at 1600px width while preserving full archival digests.',
+          dissent: 'Recorded dissent on behalf of uncompressed preview kiosks.',
+          date: '2026-11-01',
+          public: true,
+          telling: 'public',
+          ratified: true,
+          written_by: 'steward',
+          by: 'devon-park',
+          overruled: true,
+          standing: true,
+        }),
+      ].join('\n') + '\n',
+    )
+
+    // Claims: non-commercial priced market/stipend claims ($0.42, $50 USDC) vs commercial collector note ($25,000)
+    mkdirSync(join(recDir, 'claims'), { recursive: true })
+    writeFileSync(
+      join(recDir, 'claims', 'claims.jsonl'),
+      [
+        JSON.stringify({
+          id: 'claim-stipend-50',
+          subject: 'pair-study-01',
+          attribute: 'collaborator_stipend',
+          value: 'Each participating sitter receives $50 USDC upon session settlement.',
+          status: 'settled',
+          sources: ['R-101'],
+          telling: 'public',
+          date: '2026-10-05',
+        }),
+        JSON.stringify({
+          id: 'claim-market-prob',
+          subject: 'pair-study-01',
+          attribute: 'opening_quote',
+          value: 'Opening binary contract quoted at $0.42 implied probability with $250 USDC liquidity.',
+          status: 'settled',
+          telling: 'public',
+          date: '2026-10-06',
+        }),
+        JSON.stringify({
+          id: 'claim-private-sale',
+          subject: 'pair-study-01',
+          attribute: 'note',
+          value: 'Collector invoice paid $25,000 at 221B Baker Street.',
+          status: 'settled',
+          telling: 'public',
+          date: '2026-10-07',
+        }),
+      ].join('\n') + '\n',
+    )
+
+    // Works: 1 co-created artwork + 3 numbered manifestos (including duplicate/mis-ID'd #12 to verify dedup & #10..#25 span)
+    const worksRows = [
+      {
+        id: 'pair-study-01',
+        kind: 'artwork',
+        modality: 'artwork',
+        body_id: 'paired-studies',
+        body_title: 'Paired Studies',
+        title: 'Market Study Pair I',
+        date: '2026-10-10',
+        medium: 'Backlit monochrome lightbox and silver transparency',
+        creditText: 'Co-created by Kael Orin and Anya Chen.',
+        assets: [{ role: 'primary', sha256: pngSha, mime: 'image/png', bytes: pngBuf.length }],
+        contributors: [{ personId: 'anya-chen', role: 'Co-Creator & Sitter', coCreator: true }],
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+      {
+        id: 'manifesto-10',
+        kind: 'manifesto',
+        modality: 'writing',
+        number: 10,
+        title: 'FIRST THESIS (#10)',
+        date: '2026-09-10',
+        text: 'Thesis ten on public ledgers.',
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+      {
+        id: 'manifesto-12',
+        kind: 'manifesto',
+        modality: 'writing',
+        number: 12,
+        title: 'CANONICAL TWELVE (#12)',
+        date: '2026-09-12',
+        text: 'Canonical edition twelve text.',
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+      {
+        id: 'manifesto-99-dup-of-12',
+        kind: 'manifesto',
+        modality: 'writing',
+        title: 'MISNUMBERED DUPLICATE (#12)',
+        date: '2026-09-12',
+        text: 'Duplicate mis-slugged row claiming edition #12.',
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+      {
+        id: 'manifesto-25',
+        kind: 'manifesto',
+        modality: 'writing',
+        number: 25,
+        title: 'TWENTY-FIFTH THESIS (#25)',
+        date: '2026-10-25',
+        text: 'Thesis twenty-five on verifiable archives.',
+        telling: 'public',
+        written_by: 'self',
+        ratified: true,
+      },
+    ]
+    writeFileSync(join(recDir, 'works', 'works.jsonl'), worksRows.map((w) => JSON.stringify(w)).join('\n') + '\n')
+
+    mkdirSync(join(recDir, 'spatial'), { recursive: true })
+    writeFileSync(
+      join(recDir, 'spatial', 'layout.json'),
+      JSON.stringify(
+        {
+          schemaVersion: 'cultural-agent.spatial/v1',
+          skin: 'obsidian',
+          roomOrder: ['body-paired-studies', 'practice-hall', 'reading-room'],
+          walks: [
+            {
+              slug: 'highlights',
+              title: 'Highlights Walk',
+              stops: [{ placeId: 'body-paired-studies', note: 'Start at Paired Studies.' }],
+            },
+          ],
+          ratifiedBy: 'kael-orin',
+          ratifiedAt: '2026-11-02T00:00:00Z',
+        },
+        null,
+        2,
+      ) + '\n',
+    )
+
+    const gitRun = (...args) => execFileSync('git', ['-C', recDir, ...args], { encoding: 'utf8' }).trim()
+    gitRun('add', '-A')
+    gitRun('-c', 'user.name=test', '-c', 'user.email=test@sol27.local', 'commit', '-m', 'v1.4 fixture')
+
+    // 1. Edition deduplication & exact #10..#25 span on practice-hall
+    const built = loadGitAgentRecord({ recordDir: recDir, casDir, includeStewards: false })
+    assert.equal(built.validation.ok, true, built.validation.errors.join('; '))
+    const manifestos = built.rec.texts.filter((t) => t.kind === 'manifesto')
+    assert.equal(manifestos.length, 3, 'duplicate #12 manifesto must be deduplicated cleanly')
+    assert.equal(manifestos.some((t) => t.id === 'manifesto-99-dup-of-12'), false)
+    const practicePlace = built.rec.places.find((p) => p.kind === 'practice-hall')
+    assert.ok(practicePlace)
+    assert.match(practicePlace.roomLabel ?? '', /3 manifestos \(#10[–.]+#25/)
+
+    // 2. Steward-override ruling R-102 is included when public + ratified + overruled
+    assert.ok(built.rec.rulings.some((r) => r.ref === 'R-102' && r.overruled === true))
+
+    // 3. HTTP + MCP server checks: version 1.4.0, noai-free POST /mcp, canonical URLs, claims search & cite, natural-language search, lineage, look validation
+    const { server, source } = createSpatialPackServer({
+      palaceRoot: ROOT,
+      recordDir: recDir,
+      casDir,
+      publicOrigin: 'https://world.kael-orin.example',
+      enableLegacyRoutes: false,
+      publicOnly: true,
+    })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const base = `http://127.0.0.1:${server.address().port}`
+    try {
+      const packInfo = await (await fetch(`${base}/api/pack-info.json`)).json()
+      assert.equal(packInfo.version, '1.4.0')
+
+      const initRes = await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      })
+      assert.equal(initRes.status, 200)
+      assert.equal(initRes.headers.get('x-robots-tag'), null, 'POST /mcp must omit X-Robots-Tag: noai')
+      const initBody = await initRes.json()
+      assert.equal(initBody.result.serverInfo.version, '1.4.0')
+
+      // HTML & entity JSON still carry X-Robots-Tag: noai
+      const entityHttp = await fetch(`${base}/api/entity/claim/claim-stipend-50.json`)
+      assert.equal(entityHttp.status, 200)
+      assert.match(entityHttp.headers.get('x-robots-tag') ?? '', /noai/i)
+
+      const mcp = createMcpDispatcher(source)
+      const callTool = (id, name, args) =>
+        mcp.handleRequest({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })
+
+      // Searchable & citable claims: $50 USDC and $0.42 preserved; commercial $25,000 scrubbed
+      const usdcSearch = JSON.parse(callTool(2, 'search', { q: '50 USDC stipend' }).result.content[0].text)
+      assert.ok(usdcSearch.items.some((it) => it.kind === 'claim' && it.id === 'claim-stipend-50'))
+
+      const probSearch = JSON.parse(callTool(3, 'search', { q: 'implied probability $0.42', kinds: ['claim'] }).result.content[0].text)
+      assert.ok(probSearch.items.some((it) => it.id === 'claim-market-prob'))
+
+      const claimCite = JSON.parse(callTool(4, 'cite', { target: '#/claim/claim-stipend-50' }).result.content[0].text)
+      assert.equal(claimCite['@type'], 'Claim')
+      assert.equal(claimCite['@id'], 'https://world.kael-orin.example/#/claim/claim-stipend-50')
+      assert.match(claimCite.text ?? '', /\$50 USDC/)
+
+      const saleClaimCite = JSON.parse(callTool(5, 'cite', { kind: 'claim', id: 'claim-private-sale' }).result.content[0].text)
+      assert.doesNotMatch(JSON.stringify(saleClaimCite), /\$25,000|221B Baker Street/)
+      assert.match(saleClaimCite.text ?? '', /\[price omitted\]/)
+
+      // Multi-word natural-language sentence search (stemming expire <-> expiry, days <-> day)
+      const nlSearch = JSON.parse(
+        callTool(6, 'search', { q: 'do open chamber rows expire after thirty days or enter training data' }).result.content[0].text,
+      )
+      assert.ok(nlSearch.items.some((it) => it.kind === 'ruling' && it.id === 'ruling-101'))
+
+      // Co-creator JSON-LD + canonical media URL
+      const workCite = JSON.parse(callTool(7, 'cite', { kind: 'work', id: 'pair-study-01' }).result.content[0].text)
+      assert.ok(Array.isArray(workCite.creator) && workCite.creator.length === 2, 'co-created work must emit creator[] array')
+      assert.ok(workCite.creator.some((c) => c.name === 'Anya Chen'))
+      assert.equal(workCite.creditText, 'Co-created by Kael Orin and Anya Chen.')
+      assert.match(workCite.image ?? '', /^https:\/\/world\.kael-orin\.example\/media\/sha256\//)
+
+      // Ruling lineage: supersedes + referenced-by-claim + steward override links
+      const r101Lin = JSON.parse(callTool(8, 'lineage', { id: 'R-101' }).result.content[0].text)
+      assert.ok(r101Lin.recordLinks.some((l) => l.kind === 'ruling' && l.id === 'ruling-100' && l.rel === 'supersedes'))
+      assert.ok(r101Lin.recordLinks.some((l) => l.kind === 'claim' && l.id === 'claim-stipend-50' && l.rel === 'referenced-by-claim'))
+
+      const r102Lin = JSON.parse(callTool(9, 'lineage', { id: 'R-102' }).result.content[0].text)
+      assert.ok(r102Lin.recordLinks.some((l) => l.kind === 'person' && l.rel === 'overruled-by'))
+      assert.ok(r102Lin.recordLinks.some((l) => l.kind === 'person' && l.rel === 'dissent-recorded-by'))
+
+      // Compact/pageable look({}) + explicit error on unknown walk / room / tool
+      const compactLook = JSON.parse(callTool(10, 'look', { limit: 2, offset: 0 }).result.content[0].text)
+      assert.equal(compactLook.rooms.length, 2)
+      assert.equal(compactLook.offset, 0)
+      assert.equal(compactLook.limit, 2)
+      assert.equal(compactLook.rooms.every((rm) => rm.works === undefined), true, 'compact look({}) must omit bulky works[] by default')
+
+      const fullLook = JSON.parse(callTool(11, 'look', { include_works: true }).result.content[0].text)
+      assert.equal(fullLook.rooms.some((rm) => Array.isArray(rm.works) && rm.works.length > 0), true)
+
+      const badWalk = callTool(12, 'look', { walk: 'nonexistent-walk' })
+      assert.equal(badWalk.result.isError, true)
+      assert.match(badWalk.result.content[0].text, /walk not found: nonexistent-walk/)
+      assert.match(badWalk.result.content[0].text, /highlights/)
+
+      const badRoom = callTool(13, 'look', { room: 'nonexistent-room' })
+      assert.equal(badRoom.result.isError, true)
+      assert.match(badRoom.result.content[0].text, /room not found: nonexistent-room/)
+
+      const badTool = callTool(14, 'nonexistent_tool', {})
+      assert.equal(badTool.result.isError, true)
+      assert.match(badTool.result.content[0].text, /unknown tool: nonexistent_tool/)
+    } finally {
+      await new Promise((r) => server.close(r))
+    }
+
+    // 4. Cloud snapshot export preserves agent.site + privacyUrl and non-commercial claim figures ($50 USDC)
+    const snapOut = join(tmp, 'cloud-snap-v14')
+    const snap = await exportCloudSnapshot({
+      recordDir: recDir,
+      casDir,
+      outDir: snapOut,
+      clean: true,
+      precacheManifestos: false,
+    })
+    assert.equal(snap.manifest.privacyFence.passed, true)
+    const exportedAgent = JSON.parse(readFileSync(join(snapOut, 'record', 'agent.json'), 'utf8'))
+    assert.equal(exportedAgent.site, 'https://world.kael-orin.example')
+    assert.equal(exportedAgent.privacyUrl, 'https://kael-orin.example/privacy')
+    const exportedClaims = readFileSync(join(snapOut, 'record', 'claims', 'claims.jsonl'), 'utf8')
+    assert.match(exportedClaims, /\$50 USDC/)
+    assert.match(exportedClaims, /\$0\.42/)
+    assert.doesNotMatch(exportedClaims, /\$25,000|221B Baker Street/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})

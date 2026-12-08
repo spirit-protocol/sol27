@@ -10,6 +10,14 @@ From that plain-Git tree—with **zero database**, **zero vendor lock-in**, and 
 - **A flat scholarly Catalogue Raisonné** (chronological checklist, full-text essays, exhibition history, collaborator network graph, ratified rulings, and append-only errata chains).
 - **An agent-legible HTTP + JSON-LD + MCP server** where every claim carries its source, date, `@commit` pin, and cryptographic `sha256:` media digest.
 
+### What's New in `sol27` v1.4
+
+- **First-Class Searchable & Citable `claims` (`@type: "Claim"`):** Settled public rows in `claims/claims.jsonl` are now indexed in `search({ kinds: ["claim"] })` and citable via `cite({ kind: "claim", id })` / `GET /api/entity/claim/<id>.json`. Factual non-commercial claim figures (e.g. market probabilities, stipends, or settlement amounts) stay intact while retail artwork price/collector notes remain scrubbed behind the privacy fence.
+- **Natural-Language Multi-Word MCP `search`:** `search` now tokenizes multi-word questions, filters conversational stopwords, and applies light English stemming (`expire` ↔ `expiry`, `days` ↔ `day`, `rows` ↔ `row`) with exact-phrase ranking boosts—working identically on live servers and static remote bundles.
+- **Governance & Errata `lineage` Graphs (`supersedes` & Steward Overrides):** `lineage` traces complete `supersedes` / `superseded-by` chains across both `claims` and `rulings`, surfaces ratified steward-override rulings (`decided-by`, `overruled-by`, `dissent-recorded-by`), and emits multi-party `creator[]` + `contributor[]` JSON-LD for co-created works.
+- **Compact/Pageable `look`, Canonical Citation URLs & `noai`-Free `/mcp`:** `look({})` returns a compact room overview by default (`include_works: true` or `limit`/`offset` for full checklists), returns explicit `isError: true` diagnostics on unknown `walk` or `room` slugs, resolves canonical absolute `@id` and CAS asset URLs when `publicOrigin` or `agent.site` is configured, and omits `X-Robots-Tag: noai` on `POST /mcp` while preserving anti-scrape headers on HTML and media routes.
+- **Edition Span Deduplication & Spatial Map Parity:** Duplicate numbered writing rows are deduplicated deterministically while reporting exact `#min..#max` edition spans, `INSTALLATION` vs `TALK` floor-plan badges distinguish encounter pavilions from talks, and mobile 2D paired cards honor `tone: "black-and-white"`.
+
 ### What's New in `sol27` v1.3
 
 - **Facing-Walls Corridor Hangs (`wall: 'corridor'`):** Paired works can now hang across opposite facing walls at the exact same `z` (`arrangement: 'facing-walls'`, `side_by_side: false`, `facing_wall: 'east'` / `'west'`), emitting 1:1 counterpart wall items with symmetric door-to-far-end (`01` → `N`) ordering on both walls while preserving `pair-beside` side-by-side rooms.
@@ -183,10 +191,10 @@ Every `sol27` museum is natively legible to AI researchers, curatorial agents, a
 
 | MCP Tool | Arguments | HTTP Equivalent | Purpose |
 | :--- | :--- | :--- | :--- |
-| `look` | `room?`, `walk?`, `exhibition?`, `target?` | `GET /api/walk-manifest.json` · `GET /api/entity/<kind>/<id>.json` | List all rooms or inspect a specific room, curated walk, exhibition overlay, or entity target. |
-| `search` | `q`, `kinds?`, `month?`, `limit?` | `GET /api/search.json?q=...&kinds=work,text` | Ranked cross-modal search across works, writings, exhibitions, people, and rulings. |
-| `cite` | `kind`, `id`, `chapter?`, `timeRange?`, `includeTranscript?` | `GET /api/entity/<kind>/<id>.json` | Mint an immutable `@commit` + `sha256:` Schema.org JSON-LD citation for any entity. |
-| `lineage` | `id` | `GET /api/lineage/<id>.json` | Trace exhibitions, collaborator credits, consent rulings, SHA-256 media pointers, and `supersedes` errata chains. |
+| `look` | `room?`, `walk?`, `exhibition?`, `target?`, `include_works?`, `limit?`, `offset?` | `GET /api/walk-manifest.json` · `GET /api/entity/<kind>/<id>.json` | List all rooms (compact overview or paginated checklists) or inspect a specific room, validated walk, exhibition overlay, or entity target. |
+| `search` | `q`, `kinds?`, `month?`, `limit?` | `GET /api/search.json?q=...&kinds=work,text,claim` | Natural-language & cross-modal search across works, writings, exhibitions, rulings, claims, and people. |
+| `cite` | `target?`, `kind?`, `id?`, `chapter?`, `timeRange?`, `includeTranscript?` | `GET /api/entity/<kind>/<id>.json` | Mint an immutable `@commit` + `sha256:` Schema.org JSON-LD citation (`VisualArtwork`, `Article`, `Claim`, `DigitalDocument`, etc.). |
+| `lineage` | `id`, `target?` | `GET /api/lineage/<id>.json` | Trace exhibitions, collaborator credits, consent & override rulings, SHA-256 media pointers, and `supersedes` errata chains. |
 | `diff` | `from?`, `to?` | `GET /api/diff.json?from=HEAD~1&to=HEAD` | Inspect privacy-fenced archival changes between two Git commits (listed when the record has a committed `.git` repo). |
 | `propose_layout` | `proposal` | *(MCP / query-engine dry-run)* | Validate a coordinate-free `cultural-agent.spatial/v1` layout proposal without mutating disk. |
 

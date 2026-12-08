@@ -293,6 +293,9 @@ export async function exportCloudSnapshot({
         displayName: sc(srcAgentJson.displayName ?? srcAgentJson.name ?? rec.agent.name),
         practiceSummary: sc(srcAgentJson.practiceSummary ?? srcAgentJson.tagline ?? rec.agent.tagline),
         ...(srcAgentJson.skin ? { skin: srcAgentJson.skin } : {}),
+        ...(typeof srcAgentJson.site === 'string' && /^https?:\/\//i.test(srcAgentJson.site.trim()) ? { site: srcAgentJson.site.trim() } : {}),
+        ...(typeof srcAgentJson.conversationUrl === 'string' && /^https?:\/\//i.test(srcAgentJson.conversationUrl.trim()) ? { conversationUrl: srcAgentJson.conversationUrl.trim() } : {}),
+        ...(typeof srcAgentJson.privacyUrl === 'string' && /^https?:\/\//i.test(srcAgentJson.privacyUrl.trim()) ? { privacyUrl: srcAgentJson.privacyUrl.trim() } : {}),
       }
     : {
         agentId,
@@ -569,6 +572,7 @@ export async function exportCloudSnapshot({
       .map((c) => (typeof c?.supersedes === 'string' && c.supersedes.trim() ? c.supersedes.trim() : null))
       .filter(Boolean),
   )
+  const cleanPublishedRowText = (s) => scrubRetiredPublicCopy(sc(s))
   const publicClaims = allRawClaims
     .map((c) =>
       sanitizePublicClaimRow(c, {
@@ -581,10 +585,9 @@ export async function exportCloudSnapshot({
     )
     .filter(Boolean)
     .filter((c) => !objectMatchesEmbargoPatterns(c, embargoedVenuePatterns))
-    .map((c) => scrubRowStrings(c, cleanRowText))
+    .map((c) => scrubRowStrings(c, /^(?:price|prices|valuation|sale|sales|collector|collectors|invoice|note|edition_price|retail_price|asking_price)$/i.test(String(c.attribute ?? c.field ?? c.predicate ?? '').trim()) ? cleanRowText : cleanPublishedRowText))
   writeFileSync(join(outRecDir, 'claims', 'claims.jsonl'), publicClaims.map((c) => JSON.stringify(c)).join('\n') + (publicClaims.length ? '\n' : ''))
 
-  const cleanPublishedRowText = (s) => scrubRetiredPublicCopy(sc(s))
   const allowedRulingIds = new Set(rec.rulings.map((r) => r.id))
   const publicRulings = readJsonlSafe(join(absRecordDir, 'rulings', 'register.jsonl'))
     .filter((r) => {

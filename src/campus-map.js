@@ -16,7 +16,8 @@ function archetypeBadgeFor(p) {
   if (p.axis === 'relationship') return String(p.badge || 'COLLABORATOR').toUpperCase()
   if (p.axis === 'chronology') return String(p.badge || 'CHAPTER').toUpperCase()
   if (p.kind === 'viewing-room') return 'SCREENING'
-  if (p.exhibitionRole === 'talk' || p.exhibitionKind === 'talk' || p.kind === 'encounter-pavilion') return 'LIVE TALK'
+  if (p.exhibitionRole === 'talk' || p.exhibitionKind === 'talk') return 'TALK'
+  if (p.kind === 'encounter-pavilion') return 'INSTALLATION'
   if (p.kind === 'practice-hall' || p.kind === 'reading-room') return 'WRITINGS'
   if (p.kind === 'archive-vault') return 'STUDIO ARCHIVE'
   return 'GALLERY'
@@ -360,13 +361,21 @@ export function createCampusMap(
         `
         : ''
 
+    const hasOutsideArchive = axis === 'body' && pavilions.some((p) => p.kind === 'archive-vault')
+    const walkRoomCount = hasOutsideArchive
+      ? pavilions.filter((p) => p.kind !== 'archive-vault').length
+      : pavilions.length
+    const headerSub = hasOutsideArchive
+      ? `${walkRoomCount} ${axisCountNoun(axis, walkRoomCount)} in the walk · Studio Archive outside the walk`
+      : `${pavilions.length} ${axisCountNoun(axis, pavilions.length)} · ${axisInfo.subtitle}`
+
     el.innerHTML = `
       <div class="cm-shell" data-cm-active-axis="${esc(axis)}">
         <header class="cm-head">
           <div class="cm-head-row">
             <div class="cm-head-left">
               <span class="cm-kicker">${esc(rec.agent.name)} · Floor Plan</span>
-              <span class="cm-sub">${pavilions.length} ${esc(axisCountNoun(axis, pavilions.length))} · ${esc(axisInfo.subtitle)}</span>
+              <span class="cm-sub">${esc(headerSub)}</span>
             </div>
             <div class="cm-head-right">
               ${onEnter3DGrounds ? `<button type="button" class="cm-btn cm-btn-primary" data-cm-3d-grounds="1">3D Flyover</button>` : ''}

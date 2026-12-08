@@ -15,23 +15,29 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { createSpatialRecordSource } from './tools/record-adapter.mjs'
+import {
+  createSpatialRecordSource,
+  matchNaturalQuery,
+  SPATIAL_PACK_VERSION,
+  tokenizeNaturalQuery,
+} from './tools/record-adapter.mjs'
 import { createViewingRoomRegistry } from './tools/viewing-room.mjs'
 import { slugify } from './tools/record/normalizers.mjs'
 import {
   approachTarget,
   buildLlmsTxt,
   buildRoomView,
+  displayRoomKind,
   projectRoomView,
   ROOM_VIEW_SCHEMA_VERSION,
 } from './tools/room-view.mjs'
 
 const PROTOCOL_VERSION = '2024-11-05'
-const SERVER_INFO = { name: 'sol27-spatial-pack', version: '0.2.0' }
+const SERVER_INFO = { name: 'sol27-spatial-pack', version: SPATIAL_PACK_VERSION }
 
 export const MCP_READ_FILM_TOOL = {
   name: 'read_film',
-  description: 'Read a Viewing Room film shot by shot without playing video (manifest chapters, shot list, spoken sentences with timecodes, optional full transcript and Schema.org VideoObject JSON-LD). Available in local preview only.',
+  description: 'Read a Viewing Room film shot by shot without playing video (manifest chapters, shot list, spoken sentences with timecodes, optional full transcript and Schema.org VideoObject JSON-LD).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -44,8 +50,8 @@ export const MCP_READ_FILM_TOOL = {
   },
 }
 
-const CORE_SEARCH_KINDS = ['work', 'text', 'exhibition', 'ruling', 'person']
-const CORE_CITE_KINDS = ['work', 'text', 'exhibition', 'ruling', 'person', 'relation', 'place', 'body', 'correction']
+const CORE_SEARCH_KINDS = ['work', 'text', 'exhibition', 'ruling', 'claim', 'person']
+const CORE_CITE_KINDS = ['work', 'text', 'exhibition', 'ruling', 'claim', 'person', 'relation', 'place', 'body', 'correction']
 const LEGACY_GENERATION_KINDS = ['generation', 'motion', 'x-post', 'ig-post']
 
 export function parseMcpTarget(rawTarget) {
@@ -268,18 +274,27 @@ export function createRemoteSpatialSource(remoteUrl, { timeoutMs = 10000, cacheT
     }
     const raw = structuredClone(fallback.data)
     // If remote is a static bundle where api/search.json ignores query params, filter locally too
-    const terms = String(q ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const parsedQuery = tokenizeNaturalQuery(q)
     const allowedKinds = Array.isArray(kinds) && kinds.length ? new Set(kinds.map((k) => String(k).toLowerCase())) : null
     const monthPrefix = String(month ?? '').trim()
     const maxItems = Math.min(Math.max(1, Number(limit) || 25), 100)
-    if (Array.isArray(raw.items) && (terms.length || allowedKinds || monthPrefix)) {
-      const filtered = raw.items.filter((it) => {
-        if (allowedKinds && !allowedKinds.has(String(it.kind ?? '').toLowerCase())) return false
-        if (monthPrefix && !String(it.date ?? '').startsWith(monthPrefix)) return false
-        if (!terms.length) return true
-        const hay = [it.id, it.title, it.subtitle, it.snippet, it.kind].filter(Boolean).join(' ').toLowerCase()
-        return terms.every((t) => hay.includes(t))
-      })
+    if (Array.isArray(raw.items) && (parsedQuery.tokens.length || allowedKinds || monthPrefix)) {
+      const scored = []
+      for (const it of raw.items) {
+        if (allowedKinds && !allowedKinds.has(String(it.kind ?? '').toLowerCase())) continue
+        if (monthPrefix && !String(it.date ?? '').startsWith(monthPrefix)) continue
+        if (!parsedQuery.tokens.length) {
+          scored.push(it)
+          continue
+        }
+        const hay = [it.id, it.subtitle, it.snippet, it.kind].filter(Boolean).join(' ')
+        const m = matchNaturalQuery(it.title ?? '', hay, parsedQuery)
+        if (m.matched) scored.push({ ...it, _remoteScore: m.score })
+      }
+      if (parsedQuery.tokens.length) {
+        scored.sort((a, b) => (b._remoteScore ?? 0) - (a._remoteScore ?? 0))
+      }
+      const filtered = scored.map(({ _remoteScore, ...rest }) => rest)
       const counts = {}
       for (const it of filtered) counts[it.kind] = (counts[it.kind] ?? 0) + 1
       return {
@@ -327,14 +342,17 @@ export function createRemoteSpatialSource(remoteUrl, { timeoutMs = 10000, cacheT
 export const MCP_TOOLS = [
   {
     name: 'look',
-    description: 'Walk the spatial archive as structured data. Omit arguments to list all rooms; pass `room` (id or slug) or `target` (e.g. "#/room/light-chambers" or "#/work/lc-01-north-oculus") to inspect a room (including ASCII floorplan, lighting_profile, first_eye_catch, and entrance sightline) or entity.',
+    description: 'Walk the spatial archive as structured data. Omit arguments for a compact overview of all rooms (set `include_works: true` or pass `limit`/`offset` for per-room checklists); pass `room` (id or slug) or `target` (e.g. "#/room/light-chambers" or "#/work/lc-01-north-oculus") to inspect a room (including ASCII floorplan, lighting_profile, first_eye_catch, and entrance sightline) or entity.',
     inputSchema: {
       type: 'object',
       properties: {
-        target: { type: 'string', description: 'Optional target address (e.g. "#/work/<id>", "work/<id>", "#/room/<slug>", "ruling/<id>")' },
+        target: { type: 'string', description: 'Optional target address (e.g. "#/work/<id>", "work/<id>", "#/room/<slug>", "ruling/<id>", "claim/<id>")' },
         room: { type: 'string', description: 'Optional room id or slug (e.g. "body-light-chambers", "light-chambers", "practice-hall", "reading-room")' },
         walk: { type: 'string', description: 'Optional curated walk slug (e.g. "intro")' },
         exhibition: { type: 'string', description: 'Optional exhibition overlay slug from spatial/exhibitions/' },
+        include_works: { type: 'boolean', description: 'Include full per-room work checklists in top-level overview (default false when room is omitted, true when room is specified)' },
+        limit: { type: 'number', description: 'Optional page size for rooms in top-level overview (1-50)' },
+        offset: { type: 'number', description: 'Optional room offset for paging in top-level overview (default 0)' },
       },
     },
   },
@@ -357,11 +375,11 @@ export const MCP_TOOLS = [
   },
   {
     name: 'search',
-    description: 'Unified cross-modal search across public works, writings, exhibitions, rulings, and people using one #/<kind>/<id> address scheme.',
+    description: 'Unified cross-modal search (supporting natural-language multi-word queries) across public works, writings, exhibitions, rulings, claims, and people using one #/<kind>/<id> address scheme.',
     inputSchema: {
       type: 'object',
       properties: {
-        q: { type: 'string', description: 'Search query (matches titles, full texts, venues, rulings, collaborators)' },
+        q: { type: 'string', description: 'Search query or natural-language question (matches titles, full texts, venues, rulings, claims, collaborators)' },
         kinds: {
           type: 'array',
           items: { type: 'string', enum: [...CORE_SEARCH_KINDS] },
@@ -375,13 +393,13 @@ export const MCP_TOOLS = [
   },
   {
     name: 'cite',
-    description: 'Fetch a commit-pinned Schema.org JSON-LD citation for any entity using `target` (e.g. "#/work/<id>", "ruling/R-002") or `kind` + `id` (including full text, spatial room placement, and #/<kind>/<id>@<commit> permalink).',
+    description: 'Fetch a commit-pinned Schema.org JSON-LD citation for any entity using `target` (e.g. "#/work/<id>", "ruling/R-002", "claim/<id>") or `kind` + `id` (including full text, settled public claims, spatial room placement, and #/<kind>/<id>@<commit> permalink).',
     inputSchema: {
       type: 'object',
       properties: {
-        target: { type: 'string', description: 'Entity address (e.g. "#/work/<id>", "work/<id>", "ruling/R-002")' },
+        target: { type: 'string', description: 'Entity address (e.g. "#/work/<id>", "work/<id>", "ruling/R-002", "claim/<id>")' },
         kind: { type: 'string', enum: [...CORE_CITE_KINDS] },
-        id: { type: 'string', description: 'Entity ID (e.g. "lc-01-north-oculus", "ruling-002", "R-002")' },
+        id: { type: 'string', description: 'Entity ID (e.g. "lc-01-north-oculus", "ruling-002", "R-002", "claim-005")' },
         chapter: { type: 'number', description: 'Optional chapter number for time-based/film works' },
         timeRange: { type: 'string', description: 'Optional time range (e.g. "0:09-2:11" or "8.9-129.35") for time-based/film works' },
         includeTranscript: { type: 'boolean', description: 'Include full transcript for time-based/film works (default true)' },
@@ -496,16 +514,69 @@ export function createMcpDispatcher(source) {
     return `${lightPart} | ${eyePart}${pairedPart}`
   }
 
-  function enrichRoomLook(manifest, roomRequested, exhibitionSlug = '') {
+  function normalizeManifestRooms(manifest) {
+    if (!manifest || !Array.isArray(manifest.rooms)) return manifest
+    return {
+      ...manifest,
+      rooms: manifest.rooms.map((rm) => ({
+        ...rm,
+        display_kind: rm.display_kind ?? displayRoomKind(rm.kind),
+      })),
+    }
+  }
+
+  function formatWalkLookResponse(manifest, requestedWalk, exhibitionSlug = '', includeWorks = false) {
     if (!manifest) return toolResult({ error: 'walk manifest unavailable' }, true)
-    const rooms = Array.isArray(manifest.rooms) ? manifest.rooms : []
+    const walks = Array.isArray(manifest.walks) ? manifest.walks : []
+    if (walks.length === 0) {
+      return thenable(source.getWalkManifest({ exhibitionSlug }), (fullManifest) =>
+        toolResult({
+          error: `walk not found: ${requestedWalk}`,
+          availableWalks: (fullManifest?.walks ?? []).map((w) => ({
+            slug: w.slug,
+            title: w.title,
+            stopCount: w.stopCount,
+          })),
+        }, true),
+      )
+    }
+    const cleanManifest = normalizeManifestRooms(manifest)
+    const stopPlaceIds = new Set(
+      walks.flatMap((w) => (w.stops ?? []).map((st) => st?.placeId).filter(Boolean)),
+    )
+    const relevantRooms = (cleanManifest.rooms ?? [])
+      .filter((rm) => stopPlaceIds.size === 0 || stopPlaceIds.has(rm.id))
+      .map((rm) => {
+        if (includeWorks) return rm
+        const { works: _omittedWorks, ...summary } = rm
+        return summary
+      })
+    return toolResult({
+      ...cleanManifest,
+      walk: walks[0],
+      rooms: relevantRooms,
+    })
+  }
+
+  function enrichRoomLook(manifest, roomRequested, exhibitionSlug = '', lookOpts = {}) {
+    if (!manifest) return toolResult({ error: 'walk manifest unavailable' }, true)
+    const cleanManifest = normalizeManifestRooms(manifest)
+    const rooms = Array.isArray(cleanManifest.rooms) ? cleanManifest.rooms : []
+    if (roomRequested && rooms.length === 0) {
+      return thenable(source.getWalkManifest({ exhibitionSlug }), (fullManifest) =>
+        toolResult({
+          error: `room not found: ${lookOpts.requestedRoom || '(unknown)'}`,
+          availableRooms: (fullManifest?.rooms ?? []).map((r) => ({ id: r.id, slug: r.slug, title: r.title })),
+        }, true),
+      )
+    }
     if (roomRequested && rooms.length === 1) {
       const targetSlug = rooms[0].slug || rooms[0].id
       return thenable(resolveRoomView(targetSlug, exhibitionSlug), (rv) => {
-        if (!rv) return toolResult(manifest)
+        if (!rv) return toolResult(cleanManifest)
         const defPerc = rv.default_perception ?? null
         return toolResult({
-          ...manifest,
+          ...cleanManifest,
           roomViewUrl: roomViewUrlFor(rv.room.slug),
           lighting_profile: rv.room?.atmosphere?.lighting_profile ?? null,
           first_eye_catch: defPerc?.first_eye_catch ?? null,
@@ -516,7 +587,29 @@ export function createMcpDispatcher(source) {
         })
       })
     }
-    return toolResult(manifest)
+    const includeWorks = Boolean(lookOpts.includeWorks)
+    let outRooms = includeWorks
+      ? rooms
+      : rooms.map(({ works: _omittedWorks, ...summary }) => summary)
+    const hasPagination = lookOpts.limit !== undefined || lookOpts.offset !== undefined
+    let paginationMeta = {}
+    if (hasPagination) {
+      const safeOffset = Math.max(0, Math.trunc(Number(lookOpts.offset) || 0))
+      const safeLimit = Math.min(50, Math.max(1, Math.trunc(Number(lookOpts.limit) || outRooms.length || 25)))
+      const sliced = outRooms.slice(safeOffset, safeOffset + safeLimit)
+      paginationMeta = {
+        totalRooms: outRooms.length,
+        offset: safeOffset,
+        limit: safeLimit,
+        hasMore: safeOffset + safeLimit < outRooms.length,
+      }
+      outRooms = sliced
+    }
+    return toolResult({
+      ...cleanManifest,
+      ...paginationMeta,
+      rooms: outRooms,
+    })
   }
 
   function runWalkRoom(args) {
@@ -774,18 +867,23 @@ export function createMcpDispatcher(source) {
       }
       if (name === 'look') {
         const exhibitionSlug = args.exhibition ?? ''
+        const lookOpts = {
+          includeWorks: Boolean(args.include_works),
+          limit: args.limit,
+          offset: args.offset,
+          requestedRoom: args.room ?? '',
+        }
         if (args.target && !args.room && !args.walk) {
           const parsed = parseMcpTarget(args.target)
           if (parsed.kind === 'room' || parsed.kind === 'place') {
             return thenable(source.getWalkManifest({ room: parsed.id, exhibitionSlug }), (manifest) =>
-              thenable(enrichRoomLook(manifest, true, exhibitionSlug), ok),
+              thenable(enrichRoomLook(manifest, true, exhibitionSlug, { ...lookOpts, requestedRoom: parsed.id }), ok),
             )
           }
           if (parsed.kind === 'walk') {
-            return thenable(source.getWalkManifest({ walk: parsed.id, exhibitionSlug }), (manifest) => {
-              if (!manifest) return ok(toolResult({ error: 'walk manifest unavailable' }, true))
-              return ok(toolResult(manifest))
-            })
+            return thenable(source.getWalkManifest({ walk: parsed.id, exhibitionSlug }), (manifest) =>
+              thenable(formatWalkLookResponse(manifest, parsed.id, exhibitionSlug, Boolean(args.include_works)), ok),
+            )
           }
           if (parsed.kind && parsed.id) {
             return thenable(source.getEntity(parsed.kind, parsed.id, { includeStewards: false }), (doc) => {
@@ -796,7 +894,7 @@ export function createMcpDispatcher(source) {
           if (parsed.id) {
             return thenable(source.getWalkManifest({ room: parsed.id, exhibitionSlug }), (manifest) => {
               if (manifest && (manifest.rooms ?? []).length > 0) {
-                return thenable(enrichRoomLook(manifest, true, exhibitionSlug), ok)
+                return thenable(enrichRoomLook(manifest, true, exhibitionSlug, { ...lookOpts, requestedRoom: parsed.id }), ok)
               }
               return thenable(tryEntityAcrossKinds(CORE_CITE_KINDS, parsed.id, { includeStewards: false }), (doc) => {
                 if (doc) return ok(toolResult(doc))
@@ -805,9 +903,16 @@ export function createMcpDispatcher(source) {
             })
           }
         }
+        if (args.walk && String(args.walk).trim() && !args.room) {
+          const requestedWalk = String(args.walk).trim()
+          return thenable(
+            source.getWalkManifest({ walk: requestedWalk, exhibitionSlug }),
+            (manifest) => thenable(formatWalkLookResponse(manifest, requestedWalk, exhibitionSlug, Boolean(args.include_works)), ok),
+          )
+        }
         return thenable(
           source.getWalkManifest({ room: args.room ?? '', walk: args.walk ?? '', exhibitionSlug }),
-          (manifest) => thenable(enrichRoomLook(manifest, Boolean(args.room), exhibitionSlug), ok),
+          (manifest) => thenable(enrichRoomLook(manifest, Boolean(args.room), exhibitionSlug, lookOpts), ok),
         )
       }
       if (name === 'search') {
@@ -883,7 +988,7 @@ export function createMcpDispatcher(source) {
         if (!doc) return ok(toolResult({ error: `film not found: ${args.id}` }, true))
         return ok(toolResult(doc))
       }
-      return err(-32601, `unknown tool: ${name}`)
+      return ok(toolResult({ error: `unknown tool: ${name}` }, true))
     }
     return err(-32601, `method not found: ${method}`)
   }
