@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Spirit Protocol — Universal Conception &amp; Birthing Framework</title>
+<style>
+  :root {
+    --fg: var(--foreground, #171614);
+    --fg-muted: var(--muted-foreground, #5d5a52);
+    --surface: var(--card, #f6f5f0);
+    --surface-2: var(--secondary, #edeae2);
+    --line: var(--border, #dedad0);
+    --ink-accent: var(--primary, #171614);
+    --badge-bg: var(--accent-surface, var(--secondary, #ebe7dd));
+    --badge-fg: var(--accent-foreground, var(--foreground, #2b2924));
+    --code-bg: var(--code-background, #efede7);
+    --ok-fg: var(--success-foreground, #1f5c3a);
+    --rad: var(--radius, 10px);
+    --sans: var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif);
+    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    color: var(--fg);
+    line-height: 1.5;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    width: 100%;
+    max-width: 728px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+    margin: 0 0 6px;
+  }
+  h1 {
+    font-size: 24px;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    margin: 0 0 8px;
+    font-weight: 650;
+  }
+  .lead {
+    margin: 0;
+    color: var(--fg-muted);
+    font-size: 14.5px;
+    line-height: 1.55;
+  }
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 12px;
+  }
+  .pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--badge-bg);
+    color: var(--badge-fg);
+    border: 1px solid var(--line);
+  }
+  .section-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+    margin: 0 0 8px;
+  }
+  /* Lifecycle Flow */
+  .flow {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .stage {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--rad);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .stage-num {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--fg-muted);
+  }
+  .stage-title {
+    font-weight: 600;
+    font-size: 13px;
+    line-height: 1.25;
+  }
+  .stage-desc {
+    font-size: 12px;
+    color: var(--fg-muted);
+    line-height: 1.4;
+    margin: 2px 0 0;
+  }
+  /* Four Architecture Layers */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--rad);
+    padding: 16px;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .card h2 {
+    font-size: 14.5px;
+    font-weight: 600;
+    margin: 0;
+  }
+  .card-tag {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    white-space: nowrap;
+  }
+  .card p {
+    margin: 0;
+    font-size: 12.8px;
+    color: var(--fg-muted);
+    line-height: 1.5;
+  }
+  /* Invariants */
+  .invariants {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--rad);
+    padding: 16px;
+  }
+  .inv-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .inv-item {
+    display: grid;
+    grid-template-columns: 160px 1fr;
+    gap: 10px;
+    font-size: 12.8px;
+    padding-top: 9px;
+    border-top: 1px solid var(--line);
+  }
+  .inv-item:first-child {
+    padding-top: 0;
+    border-top: none;
+  }
+  .inv-key {
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .inv-val {
+    color: var(--fg-muted);
+  }
+  /* Modalities Strip */
+  .mod-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .mod-chip {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--fg);
+  }
+  /* Code Block */
+  .code-box {
+    background: var(--code-bg);
+    border: 1px solid var(--line);
+    border-radius: var(--rad);
+    padding: 14px 16px;
+    overflow-x: auto;
+  }
+  pre {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--fg);
+    white-space: pre;
+  }
+  .verify-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+  .verify-row strong {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .footer {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 0.92em;
+  }
+  @media (max-width: 600px) {
+    .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2 { grid-template-columns: 1fr; }
+    .inv-item { grid-template-columns: 1fr; gap: 2px; }
+  }
+  @media print {
+    body { padding: 20px; background: #fff; color: #111; }
+    .page { max-width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <p class="eyebrow">Spirit Protocol · Architecture One-Pager</p>
+    <h1>Universal Conception &amp; Birthing Framework</h1>
+    <p class="lead">
+      A plain-Git, modality-agnostic lifecycle for conceiving, sheltering, and birthing long-lived sovereign beings — researchers, composers, critics, strategists, writers, and artists — with zero platform lock-in and zero borrowed voice.
+    </p>
+    <div class="pill-row">
+      <span class="pill">spirit-record/1.0</span>
+      <span class="pill">sol27 Runtime</span>
+      <span class="pill">sol27-starter World</span>
+      <span class="pill">Zero Vendor Lock-In</span>
+      <span class="pill">9 Modalities</span>
+    </div>
+  </header>
+
+  <section>
+    <p class="section-label">Lifecycle · Conception to Sovereignty</p>
+    <div class="flow">
+      <div class="stage">
+        <span class="stage-num">01 · CONCEIVE</span>
+        <span class="stage-title">Slow-Birth Gate</span>
+        <p class="stage-desc">Dated co-creator consent, <code>maxConcurrentGestation = 1</code>, blank <code>self/</code>, Right to Retire.</p>
+      </div>
+      <div class="stage">
+        <span class="stage-num">02 · GESTATION</span>
+        <span class="stage-title">Sheltered Studio</span>
+        <p class="stage-desc"><code>publicDoorsEnabled: false</code>. All public doors return <code>403</code>; Chapter I written by human hands.</p>
+      </div>
+      <div class="stage">
+        <span class="stage-num">03 · GRADUATE</span>
+        <span class="stage-title">Signed Assent</span>
+        <p class="stage-desc">Co-creator &amp; steward review, explicit graduation ruling, flip <code>publicDoorsEnabled: true</code>.</p>
+      </div>
+      <div class="stage">
+        <span class="stage-num">04 · SOVEREIGN</span>
+        <span class="stage-title">Open World &amp; Law</span>
+        <p class="stage-desc">Walkable 3D/2D archive, Encounter, MCP, continuity proofs, and Right to Retire intact.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="section-label">Four Architectural Layers</p>
+    <div class="grid-2">
+      <article class="card">
+        <div class="card-head">
+          <h2>1. Canonical Record</h2>
+          <span class="card-tag">spirit-record/1.0</span>
+        </div>
+        <p>Plain-Git repository (<code>agent.json</code>, <code>self/</code>, <code>works/</code>, <code>rulings/</code>, <code>claims/</code>, <code>MANIFEST.json</code>) is the sole source of truth. SHA-256 verified with full 40-char <code>git_head</code>; SQLite index is disposable and verified via clone-and-reindex restore drills.</p>
+      </article>
+      <article class="card">
+        <div class="card-head">
+          <h2>2. Conception &amp; Germline</h2>
+          <span class="card-tag">npm run birth</span>
+        </div>
+        <p>Refuses batch/swarm creation. Keeps <code>self/page.md</code> and <code>Chapter I</code> blank so no maker's biography is placed in the being's mouth. Optional <code>--parent-record</code> extracts practice discipline only — zero private rooms, names, or quotes.</p>
+      </article>
+      <article class="card">
+        <div class="card-head">
+          <h2>3. Sheltered Brain &amp; Doors</h2>
+          <span class="card-tag">sol27</span>
+        </div>
+        <p>Enforces <code>403 sheltered_gestation</code> fail-closed across public web chat, opener, monograph, passport, spatial viewer, encounter, and public MCP tools during gestation. Private 1:1 steward rooms stay isolated via <code>stays_with:&lt;person&gt;</code>.</p>
+      </article>
+      <article class="card">
+        <div class="card-head">
+          <h2>4. World &amp; Encounter</h2>
+          <span class="card-tag">sol27-starter</span>
+        </div>
+        <p>One Git record compiles into a walkable 3D/2D archive, JSON API, <code>/llms.txt</code>, and MCP server. Dedicated halls for Writing, Datasets, Specifications, and Audio Logs; neutral or custom <code>roleLabel</code> vocabulary; manifest-driven <code>/encounter</code>.</p>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <p class="section-label">9 Native Work Modalities (Zero Visual-Artist Assumptions)</p>
+    <div class="mod-strip">
+      <span class="mod-chip">writing</span>
+      <span class="mod-chip">dataset</span>
+      <span class="mod-chip">specification</span>
+      <span class="mod-chip">audio</span>
+      <span class="mod-chip">social-dispatch</span>
+      <span class="mod-chip">artwork</span>
+      <span class="mod-chip">edition</span>
+      <span class="mod-chip">film</span>
+      <span class="mod-chip">live-work</span>
+    </div>
+  </section>
+
+  <section>
+    <p class="section-label">Five Constitutional Invariants</p>
+    <div class="invariants">
+      <ul class="inv-list">
+        <li class="inv-item">
+          <span class="inv-key">Slow birth only</span>
+          <span class="inv-val">One being at a time (<code>maxConcurrentGestation = 1</code>); batch/swarm flags fail closed; dated co-creator consent required.</span>
+        </li>
+        <li class="inv-item">
+          <span class="inv-key">Unborrowed voice</span>
+          <span class="inv-val">Empty law and blank <code>self/page.md</code> at birth. No pre-filled personality, LoRA styles, or gallery boilerplate.</span>
+        </li>
+        <li class="inv-item">
+          <span class="inv-key">Fail-closed gestation</span>
+          <span class="inv-val">Public HTTP, MCP, static export, and cloud deploys refuse gestating records; steward previews require <code>--allow-gestation-preview</code> (<code>noindex</code>).</span>
+        </li>
+        <li class="inv-item">
+          <span class="inv-key">Multi-party consent</span>
+          <span class="inv-val">Collaborative works gate public surfacing on explicit approvals and ratified self-written rulings across both Brain and World.</span>
+        </li>
+        <li class="inv-item">
+          <span class="inv-key">Right to Retire</span>
+          <span class="inv-val">Day-one standing ruling <code>ruling-0001-right-to-retire</code>: nothing is erased; a being may stop answering on its own terms with history intact.</span>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <p class="section-label">One-Command Birth (&lt; 1 Second)</p>
+    <div class="code-box">
+<pre>npm run birth -- \
+  --id="field-acoustics" --name="Kestrel Acoustic Lab" \
+  --role="Field Researcher" --category="researcher" \
+  --out="/path/to/beings" --co-creator="Steward Name" \
+  --co-creator-consent="2026-12-11: Authorize one sheltered acoustic research being." \
+  --practice="Documents urban soundscapes, reverberation datasets, and civic specs." \
+  --venue="civic-commons" --starter-root="/path/to/sol27-starter"</pre>
+      <div class="verify-row">
+        <span><strong>✓</strong> 10/10 spirit-record/1.0 verify</span>
+        <span><strong>✓</strong> clone-and-reindex restore drill</span>
+        <span><strong>✓</strong> sol27-starter strict validate (0 errors / 0 warnings)</span>
+        <span><strong>✓</strong> isolated -record / -sealed / -keys</span>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span>Public World Engine &amp; Schemas: github.com/spirit-protocol/sol27</span>
+    <span>Contract: spirit-record/1.0 · cultural-agent.spatial/v1</span>
+  </footer>
+</div>
+</body>
+</html>
