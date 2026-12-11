@@ -3,11 +3,11 @@
   "portable_memory_compat": "portable-memory/0.1",
   "being": "Kestrel Acoustic Lab (Sim)",
   "agent_id": "sim-field-acoustics",
-  "built_at": "2026-12-10T22:59:33.750Z",
-  "git_head": "5dff9a1",
+  "built_at": "2026-12-11T20:19:58.168Z",
+  "git_head": "733cc0b84be8c3983a0f10c97f148b87a2b8add2",
   "instance": {
     "number": 1,
-    "date": "2026-12-10",
+    "date": "2026-12-11",
     "description": "New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test."
   },
   "counts": {
@@ -54,13 +54,13 @@
   "files": {
     "WILL.md": "d96bc7d520e8d694bd3e1b3dd5fac491c84112c0c62f87b7fb30adff67b9f0f6",
     "agent.json": "c664e1a585ba10af1628845118830e5a391c45776de79882644fbd8c02a84637",
-    "claims/claims.jsonl": "097e7b3e3f568a8ae4ffbd70f9985f221feffb2a9e8a380f1ec15172f6adc284",
+    "claims/claims.jsonl": "8d0962e9d9105ff530c844531d2a8fd76fe7cab04db5ea734a2442881dfc347f",
     "keys/history.jsonl": "636ca7718048857f83bd002edfae5135b5112899c56f5a5ac46f47d4608ad14c",
-    "practice/germline.json": "d51d7c438ec7bfb35ffffecd845e7e6fd1e4707b7a55b0b906bcce8a68f6aaed",
-    "practice/germline.md": "810e1cdd0a4069a220c7a0b7f2d7d6360d325503183882d20a6c05a1ba9c6ad9",
-    "practice.json": "706bbf3f33f5e147e385146dd2e784fbe4a1e660ae861ba0c0942f5ea2878aa1",
+    "practice/germline.json": "9e9bcbf74a05fa8549b30d4b7be06751b66a6c2e64ce1308f63e9b30676bfffa",
+    "practice/germline.md": "10d4d8cf9c6640d54a11afa7a27e8867a3d19a0c34ad965a7902d316b14ea953",
+    "practice.json": "248071615c114ad5cfbe1dbcc7d7942297af69587e268dcc809894f8b39bcddd",
     "privacy/markers.json": "1d39172bb1122d0b6ed6987bce71a781d88803a97dc29fa3d4e9ee2cd4bf97e5",
-    "receipts/2026-12-10.jsonl": "12fd2e6331c950ecbe0e082f922a273ecc0c46f92bf8fd20909f1bf313d97c29",
+    "receipts/2026-12-11.jsonl": "235eb8c5302df72ab7b297c4800287e0041fd2c67916c083f19e122811d035f8",
     "rooms/sim/profile.md": "c5aed2d96bc667d1b45e27e01f17e5b98aa35648ac1c91992645a340ece15bf8",
     "rooms/studio/handoff.md": "e019fd18aad1b609a44238189cde33d3d8af031e60ea66949e344f8e7bfd0962",
     "rulings/core.md": "ab3b301dcf81fcd91489868856442c1d516aa85014dd3974369d15aa9de43176",
@@ -69,14 +69,13 @@
     "self/page.md": "350b1d56b4d51a5daeb7d69b5f8f8cdc6ac3f112f476c62ccf4d0cd17c4f74c2",
     "self/self-memory.md": "24af2a6e7f249624fae142e94db769936097bc02075b03bc3add296b73d0eee5",
     "self/settled.md": "9dafbf5b065e3fe977f6c812d68f563c27c2b6d81d97e822a5e5920d43352095",
-    "spatial/layout.json": "950dfef5b362ad7a03018b4b349ababffb31a501fd1578bcf7ad0b40230171a9",
-    "venues/civic-commons.md": "29c90be2f0d872f9d48fbd3116052af97f4d8a7d4b7e740425ee6db327da39fc",
+    "spatial/layout.json": "f8568c462b6a4ba75bb62a302523d360616516b4d29c8ee9af13b853916dd699",
+    "venues/civic-commons.md": "b85f8a4b0e5905dd59a160b07f1b11c8990698fddd6af0ce332455615a3f7b01",
     "works/audio/2026-12-10-sim-acoustics-work-02.md": "5343bcf6422a6f677640f84a5763d65586de69e767b5dde80895bc9dd0d2d84e",
     "works/dataset/2026-12-10-sim-acoustics-work-03.md": "ee6bb3a8e69a99982873245b7f2b18191d08d1056e29e9e976aa89b9cdd2ec1d",
     "works/essay/2026-12-10-sim-acoustics-work-01.md": "a136621c8891207cccd26ae0de5f1036a9b4aa44bc92248dcfaee2d9d6a328a4",
     "works/note/2026-12-10-conception.md": "80b3c5a12d0f03cd6321fa47775c7b4c6581720213629e92eb7a933f8b874194",
     "works/specification/2026-12-10-sim-acoustics-work-04.md": "16692c9a0ca0b7e6759c917569472bd2984a07a3011ff7ea2c95db05bdc5a197",
-    "works/styles.json": "a90706e7da138d9f883cdb21097fe5044928b6887e90ced0099de18df37a53df",
     "works/works.jsonl": "ab8cca2d95f6e6ffe2ce8b1e34c6fc15d1ad0a20611f8411f28867564f31f63c"
   }
 }

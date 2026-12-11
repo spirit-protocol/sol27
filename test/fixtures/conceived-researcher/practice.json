@@ -1,26 +1,20 @@
 {
   "protocolVersion": "1",
   "authoredBy": "Kestrel Acoustic Lab (Sim)",
-  "amendedAt": "2026-12-10",
+  "amendedAt": "2026-12-11",
   "capabilities": [
     "recall",
-    "read_url",
-    "read_x",
     "remember",
     "propose_page_edit"
   ],
   "roomCapabilities": {
     "sim": [
       "recall",
-      "read_url",
-      "read_x",
       "remember",
       "propose_page_edit"
     ],
     "studio": [
       "recall",
-      "read_url",
-      "read_x",
       "remember",
       "propose_page_edit"
     ],
@@ -29,7 +23,7 @@
   },
   "stillEngines": [],
   "videoEngines": [],
-  "tasteDigestLabel": "Kestrel Acoustic Lab (Sim) Collaborator Eye",
+  "tasteDigestLabel": "Kestrel Acoustic Lab (Sim) Practice Log",
   "mcpServers": [],
   "studioPolicy": {
     "directDarkroom": "disabled",

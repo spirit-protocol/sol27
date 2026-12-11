@@ -203,12 +203,12 @@ test('contract: kernel keys are typed, not just allowed (wrong types are rejecte
   }
 })
 
-test('contract: fixture spatial/layout.json validates against spatial-layout.schema.json', { todo: 'PR3 kernel-side' }, () => {
+test('contract: fixture spatial/layout.json validates against spatial-layout.schema.json', () => {
   const layout = JSON.parse(readFileSync(join(FIXTURE, 'spatial', 'layout.json'), 'utf8'))
   assert.deepEqual(validateAgainstSchema(layout, layoutSchema), [])
 })
 
-test('contract: fixture MANIFEST.json produces no git_head warning', { todo: 'PR3 kernel-side' }, () => {
+test('contract: fixture MANIFEST.json produces no git_head warning', () => {
   const gitHeadWarnings = validateFixture().warnings.filter((w) => w.includes('git_head'))
   assert.deepEqual(gitHeadWarnings, [])
 })
@@ -732,4 +732,17 @@ test('gestation: export-agent-walk-packet refuses a sheltered record before writ
     const res = await exportAgentWalkPacket({ url: base, outDir: join(makeTemp(), 'packet') })
     assert.ok(res.roomViews.length > 0)
   })
+})
+
+test('search overlay: splits datasets, specifications, and audio logs into dedicated modality tabs', async () => {
+  const { textSearchBucket, visibleTextModalityTabs } = await import('../src/search-overlay.js')
+  const { rec } = compile(copyFixture())
+  const essay = rec.texts.find((t) => t.id === 'sim-acoustics-work-01')
+  const dataset = rec.texts.find((t) => t.id === 'sim-acoustics-work-03')
+  assert.equal(textSearchBucket(essay), 'text')
+  assert.equal(textSearchBucket(dataset), 'text:dataset')
+  assert.deepEqual(visibleTextModalityTabs(rec), [['text:dataset', 'Datasets']])
+  // Artist example-record with no dataset/specification/audio texts gets no extra tabs
+  const { rec: exampleRec } = compile(EXAMPLE_RECORD)
+  assert.deepEqual(visibleTextModalityTabs(exampleRec), [])
 })

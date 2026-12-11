@@ -3,10 +3,10 @@
 Contract sample for `test/birth-contract.test.mjs`.
 
 This directory is a verbatim snapshot of a record conceived by the sibling kernel's
-`scripts/conceive-being.ts` (run from kernel branch `feat/nano-banana-3` at `61cf9ea` on 2026-12-10;
-the script is byte-identical on `feat/birth-universal` at `53b0e9d`): a synthetic,
-non-artist being, "Kestrel Acoustic Lab (Sim)" (`agentId: sim-field-acoustics`), an urban-acoustics
-field researcher in sheltered gestation (`publicDoorsEnabled: false`, `lifecycle.stage: "gestation"`).
+`scripts/conceive-being.ts` (re-snapshotted from kernel branch `feat/birth-universal` after PR 3/4/6
+on 2026-12-11): a synthetic, non-artist being, "Kestrel Acoustic Lab (Sim)"
+(`agentId: sim-field-acoustics`), an urban-acoustics field researcher in sheltered gestation
+(`publicDoorsEnabled: false`, `lifecycle.stage: "gestation"`).
 
 On top of the conception output, four non-visual works were seeded (then the manifest was resealed):
 
@@ -17,7 +17,8 @@ On top of the conception output, four non-visual works were seeded (then the man
 | `sim-acoustics-work-03` | dataset | public |
 | `sim-acoustics-work-04` | specification | stewards |
 
-The 27 git-tracked files of the simulation record were copied as-is (no `.git`, no `.cache`).
+The 26 git-tracked files of the simulation record were copied as-is (no `.git`, no `.cache`;
+`works/styles.json` LoRA boilerplate is no longer emitted for non-visual conceptions).
 All content is synthetic. `keys/history.jsonl` holds only a checksum fingerprint.
 
 Keep it verbatim. Do not "fix" it to make this repo's validator or compiler happy: it exists so that

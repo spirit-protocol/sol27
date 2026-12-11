@@ -12,12 +12,13 @@ import {
   wireImageFallbacks,
 } from './record-store.js'
 import { labelsFor } from './vocabulary.js'
-import { textKindLabel } from './text-rooms.js'
+import { TEXT_ROOMS, TEXT_ROOM_MODALITIES, textKindLabel, textRoomModality } from './text-rooms.js'
 
 const BASE_KIND_TABS = [
   ['all', 'All'],
   ['work', 'Artworks'],
   ['text', 'Essays & Writing'],
+  ...TEXT_ROOM_MODALITIES.map((m) => [`text:${m}`, TEXT_ROOMS[m].title]),
   ['film,motion', 'Films'],
   ['exhibition', 'Exhibitions'],
   ['person', 'People'],
@@ -28,6 +29,17 @@ const BASE_KIND_TABS = [
   ['x-post', 'X Posts'],
   ['ig-post', 'Instagram'],
 ]
+
+export function textSearchBucket(t) {
+  const m = textRoomModality(t)
+  return m ? `text:${m}` : 'text'
+}
+
+export function visibleTextModalityTabs(rec, counts = {}) {
+  return TEXT_ROOM_MODALITIES.filter(
+    (m) => (counts[`text:${m}`] ?? 0) > 0 || (rec?.texts ?? []).some((t) => textRoomModality(t) === m),
+  ).map((m) => [`text:${m}`, TEXT_ROOMS[m].title])
+}
 
 function humanKindPill(kind, item = null, store = null) {
   if (kind === 'work') {
@@ -181,6 +193,7 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
       work: 0, text: 0, exhibition: 0, witness: 0, forecastIssue: 0,
       ruling: 0, person: 0, film: 0, generation: 0, motion: 0, 'x-post': 0, 'ig-post': 0,
     }
+    for (const m of TEXT_ROOM_MODALITIES) counts[`text:${m}`] = 0
     const items = []
     const activeKinds = new Set(activeKind.split(','))
     const want = (k) => activeKind === 'all' || activeKinds.has(k)
@@ -236,10 +249,11 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
     }
     for (const t of rec.texts ?? []) {
       const cleanTitle = humanTextTitle(t, labelsFor(rec))
-      const hay = [t.id, cleanTitle, t.title, t.kind, t.subkind, t.publishedDate, t.excerpt, t.imagePrompt].join(' ')
+      const hay = [t.id, cleanTitle, t.title, t.kind, t.subkind, t.modality, t.publishedDate, t.excerpt, t.imagePrompt].join(' ')
       if (!match(hay)) continue
-      counts.text++
-      if (want('text')) {
+      const bucket = textSearchBucket(t)
+      counts[bucket] = (counts[bucket] ?? 0) + 1
+      if (want(bucket)) {
         const pl = store.placementByEntity?.get(t.id)
         items.push({
           kind: 'text',
@@ -319,10 +333,12 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
     if (want('witness')) items.push(...extra.witness)
     if (want('forecastIssue')) items.push(...extra.forecastIssue)
 
+    const nonVisualTextCount = TEXT_ROOM_MODALITIES.reduce((sum, m) => sum + (counts[`text:${m}`] ?? 0), 0)
     // Avoid double-counting film works in `total` (counted under both `work` and `film` in client mode)
     const total =
       counts.work +
       counts.text +
+      nonVisualTextCount +
       counts.exhibition +
       counts.person +
       counts.ruling +
@@ -337,13 +353,31 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
     const store = getStore?.()
     const curAgentId = store?.raw?.agent?.id
     const snapKey = `${curAgentId || 'default'}::${q.trim().toLowerCase()}`
+    const hasSplitTextModalities = visibleTextModalityTabs(store?.raw).length > 0
+    const isClientOnlyTab =
+      activeKind === 'witness' ||
+      activeKind === 'forecastIssue' ||
+      activeKind.startsWith('text:') ||
+      (activeKind === 'text' && hasSplitTextModalities)
 
-    if (isStaticBundle?.() || activeKind === 'witness' || activeKind === 'forecastIssue') {
+    if (isStaticBundle?.() || isClientOnlyTab) {
       const localRes = runClientSearch()
       const preservedCounts = !isStaticBundle?.() && lastAllSnapshot.key === snapKey && lastAllSnapshot.counts
-        ? { ...lastAllSnapshot.counts, witness: localRes.counts.witness, forecastIssue: localRes.counts.forecastIssue }
+        ? {
+            ...lastAllSnapshot.counts,
+            witness: localRes.counts.witness,
+            forecastIssue: localRes.counts.forecastIssue,
+            text: localRes.counts.text,
+            ...Object.fromEntries(TEXT_ROOM_MODALITIES.map((m) => [`text:${m}`, localRes.counts[`text:${m}`] ?? 0])),
+          }
         : !isStaticBundle?.() && lastData?.counts
-          ? { ...lastData.counts, witness: localRes.counts.witness, forecastIssue: localRes.counts.forecastIssue }
+          ? {
+              ...lastData.counts,
+              witness: localRes.counts.witness,
+              forecastIssue: localRes.counts.forecastIssue,
+              text: localRes.counts.text,
+              ...Object.fromEntries(TEXT_ROOM_MODALITIES.map((m) => [`text:${m}`, localRes.counts[`text:${m}`] ?? 0])),
+            }
           : localRes.counts
       const preservedTotal = !isStaticBundle?.() && lastAllSnapshot.key === snapKey && lastAllSnapshot.total
         ? lastAllSnapshot.total
@@ -375,6 +409,13 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
         const baseCounts = activeKind !== 'all' && lastAllSnapshot.key === snapKey && lastAllSnapshot.counts
           ? { ...lastAllSnapshot.counts }
           : { ...(data.counts ?? {}) }
+        if (hasSplitTextModalities) {
+          const localCounts = runClientSearch().counts
+          baseCounts.text = localCounts.text
+          for (const m of TEXT_ROOM_MODALITIES) {
+            baseCounts[`text:${m}`] = localCounts[`text:${m}`] ?? 0
+          }
+        }
         if (activeKind !== 'all' && data.counts) {
           for (const k of activeKind.split(',')) {
             if (data.counts[k] != null) baseCounts[k] = data.counts[k]
@@ -452,6 +493,10 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
     const visibleTabs = BASE_KIND_TABS
       .map(([k, label]) => (k === 'film,motion' && !hasGen ? ['film', label] : [k, label]))
       .filter(([k]) => {
+        if (k.startsWith('text:')) {
+          const mod = k.slice('text:'.length)
+          return (counts[k] ?? 0) > 0 || (store?.raw?.texts ?? []).some((t) => textRoomModality(t) === mod)
+        }
         if (k === 'generation' || k === 'x-post' || k === 'ig-post') return hasGen
         if (k === 'film' || k === 'film,motion') return hasFilms
         if (k === 'witness') return (store?.raw?.witness?.length ?? 0) > 0 || (counts.witness ?? 0) > 0

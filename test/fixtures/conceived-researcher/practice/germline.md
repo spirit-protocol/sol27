@@ -1,7 +1,7 @@
 # Practice-Only Germline
 
 - **Schema**: `practice-only-germline/1`
-- **Extracted At**: `2026-12-10T22:59:04.568Z`
+- **Extracted At**: `2026-12-11T20:19:58.068Z`
 - **Parent Format**: `canonical-baseline`
 - **Parent Fingerprint**: `none`
 - **Isolation Verified**: `true` (zero collaborator transcripts, zero personal memory stores, zero parent prose or voice weights)

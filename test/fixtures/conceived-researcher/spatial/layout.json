@@ -1,26 +1,14 @@
 {
-  "schema": "cultural-agent.spatial/v1",
-  "agentId": "sim-field-acoustics",
-  "title": "Kestrel Acoustic Lab (Sim) — Sheltered Gestation Archive",
-  "publicDoorsEnabled": false,
-  "rooms": [
-    {
-      "id": "threshold",
-      "title": "Threshold",
-      "source": "self/page.md",
-      "telling": "stewards"
-    },
-    {
-      "id": "works",
-      "title": "Practice Archive",
-      "shelf": "works",
-      "telling": "stewards"
-    },
-    {
-      "id": "spine",
-      "title": "Standing Rulings",
-      "shelf": "rulings",
-      "telling": "stewards"
-    }
-  ]
+  "schemaVersion": "cultural-agent.spatial/v1",
+  "roomOrder": [
+    "threshold",
+    "works",
+    "spine"
+  ],
+  "roomTitles": {
+    "threshold": "Threshold",
+    "works": "Practice Archive",
+    "spine": "Standing Rulings"
+  },
+  "welcomeIntro": "Kestrel Acoustic Lab (Sim) — Sovereign Archive"
 }
