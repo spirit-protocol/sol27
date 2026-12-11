@@ -8,6 +8,7 @@
 //   'PR2 compiler'    compiler routes non-visual work and reads venue frontmatter correctly
 //   'PR5 vocabulary'  no hardcoded artist vocabulary for every being
 //   'PR5 gestation'   sheltered gestation blocks public static export
+//   'pending decision: scaffolder'  whether scaffold-agent.mjs should write the kernel boot keys
 // Untagged tests are regression guards and must pass now and after.
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -123,19 +124,19 @@ test('baseline: fixture carries no Agent #1 identity strings', () => {
 
 // ── B. Contract ─────────────────────────────────────────────────────────────────
 
-test('contract: validate.mjs reports zero agent.json schema errors on the fixture', { todo: 'PR2 contract' }, () => {
+test('contract: validate.mjs reports zero agent.json schema errors on the fixture', () => {
   const agentErrors = validateFixture().errors.filter((e) => e.includes('/agent.json'))
   assert.deepEqual(agentErrors, [])
 })
 
 for (const key of KERNEL_RUNTIME_KEYS) {
-  test(`contract: agent.json kernel key '${key}' is accepted by validate.mjs`, { todo: 'PR2 contract' }, () => {
+  test(`contract: agent.json kernel key '${key}' is accepted by validate.mjs`, () => {
     const keyErrors = validateFixture().errors.filter((e) => e.includes('/agent.json') && e.includes(`$.${key}`))
     assert.deepEqual(keyErrors, [])
   })
 }
 
-test('contract: a work row with written_by "system" is accepted', { todo: 'PR2 contract' }, () => {
+test('contract: a work row with written_by "system" is accepted', () => {
   const rows = readFileSync(join(FIXTURE, 'works', 'works.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
   const systemRow = rows.find((r) => r.written_by === 'system')
   assert.ok(systemRow, 'fixture must contain the conception row written_by "system"')
@@ -159,7 +160,7 @@ function scaffoldNonArtist() {
   return dir
 }
 
-test('contract: scaffold-agent.mjs writes every kernel boot key into agent.json', { todo: 'PR2 contract' }, () => {
+test('contract: scaffold-agent.mjs writes every kernel boot key into agent.json', { todo: 'pending decision: scaffolder' }, () => {
   const agent = JSON.parse(readFileSync(join(scaffoldNonArtist(), 'agent.json'), 'utf8'))
   const missing = KERNEL_BOOT_KEYS.filter((k) => !(k in agent))
   assert.deepEqual(missing, [], `scaffolded agent.json is missing kernel keys: ${missing.join(', ')}`)
@@ -179,6 +180,23 @@ test('contract: agent schema still rejects an unknown key (schema stays strict)'
   )
 })
 
+test('contract: kernel keys are typed, not just allowed (wrong types are rejected)', () => {
+  const agent = JSON.parse(readFileSync(join(FIXTURE, 'agent.json'), 'utf8'))
+  assert.deepEqual(validateAgainstSchema(agent, agentSchema), [], 'the fixture agent.json itself must validate')
+  const cases = {
+    publicDoorsEnabled: 'no',
+    personRooms: {},
+    operatingState: 'asleep',
+    commercialPosture: 'gated',
+    lifecycle: { publicDoorsEnabled: false },
+    weightsAtBirth: 42,
+  }
+  for (const [key, bad] of Object.entries(cases)) {
+    const errors = validateAgainstSchema({ ...agent, [key]: bad }, agentSchema)
+    assert.ok(errors.some((e) => e.startsWith(`$.${key}`)), `${key}=${JSON.stringify(bad)} must be rejected, got: ${JSON.stringify(errors)}`)
+  }
+})
+
 test('contract: fixture spatial/layout.json validates against spatial-layout.schema.json', { todo: 'PR3 kernel-side' }, () => {
   const layout = JSON.parse(readFileSync(join(FIXTURE, 'spatial', 'layout.json'), 'utf8'))
   assert.deepEqual(validateAgainstSchema(layout, layoutSchema), [])
@@ -191,7 +209,7 @@ test('contract: fixture MANIFEST.json produces no git_head warning', { todo: 'PR
 
 // ── C. Compiler correctness ────────────────────────────────────────────────────
 
-test('compiler: venue frontmatter never becomes an exhibition title, venue, or timeline summary', { todo: 'PR2 compiler' }, () => {
+test('compiler: venue frontmatter never becomes an exhibition title, venue, or timeline summary', () => {
   const { rec } = compile(copyFixture())
   const badExhibitions = rec.exhibitions
     .filter((ex) => ex.title === '---' || ex.venue === '---')
@@ -201,11 +219,11 @@ test('compiler: venue frontmatter never becomes an exhibition title, venue, or t
   assert.deepEqual(badTimeline, [])
 })
 
-test('compiler: VISUAL_WORK_MODALITIES does not contain audio', { todo: 'PR2 compiler' }, () => {
+test('compiler: VISUAL_WORK_MODALITIES does not contain audio', () => {
   assert.equal(VISUAL_WORK_MODALITIES.has('audio'), false, `VISUAL_WORK_MODALITIES = ${[...VISUAL_WORK_MODALITIES].join(', ')}`)
 })
 
-test('compiler: a public audio work with no visual asset compiles outside the visual works[]', { todo: 'PR2 compiler' }, () => {
+test('compiler: a public audio work with no visual asset compiles outside the visual works[]', () => {
   const dir = copyFixture()
   editJsonl(join(dir, 'works', 'works.jsonl'), (r) => (r.id === 'sim-acoustics-work-02' ? { ...r, telling: 'public' } : r))
   const { rec } = compile(dir)
@@ -218,10 +236,62 @@ test('compiler: a public audio work with no visual asset compiles outside the vi
 })
 
 for (const kind of ['field-note', 'policy-memo']) {
-  test(`compiler: normalizeWorkModality('${kind}') does not fall back to artwork`, { todo: 'PR2 compiler' }, () => {
+  test(`compiler: normalizeWorkModality('${kind}') does not fall back to artwork`, () => {
     assert.notEqual(normalizeWorkModality(kind), 'artwork')
   })
 }
+
+test('compiler: a public audio work with a visual asset stays in works[]', () => {
+  const dir = copyFixture()
+  editJsonl(join(dir, 'works', 'works.jsonl'), (r) => (r.id === 'sim-acoustics-work-02'
+    ? { ...r, telling: 'public', assets: [{ role: 'poster', mime: 'image/jpeg', url: 'https://example.org/cover.jpg' }] }
+    : r))
+  const { rec } = compile(dir)
+  const inWorks = rec.works.filter((w) => w.id === 'sim-acoustics-work-02')
+  assert.equal(inWorks.length, 1, 'audio work with a cover image must stay in works[]')
+  assert.equal(inWorks[0].modality, 'audio')
+  assert.equal(rec.texts.some((t) => t.id === 'sim-acoustics-work-02'), false)
+})
+
+test('compiler: a row with visual assets and an unrecognised kind still compiles as artwork', () => {
+  assert.equal(normalizeWorkModality('field-note', '', { hasVisualAsset: true }), 'artwork')
+  assert.equal(normalizeWorkModality(undefined, '', { hasVisualAsset: true }), 'artwork')
+  const dir = copyFixture()
+  editJsonl(join(dir, 'works', 'works.jsonl'), (r) => {
+    if (r.id !== 'sim-acoustics-work-01') return r
+    const { modality, ...rest } = r
+    return { ...rest, kind: 'field-note', assets: [{ role: 'primary', mime: 'image/jpeg', url: 'https://example.org/plate.jpg' }] }
+  })
+  const { rec } = compile(dir)
+  const compiled = rec.works.filter((w) => w.id === 'sim-acoustics-work-01')
+  assert.equal(compiled.length, 1, 'visual row with an unrecognised kind must stay in works[]')
+  assert.equal(compiled[0].modality, 'artwork')
+})
+
+test('compiler: a venue file without frontmatter keeps the title it had before', () => {
+  const dir = copyFixture()
+  const md = '# Harbour Hall\n\nOpens 2026-11-02. A plain venue note with no frontmatter.\n'
+  writeFileSync(join(dir, 'venues', 'harbour-hall.md'), md, 'utf8')
+  const { rec } = compile(dir)
+  const ex = rec.exhibitions.find((e) => e.id === 'harbour-hall')
+  assert.ok(ex, 'venue without frontmatter must compile')
+  assert.equal(ex.title, 'Harbour Hall')
+  assert.equal(ex.venue, 'Harbour Hall')
+  assert.equal(ex.opens, '2026-11-02')
+  assert.ok(ex.description.startsWith('# Harbour Hall'), `description = ${JSON.stringify(ex.description)}`)
+})
+
+test('compiler: a frontmatter venue heading "VENUE — <Name>" yields <Name>, and an empty body falls back to the slug', () => {
+  const dir = copyFixture()
+  writeFileSync(join(dir, 'venues', 'civic-hall.md'), '---\nopener: null\nwarm_hours: 09-20\n---\n\n## VENUE — Civic Hall\n\nSpeak with visitors.\n', 'utf8')
+  writeFileSync(join(dir, 'venues', 'blank-room.md'), '---\nopener: null\n---\n\nNo heading here, only a line.\n', 'utf8')
+  const { rec } = compile(dir)
+  const civic = rec.exhibitions.find((e) => e.id === 'civic-hall')
+  assert.equal(civic?.title, 'Civic Hall')
+  assert.equal(civic?.venue, 'Civic Hall')
+  assert.doesNotMatch(civic?.description ?? '', /opener|warm_hours|---/)
+  assert.equal(rec.exhibitions.find((e) => e.id === 'blank-room')?.title, 'blank-room')
+})
 
 test('compiler: the fixture public essay and dataset compile under their own modalities, none as artwork', () => {
   const rows = readFileSync(join(FIXTURE, 'works', 'works.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))

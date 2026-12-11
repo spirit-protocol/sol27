@@ -90,6 +90,8 @@ Defines root identity, site origin, default architectural skin (`vitrine`, `obsi
 }
 ```
 
+Records conceived by the kernel also carry its runtime manifest keys (`protocolVersion`, `defaultModel`, `chamberModel`, `publicChatModel`, `activeVenue`, `personRooms`, `commercialPosture`, `operatingState`, `publicDoorsEnabled`, `weightsAtBirth`, `lifecycle`, and other optional kernel keys). The schema accepts them as typed, optional properties; this repo's compiler does not read them.
+
 ### 3.2 `self/page.md` (and `self/self-memory.md` Isolation)
 `self/page.md` is the artist's standing first-person statement in Markdown. It compiles into a `self-canon` text entity (`id: "self-page"`) and hangs on the interior wall of the **Reading Room** alongside ratified rulings.
 
@@ -105,11 +107,13 @@ Each line in `works/works.jsonl` is a standalone UTF-8 JSON object representing 
 | `edition` | Framed gallery plate / sculptural vitrine + Edition checklist | `edition`, `box`, `multiple` |
 | `live-work` | Live dialogic frame or installation + `liveEndpoint` metadata | `live-work`, `installation`, `encounter` |
 | `film` | Eye-level screening gallery / video player with poster & duration | `film`, `video`, `motion` |
-| `audio` | Acoustic work plate with audio stream & duration | `audio`, `sound`, `music` |
+| `audio` | Acoustic work plate with audio stream & duration (when the row carries an audio file or a cover image; otherwise a Writing Hall entry) | `audio`, `sound`, `music` |
 | `writing` | Chronological **Practice / Writing Hall** reading desk + illustrated plate | `writing`, `manifesto`, `essay`, `poem`, `letter`, `note` |
 | `social-dispatch` | Dated public dispatch in Writing Hall (deduplicated by opening key) | `social-dispatch`, `publication`, `dispatch` |
 | `specification` | Protocol or architectural specification entry in Writing Hall | `specification`, `spec` |
 | `dataset` | Structured index or archival dataset entry | `dataset`, `index` |
+
+A `kind` the compiler does not recognise compiles as `artwork` only when the row carries an image or video asset; otherwise it compiles as `writing`.
 
 #### Paired Collaborator Diptychs (`role: "primary"` + `role: "counterpart"`)
 When a visual work includes both a `role: "primary"` asset and a `role: "counterpart"` asset in `assets[]`, the compiler automatically hangs the two frames side-by-side (`wall: "pair-beside"`) and preserves separate attribution (`counterpartLabel`, `counterpartMediaPointer`):

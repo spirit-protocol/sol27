@@ -109,7 +109,7 @@
     },
     "written_by": {
       "type": "string",
-      "enum": ["self", "collaborator", "curator", "steward", "second_writer"],
+      "enum": ["self", "collaborator", "curator", "steward", "second_writer", "system"],
       "description": "Provenance of row authorship."
     },
     "authorshipTier": {

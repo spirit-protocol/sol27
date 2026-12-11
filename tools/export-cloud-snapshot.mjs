@@ -28,6 +28,7 @@ import {
   normalizeWorkModality,
   readJsonlSafe,
   readJsonSafe,
+  rowHasVisualAsset,
   slugify,
   toIsoDate,
   unwrapStructuredPublicationProse,
@@ -417,7 +418,7 @@ export async function exportCloudSnapshot({
     const compiledWork = workById.get(slugId)
     const compiledText = textById.get(slugId)
     if (!compiledWork && !compiledText) continue
-    const modality = normalizeWorkModality(row.modality ?? row.kind, row.subkind ?? row.sub_kind)
+    const modality = normalizeWorkModality(row.modality ?? row.kind, row.subkind ?? row.sub_kind, { hasVisualAsset: rowHasVisualAsset(row) })
     const isArt = Boolean(compiledWork)
 
     if (!isArt) {

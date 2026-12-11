@@ -27,9 +27,12 @@ import {
   parseDurationSec,
   readJsonlSafe,
   readJsonSafe,
+  rowHasAudioAsset,
+  rowHasVisualAsset,
   sanitizeTextSubtitle,
   sha256Text,
   slugify,
+  stripFrontmatter,
   toIsoDate,
   unwrapStructuredPublicationProse,
   VISUAL_WORK_MODALITIES,
@@ -529,7 +532,7 @@ export function loadGitAgentRecord({
       agentCfg.tagline ??
       practiceCfg.tagline ??
       creditClaim?.value ??
-      firstHeadingOrLine(pageMd) ??
+      firstHeadingOrLine(stripFrontmatter(pageMd).body) ??
       `${inferredName} — plain-Git cultural agent record`,
   )
 
@@ -631,8 +634,17 @@ export function loadGitAgentRecord({
     for (const fn of readdirSync(venuesDir).filter((f) => f.endsWith('.md')).sort()) {
       const slug = slugify(fn.replace(/\.md$/i, ''))
       const md = scrub(readFileSync(join(venuesDir, fn), 'utf8'))
-      const title = firstHeadingOrLine(md) || slug
-      const opens = toIsoDate(md, recordDate)
+      // Kernel-written venue files open with YAML frontmatter; the title, dates and description come from the
+      // body, never the raw frontmatter. Files without frontmatter compile exactly as before.
+      const { body: venueBodyRaw, hadFrontmatter } = stripFrontmatter(md)
+      const venueBody = hadFrontmatter ? venueBodyRaw.trimStart() : md
+      let title = firstHeadingOrLine(md) || slug
+      if (hadFrontmatter) {
+        const heading = venueBody.split('\n').map((l) => l.trim()).find((l) => /^#+\s*\S/.test(l))
+        const headingText = heading ? heading.replace(/^#+\s*/, '').replace(/^VENUE\s*[—–-]\s*/i, '').trim() : ''
+        title = headingText || slug
+      }
+      const opens = toIsoDate(venueBody, recordDate)
       if (!includeStewards && (/embargo|unannounced/i.test(md) || isEmbargoedSlug(slug))) {
         heldExhibitionSlugs.add(slug)
         continue
@@ -647,7 +659,7 @@ export function loadGitAgentRecord({
         country: '',
         opens,
         dates: opens,
-        description: scrubRetiredPublicCopy(md.slice(0, 280)),
+        description: scrubRetiredPublicCopy(venueBody.slice(0, 280)),
         authorshipLayer: 'witness-external',
         media: [],
       })
@@ -1012,12 +1024,17 @@ export function loadGitAgentRecord({
   const artworkRows = []
   const writingRows = []
   for (const w of publicWorksRows) {
-    const modality = normalizeWorkModality(w.modality ?? w.kind, w.subkind ?? w.sub_kind)
+    const hasVisualAsset = rowHasVisualAsset(w)
+    const modality = normalizeWorkModality(w.modality ?? w.kind, w.subkind ?? w.sub_kind, { hasVisualAsset })
     if (!includeStewards && isCrossingOrExcludedWork(w)) {
       continue
     }
     modalityCounts[modality] = (modalityCounts[modality] ?? 0) + 1
-    if (VISUAL_WORK_MODALITIES.has(modality)) artworkRows.push({ ...w, _modality: modality })
+    // Audio is not a visual modality. An audio work that carries media (a cover image or plate, or a playable
+    // audio file) keeps its place and player in works[]; an audio work with no media at all is routed like
+    // dataset and specification rows (into texts[]).
+    const keepAudioInWorks = modality === 'audio' && (hasVisualAsset || rowHasAudioAsset(w))
+    if (VISUAL_WORK_MODALITIES.has(modality) || keepAudioInWorks) artworkRows.push({ ...w, _modality: modality })
     else writingRows.push({ ...w, _modality: modality })
   }
 
@@ -1720,7 +1737,7 @@ export function loadGitAgentRecord({
       ...(textExternalUrl ? { externalUrl: textExternalUrl } : {}),
       kind: row.kind ?? row._modality ?? 'text',
       ...(resolvedSubkind ? { subkind: resolvedSubkind } : {}),
-      modality: row._modality ?? normalizeWorkModality(row.modality ?? row.kind, row.subkind ?? row.sub_kind),
+      modality: row._modality ?? normalizeWorkModality(row.modality ?? row.kind, row.subkind ?? row.sub_kind, { hasVisualAsset: rowHasVisualAsset(row) }),
       authorshipLayer: row.authorshipTier ?? 'primary-agent',
       authorPersonId: agent.id,
       publishedDate,
