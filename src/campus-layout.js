@@ -12,6 +12,8 @@
 //   - Dynamic axis discovery (`availableAxes`) ensures every Spirit Protocol agent only
 //     displays axes with >= 2 populated pavilions.
 
+import { labelsFor } from './vocabulary.js'
+
 const VALID_ZONES = new Set(['exhibitions', 'practice', 'archive', 'screening'])
 const PRIVATE_SCOPE_RE = /^(?:stays_with:|confided:|private_self$|sealed)/i
 const NON_PUBLIC_SCOPE_RE = /^(?:stewards|private|stays_with:|confided:|draft|internal)/i
@@ -195,7 +197,7 @@ export function inferZone(place, campusZones = null) {
   return 'exhibitions'
 }
 
-export function itemCountLabel(place, { texts = [], genSummary = null } = {}) {
+export function itemCountLabel(place, { texts = [], genSummary = null, vocabulary = labelsFor(null) } = {}) {
   if (typeof place.countLabel === 'string' && place.countLabel.trim()) {
     return place.countLabel.trim()
   }
@@ -203,7 +205,7 @@ export function itemCountLabel(place, { texts = [], genSummary = null } = {}) {
     const works = (place.items ?? []).filter((it) => it.entityKind === 'work').length
     const isTalk = isTalkExhibition(place)
     if (works > 0) return `${works} ${works === 1 ? 'work' : 'works'} · Live Installation`
-    if (isTalk) return 'Artist Talk'
+    if (isTalk) return vocabulary.talkEventLabel
     const facts = Array.isArray(place.publicFacts) ? place.publicFacts.length : 0
     return facts > 0 ? `Live Installation · ${facts} notes` : 'Live Installation'
   }
@@ -224,7 +226,7 @@ export function itemCountLabel(place, { texts = [], genSummary = null } = {}) {
   }
   if (place.kind === 'reading-room') {
     const n = place.readingLayers?.length ?? 0
-    return n > 1 ? 'Statement & Rulings' : 'Artist Statement'
+    return n > 1 ? 'Statement & Rulings' : vocabulary.statementLabel
   }
   if (place.kind === 'viewing-room') {
     const films = Array.isArray(place.films) ? place.films : []
@@ -486,8 +488,8 @@ function projectExhibitionAxis(rec, lookup) {
     let badge = 'Solo Exhibition'
     let typeSummary = 'Solo Exhibition'
     if (isTalk) {
-      badge = 'Artist Talk'
-      typeSummary = 'Artist Talk'
+      badge = labelsFor(rec).talkEventLabel
+      typeSummary = labelsFor(rec).talkEventLabel
     } else if (encounter) {
       badge = 'Live Installation'
       typeSummary = 'Live Installation'
@@ -1413,7 +1415,7 @@ function projectModalityAxis(rec, lookup, genSummary) {
       modality: 'ruling',
       badge: 'Rulings',
       countLabel: `${rec.rulings.length} rulings`,
-      roomLabel: 'Self-authored rulings and artist statement.',
+      roomLabel: `Self-authored rulings and ${labelsFor(rec).statementLabel.toLowerCase()}.`,
       geometry: { width: 8.6, depth: 6.2, height: 3.1 },
       authorshipLayer: 'primary-agent',
     })
@@ -1505,11 +1507,13 @@ function zoneTitlesForAxis(axis, pavilions) {
  */
 export function computeCampusLayout(
   placesOrRec = [],
-  { axis = 'body', campusZones = null, texts = null, genSummary = null } = {},
+  { axis = 'body', campusZones = null, texts = null, genSummary = null, vocabulary = null } = {},
 ) {
   let list = []
   let resolvedTexts = Array.isArray(texts) ? texts : []
   let resolvedZones = campusZones
+  // Callers passing projected places (not the record) pass the record's labels in `vocabulary`.
+  const resolvedVocabulary = vocabulary ?? labelsFor(Array.isArray(placesOrRec) ? null : placesOrRec)
 
   if (Array.isArray(placesOrRec)) {
     list = placesOrRec.filter(Boolean)
@@ -1568,7 +1572,7 @@ export function computeCampusLayout(
       w: fp.w,
       d: fp.d,
       h: fp.h,
-      countLabel: itemCountLabel(p, { texts: resolvedTexts, genSummary }),
+      countLabel: itemCountLabel(p, { texts: resolvedTexts, genSummary, vocabulary: resolvedVocabulary }),
     }
   })
 

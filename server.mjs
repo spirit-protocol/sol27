@@ -11,11 +11,19 @@
 //
 // Usage:
 //   node server.mjs [--host 127.0.0.1] [--port 4838] [--record-dir ./example-record] [--cas-dir /path] [--mount-prefix /spatial] [--no-legacy] [--studio-preview]
+//     [--allow-gestation-preview]   (or SOL27_ALLOW_GESTATION_PREVIEW=1) serve a record in sheltered gestation as a
+//                                   noindex steward preview; without it such a record is refused at start and per request
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { createSpatialPackServer } from './src/pack-handler.mjs'
 import { createViewingRoomRegistry, VIEWING_ROOM_PUBLIC_RELEASE_APPROVED } from './tools/viewing-room.mjs'
 import { createExtraAgentSource } from './tools/monograph-adapter.mjs'
+import {
+  envAllowsGestationPreview,
+  GESTATION_PREVIEW_FLAG,
+  gestationRefusalMessage,
+  readShelteredGestation,
+} from './tools/record/gestation.mjs'
 
 function parseArgs(argv) {
   const out = {
@@ -24,6 +32,7 @@ function parseArgs(argv) {
     viewingRoom: process.env.SOLWORLD_VIEWING_ROOM === '1',
     viewingRoomConfig: process.env.SOLWORLD_VIEWING_ROOM_CONFIG ?? '',
     extraAgentSpecs: [],
+    allowGestationPreview: envAllowsGestationPreview(),
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -39,6 +48,7 @@ function parseArgs(argv) {
     else if (a === '--viewing-room') out.viewingRoom = true
     else if (a === '--viewing-room-config' && argv[i + 1]) out.viewingRoomConfig = argv[++i]
     else if (a === '--extra-agent' && argv[i + 1]) out.extraAgentSpecs.push(argv[++i])
+    else if (a === GESTATION_PREVIEW_FLAG) out.allowGestationPreview = true
   }
   return out
 }
@@ -56,6 +66,13 @@ const enableLegacyRoutes = isLoopbackOnly && Boolean(args.legacy)
 const resolvedRecordDir = resolve(
   args.recordDir ?? process.env.SOL27_RECORD_DIR ?? join(import.meta.dirname, 'example-record'),
 )
+if (readShelteredGestation(resolvedRecordDir)) {
+  if (!args.allowGestationPreview) {
+    console.error(`[sol27] ${gestationRefusalMessage(`Record "${basename(resolvedRecordDir)}"`)}`)
+    process.exit(1)
+  }
+  console.warn('[sol27] GESTATION PREVIEW: serving a sheltered record as a steward preview (X-Robots-Tag noindex, nofollow); not a public release.')
+}
 const resolvedCasDir =
   args.casDir ??
   process.env.SOLWORLD_MEDIA_CAS ??
@@ -92,7 +109,12 @@ if (isLoopbackOnly) {
     const src = targetPath.endsWith('.json')
       ? createExtraAgentSource(id, { monographPath: targetPath })
       : createExtraAgentSource(id, { recordDir: targetPath })
-    if (src.isAvailable()) extraAgents[id] = src
+    if (!src.isAvailable()) continue
+    // The pack handler re-checks every request; this only reports the state at start.
+    if (readShelteredGestation(src.recordDir) && !args.allowGestationPreview) {
+      console.warn(`[sol27] extra agent "${id}" is in sheltered gestation and will not be served (${GESTATION_PREVIEW_FLAG} to preview).`)
+    }
+    extraAgents[id] = src
   }
 }
 
@@ -109,6 +131,7 @@ const { server, source } = createSpatialPackServer({
   studioPreviewMode,
   viewingRoom,
   extraAgents,
+  allowGestationPreview: Boolean(args.allowGestationPreview),
   maxPublicWidth: isLoopbackOnly
     ? (process.env.SOLWORLD_MAX_IMAGE_WIDTH ? Number(process.env.SOLWORLD_MAX_IMAGE_WIDTH) : null)
     : Number(process.env.SOLWORLD_MAX_IMAGE_WIDTH ?? 1600),

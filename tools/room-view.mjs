@@ -12,6 +12,7 @@
 //   - Compass yaw_deg in [0, 360): 0 = North (-Z), 90 = East (+X), 180 = South (+Z), 270 = West (-X)
 //   - Relative bearing_deg in (-180, 180]: negative = left of gaze, positive = right of gaze
 import { slugify } from './record/normalizers.mjs'
+import { labelsFor } from '../src/vocabulary.js'
 
 export const ROOM_VIEW_SCHEMA_VERSION = 'cultural-agent.room-view/v1'
 
@@ -879,7 +880,7 @@ function buildCounterpartWallItem({ primaryItem, rawPlaceItem, entity, record, W
             side_by_side: cpSideBySide,
             ...(isFacingWalls ? { facing_wall: wall } : {}),
             counterpart_title: primaryItem.title,
-            counterpart_credit: String(record?.agent?.name ?? 'Primary artist').trim(),
+            counterpart_credit: String(record?.agent?.name ?? `Primary ${labelsFor(record).nameFallback.toLowerCase()}`).trim(),
           },
         }
       : {}),
@@ -1024,7 +1025,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       const ruling = kind === 'ruling' ? rulingsById.get(eid) : null
       const txt = kind === 'text' ? textsById.get(eid) : null
       const rawTitle = layer.title ?? ruling?.title ?? txt?.title ?? eid
-      const displayTitle = /(?:^|\/)page\.md$/i.test(String(rawTitle)) ? 'Artist Statement' : String(rawTitle)
+      const displayTitle = /(?:^|\/)page\.md$/i.test(String(rawTitle)) ? labelsFor(record).statementLabel : String(rawTitle)
       const renderSize = { w: 1.26, h: 1.4 }
       rawItems.push({
         id: eid,
@@ -1991,7 +1992,7 @@ export function buildLlmsTxt(record, { origin = '', commit = '', headers = null,
     `# ${agentName} — Walkable Spatial Museum & Canonical Record`,
     '',
     ...(tagline ? [`> ${tagline}`, ''] : []),
-    `- Artist / Agent: ${agentName} (\`${agentId}\`)`,
+    `- ${labelsFor(record).selfLabel}: ${agentName} (\`${agentId}\`)`,
     ...(resolvedOrigin ? [`- Museum URL: ${resolvedOrigin}`] : []),
     `- Commit Pin: \`${commitPin}\``,
     `- Schema: \`sol27\` / \`${ROOM_VIEW_SCHEMA_VERSION}\``,

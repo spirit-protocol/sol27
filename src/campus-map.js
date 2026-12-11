@@ -9,6 +9,7 @@ import {
   computeCampusLayout,
   projectPlacesForAxis,
 } from './campus-layout.js'
+import { labelsFor } from './vocabulary.js'
 import { esc } from './record-store.js'
 
 function archetypeBadgeFor(p) {
@@ -237,6 +238,7 @@ export function createCampusMap(
       campusZones,
       texts: rec.texts,
       genSummary,
+      vocabulary: labelsFor(rec),
     })
     lastLayout = layout
 

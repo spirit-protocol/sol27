@@ -17,6 +17,7 @@ import {
   stripMarkdown,
   wireImageFallbacks,
 } from './record-store.js'
+import { labelsFor } from './vocabulary.js'
 
 function triggerLiveEncounter(url, record = null) {
   const cleanUrl = String(url ?? '').trim()
@@ -265,18 +266,18 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
       </table></div>`
     } else if (tab === 'accounts') {
       let texts = (rec.texts ?? []).filter((t) => matchText(t) && (statusFilter === 'all' || t.status === statusFilter))
-      if (sortMode === 'title') texts = [...texts].sort((a, b) => humanTextTitle(a).localeCompare(humanTextTitle(b)))
+      if (sortMode === 'title') texts = [...texts].sort((a, b) => humanTextTitle(a, labelsFor(rec)).localeCompare(humanTextTitle(b, labelsFor(rec))))
       else if (sortMode === 'date-desc') texts = [...texts].sort((a, b) => String(b.publishedDate ?? '').localeCompare(String(a.publishedDate ?? '')))
       else texts = [...texts].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       content = `<div class="fv-stack">${texts.map((t) => {
         const corrs = store.correctionsFor(t.id, asOfDate)
         const place = store.placementByEntity.get(t.id)
-        const cleanTitle = humanTextTitle(t)
+        const cleanTitle = humanTextTitle(t, labelsFor(rec))
         const cleanExcerpt = stripMarkdown(t.excerpt ?? '', cleanTitle)
         const kindLabel = t.subkind === 'correspondence'
           ? 'Correspondence'
           : t.kind === 'self-canon'
-            ? 'Artist Statement'
+            ? labelsFor(rec).statementLabel
             : fmtRole(t.kind)
         return `<article class="fv-row ${highlightId === t.id ? 'is-hi' : ''}" data-inspect-card="text" data-inspect-card-id="${esc(t.id)}" tabindex="0" role="button" style="cursor:pointer;">
           <div class="fv-row-head">
@@ -368,7 +369,7 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
         </article>`
       }).join('')}</div>`
     } else if (tab === 'rulings') {
-      content = `<h3 class="fv-h3">Artist Rulings (${(rec.rulings ?? []).length})</h3>
+      content = `<h3 class="fv-h3">${esc(labelsFor(rec).rulingsLabel)} (${(rec.rulings ?? []).length})</h3>
         <div class="fv-stack">${(rec.rulings ?? []).filter(matchText).map((r) => {
           const place = store.placementByEntity.get(r.id)
           return `<article class="fv-row ${highlightId === r.id ? 'is-hi' : ''}" data-inspect-card="ruling" data-inspect-card-id="${esc(r.id)}" tabindex="0" role="button" style="cursor:pointer;">

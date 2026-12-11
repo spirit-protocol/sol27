@@ -39,6 +39,7 @@ import {
   WORK_MODALITIES,
 } from './normalizers.mjs'
 import * as privacyFence from './privacy-fence.mjs'
+import { resolveVocabulary } from '../../src/vocabulary.js'
 import {
   buildEmbargoedVenuePatterns,
   filterSelfFocusedPublicFacts,
@@ -583,11 +584,13 @@ export function loadGitAgentRecord({
       name: agent.name,
       kind: 'agent',
       entityType: 'agent',
-      roles: ['Artist / Cultural Agent'],
+      // The agent's own role is set once the vocabulary is resolved (it depends on the works, read below).
+      roles: [],
       source: { label: `${basename(absRecordDir)}/self/page.md`, kind: 'record' },
       status: 'checked',
     },
   ]
+  const agentPerson = people[0]
   const personIds = new Set([agent.id])
   const addPerson = (id, name, kind, role, sourceLabel) => {
     const pid = slugify(id, 'person')
@@ -1006,17 +1009,20 @@ export function loadGitAgentRecord({
 
   // ── 4. Works & Bodies (9 canonical WORK_MODALITIES + universal assets[] + consent gate) ──
   const rawWorks = readJsonlSafe(join(absRecordDir, 'works', 'works.jsonl'))
+  // Public visibility of one row, shared by the public filter and the vocabulary inference below so the
+  // stewards view infers the same vocabulary as the public view.
+  const isPublicWorkRow = (w) => {
+    if (String(w?.telling ?? '').trim() !== 'public') return false
+    if (w.visibility === 'stewards' || w.visibility === 'stewards-review') return false
+    if (isCrossingOrExcludedWork(w)) return false
+    if (!hasValidHybridConsent(w, rawRulings)) return false
+    return true
+  }
   const publicWorksRows = rawWorks.filter((w) => {
     if (!w || typeof w !== 'object') return false
     const t = String(w.telling ?? '').trim()
     if (PRIVATE_SCOPE_RE.test(t)) return false
-    if (!includeStewards) {
-      if (t !== 'public') return false
-      if (w.visibility === 'stewards' || w.visibility === 'stewards-review') return false
-      if (isCrossingOrExcludedWork(w)) return false
-      if (!hasValidHybridConsent(w, rawRulings)) return false
-      return true
-    }
+    if (!includeStewards) return isPublicWorkRow(w)
     return t === 'public' || t === 'stewards'
   })
 
@@ -1037,6 +1043,22 @@ export function loadGitAgentRecord({
     if (VISUAL_WORK_MODALITIES.has(modality) || keepAudioInWorks) artworkRows.push({ ...w, _modality: modality })
     else writingRows.push({ ...w, _modality: modality })
   }
+
+  // Resolve the being's vocabulary once (artist wording only when it says so or its public record holds visual
+  // works), use it here, and ship it in rec.agent so the viewer reads labels instead of re-deriving them.
+  // Steward-authored wording passes the same privacy scrub as the other agent.json strings; presets need none.
+  const scrubbedVocabularyInput = {
+    category: agentCfg.category,
+    roleLabel: typeof agentCfg.roleLabel === 'string' ? scrub(agentCfg.roleLabel) : undefined,
+    vocabulary: agentCfg.vocabulary && typeof agentCfg.vocabulary === 'object' && !Array.isArray(agentCfg.vocabulary)
+      ? Object.fromEntries(Object.entries(agentCfg.vocabulary).map(([k, v]) => [k, typeof v === 'string' ? scrub(v) : v]))
+      : undefined,
+  }
+  const vocabulary = resolveVocabulary(scrubbedVocabularyInput, {
+    hasVisualWorks: artworkRows.some((r) => VISUAL_WORK_MODALITIES.has(r._modality) && isPublicWorkRow(r)),
+  })
+  agent.vocabulary = vocabulary
+  agentPerson.roles = [vocabulary.agentRole, ...agentPerson.roles.filter((r) => r !== vocabulary.agentRole)]
 
   const filmTitleCounts = new Map()
   for (const row of artworkRows) {
@@ -1249,7 +1271,7 @@ export function loadGitAgentRecord({
       }))
 
     const workContributors = [
-      { personId: agent.id, role: 'Artist', status: 'checked', source: { label: srcLabel, kind: 'record' }, date: workDate },
+      { personId: agent.id, role: vocabulary.workContributorRole, status: 'checked', source: { label: srcLabel, kind: 'record' }, date: workDate },
     ]
     const workPress = []
     const workContext = []

@@ -19,6 +19,7 @@ import { loadPrivacyPatterns, scrubStreetAddress, scrubText } from '../tools/rec
 import { clampThumbWidth } from '../tools/thumb.mjs'
 import { approachTarget, projectRoomView, resolvePublicOrigin } from '../tools/room-view.mjs'
 import { createMcpDispatcher } from '../mcp-server.mjs'
+import { createShelterProbe, GESTATION_PREVIEW_ROBOTS, gestationRefusalMessage } from '../tools/record/gestation.mjs'
 
 const PALACE_ROOT = join(import.meta.dirname, '..')
 
@@ -133,6 +134,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
     maxPublicWidth = null,
     viewingRoom = null,
     extraAgents = {},
+    allowGestationPreview = false,
   } = rawOptions
 
   const casDir =
@@ -164,10 +166,17 @@ export function createSpatialPackHandler(rawOptions = {}) {
     publicOrigin: publicOrigin || process.env.SOLWORLD_PUBLIC_ORIGIN || process.env.SOL27_PUBLIC_ORIGIN || '',
   })
 
+  // Every record this handler can serve gets its own shelter probe. extraAgentMap is refilled on each request
+  // with only the extra agents that may be served right now (see the gestation check in handle()).
+  const primaryShelterProbe = createShelterProbe(recordDir)
+  const extraAgentEntries = []
   const extraAgentMap = new Map()
   if (extraAgents && typeof extraAgents === 'object') {
     for (const [k, v] of Object.entries(extraAgents)) {
-      if (v && typeof v.getRecord === 'function') extraAgentMap.set(k.toLowerCase(), v)
+      if (v && typeof v.getRecord === 'function') {
+        extraAgentEntries.push([k.toLowerCase(), v, createShelterProbe(v.recordDir ?? '')])
+        extraAgentMap.set(k.toLowerCase(), v)
+      }
     }
   }
   const sourceForAgent = (agentParam) => {
@@ -560,6 +569,23 @@ export function createSpatialPackHandler(rawOptions = {}) {
     return { ok: true, includeStewards: true }
   }
 
+  // Steward preview of a sheltered record: every response says noindex, nofollow, whatever headers the route sets.
+  const PREVIEW_ROBOTS_VALUE = `${GESTATION_PREVIEW_ROBOTS}, noai, noimageai`
+  function forcePreviewRobots(res) {
+    res.setHeader('x-robots-tag', PREVIEW_ROBOTS_VALUE)
+    const writeHead = res.writeHead
+    res.writeHead = function (statusCode, ...rest) {
+      const last = rest[rest.length - 1]
+      if (last && typeof last === 'object' && !Array.isArray(last)) {
+        const headers = {}
+        for (const [k, v] of Object.entries(last)) if (k.toLowerCase() !== 'x-robots-tag') headers[k] = v
+        headers['x-robots-tag'] = PREVIEW_ROBOTS_VALUE
+        rest[rest.length - 1] = headers
+      }
+      return writeHead.call(this, statusCode, ...rest)
+    }
+  }
+
   async function handle(req, res) {
     const url = new URL(req.url, 'http://127.0.0.1')
     let pathname = url.pathname
@@ -572,6 +598,32 @@ export function createSpatialPackHandler(rawOptions = {}) {
       if (!pathname.startsWith(`${cleanPrefix}/`)) return false
       pathname = pathname.slice(cleanPrefix.length) || '/'
     }
+
+    // ── Sheltered gestation (checked per request, so a record that returns to gestation closes at once) ──
+    // Everything this handler serves (viewer, API, media, MCP) derives from the primary record, so a sheltered
+    // primary closes all of it. A sheltered extra agent is simply not offered.
+    const primarySheltered = primaryShelterProbe()
+    if (primarySheltered && !allowGestationPreview) {
+      const body = Buffer.from(JSON.stringify({ error: gestationRefusalMessage('This record'), gestation: true }))
+      res.writeHead(503, {
+        ...SECURITY_HEADERS,
+        'x-robots-tag': PREVIEW_ROBOTS_VALUE,
+        'content-type': TYPES['.json'],
+        'content-length': body.length,
+        'cache-control': 'no-store',
+      })
+      res.end(req.method === 'HEAD' ? undefined : body)
+      return true
+    }
+    let shelteredServed = primarySheltered
+    extraAgentMap.clear()
+    for (const [k, v, probe] of extraAgentEntries) {
+      const sheltered = probe()
+      if (sheltered && !allowGestationPreview) continue
+      shelteredServed = shelteredServed || sheltered
+      extraAgentMap.set(k, v)
+    }
+    if (shelteredServed) forcePreviewRobots(res)
 
     // ── Read-Only MCP-over-HTTP (Streamable JSON-RPC 2.0) ────────────────────
     if (pathname === '/mcp') {
@@ -735,6 +787,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
         legacyRoutesEnabled: Boolean(enableLegacyRoutes),
         studioPreviewMode: Boolean(studioPreviewMode) && isDirectLoopback,
         ...(availableAgents.length > 1 ? { availableAgents } : {}),
+        ...(primarySheltered ? { gestationPreview: true } : {}),
       })
       return true
     }

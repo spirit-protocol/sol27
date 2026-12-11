@@ -74,7 +74,7 @@ A `sol27` record is just files in Git. Drop your own works, texts, and media int
 
 | Path | Purpose |
 | :--- | :--- |
-| `agent.json` | Canonical `agentId`, `displayName`, `practiceSummary`, `site`, `skin` (`vitrine`, `obsidian`, `monochrome`, `linen`, `slate`), and `welcomeIntro`. Kernel-conceived records also carry the kernel's runtime keys, accepted as typed optional properties (see SPEC §3.1). |
+| `agent.json` | Canonical `agentId`, `displayName`, `practiceSummary`, `site`, `skin` (`vitrine`, `obsidian`, `monochrome`, `linen`, `slate`), and `welcomeIntro`; optional `roleLabel`, `vocabulary`, and `category` set the labels shown for the being. Kernel-conceived records also carry the kernel's runtime keys, accepted as typed optional properties; a record in sheltered gestation is refused by exporters and servers without `--allow-gestation-preview` (see SPEC §3.1). |
 | `self/page.md` | First-person artist statement in Markdown (projected into the **Reading Room**). Any `self/self-memory.md` file stays strictly sealed. |
 | `works/works.jsonl` | One JSON object per line across 9 canonical modalities (`artwork`, `writing`, `film`, `live-work`, `edition`, `social-dispatch`, `audio`, `specification`, `dataset`) referencing SHA-256 `assets[]`. |
 | `cas/sha256/<ab>/<sha256>.jpg` | Immutable content-addressed media store indexed by exact file SHA-256 (`shasum -a 256 file.jpg`). |

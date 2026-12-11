@@ -21,6 +21,7 @@ import {
   renderMarkdownSafe,
   wireImageFallbacks,
 } from './record-store.js'
+import { labelsFor } from './vocabulary.js'
 
 function humanizePredicate(raw) {
   const s = String(raw ?? '').trim()
@@ -206,7 +207,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
     let visitorBody = ''
     let registrarBody = ''
     const rawTitle = entity.title ?? entity.name ?? entity.summary ?? id
-    const title = kind === 'text' ? humanTextTitle(entity) : rawTitle
+    const title = kind === 'text' ? humanTextTitle(entity, labelsFor(store.raw)) : rawTitle
     const ep = spatialItem?.epistemicSource ? epistemicLabel(spatialItem.epistemicSource) : null
 
     if (kind === 'work') {
@@ -399,7 +400,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         siblingList = store.raw.texts
           .filter((t) => t.kind === entity.kind && t.subkind !== 'correspondence')
           .sort((a, b) => (a.publishedDate ?? '').localeCompare(b.publishedDate ?? ''))
-        readerLabel = entity.kind === 'self-canon' ? 'Artist Statement' : `${fmtRole(entity.kind)} Series`
+        readerLabel = entity.kind === 'self-canon' ? labelsFor(store.raw).statementLabel : `${fmtRole(entity.kind)} Series`
       }
       const curIdx = siblingList.findIndex((t) => t.id === entity.id)
       let readerHtml = ''
@@ -409,15 +410,15 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         const listItems = siblingList.map((t) => `
           <button class="sw-reader-item ${t.id === entity.id ? 'on' : ''}" data-reader-id="${esc(t.id)}">
             <span class="sw-reader-date">${esc(formatDateHuman(t.publishedDate))}</span>
-            <span class="sw-reader-title">${esc(humanTextTitle(t))}</span>
+            <span class="sw-reader-title">${esc(humanTextTitle(t, labelsFor(store.raw)))}</span>
           </button>
         `).join('')
         readerHtml = `<section class="sw-sec sw-reader">
           <div class="sw-reader-bar">
             <span class="sw-k">${esc(readerLabel)} · ${curIdx + 1} of ${siblingList.length}</span>
             <div class="sw-reader-nav">
-              <button data-reader-id="${esc(prev.id)}" title="${esc(humanTextTitle(prev))}">← Prev</button>
-              <button data-reader-id="${esc(next.id)}" title="${esc(humanTextTitle(next))}">Next →</button>
+              <button data-reader-id="${esc(prev.id)}" title="${esc(humanTextTitle(prev, labelsFor(store.raw)))}">← Prev</button>
+              <button data-reader-id="${esc(next.id)}" title="${esc(humanTextTitle(next, labelsFor(store.raw)))}">Next →</button>
             </div>
           </div>
           <div class="sw-reader-list">${listItems}</div>
@@ -431,7 +432,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
       const kindDisplay = entity.subkind === 'correspondence'
         ? 'Correspondence'
         : entity.kind === 'self-canon'
-          ? 'Artist Statement'
+          ? labelsFor(store.raw).statementLabel
           : fmtRole(entity.kind)
       visitorBody += `<div class="sw-claim">
         <div class="sw-claim-head"><span class="sw-k">${esc(kindDisplay)}${entity.publishedDate ? ` · ${esc(formatDateHuman(entity.publishedDate))}` : ''}</span></div>
@@ -467,7 +468,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
       const pBio = relMatch?.publicBio || entity.note || ''
       const pQuote = relMatch?.agentNote || entity.agentNote || ''
       const pUrl = relMatch?.url || entity.url || ''
-      const agentName = store.raw.agent?.name ?? 'Artist'
+      const agentName = store.raw.agent?.name ?? labelsFor(store.raw).nameFallback
       if (pQuote) {
         visitorBody += `<blockquote class="sw-visitor-note sw-voice-quote">
           <div class="sw-k" style="margin-bottom:6px">In ${esc(agentName)}’s Voice${relMatch?.agentNoteDate ? ' · ' + esc(formatDateHuman(relMatch.agentNoteDate)) : ''}</div>
@@ -769,7 +770,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
     const linkedEx = exIds.map((eid) => store.get('exhibition', eid)).filter(Boolean)
     const linkedWorks = workIds.map((wid) => store.get('work', wid)).filter(Boolean)
     const targetRoom = pav.targetPlaceId ? store.get('place', pav.targetPlaceId) : null
-    const agentName = store.raw.agent?.name ?? 'Artist'
+    const agentName = store.raw.agent?.name ?? labelsFor(store.raw).nameFallback
 
     const relIds = [pav.relationId, pav.personId, pav.id].filter(Boolean)
     const relMatch = (store.raw.relations ?? []).find((r) => relIds.includes(r.id) || String(r.displayName ?? '').toLowerCase() === String(pav.title ?? '').toLowerCase())

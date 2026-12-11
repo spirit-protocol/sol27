@@ -14,13 +14,19 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, extname, join, resolve } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createSpatialRecordSource } from './record-adapter.mjs'
 import { loadPrivacyPatterns } from './record/privacy-fence.mjs'
 import { isValidSha256 } from './media-resolver.mjs'
 import { clampThumbWidth, createThumbCache } from './thumb.mjs'
 import { buildLlmsTxt, buildRoomView } from './room-view.mjs'
+import {
+  GESTATION_PREVIEW_FLAG,
+  GESTATION_PREVIEW_ROBOTS,
+  gestationRefusalMessage,
+  readShelteredGestation,
+} from './record/gestation.mjs'
 
 const PALACE_ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_OUT_DIR = join(PALACE_ROOT, 'dist', 'static-bundle')
@@ -107,6 +113,9 @@ const STATIC_HEADERS_FILE = [
   '  Cache-Control: no-cache, must-revalidate',
   '',
 ].join('\n')
+// A gestation preview must never be indexed or read as a public release.
+const PREVIEW_ROBOTS_TXT = ['User-agent: *', 'Disallow: /', ''].join('\n')
+const PREVIEW_ROBOTS_META = '<meta name="robots" content="noindex,nofollow">'
 const FORBIDDEN_PUBLIC_LEAKS = [
   '/Users/',
   '/home/',
@@ -153,6 +162,9 @@ Options:
   --thumb-width <px>       Pre-baked wall thumbnail width (default: 512)
   --skip-thumbs            Skip generating pre-baked wall thumbnails
   --clean                  Remove existing output directory before exporting
+  ${GESTATION_PREVIEW_FLAG}
+                           Export a record in sheltered gestation as a marked, non-indexable steward
+                           preview (refused without this flag)
   -h, --help               Show this help message and exit
 `)
 }
@@ -167,6 +179,7 @@ export function parseArgs(argv) {
     thumbWidth: 512,
     skipThumbs: false,
     clean: false,
+    allowGestationPreview: false,
     help: false,
   }
   for (let i = 0; i < argv.length; i++) {
@@ -181,6 +194,7 @@ export function parseArgs(argv) {
     else if (a === '--max-width' && argv[i + 1]) out.maxWidth = Number(argv[++i])
     else if (a === '--skip-thumbs') out.skipThumbs = true
     else if (a === '--clean') out.clean = true
+    else if (a === GESTATION_PREVIEW_FLAG) out.allowGestationPreview = true
     else throw new Error(`Unknown or incomplete option: ${a}`)
   }
   return out
@@ -301,7 +315,7 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;')
 }
 
-function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null, recordDir = '') {
+function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null, recordDir = '', { gestationPreview = false } = {}) {
   let files = 0
   let bytes = 0
 
@@ -342,6 +356,7 @@ function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null, recordD
         .replace(/<meta\s+name="twitter:description"\s+content="[^"]*">/i, `<meta name="twitter:description" content="${escDesc}">`)
         .replace(/<span\s+id="hud-agent">[\s\S]*?<\/span>/i, `<span id="hud-agent">${escName}</span>`)
     }
+    if (gestationPreview) html = html.replace(/<meta\s+charset="[^"]*">/i, (m) => `${m}\n${PREVIEW_ROBOTS_META}`)
     const indexDest = join(outDir, 'index.html')
     mkdirSync(dirname(indexDest), { recursive: true })
     writeFileSync(indexDest, html, 'utf8')
@@ -349,8 +364,10 @@ function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null, recordD
     bytes += statSync(indexDest).size
   }
   copyOne(join(palaceRoot, 'og-preview.jpg'), 'og-preview.jpg')
-  writeTextFile('robots.txt', STATIC_ROBOTS_TXT)
-  writeTextFile('_headers', STATIC_HEADERS_FILE)
+  writeTextFile('robots.txt', gestationPreview ? PREVIEW_ROBOTS_TXT : STATIC_ROBOTS_TXT)
+  writeTextFile('_headers', gestationPreview
+    ? STATIC_HEADERS_FILE.replace('  X-Robots-Tag: noai, noimageai', `  X-Robots-Tag: ${GESTATION_PREVIEW_ROBOTS}, noai, noimageai`)
+    : STATIC_HEADERS_FILE)
 
   // Copy audio-guide MP3 tracks from <recordDir>/audio-guide/ (priority) and <palaceRoot>/audio-guide/<agentId>/
   const copiedAudio = new Set()
@@ -420,9 +437,15 @@ export async function exportStaticBundle({
   maxWidth = null,
   skipThumbs = false,
   clean = false,
+  allowGestationPreview = false,
 } = {}) {
   if (!recordDir || !existsSync(recordDir)) {
     throw new Error(`Record directory not found: ${recordDir || '(not specified)'}`)
+  }
+  // Checked before anything is cleaned or written: a sheltered being gets no public bundle.
+  const gestationPreview = readShelteredGestation(resolve(recordDir))
+  if (gestationPreview && !allowGestationPreview) {
+    throw new Error(gestationRefusalMessage(`Record "${basename(resolve(recordDir))}"`))
   }
   const clampedWidth = clampThumbWidth(thumbWidth) ?? 512
   const absOutDir = resolve(outDir)
@@ -462,7 +485,7 @@ export async function exportStaticBundle({
   const forbiddenPaths = [resolve(recordDir), casDir ? resolve(casDir) : '', legacyPackDir ? resolve(legacyPackDir) : '', homedir()].filter(Boolean)
 
   // 1. Copy viewer static assets (including hydrated index.html, og-preview.jpg, robots.txt, _headers & audio-guide/)
-  const viewerStats = copyViewerAssets(palaceRoot, absOutDir, agentId, rawRec.agent, recordDir)
+  const viewerStats = copyViewerAssets(palaceRoot, absOutDir, agentId, rawRec.agent, recordDir, { gestationPreview })
 
   // 2. Export ONLY public-referenced SHA-256 media + pre-baked wall thumbnails
   const publicHashes = collectPublicSha256Hashes(rawRec)
@@ -580,6 +603,7 @@ export async function exportStaticBundle({
   const staticPackInfo = {
     ...rawPackInfo,
     staticBundle: true,
+    ...(gestationPreview ? { gestationPreview: true } : {}),
     legacyRoutesEnabled: false,
     studioPreviewMode: false,
     drivers: {
@@ -626,14 +650,17 @@ export async function exportStaticBundle({
     jsonCounts.roomViewFiles++
   }
 
-  // Emit privacy-fenced `/llms.txt` agent guidebook at site root
-  const llmsText = buildLlmsTxt(staticRec, {
-    commit: rawPackInfo.drivers.gitRecord.gitHead ?? 'local',
-  })
-  assertPublicPrivacyFence('llms.txt', llmsText, forbiddenPaths, privacyPatterns)
-  await writeFile(join(absOutDir, 'llms.txt'), llmsText, 'utf8')
-  jsonBytes += Buffer.byteLength(llmsText, 'utf8')
-  jsonCounts.apiFiles++
+  // Emit privacy-fenced `/llms.txt` agent guidebook at site root (omitted from a gestation preview: it exists
+  // to invite crawlers and agents in)
+  if (!gestationPreview) {
+    const llmsText = buildLlmsTxt(staticRec, {
+      commit: rawPackInfo.drivers.gitRecord.gitHead ?? 'local',
+    })
+    assertPublicPrivacyFence('llms.txt', llmsText, forbiddenPaths, privacyPatterns)
+    await writeFile(join(absOutDir, 'llms.txt'), llmsText, 'utf8')
+    jsonBytes += Buffer.byteLength(llmsText, 'utf8')
+    jsonCounts.apiFiles++
+  }
 
   const entityCollections = [
     ['work', rawRec.works ?? []],
@@ -686,6 +713,7 @@ export async function exportStaticBundle({
   const deployManifest = {
     schemaVersion: 'solworld.static-bundle/v1',
     generatedAt: new Date().toISOString(),
+    ...(gestationPreview ? { gestationPreview: true, robots: GESTATION_PREVIEW_ROBOTS } : {}),
     agent: {
       id: agentId,
       name: rawRec.agent?.name ?? agentId,
@@ -745,6 +773,9 @@ if (isDirectRun) {
       process.exit(0)
     }
     const { outDir, manifest } = await exportStaticBundle(args)
+    if (manifest.gestationPreview) {
+      console.warn('GESTATION PREVIEW: steward preview of a sheltered record (noindex, nofollow); not a public release.')
+    }
     console.log(`STATIC BUNDLE READY: ${outDir}`)
     console.log(
       `AGENT: ${manifest.agent.id}@${String(manifest.gitHead ?? 'local').slice(0, 7)}  ` +

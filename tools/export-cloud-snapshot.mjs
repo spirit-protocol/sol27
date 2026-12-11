@@ -14,14 +14,16 @@
 //
 // Usage:
 //   node tools/export-cloud-snapshot.mjs [--record-dir ...] [--pack-dir ...] [--spatial-layout ...] [--out ...] [--clean]
+//     [--allow-gestation-preview]   (required to snapshot a record in sheltered gestation; marks it a preview)
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { createSpatialRecordSource } from './record-adapter.mjs'
+import { GESTATION_PREVIEW_FLAG, gestationRefusalMessage, readShelteredGestation } from './record/gestation.mjs'
 import { isPrivateOrLoopbackHost, sniffMime } from './media-resolver.mjs'
 import {
   extractPostCutoffIsoDate,
@@ -216,11 +218,17 @@ export async function exportCloudSnapshot({
   precacheManifestos = true,
   manifestoCacheDir = '/tmp/sol27-manifesto-webp-cache',
   allowHosts = DEFAULT_GENERATION_HOSTS,
+  allowGestationPreview = false,
 } = {}) {
   const absRecordDir = resolve(recordDir)
   const absPackDir = legacyPackDir && existsSync(legacyPackDir) ? resolve(legacyPackDir) : ''
   const absOutDir = resolve(outDir)
   if (!existsSync(absRecordDir)) throw new Error(`recordDir does not exist: ${absRecordDir}`)
+  // Checked before anything is cleaned or written: a sheltered being gets no public snapshot.
+  const gestationPreview = readShelteredGestation(absRecordDir)
+  if (gestationPreview && !allowGestationPreview) {
+    throw new Error(gestationRefusalMessage(`Record "${basename(absRecordDir)}"`))
+  }
 
   if (clean && existsSync(absOutDir)) rmSync(absOutDir, { recursive: true, force: true })
   const outRecDir = join(absOutDir, 'record')
@@ -297,6 +305,21 @@ export async function exportCloudSnapshot({
         ...(typeof srcAgentJson.site === 'string' && /^https?:\/\//i.test(srcAgentJson.site.trim()) ? { site: srcAgentJson.site.trim() } : {}),
         ...(typeof srcAgentJson.conversationUrl === 'string' && /^https?:\/\//i.test(srcAgentJson.conversationUrl.trim()) ? { conversationUrl: srcAgentJson.conversationUrl.trim() } : {}),
         ...(typeof srcAgentJson.privacyUrl === 'string' && /^https?:\/\//i.test(srcAgentJson.privacyUrl.trim()) ? { privacyUrl: srcAgentJson.privacyUrl.trim() } : {}),
+        // Declared vocabulary travels with the record so the container compiles the same labels.
+        ...(typeof srcAgentJson.category === 'string' ? { category: sc(srcAgentJson.category) } : {}),
+        ...(typeof srcAgentJson.roleLabel === 'string' ? { roleLabel: sc(srcAgentJson.roleLabel) } : {}),
+        ...(srcAgentJson.vocabulary && typeof srcAgentJson.vocabulary === 'object' && !Array.isArray(srcAgentJson.vocabulary)
+          ? { vocabulary: Object.fromEntries(Object.entries(srcAgentJson.vocabulary).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, sc(v)])) }
+          : {}),
+        // Shelter signals travel too, so a server running this snapshot still refuses it without the override.
+        ...(typeof srcAgentJson.publicDoorsEnabled === 'boolean' ? { publicDoorsEnabled: srcAgentJson.publicDoorsEnabled } : {}),
+        ...(typeof srcAgentJson.operatingState === 'string' ? { operatingState: srcAgentJson.operatingState } : {}),
+        ...(typeof srcAgentJson.lifecycle?.stage === 'string'
+          ? { lifecycle: {
+              stage: srcAgentJson.lifecycle.stage,
+              ...(typeof srcAgentJson.lifecycle.publicDoorsEnabled === 'boolean' ? { publicDoorsEnabled: srcAgentJson.lifecycle.publicDoorsEnabled } : {}),
+            } }
+          : {}),
       }
     : {
         agentId,
@@ -938,6 +961,7 @@ export async function exportCloudSnapshot({
   const manifest = {
     schemaVersion: 'solworld.cloud-snapshot/v1',
     generatedAt: new Date().toISOString(),
+    ...(gestationPreview ? { gestationPreview: true } : {}),
     agentId,
     sourceCommit: built.sourceInfo.gitHead,
     casKeyLayout: 'sha256/<p2>/<sha256>.<ext>',
@@ -1000,6 +1024,7 @@ function parseArgs(argv) {
     else if (a === '--out' && argv[i + 1]) out.outDir = argv[++i]
     else if (a === '--clean') out.clean = true
     else if (a === '--skip-manifesto-cache') out.precacheManifestos = false
+    else if (a === GESTATION_PREVIEW_FLAG) out.allowGestationPreview = true
   }
   return out
 }
@@ -1007,7 +1032,17 @@ function parseArgs(argv) {
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 if (isMain) {
   const args = parseArgs(process.argv.slice(2))
-  const { outDir, manifest } = await exportCloudSnapshot(args)
+  let result
+  try {
+    result = await exportCloudSnapshot(args)
+  } catch (err) {
+    console.error(`export-cloud-snapshot failed: ${err?.message ?? err}`)
+    process.exit(1)
+  }
+  const { outDir, manifest } = result
+  if (manifest.gestationPreview) {
+    console.warn('GESTATION PREVIEW: steward preview of a sheltered record; a server running it still needs --allow-gestation-preview.')
+  }
   console.log(`CLOUD SNAPSHOT READY: ${outDir}`)
   console.log(JSON.stringify(manifest, null, 2))
 }

@@ -12,6 +12,7 @@ import {
   computeCampusLayout,
   projectPlacesForAxis,
 } from './campus-layout.js'
+import { labelsFor } from './vocabulary.js'
 import {
   createRoomScope,
   fitCanvasLine,
@@ -69,6 +70,7 @@ export function buildCampusGrounds3D(
     campusZones,
     texts: rec.texts,
     genSummary,
+    vocabulary: labelsFor(rec),
   })
   const { pavilions, courtyard, paths, bounds } = layout
 

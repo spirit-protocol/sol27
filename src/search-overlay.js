@@ -11,6 +11,7 @@ import {
   unwrapDescription,
   wireImageFallbacks,
 } from './record-store.js'
+import { labelsFor } from './vocabulary.js'
 
 const BASE_KIND_TABS = [
   ['all', 'All'],
@@ -38,7 +39,7 @@ function humanKindPill(kind, item = null, store = null) {
     const recText = store?.get?.('text', item?.id)
     if (recText?.subkind === 'correspondence') return 'Correspondence'
     if (recText?.kind === 'manifesto') return 'Manifesto'
-    if (recText?.kind === 'self-canon') return 'Artist Statement'
+    if (recText?.kind === 'self-canon') return labelsFor(store?.raw).statementLabel
     return 'Essay'
   }
   if (kind === 'motion' || kind === 'film') return 'Film'
@@ -233,7 +234,7 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
       }
     }
     for (const t of rec.texts ?? []) {
-      const cleanTitle = humanTextTitle(t)
+      const cleanTitle = humanTextTitle(t, labelsFor(rec))
       const hay = [t.id, cleanTitle, t.title, t.kind, t.subkind, t.publishedDate, t.excerpt, t.imagePrompt].join(' ')
       if (!match(hay)) continue
       counts.text++
@@ -505,7 +506,7 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
       const isRecord = ['work', 'text', 'exhibition', 'ruling', 'person', 'witness', 'forecastIssue', 'film'].includes(it.kind)
       const resolvedPlaceId = it.placeId ?? (isRecord ? store?.placementByEntity?.get(it.id)?.placeId ?? null : null)
       const pill = humanKindPill(it.kind, it, store)
-      const cleanTitle = it.kind === 'text' ? humanTextTitle(it) : it.title
+      const cleanTitle = it.kind === 'text' ? humanTextTitle(it, labelsFor(store?.raw)) : it.title
       const cleanSnippet = it.snippet ? stripMarkdown(it.snippet, cleanTitle) : ''
       const dateStr = it.date && it.date !== 'undated' ? formatDateHuman(it.date) : ''
 

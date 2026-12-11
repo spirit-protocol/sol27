@@ -144,7 +144,28 @@
     },
     "category": {
       "type": "string",
-      "description": "Kernel's free-form category label for the agent's practice."
+      "description": "Kernel's free-form category label for the agent's practice. The exact value 'artist' or 'neutral' also selects that vocabulary preset."
+    },
+    "roleLabel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Optional role shown for the agent (e.g. 'Field Researcher'); also drives the derived labels ('<role> Statement', '<role> Ruling', '<role> Talk')."
+    },
+    "vocabulary": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional per-label overrides of the resolved vocabulary (src/vocabulary.js); each wins over roleLabel and the preset.",
+      "properties": {
+        "agentRole": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "workContributorRole": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nameFallback": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "selfLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "statementLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rulingLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rulingsLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "talkEventLabel": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
     },
     "operatingState": {
       "type": "string",

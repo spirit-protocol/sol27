@@ -90,7 +90,9 @@ Defines root identity, site origin, default architectural skin (`vitrine`, `obsi
 }
 ```
 
-Records conceived by the kernel also carry its runtime manifest keys (`protocolVersion`, `defaultModel`, `chamberModel`, `publicChatModel`, `activeVenue`, `personRooms`, `commercialPosture`, `operatingState`, `publicDoorsEnabled`, `weightsAtBirth`, `lifecycle`, and other optional kernel keys). The schema accepts them as typed, optional properties; this repo's compiler does not read them.
+Records conceived by the kernel also carry its runtime manifest keys (`protocolVersion`, `defaultModel`, `chamberModel`, `publicChatModel`, `activeVenue`, `personRooms`, `commercialPosture`, `operatingState`, `publicDoorsEnabled`, `weightsAtBirth`, `lifecycle`, and other optional kernel keys). The schema accepts them as typed, optional properties; the compiler does not read them. Exporters and servers read only the gestation signals: a record with `publicDoorsEnabled: false`, `lifecycle.stage: "gestation"` (or `lifecycle.publicDoorsEnabled: false`), or `operatingState: "gestating"` is in sheltered gestation, and is refused by `export-static-bundle`, `export-cloud-snapshot`, `export-agent-walk-packet`, `server.mjs`, and `mcp-server.mjs` unless `--allow-gestation-preview` is passed (servers also accept `SOL27_ALLOW_GESTATION_PREVIEW=1`); the result is marked as a non-indexable preview.
+
+Labels are resolved per being (`src/vocabulary.js`) and compiled into `rec.agent.vocabulary`: optional `vocabulary` (per-label overrides) wins over optional `roleLabel` (e.g. `"Field Researcher"`, the agent's role and derived labels), which wins over a preset named exactly by `category` (`"artist"` or `"neutral"`); otherwise the `artist` preset applies when the public record has visual works and the `neutral` preset when it has none.
 
 ### 3.2 `self/page.md` (and `self/self-memory.md` Isolation)
 `self/page.md` is the artist's standing first-person statement in Markdown. It compiles into a `self-canon` text entity (`id: "self-page"`) and hangs on the interior wall of the **Reading Room** alongside ratified rulings.

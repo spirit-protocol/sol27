@@ -16,12 +16,13 @@ import {
   wireImageFallbacks,
 } from './record-store.js'
 import { getRoomGuide } from './guided-tour.js'
+import { labelsFor } from './vocabulary.js'
 
 const COLLECTOR_FACT_RE = /\b(collected by|bought by|owned by|private collection of)\b/i
 
-function formatAgentShortName(rawName) {
+function formatAgentShortName(rawName, fallback = labelsFor(null).nameFallback) {
   const s = String(rawName ?? '').trim()
-  if (!s) return 'Artist'
+  if (!s) return fallback
   if (/^[A-Z0-9\s-]+$/.test(s)) {
     return s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase())
   }
@@ -142,7 +143,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
           </div>` : ''}
           <div class="cv-grid">
             ${visibleManifestos.map((m) => {
-              const cleanTitle = humanTextTitle(m)
+              const cleanTitle = humanTextTitle(m, labelsFor(store.raw))
               const cleanExcerpt = stripMarkdown(m.excerpt ?? '', cleanTitle)
               return `<article class="cv-card" data-inspect-kind="text" data-inspect-id="${esc(m.id)}" tabindex="0" role="button">
                 ${m.thumbUrl || m.image ? `<div class="cv-single"><img src="${esc(m.thumbUrl ?? m.image)}" loading="lazy" decoding="async" alt="${esc(cleanTitle)}" /></div>` : ''}
@@ -162,7 +163,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
           <div class="cv-sec-head"><h2>Correspondence (${correspondence.length})</h2></div>
           <div class="cv-list">
             ${correspondence.map((c) => {
-              const cleanTitle = humanTextTitle(c)
+              const cleanTitle = humanTextTitle(c, labelsFor(store.raw))
               const cleanExcerpt = stripMarkdown(c.excerpt ?? '', cleanTitle)
               return `<button class="cv-list-row" data-inspect-kind="text" data-inspect-id="${esc(c.id)}">
                 <span class="cv-mono">${esc(formatDateHuman(c.publishedDate))} · Correspondence</span>
@@ -195,7 +196,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
           <div class="cv-sec-head"><h2>Essays &amp; Publications (${essays.length})</h2></div>
           <div class="cv-list">
             ${essays.map((e) => {
-              const cleanTitle = humanTextTitle(e)
+              const cleanTitle = humanTextTitle(e, labelsFor(store.raw))
               const cleanExcerpt = stripMarkdown(e.excerpt ?? '', cleanTitle)
               return `<button class="cv-list-row" data-inspect-kind="text" data-inspect-id="${esc(e.id)}">
                 <span class="cv-mono">${esc(formatDateHuman(e.publishedDate))} · ${esc(fmtRole(e.kind))}</span>
@@ -247,9 +248,9 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
       <section class="cv-section">
         <div class="cv-list">
           ${selfTexts.map(({ layer, txt }) => {
-            const cleanTitle = humanTextTitle(txt)
-            const rawTag = layer.kind ?? layer.tag ?? 'Artist Statement'
-            const cleanTag = /^SELF\s*·\s*PUBLIC CANON$/i.test(String(rawTag).trim()) ? 'Artist Statement' : rawTag
+            const cleanTitle = humanTextTitle(txt, labelsFor(store.raw))
+            const rawTag = layer.kind ?? layer.tag ?? labelsFor(store.raw).statementLabel
+            const cleanTag = /^SELF\s*·\s*PUBLIC CANON$/i.test(String(rawTag).trim()) ? labelsFor(store.raw).statementLabel : rawTag
             const dateStr = layer.sinceDate || txt.publishedDate
             const kicker = [cleanTag, dateStr ? formatDateHuman(dateStr) : ''].filter(Boolean).join(' · ')
             const cleanExcerpt = stripMarkdown(txt.excerpt ?? layer.text ?? '', cleanTitle)
@@ -262,7 +263,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
           }).join('')}
           ${(store.raw.rulings ?? []).map((r) => `
             <article class="cv-prose-card" data-inspect-kind="ruling" data-inspect-id="${esc(r.id)}" tabindex="0" role="button">
-              <div class="cv-mono">Artist Ruling${r.date ? ` · ${esc(formatDateHuman(r.date))}` : ''}</div>
+              <div class="cv-mono">${esc(labelsFor(store.raw).rulingLabel)}${r.date ? ` · ${esc(formatDateHuman(r.date))}` : ''}</div>
               <h3>${esc(r.title)}</h3>
               <p>${esc(stripMarkdown(r.ruling ?? '', r.title))}</p>
             </article>
@@ -330,7 +331,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
       role === 'fair'
         ? 'Fair Presentation'
         : role === 'talk'
-          ? 'Artist Talk · Dialogue'
+          ? `${labelsFor(store.raw).talkEventLabel} · Dialogue`
           : role === 'solo'
             ? 'Solo Exhibition'
             : role === 'group'
@@ -442,7 +443,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
       ''
     const resolvedTalkUrl = resolveAgentPortalUrl(rawTalkHref, store.raw)
     const hasEncounter = Boolean(resolvedTalkUrl)
-    const talkLabel = `Talk to ${formatAgentShortName(store.raw.agent?.name)}`
+    const talkLabel = `Talk to ${formatAgentShortName(store.raw.agent?.name, labelsFor(store.raw).nameFallback)}`
     const guideMode = getGuideMode?.() ?? 'off'
     const guideBtnLabel = guideMode === 'voice' ? 'Guide: Voice' : guideMode === 'text' ? 'Guide: Notes' : 'Guide'
     const stepIdx = visiblePlaces.findIndex((p) => p.id === place.id)

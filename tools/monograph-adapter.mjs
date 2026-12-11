@@ -541,5 +541,6 @@ export function createExtraAgentSource(agentId, { monographPath = '', recordDir 
     return Boolean((monographPath && existsSync(monographPath)) || (recordDir && existsSync(recordDir)))
   }
 
-  return { agentId, isAvailable, getRecord, getEntity, getLineage, getWalkManifest, getRoomView, getLlmsTxt, search }
+  // recordDir is exposed so servers can check this record's own sheltered-gestation state.
+  return { agentId, recordDir, isAvailable, getRecord, getEntity, getLineage, getWalkManifest, getRoomView, getLlmsTxt, search }
 }

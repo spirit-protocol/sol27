@@ -7,6 +7,7 @@
 //   - Self-revisions appear ONLY when an author-written replacement hangs beside the older line
 import * as THREE from 'three'
 import { addRoomDoorways } from './room-doorways.js'
+import { labelsFor } from './vocabulary.js'
 import {
   buildRoomShell,
   createRoomScope,
@@ -28,10 +29,10 @@ function formatMonthDayYear(iso) {
   return mo ? `${mo} ${Number(m[3])}, ${m[1]}` : `${m[1]}-${m[2]}-${m[3]}`
 }
 
-function presentReadingLayer(layer) {
+function presentReadingLayer(layer, labels = labelsFor(null)) {
   const rawTitle = String(layer?.title ?? '').trim()
   const rawSource = String(layer?.source ?? '').trim()
-  const rawKind = String(layer?.kind ?? layer?.tag ?? 'Artist Statement').trim()
+  const rawKind = String(layer?.kind ?? layer?.tag ?? labels.statementLabel).trim()
   const isRuling =
     layer?.entityKind === 'ruling' ||
     /ruling|register\.jsonl/i.test(`${rawKind} ${rawSource}`)
@@ -39,25 +40,25 @@ function presentReadingLayer(layer) {
     /(?:^|\/)page\.md$/i.test(rawTitle) ||
     rawTitle.toLowerCase() === 'self/page.md'
 
-  const displayTitle = isSelfPage ? 'What I Reach For' : (rawTitle || 'Artist Statement')
+  const displayTitle = isSelfPage ? 'What I Reach For' : (rawTitle || labels.statementLabel)
   const displayKind = isRuling
-    ? 'Artist Ruling'
+    ? labels.rulingLabel
     : /self|public canon|statement/i.test(rawKind) || isSelfPage
-      ? 'Artist Statement'
+      ? labels.statementLabel
       : rawKind
   const humanDate = formatMonthDayYear(layer?.sinceDate)
   const isHashOrFile = /sha256:|\b\d[\d,]*\s*B\b|\.jsonl$|\.md$/i.test(rawSource)
   const displayMeta = isRuling
-    ? (humanDate ? `Artist Ruling · ${humanDate}` : 'Artist Ruling')
+    ? (humanDate ? `${labels.rulingLabel} · ${humanDate}` : labels.rulingLabel)
     : isSelfPage || isHashOrFile
-      ? (humanDate ? `Artist Statement · ${humanDate}` : 'Artist Statement')
+      ? (humanDate ? `${labels.statementLabel} · ${humanDate}` : labels.statementLabel)
       : [displayKind, humanDate].filter(Boolean).join(' · ')
 
   return { displayTitle, displayKind, displayMeta }
 }
 
-function makePlateTex(layer, skin, scope) {
-  const { displayTitle, displayKind, displayMeta } = presentReadingLayer(layer)
+function makePlateTex(layer, skin, scope, labels) {
+  const { displayTitle, displayKind, displayMeta } = presentReadingLayer(layer, labels)
   return makeCanvasTexture(680, 760, (ctx, w, h) => {
     ctx.fillStyle = '#101216'
     ctx.fillRect(0, 0, w, h)
@@ -217,7 +218,7 @@ export function buildReadingRoom(store, placeDef, opts = {}) {
 
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(plateW, plateH),
-      new THREE.MeshBasicMaterial({ map: makePlateTex(layer, skin, scope), side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ map: makePlateTex(layer, skin, scope, labelsFor(rec)), side: THREE.DoubleSide }),
     )
     const edges = makeWireBorder(1.3, 1.44, 0.03, pal.thread)
     // Unit-height suspension rod dynamically scaled so its top stays anchored to `railY` (never spears roof)
@@ -230,7 +231,7 @@ export function buildReadingRoom(store, placeDef, opts = {}) {
     const blockHalfZ = single ? 0.30 : 0.38
     plateBlocks.push([x - blockHalfX, z - blockHalfZ, x + blockHalfX, z + blockHalfZ])
 
-    const { displayTitle, displayKind, displayMeta } = presentReadingLayer(layer)
+    const { displayTitle, displayKind, displayMeta } = presentReadingLayer(layer, labelsFor(rec))
     animatedPlates.push({
       group: g,
       rod,
