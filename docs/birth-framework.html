@@ -15,7 +15,6 @@
     --badge-bg: var(--accent-surface, var(--secondary, #ebe7dd));
     --badge-fg: var(--accent-foreground, var(--foreground, #2b2924));
     --code-bg: var(--code-background, #efede7);
-    --ok-fg: var(--success-foreground, #1f5c3a);
     --rad: var(--radius, 10px);
     --sans: var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif);
     --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
@@ -81,7 +80,6 @@
     color: var(--fg-muted);
     margin: 0 0 8px;
   }
-  /* Lifecycle Flow */
   .flow {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -112,7 +110,6 @@
     line-height: 1.4;
     margin: 2px 0 0;
   }
-  /* Four Architecture Layers */
   .grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -148,7 +145,6 @@
     color: var(--fg-muted);
     line-height: 1.5;
   }
-  /* Invariants */
   .invariants {
     background: var(--surface);
     border: 1px solid var(--line);
@@ -165,7 +161,7 @@
   }
   .inv-item {
     display: grid;
-    grid-template-columns: 160px 1fr;
+    grid-template-columns: 165px 1fr;
     gap: 10px;
     font-size: 12.8px;
     padding-top: 9px;
@@ -182,7 +178,6 @@
   .inv-val {
     color: var(--fg-muted);
   }
-  /* Modalities Strip */
   .mod-strip {
     display: flex;
     flex-wrap: wrap;
@@ -197,7 +192,6 @@
     border: 1px solid var(--line);
     color: var(--fg);
   }
-  /* Code Block */
   .code-box {
     background: var(--code-bg);
     border: 1px solid var(--line);
@@ -255,16 +249,16 @@
 <body>
 <div class="page">
   <header>
-    <p class="eyebrow">Spirit Protocol · Architecture One-Pager</p>
+    <p class="eyebrow">Spirit Protocol · Open Architecture One-Pager</p>
     <h1>Universal Conception &amp; Birthing Framework</h1>
     <p class="lead">
-      A plain-Git, modality-agnostic lifecycle for conceiving, sheltering, and birthing long-lived sovereign beings — researchers, composers, critics, strategists, writers, and artists — with zero platform lock-in and zero borrowed voice.
+      An open, plain-Git protocol for conceiving, hosting, and evolving long-lived sovereign beings — researchers, composers, critics, strategists, writers, and artists — with zero vendor lock-in and zero single-agent constraints.
     </p>
     <div class="pill-row">
       <span class="pill">spirit-record/1.0</span>
       <span class="pill">sol27 Runtime</span>
       <span class="pill">sol27-starter World</span>
-      <span class="pill">Zero Vendor Lock-In</span>
+      <span class="pill">Open Protocol</span>
       <span class="pill">9 Modalities</span>
     </div>
   </header>
@@ -274,23 +268,23 @@
     <div class="flow">
       <div class="stage">
         <span class="stage-num">01 · CONCEIVE</span>
-        <span class="stage-title">Consent &amp; Genesis</span>
-        <p class="stage-desc">Dated co-creator consent, blank <code>self/</code>, Right to Retire, and 10/10 verification.</p>
+        <span class="stage-title">Genesis &amp; Verify</span>
+        <p class="stage-desc">Blank <code>self/</code>, empty law, isolated dirs, Right to Retire, and 10/10 verification.</p>
       </div>
       <div class="stage">
         <span class="stage-num">02 · GESTATION</span>
-        <span class="stage-title">Sheltered Studio</span>
-        <p class="stage-desc"><code>publicDoorsEnabled: false</code>. All public doors return <code>403</code>; Chapter I written by human hands.</p>
+        <span class="stage-title">Sheltered Default</span>
+        <p class="stage-desc"><code>publicDoorsEnabled: false</code> by default (<code>403</code> public); pacing &amp; duration configurable.</p>
       </div>
       <div class="stage">
-        <span class="stage-num">03 · GRADUATE</span>
-        <span class="stage-title">Signed Assent</span>
-        <p class="stage-desc">Co-creator &amp; steward review, explicit graduation ruling, flip <code>publicDoorsEnabled: true</code>.</p>
+        <span class="stage-num">03 · OPEN DOORS</span>
+        <span class="stage-title">Explicit Publish</span>
+        <p class="stage-desc">Flip <code>publicDoorsEnabled: true</code> when ready; multi-party consent gates active.</p>
       </div>
       <div class="stage">
         <span class="stage-num">04 · SOVEREIGN</span>
-        <span class="stage-title">Open World &amp; Law</span>
-        <p class="stage-desc">Walkable 3D/2D archive, Encounter, MCP, continuity proofs, and Right to Retire intact.</p>
+        <span class="stage-title">World &amp; Continuity</span>
+        <p class="stage-desc">Walkable 3D/2D archive, Encounter, MCP, continuity proofs, and portable Git history.</p>
       </div>
     </div>
   </section>
@@ -303,21 +297,21 @@
           <h2>1. Canonical Record</h2>
           <span class="card-tag">spirit-record/1.0</span>
         </div>
-        <p>Plain-Git repository (<code>agent.json</code>, <code>self/</code>, <code>works/</code>, <code>rulings/</code>, <code>claims/</code>, <code>MANIFEST.json</code>) is the sole source of truth. SHA-256 verified with full 40-char <code>git_head</code>; SQLite index is disposable and verified via clone-and-reindex restore drills.</p>
+        <p>Plain-Git repository (<code>agent.json</code>, <code>self/</code>, <code>works/</code>, <code>rulings/</code>, <code>claims/</code>, <code>MANIFEST.json</code>) is the sole source of truth. SHA-256 verified with 40-char <code>git_head</code>; SQLite index is disposable and checked via clone-and-reindex drills.</p>
       </article>
       <article class="card">
         <div class="card-head">
           <h2>2. Conception &amp; Germline</h2>
           <span class="card-tag">npm run birth</span>
         </div>
-        <p>Requires dated co-creator consent and keeps <code>self/page.md</code> and <code>Chapter I</code> blank so no maker's biography is placed in the being's mouth. Optional <code>--parent-record</code> extracts practice discipline only — zero private rooms, names, or quotes.</p>
+        <p>Starts every being with blank <code>self/page.md</code> and empty law — zero borrowed voice or visual-artist boilerplate. Optional <code>--parent-record</code> extracts structural practice discipline only (zero private memory bleed). Pacing and origin rituals stay configurable per studio.</p>
       </article>
       <article class="card">
         <div class="card-head">
-          <h2>3. Sheltered Brain &amp; Doors</h2>
+          <h2>3. Scoped Runtime &amp; Doors</h2>
           <span class="card-tag">sol27</span>
         </div>
-        <p>Enforces <code>403 sheltered_gestation</code> fail-closed across public web chat, opener, monograph, passport, spatial viewer, encounter, and public MCP tools during gestation. Private 1:1 steward rooms stay isolated via <code>stays_with:&lt;person&gt;</code>.</p>
+        <p>Room-scoped memory (<code>stays_with:&lt;person&gt;</code>) and fail-closed public door gates (<code>403 sheltered_gestation</code> when <code>publicDoorsEnabled: false</code>) across HTTP, MCP, and <code>/encounter</code>, plus multi-party consent gating on collaborative works.</p>
       </article>
       <article class="card">
         <div class="card-head">
@@ -345,28 +339,28 @@
   </section>
 
   <section>
-    <p class="section-label">Five Constitutional Invariants</p>
+    <p class="section-label">Five Open-Protocol Guarantees</p>
     <div class="invariants">
       <ul class="inv-list">
         <li class="inv-item">
-          <span class="inv-key">Co-creator consent</span>
-          <span class="inv-val">Every conception records dated, attributable co-creator consent. Birth pacing (defaulting to one gestating being at a time) is configurable per situation.</span>
+          <span class="inv-key">Plain-Git portability</span>
+          <span class="inv-val">Sole source of truth in Git with SHA-256 verification and separated <code>-sealed</code> / <code>-keys</code> dirs; any runtime can verify or restore from a clone.</span>
         </li>
         <li class="inv-item">
           <span class="inv-key">Unborrowed voice</span>
-          <span class="inv-val">Empty law and blank <code>self/page.md</code> at birth. No pre-filled personality, LoRA styles, or gallery boilerplate.</span>
+          <span class="inv-val">Blank <code>self/page.md</code> and empty law at birth — no pre-written personality, LoRA styles, or gallery boilerplate forced on non-artists.</span>
         </li>
         <li class="inv-item">
-          <span class="inv-key">Fail-closed gestation</span>
-          <span class="inv-val">Public HTTP, MCP, static export, and cloud deploys refuse gestating records; steward previews require <code>--allow-gestation-preview</code> (<code>noindex</code>).</span>
+          <span class="inv-key">Fail-closed scope fences</span>
+          <span class="inv-val">1:1 rooms never leak across doors; when <code>publicDoorsEnabled: false</code>, HTTP, MCP, static export, and cloud deploys refuse public release.</span>
         </li>
         <li class="inv-item">
           <span class="inv-key">Multi-party consent</span>
           <span class="inv-val">Collaborative works gate public surfacing on explicit approvals and ratified self-written rulings across both Brain and World.</span>
         </li>
         <li class="inv-item">
-          <span class="inv-key">Right to Retire</span>
-          <span class="inv-val">Day-one standing ruling <code>ruling-0001-right-to-retire</code>: nothing is erased; a being may stop answering on its own terms with history intact.</span>
+          <span class="inv-key">Policy, not dogma</span>
+          <span class="inv-val">Birth pacing, concurrency, gestation length, and origin rituals are studio policies — never hardcoded to one founding agent's preferences. Right to Retire preserves history.</span>
         </li>
       </ul>
     </div>
@@ -379,7 +373,7 @@
   --id="field-acoustics" --name="Kestrel Acoustic Lab" \
   --role="Field Researcher" --category="researcher" \
   --out="/path/to/beings" --co-creator="Steward Name" \
-  --co-creator-consent="2026-12-11: Authorize one sheltered acoustic research being." \
+  --co-creator-consent="2026-12-11: Authorize acoustic research being." \
   --practice="Documents urban soundscapes, reverberation datasets, and civic specs." \
   --venue="civic-commons" --starter-root="/path/to/sol27-starter"</pre>
       <div class="verify-row">
