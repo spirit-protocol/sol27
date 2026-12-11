@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, extname, join } from 'node:path'
 
 const SIPS_BIN = '/usr/bin/sips'
-const ALLOWED_WIDTHS = [256, 384, 512, 768, 1024, 1600]
+const ALLOWED_WIDTHS = [256, 384, 512, 768, 1024, 1600, 2048, 2400, 3200, 4096]
 const EXEC_TIMEOUT_MS = 15000
 
 const EXT_MIME = {

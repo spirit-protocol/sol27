@@ -118,6 +118,21 @@
       "items": { "type": "string" },
       "uniqueItems": true
     },
+    "maxWorksPerRoom": {
+      "type": "integer",
+      "minimum": 4,
+      "maximum": 60,
+      "description": "Split any gallery body with more than this many works into sequential eye-level sub-rooms (e.g. Part I, Part II)."
+    },
+    "bodyRoomSplit": {
+      "type": "object",
+      "description": "Per-body work cap overrides keyed by body_id (e.g. { \"genesis\": 14 }).",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 4,
+        "maximum": 60
+      }
+    },
     "pinnedRulingRefs": {
       "type": "array",
       "items": { "type": "string" },

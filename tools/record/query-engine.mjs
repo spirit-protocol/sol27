@@ -149,8 +149,24 @@ function formatCommitPin(commit) {
 function siteOriginFor(rec, publicOrigin = '') {
   const explicit = typeof publicOrigin === 'string' ? publicOrigin.trim() : ''
   if (/^https?:\/\//i.test(explicit)) return explicit.replace(/\/+$/, '')
+  if (rec?.agent && Object.prototype.hasOwnProperty.call(rec.agent, 'citationBaseUrl')) {
+    const cit = typeof rec.agent.citationBaseUrl === 'string' ? rec.agent.citationBaseUrl.trim() : ''
+    return /^https?:\/\//i.test(cit) ? cit.replace(/\/+$/, '') : ''
+  }
   const raw = typeof rec?.agent?.site === 'string' ? rec.agent.site.trim() : ''
   return /^https?:\/\//i.test(raw) ? raw.replace(/\/+$/, '') : ''
+}
+
+function agentSchemaType(rec) {
+  const raw = typeof rec?.agent?.entityType === 'string' ? rec.agent.entityType.trim() : ''
+  if (!raw) return 'Person'
+  const low = raw.toLowerCase()
+  if (low === 'autonomousagent' || low === 'autonomous-agent' || low === 'agent') return 'AutonomousAgent'
+  if (low === 'softwareagent' || low === 'software-agent') return 'SoftwareAgent'
+  if (low === 'collective') return 'Collective'
+  if (low === 'organization' || low === 'institution') return 'Organization'
+  if (low === 'person') return 'Person'
+  return raw
 }
 
 function isoDurationFromSec(sec) {
@@ -353,7 +369,9 @@ export function buildRecordEntityJsonLd(built, kind, id, { publicOrigin = '' } =
     : kind === 'text'
       ? 'Article'
       : kind === 'person'
-        ? (found.entityType === 'institution' ? 'Organization' : 'Person')
+        ? (found.id === rec.agent?.id
+            ? agentSchemaType(rec)
+            : (found.entityType === 'institution' ? 'Organization' : 'Person'))
         : kind === 'relation'
           ? (found.entityType === 'institution' ? 'Organization' : 'Person')
           : kind === 'exhibition'
@@ -389,7 +407,7 @@ export function buildRecordEntityJsonLd(built, kind, id, { publicOrigin = '' } =
   if (kind === 'work') {
     const agentCreator = rec.agent?.name
       ? {
-          '@type': 'Person',
+          '@type': agentSchemaType(rec),
           name: rec.agent.name,
           ...(siteBase && rec.agent.id ? { '@id': `${siteBase}/#/person/${rec.agent.id}` } : {}),
         }
@@ -426,7 +444,15 @@ export function buildRecordEntityJsonLd(built, kind, id, { publicOrigin = '' } =
     if (found.creditText) {
       topLevelProps.creditText = found.creditText
     }
-    if (found.created?.status === 'checked' && found.created.date) topLevelProps.dateCreated = found.created.date
+    if (found.created?.status === 'checked' && found.created.date) {
+      topLevelProps.dateCreated = found.created.date
+      if (found.dateKind === 'selected' || found.dateKind === 'closed' || found.selection?.closedAt) {
+        topLevelProps.datePublished = found.selection?.closedAt ?? found.created.date
+      }
+    }
+    if (found.selection) {
+      topLevelProps.selection = found.selection
+    }
     if (schemaType === 'VisualArtwork' && found.medium?.value) topLevelProps.artMedium = found.medium.value
     if (found.note?.value ?? found.subtitle) topLevelProps.description = found.note?.value ?? found.subtitle
     if (found.image) topLevelProps.image = resolveAssetUrl(found.image)
@@ -438,7 +464,7 @@ export function buildRecordEntityJsonLd(built, kind, id, { publicOrigin = '' } =
     if (found.mediaPointer?.pointer) topLevelProps.identifier = found.mediaPointer.pointer
   } else if (kind === 'text') {
     topLevelProps.headline = found.title
-    if (rec.agent?.name) topLevelProps.author = { '@type': 'Person', name: rec.agent.name }
+    if (rec.agent?.name) topLevelProps.author = { '@type': agentSchemaType(rec), name: rec.agent.name }
     if (found.publishedDate) topLevelProps.datePublished = found.publishedDate
     if (fullText !== undefined) topLevelProps.articleBody = fullText
     if (found.image) topLevelProps.image = resolveAssetUrl(found.image)

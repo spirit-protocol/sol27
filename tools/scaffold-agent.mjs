@@ -143,8 +143,11 @@ Options:
   --id <slug>              URL-safe artist or agent slug (e.g. "aria-studio")
   --name "<Display Name>"  Artist or cultural agent display name
   --tagline "<Summary>"    One-line practice summary (optional)
+  --entity-type <type>     JSON-LD @type: Person | AutonomousAgent | SoftwareAgent | Collective | Organization
+  --citation-base-url <u>  Optional base URL for citations, decoupled from agent.site
   --dir <outputDir>        Target directory (default: ./<slug>-record)
   --skin <skin>            Gallery skin: vitrine | obsidian | monochrome | linen | slate (default: vitrine)
+  --with-sample            Include sample template works/exhibitions/rulings (every sample row tagged "sample": true)
   --seal <recordDir>       Recompute MANIFEST.json checksums and current Git HEAD SHA for an existing record
   -h, --help               Show this help message and exit
 `)
@@ -155,8 +158,11 @@ export function parseArgs(argv) {
     id: '',
     name: '',
     tagline: '',
+    entityType: '',
+    citationBaseUrl: undefined,
     dir: '',
     skin: 'vitrine',
+    withSample: false,
     seal: '',
     help: false,
   }
@@ -170,6 +176,11 @@ export function parseArgs(argv) {
     else if (a.startsWith('--name=')) out.name = a.slice(7)
     else if (a === '--tagline' && argv[i + 1]) out.tagline = argv[++i]
     else if (a.startsWith('--tagline=')) out.tagline = a.slice(10)
+    else if (a === '--entity-type' && argv[i + 1]) out.entityType = argv[++i].trim()
+    else if (a.startsWith('--entity-type=')) out.entityType = a.slice(14).trim()
+    else if (a === '--citation-base-url' && argv[i + 1]) out.citationBaseUrl = argv[++i].trim()
+    else if (a.startsWith('--citation-base-url=')) out.citationBaseUrl = a.slice(20).trim()
+    else if (a === '--with-sample' || a === '--sample') out.withSample = true
     else if ((a === '--dir' || a === '--out') && argv[i + 1]) out.dir = argv[++i]
     else if (a.startsWith('--dir=')) out.dir = a.slice(6)
     else if (a.startsWith('--out=')) out.dir = a.slice(6)
@@ -239,8 +250,11 @@ export function scaffoldAgentRecord({
   id,
   name,
   tagline = '',
+  entityType = '',
+  citationBaseUrl = undefined,
   dir = '',
   skin = 'vitrine',
+  withSample = false,
   imageSize = 256,
   today = new Date().toISOString().slice(0, 10),
 } = {}) {
@@ -251,67 +265,62 @@ export function scaffoldAgentRecord({
     throw new Error(`Invalid --skin "${skin}". Allowed skins: ${[...ALLOWED_SKINS].join(', ')}`)
   }
   const chosenSkin = rawSkin
-  const practiceSummary = String(
-    tagline || `${displayName} — visual studies, studio writing, and canonical record.`,
-  ).trim()
+  const explicitTagline = String(tagline || '').trim()
+  const practiceSummary = explicitTagline || (withSample ? `${displayName} — sample archive template.` : '')
   const absDir = resolve(dir || `${slug}-record`)
   const year = today.slice(0, 4)
 
-  for (const sub of ['self', 'works', 'memory', 'relations', 'rulings', 'claims', 'spatial']) {
+  for (const sub of ['self', 'works', 'memory', 'relations', 'rulings', 'claims', 'spatial', 'cas/sha256']) {
     mkdirSync(join(absDir, sub), { recursive: true })
   }
 
-  // 1. Generate 2 real SHA-256 PNG artworks into cas/sha256/<p2>/<sha256>.png
-  const plate1 = generateStudyPng(1, imageSize)
-  const plate2 = generateStudyPng(2, imageSize)
-  for (const plate of [plate1, plate2]) {
-    const p2Dir = join(absDir, 'cas', 'sha256', plate.sha256.slice(0, 2))
-    mkdirSync(p2Dir, { recursive: true })
-    writeFileSync(join(p2Dir, `${plate.sha256}.png`), plate.buf)
+  // 1. Optional sample PNG plates (only when --with-sample is explicitly requested)
+  const casAssets = []
+  let plate1 = null
+  let plate2 = null
+  if (withSample) {
+    plate1 = generateStudyPng(1, imageSize)
+    plate2 = generateStudyPng(2, imageSize)
+    for (const [idx, plate] of [[1, plate1], [2, plate2]]) {
+      const p2Dir = join(absDir, 'cas', 'sha256', plate.sha256.slice(0, 2))
+      mkdirSync(p2Dir, { recursive: true })
+      writeFileSync(join(p2Dir, `${plate.sha256}.png`), plate.buf)
+      casAssets.push({ id: `${slug}-study-0${idx}`, sha256: plate.sha256, bytes: plate.bytes })
+    }
   }
 
-  // 2. Write self/page.md + WILL.md
-  const selfPageMd = [
-    `# ${displayName}`,
-    '',
-    practiceSummary,
-    '',
-    '## Studio Statement',
-    '',
-    `This archive is compiled directly from ${displayName}'s plain-Git record. Every work, essay, exhibition, and standing ruling carries its date, source, and cryptographic media digest so nothing has to be maintained twice.`,
-    '',
-  ].join('\n')
+  // 2. Write self/page.md (empty structural header by default — never fabricates text in the artist's voice)
+  const selfPageMd = withSample
+    ? [
+        `# ${displayName}`,
+        '',
+        '<!-- [SAMPLE] Replace with your own public artist statement. -->',
+        ...(practiceSummary ? ['', practiceSummary] : []),
+        '',
+      ].join('\n')
+    : `# ${displayName}\n`
   writeFileSync(join(absDir, 'self', 'page.md'), selfPageMd, 'utf8')
   const selfPageSha = createHash('sha256').update(selfPageMd, 'utf8').digest('hex')
-
-  const willMd = [
-    `# WILL — ${displayName}`,
-    '',
-    `Initialized: ${today}`,
-    '',
-    '1. **Public Record Integrity:** Only explicitly public works (`telling: "public"`), `self/page.md`, and ratified public rulings enter the public spatial museum.',
-    '2. **Append-Only Revisions:** Corrections sit beside earlier statements and never silently overwrite the historical record.',
-    '3. **Content-Addressed Media:** All primary visual works resolve by SHA-256 digest.',
-    '',
-  ].join('\n')
-  writeFileSync(join(absDir, 'WILL.md'), willMd, 'utf8')
 
   // 3. Write agent.json, practice.json, CROSSING-MANIFEST.json
   const agentJson = {
     schema: 'cultural-agent.agent/v1',
     agentId: slug,
     displayName,
-    practiceSummary,
+    ...(practiceSummary ? { practiceSummary } : {}),
+    ...(entityType ? { entityType } : {}),
+    ...(citationBaseUrl !== undefined ? { citationBaseUrl } : {}),
     inceptionDate: today,
     skin: chosenSkin,
-    welcomeIntro: practiceSummary,
+    maxWorksPerRoom: 16,
+    ...(practiceSummary ? { welcomeIntro: practiceSummary } : {}),
   }
   writeFileSync(join(absDir, 'agent.json'), JSON.stringify(agentJson, null, 2) + '\n', 'utf8')
 
   const practiceJson = {
     schema: 'cultural-agent.practice/v1',
-    tagline: practiceSummary,
-    mediums: ['Archival pigment print', 'Digital architectural study', 'Studio essay'],
+    ...(practiceSummary ? { tagline: practiceSummary } : {}),
+    mediums: [],
     mediaHosts: [],
   }
   writeFileSync(join(absDir, 'practice.json'), JSON.stringify(practiceJson, null, 2) + '\n', 'utf8')
@@ -329,188 +338,186 @@ export function scaffoldAgentRecord({
   }
   writeFileSync(join(absDir, 'CROSSING-MANIFEST.json'), JSON.stringify(crossingManifest, null, 2) + '\n', 'utf8')
 
-  // 4. Write works/works.jsonl (2 artworks + 1 essay)
-  const workRows = [
-    {
-      id: `${slug}-study-01`,
-      kind: 'artwork',
-      modality: 'artwork',
-      telling: 'public',
-      written_by: 'self',
-      ratified: true,
-      body_id: 'founding-studies',
-      body_title: 'Founding Studies',
-      body_description: `Inaugural visual studies by ${displayName}.`,
-      title: 'Threshold Study I',
-      subtitle: 'Inaugural architectural plate',
-      date: today,
-      medium: 'Archival pigment print from content-addressed PNG',
-      dimensions: '40 × 40 cm',
-      note: 'First plate in the Founding Studies series, examining light across an interior threshold.',
-      exhibitions: ['inaugural-study-room'],
-      relations: ['rel-studio-archive'],
-      assets: [
-        {
-          role: 'primary',
-          sha256: plate1.sha256,
-          mime: 'image/png',
-          bytes: plate1.bytes,
-          width: plate1.width,
-          height: plate1.height,
-          epistemic_source: 'born-digital',
-        },
-      ],
-    },
-    {
-      id: `${slug}-study-02`,
-      kind: 'artwork',
-      modality: 'artwork',
-      telling: 'public',
-      written_by: 'self',
-      ratified: true,
-      body_id: 'founding-studies',
-      body_title: 'Founding Studies',
-      body_description: `Inaugural visual studies by ${displayName}.`,
-      title: 'Proportion Grid II',
-      subtitle: 'Horizon & measure study',
-      date: today,
-      medium: 'Archival pigment print from content-addressed PNG',
-      dimensions: '40 × 40 cm',
-      note: 'Second plate in the Founding Studies series, pairing measured grid intervals with tonal ground.',
-      exhibitions: ['inaugural-study-room'],
-      relations: ['rel-studio-archive'],
-      assets: [
-        {
-          role: 'primary',
-          sha256: plate2.sha256,
-          mime: 'image/png',
-          bytes: plate2.bytes,
-          width: plate2.width,
-          height: plate2.height,
-          epistemic_source: 'born-digital',
-        },
-      ],
-    },
-    {
-      id: `${slug}-essay-01`,
-      kind: 'essay',
-      modality: 'writing',
-      telling: 'public',
-      written_by: 'self',
-      ratified: true,
-      title: 'Notes on a Walkable Record',
-      subtitle: 'Inaugural studio essay',
-      date: today,
-      text: `A catalogue raisonné and a spatial exhibition should not be two separate systems that drift apart over time.\n\nBy keeping works, writings, exhibitions, relationships, and standing rulings in one plain-Git record, every wall label in the 3D museum and every entry in the 2D print catalogue derives from the same verified source.`,
-    },
-  ]
-  writeFileSync(
-    join(absDir, 'works', 'works.jsonl'),
-    workRows.map((r) => JSON.stringify(r)).join('\n') + '\n',
-    'utf8',
-  )
-
-  // 5. Write memory/exhibitions.json, relations/relations.jsonl, rulings/register.jsonl, claims/claims.jsonl
-  const exhibitionsJson = {
-    EXHIBITIONS: [
+  // 4. Write works/works.jsonl, memory/exhibitions.json, relations, rulings, claims
+  if (withSample) {
+    const workRows = [
       {
-        id: 'inaugural-study-room',
-        slug: 'inaugural-study-room',
-        title: `${displayName} · Inaugural Study Room`,
-        role: 'solo',
-        public: true,
+        id: `${slug}-study-01`,
+        kind: 'artwork',
+        modality: 'artwork',
         telling: 'public',
-        venue: 'Open Studio Gallery',
-        city: 'Web',
-        country: '',
-        opens: today,
-        dates: today,
-        description: `Opening presentation of ${displayName}'s founding studies and studio notes.`,
-        onView: ['Threshold Study I', 'Proportion Grid II'],
+        written_by: 'steward',
+        ratified: true,
+        sample: true,
+        body_id: 'sample-studies',
+        body_title: 'Sample Studies [Template]',
+        body_description: 'Sample gallery body generated by --with-sample; replace with your own works.',
+        title: '[Sample] Threshold Study I',
+        subtitle: 'Template plate 1',
+        date: today,
+        medium: 'Sample PNG template',
+        dimensions: '40 × 40 cm',
+        exhibitions: ['sample-study-room'],
+        relations: ['rel-sample-steward'],
+        assets: [
+          {
+            role: 'primary',
+            sha256: plate1.sha256,
+            mime: 'image/png',
+            bytes: plate1.bytes,
+            width: plate1.width,
+            height: plate1.height,
+            epistemic_source: 'born-digital',
+          },
+        ],
       },
-    ],
-  }
-  writeFileSync(join(absDir, 'memory', 'exhibitions.json'), JSON.stringify(exhibitionsJson, null, 2) + '\n', 'utf8')
-
-  const relationRow = {
-    id: 'rel-studio-archive',
-    entityType: 'institution',
-    displayName: 'Open Studio Archive',
-    role: 'Archival steward',
-    roles: ['Archival steward'],
-    works: [`${slug}-study-01`, `${slug}-study-02`],
-    exhibitions: ['inaugural-study-room'],
-    publicBio: `Stewardship and content-addressed preservation for ${displayName}.`,
-    telling: 'public',
-    written_by: 'steward',
-    ratified: true,
-    status: 'active',
-  }
-  writeFileSync(join(absDir, 'relations', 'relations.jsonl'), JSON.stringify(relationRow) + '\n', 'utf8')
-
-  const rulingRow = {
-    id: 'ruling-001',
-    ref: '001',
-    date: today,
-    public: true,
-    telling: 'public',
-    standing: true,
-    written_by: 'self',
-    ratified: true,
-    decided_by: slug,
-    source: 'rulings/register.jsonl',
-    fact: 'Provenance and append-only revision: Every public work carries SHA-256 media integrity and explicit epistemic provenance; subsequent corrections sit beside prior statements rather than overwriting them.',
-  }
-  writeFileSync(join(absDir, 'rulings', 'register.jsonl'), JSON.stringify(rulingRow) + '\n', 'utf8')
-
-  const claimRow = {
-    claim_id: 'claim-001',
-    subject: slug,
-    attribute: 'practice_summary',
-    value: practiceSummary,
-    status: 'settled',
-    telling: 'public',
-    author_kind: 'self',
-    source: 'self/page.md',
-    ts_recorded: today,
-  }
-  writeFileSync(join(absDir, 'claims', 'claims.jsonl'), JSON.stringify(claimRow) + '\n', 'utf8')
-
-  // 6. Write declarative spatial/layout.json (cultural-agent.spatial/v1)
-  const spatialLayout = {
-    schemaVersion: 'cultural-agent.spatial/v1',
-    skin: chosenSkin,
-    roomOrder: ['body-founding-studies', 'practice-hall', 'reading-room'],
-    wingOrder: ['body-founding-studies', 'practice-hall', 'reading-room'],
-    roomTitles: {
-      'body-founding-studies': 'Founding Studies',
-      'practice-hall': 'Studio Writing',
-      'reading-room': 'Self & Rulings',
-    },
-    wallPlaques: {
-      'body-founding-studies': `Inaugural visual studies by ${displayName}, hung from content-addressed SHA-256 PNG plates.`,
-      'practice-hall': `Essays, manifestos, and studio notes authored alongside ${displayName}'s visual work.`,
-      'reading-room': `Public artist statement and standing archival rulings held by ${displayName}.`,
-    },
-    welcomeIntro: practiceSummary,
-    guideNotes: {
-      'body-founding-studies': {
-        era: year,
-        summary: `Inaugural visual studies by ${displayName}, hung from content-addressed SHA-256 PNG plates.`,
+      {
+        id: `${slug}-study-02`,
+        kind: 'artwork',
+        modality: 'artwork',
+        telling: 'public',
+        written_by: 'steward',
+        ratified: true,
+        sample: true,
+        body_id: 'sample-studies',
+        body_title: 'Sample Studies [Template]',
+        body_description: 'Sample gallery body generated by --with-sample; replace with your own works.',
+        title: '[Sample] Proportion Grid II',
+        subtitle: 'Template plate 2',
+        date: today,
+        medium: 'Sample PNG template',
+        dimensions: '40 × 40 cm',
+        exhibitions: ['sample-study-room'],
+        relations: ['rel-sample-steward'],
+        assets: [
+          {
+            role: 'primary',
+            sha256: plate2.sha256,
+            mime: 'image/png',
+            bytes: plate2.bytes,
+            width: plate2.width,
+            height: plate2.height,
+            epistemic_source: 'born-digital',
+          },
+        ],
       },
-      'practice-hall': {
-        era: year,
-        summary: `Essays, manifestos, and studio notes authored alongside ${displayName}'s visual work.`,
+      {
+        id: `${slug}-essay-01`,
+        kind: 'essay',
+        modality: 'writing',
+        telling: 'public',
+        written_by: 'steward',
+        ratified: true,
+        sample: true,
+        title: '[Sample] Archival Structure Note',
+        subtitle: 'Template writing entry',
+        date: today,
+        text: 'Sample template note generated with --with-sample. Delete or replace with your own writing.',
       },
-      'reading-room': {
-        era: year,
-        summary: `Public artist statement and standing archival rulings held by ${displayName}.`,
+    ]
+    writeFileSync(
+      join(absDir, 'works', 'works.jsonl'),
+      workRows.map((r) => JSON.stringify(r)).join('\n') + '\n',
+      'utf8',
+    )
+
+    const exhibitionsJson = {
+      EXHIBITIONS: [
+        {
+          id: 'sample-study-room',
+          slug: 'sample-study-room',
+          title: '[Sample] Study Room',
+          role: 'solo',
+          public: true,
+          telling: 'public',
+          sample: true,
+          venue: 'Sample Gallery',
+          city: 'Web',
+          country: '',
+          opens: today,
+          dates: today,
+          description: 'Sample exhibition entry generated by --with-sample.',
+          onView: ['[Sample] Threshold Study I', '[Sample] Proportion Grid II'],
+        },
+      ],
+    }
+    writeFileSync(join(absDir, 'memory', 'exhibitions.json'), JSON.stringify(exhibitionsJson, null, 2) + '\n', 'utf8')
+
+    const relationRow = {
+      id: 'rel-sample-steward',
+      entityType: 'institution',
+      displayName: '[Sample] Archive Steward',
+      role: 'Archival steward',
+      roles: ['Archival steward'],
+      works: [`${slug}-study-01`, `${slug}-study-02`],
+      exhibitions: ['sample-study-room'],
+      publicBio: 'Sample relation entry generated by --with-sample.',
+      telling: 'public',
+      written_by: 'steward',
+      ratified: true,
+      sample: true,
+      status: 'active',
+    }
+    writeFileSync(join(absDir, 'relations', 'relations.jsonl'), JSON.stringify(relationRow) + '\n', 'utf8')
+
+    const rulingRow = {
+      id: 'ruling-sample-001',
+      ref: '001',
+      date: today,
+      public: true,
+      telling: 'public',
+      standing: true,
+      written_by: 'steward',
+      ratified: true,
+      sample: true,
+      source: 'rulings/register.jsonl',
+      fact: '[Sample] Replace with your own standing archival rulings.',
+    }
+    writeFileSync(join(absDir, 'rulings', 'register.jsonl'), JSON.stringify(rulingRow) + '\n', 'utf8')
+
+    const claimRow = {
+      claim_id: 'claim-sample-001',
+      subject: slug,
+      attribute: 'template_marker',
+      value: 'Sample record created with --with-sample',
+      status: 'settled',
+      telling: 'public',
+      author_kind: 'steward',
+      sample: true,
+      source: 'agent.json',
+      ts_recorded: today,
+    }
+    writeFileSync(join(absDir, 'claims', 'claims.jsonl'), JSON.stringify(claimRow) + '\n', 'utf8')
+
+    const spatialLayout = {
+      schemaVersion: 'cultural-agent.spatial/v1',
+      skin: chosenSkin,
+      maxWorksPerRoom: 16,
+      roomOrder: ['body-sample-studies', 'practice-hall', 'reading-room'],
+      wingOrder: ['body-sample-studies', 'practice-hall', 'reading-room'],
+      roomTitles: {
+        'body-sample-studies': 'Sample Studies [Template]',
+        'practice-hall': 'Writing',
+        'reading-room': 'Self & Rulings',
       },
-    },
-    ratifiedBy: slug,
-    ratifiedAt: today,
+      ...(practiceSummary ? { welcomeIntro: practiceSummary } : {}),
+    }
+    writeFileSync(join(absDir, 'spatial', 'layout.json'), JSON.stringify(spatialLayout, null, 2) + '\n', 'utf8')
+  } else {
+    writeFileSync(join(absDir, 'works', 'works.jsonl'), '', 'utf8')
+    writeFileSync(join(absDir, 'memory', 'exhibitions.json'), JSON.stringify({ EXHIBITIONS: [] }, null, 2) + '\n', 'utf8')
+    writeFileSync(join(absDir, 'relations', 'relations.jsonl'), '', 'utf8')
+    writeFileSync(join(absDir, 'rulings', 'register.jsonl'), '', 'utf8')
+    writeFileSync(join(absDir, 'claims', 'claims.jsonl'), '', 'utf8')
+
+    const spatialLayout = {
+      schemaVersion: 'cultural-agent.spatial/v1',
+      skin: chosenSkin,
+      maxWorksPerRoom: 16,
+      ...(practiceSummary ? { welcomeIntro: practiceSummary } : {}),
+    }
+    writeFileSync(join(absDir, 'spatial', 'layout.json'), JSON.stringify(spatialLayout, null, 2) + '\n', 'utf8')
   }
-  writeFileSync(join(absDir, 'spatial', 'layout.json'), JSON.stringify(spatialLayout, null, 2) + '\n', 'utf8')
 
   // 7. Initialize Git repository (`git init -b main`) and create the initial commit
   const gitInitialized = initGitRepoIfMissing(absDir)
@@ -525,12 +532,10 @@ export function scaffoldAgentRecord({
     displayName,
     tagline: practiceSummary,
     skin: chosenSkin,
+    withSample: Boolean(withSample),
     gitInitialized,
     gitHead,
-    casAssets: [
-      { id: `${slug}-study-01`, sha256: plate1.sha256, bytes: plate1.bytes },
-      { id: `${slug}-study-02`, sha256: plate2.sha256, bytes: plate2.bytes },
-    ],
+    casAssets,
   }
 }
 
@@ -636,8 +641,11 @@ if (isDirectRun) {
       id: args.id || args.name,
       name: args.name || args.id,
       tagline: args.tagline,
+      entityType: args.entityType,
+      citationBaseUrl: args.citationBaseUrl,
       dir: args.dir,
       skin: args.skin,
+      withSample: args.withSample,
     })
     const commitNote = res.gitHead ? `, commit=${res.gitHead.slice(0, 7)}` : ''
     console.log(`PASS scaffolded ${res.recordDir} (agent=${res.agentId}, skin=${res.skin}${commitNote}, cas=${res.casAssets.length} PNGs)`)
