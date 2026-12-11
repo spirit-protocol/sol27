@@ -18,6 +18,7 @@ import {
   wireImageFallbacks,
 } from './record-store.js'
 import { labelsFor } from './vocabulary.js'
+import { TEXT_ROOMS, TEXT_ROOM_MODALITIES, textKindLabel, textRoomModality } from './text-rooms.js'
 
 function triggerLiveEncounter(url, record = null) {
   const cleanUrl = String(url ?? '').trim()
@@ -132,7 +133,12 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
     const tabs = [
       ['portfolio', `Works (${(rec.works ?? []).length})`],
       ['cv', `Exhibitions & CV (${(rec.exhibitions ?? []).length})`],
-      ['accounts', `Writings (${(rec.texts ?? []).length})`],
+      // Datasets, specifications and audio logs get their own sections; Writings keeps the rest.
+      ['accounts', `Writings (${(rec.texts ?? []).filter((t) => !textRoomModality(t)).length})`],
+      ...TEXT_ROOM_MODALITIES
+        .map((m) => [m, (rec.texts ?? []).filter((t) => textRoomModality(t) === m).length])
+        .filter(([, n]) => n > 0)
+        .map(([m, n]) => [`texts-${m}`, `${TEXT_ROOMS[m].title} (${n})`]),
       ...(witnessList.length ? [['press', `Press & Critical Reception (${witnessList.length})`]] : []),
       ...(forecastIssues.length ? [['forecasts', `Forecast Issues (${forecastIssues.length})`]] : []),
       ['people', `People & Collaborators (${(rec.people ?? []).length})`],
@@ -264,8 +270,9 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
           </tr>`
         }).join('')}</tbody>
       </table></div>`
-    } else if (tab === 'accounts') {
-      let texts = (rec.texts ?? []).filter((t) => matchText(t) && (statusFilter === 'all' || t.status === statusFilter))
+    } else if (tab === 'accounts' || tab.startsWith('texts-')) {
+      const tabModality = tab.startsWith('texts-') ? tab.slice('texts-'.length) : null
+      let texts = (rec.texts ?? []).filter((t) => (textRoomModality(t) ?? null) === tabModality && matchText(t) && (statusFilter === 'all' || t.status === statusFilter))
       if (sortMode === 'title') texts = [...texts].sort((a, b) => humanTextTitle(a, labelsFor(rec)).localeCompare(humanTextTitle(b, labelsFor(rec))))
       else if (sortMode === 'date-desc') texts = [...texts].sort((a, b) => String(b.publishedDate ?? '').localeCompare(String(a.publishedDate ?? '')))
       else texts = [...texts].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
@@ -278,7 +285,7 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
           ? 'Correspondence'
           : t.kind === 'self-canon'
             ? labelsFor(rec).statementLabel
-            : fmtRole(t.kind)
+            : (textKindLabel(t) ?? fmtRole(t.kind))
         return `<article class="fv-row ${highlightId === t.id ? 'is-hi' : ''}" data-inspect-card="text" data-inspect-card-id="${esc(t.id)}" tabindex="0" role="button" style="cursor:pointer;">
           <div class="fv-row-head">
             <div><span class="mono">${t.order != null ? String(t.order).padStart(2, '0') : '—'}</span> · <strong>${esc(cleanTitle)}</strong> <span class="fv-meta">(${esc(kindLabel)}${t.publishedDate ? ` · ${esc(formatDateHuman(t.publishedDate))}` : ''} · <button type="button" class="sw-link" data-inspect-kind="person" data-inspect-id="${esc(t.authorPersonId)}">${esc(store.personName(t.authorPersonId))}</button>)</span></div>
@@ -539,7 +546,11 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
   function open(focusKind = null, focusId = null) {
     if (focusKind === 'work' || focusKind === 'body') tab = 'portfolio'
     else if (focusKind === 'exhibition') tab = 'cv'
-    else if (focusKind === 'text') tab = 'accounts'
+    else if (focusKind === 'text') {
+      // A dataset, specification or audio log opens in its own section.
+      const m = textRoomModality(getStore()?.get?.('text', focusId))
+      tab = m ? `texts-${m}` : 'accounts'
+    }
     else if (focusKind === 'witness') tab = 'press'
     else if (focusKind === 'forecastIssue') tab = 'forecasts'
     else if (focusKind === 'person') tab = 'people'

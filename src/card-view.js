@@ -17,6 +17,7 @@ import {
 } from './record-store.js'
 import { getRoomGuide } from './guided-tour.js'
 import { labelsFor } from './vocabulary.js'
+import { TEXT_ROOMS, textKindLabel, textsForPlace } from './text-rooms.js'
 
 const COLLECTOR_FACT_RE = /\b(collected by|bought by|owned by|private collection of)\b/i
 
@@ -96,16 +97,19 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
     </article>`
   }
 
-  function renderPracticeHall(store) {
-    const texts = (store.raw.texts ?? []).filter((t) => t.kind !== 'self-canon')
+  function renderPracticeHall(store, place = null) {
+    // Only this hall's entries; a hall for datasets / specifications / audio logs is titled by its own kind.
+    const texts = textsForPlace(store.raw, place)
+    const hallRoom = place?.textModality ? TEXT_ROOMS[place.textModality] ?? null : null
+    const essaysHeading = hallRoom ? hallRoom.title : 'Essays & Publications'
     const manifestos = texts.filter((t) => t.kind === 'manifesto').sort((a, b) => (a.publishedDate ?? '').localeCompare(b.publishedDate ?? ''))
     const correspondence = texts.filter((t) => t.subkind === 'correspondence').sort((a, b) => (a.publishedDate ?? '').localeCompare(b.publishedDate ?? ''))
     const essays = texts.filter((t) => t.kind !== 'manifesto' && t.subkind !== 'correspondence').sort((a, b) => (a.publishedDate ?? '').localeCompare(b.publishedDate ?? ''))
-    const forecastIssues = Array.isArray(store.raw.forecastIssues) ? store.raw.forecastIssues : []
+    const forecastIssues = !hallRoom && Array.isArray(store.raw.forecastIssues) ? store.raw.forecastIssues : []
 
     const availableTabs = [
       manifestos.length ? ['manifestos', `Manifestos (${manifestos.length})`] : null,
-      essays.length ? ['essays', `Essays (${essays.length})`] : null,
+      essays.length ? ['essays', `${hallRoom ? hallRoom.title : 'Essays'} (${essays.length})`] : null,
       correspondence.length ? ['correspondence', `Correspondence (${correspondence.length})`] : null,
       forecastIssues.length ? ['forecasts', `Forecast Issues (${forecastIssues.length})`] : null,
     ].filter(Boolean)
@@ -193,13 +197,13 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
     } else {
       panelHtml = `
         <section class="cv-section">
-          <div class="cv-sec-head"><h2>Essays &amp; Publications (${essays.length})</h2></div>
+          <div class="cv-sec-head"><h2>${esc(essaysHeading)} (${essays.length})</h2></div>
           <div class="cv-list">
             ${essays.map((e) => {
               const cleanTitle = humanTextTitle(e, labelsFor(store.raw))
               const cleanExcerpt = stripMarkdown(e.excerpt ?? '', cleanTitle)
               return `<button class="cv-list-row" data-inspect-kind="text" data-inspect-id="${esc(e.id)}">
-                <span class="cv-mono">${esc(formatDateHuman(e.publishedDate))} · ${esc(fmtRole(e.kind))}</span>
+                <span class="cv-mono">${esc(formatDateHuman(e.publishedDate))} · ${esc(textKindLabel(e) ?? fmtRole(e.kind))}</span>
                 <strong>${esc(cleanTitle)}</strong>
                 ${cleanExcerpt ? `<span class="cv-excerpt">${esc(cleanExcerpt)}</span>` : ''}
               </button>`
@@ -415,7 +419,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
 
     let bodyHtml = ''
     if (place.kind === 'practice-hall') {
-      bodyHtml = renderPracticeHall(store)
+      bodyHtml = renderPracticeHall(store, place)
     } else if (place.kind === 'archive-vault') {
       bodyHtml = renderArchiveCard(getGenSummary?.())
     } else if (place.kind === 'reading-room') {

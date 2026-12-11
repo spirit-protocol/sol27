@@ -22,6 +22,7 @@ import {
   wireImageFallbacks,
 } from './record-store.js'
 import { labelsFor } from './vocabulary.js'
+import { textKindLabel } from './text-rooms.js'
 
 function humanizePredicate(raw) {
   const s = String(raw ?? '').trim()
@@ -400,7 +401,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         siblingList = store.raw.texts
           .filter((t) => t.kind === entity.kind && t.subkind !== 'correspondence')
           .sort((a, b) => (a.publishedDate ?? '').localeCompare(b.publishedDate ?? ''))
-        readerLabel = entity.kind === 'self-canon' ? labelsFor(store.raw).statementLabel : `${fmtRole(entity.kind)} Series`
+        readerLabel = entity.kind === 'self-canon' ? labelsFor(store.raw).statementLabel : `${textKindLabel(entity) ?? fmtRole(entity.kind)} Series`
       }
       const curIdx = siblingList.findIndex((t) => t.id === entity.id)
       let readerHtml = ''
@@ -433,7 +434,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         ? 'Correspondence'
         : entity.kind === 'self-canon'
           ? labelsFor(store.raw).statementLabel
-          : fmtRole(entity.kind)
+          : (textKindLabel(entity) ?? fmtRole(entity.kind))
       visitorBody += `<div class="sw-claim">
         <div class="sw-claim-head"><span class="sw-k">${esc(kindDisplay)}${entity.publishedDate ? ` · ${esc(formatDateHuman(entity.publishedDate))}` : ''}</span></div>
         <div id="sw-text-body" class="sw-v" style="font-size:13.5px;">${renderMarkdownSafe(displayBody, entity.title)}</div>

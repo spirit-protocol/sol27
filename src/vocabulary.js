@@ -71,11 +71,21 @@ export function resolveVocabulary(agent = {}, { hasVisualWorks = false } = {}) {
   return out
 }
 
+// Same set as VISUAL_WORK_MODALITIES in tools/record/normalizers.mjs (src/ cannot import tools/, which the static
+// export does not ship).
+const VISUAL_MODALITIES = new Set(['artwork', 'edition', 'live-work', 'film'])
+
 /**
- * Browser accessor: the compiled record's resolved labels, falling back to the neutral preset for records
- * compiled before rec.agent.vocabulary existed (or for any key such a record lacks).
+ * Browser accessor: the compiled record's resolved labels. A record compiled before rec.agent.vocabulary existed
+ * is resolved the way the compiler would: artist labels when it holds visual works, neutral otherwise. A work with
+ * no modality counts as visual, since older compiled records only carried modality on non-visual works.
  */
 export function labelsFor(rec) {
   const v = rec?.agent?.vocabulary
-  return v && typeof v === 'object' ? { ...VOCABULARY_PRESETS.neutral, ...v } : { ...VOCABULARY_PRESETS.neutral }
+  if (v && typeof v === 'object') return { ...VOCABULARY_PRESETS.neutral, ...v }
+  const hasVisualWorks = (rec?.works ?? []).some((w) => {
+    const m = String(w?.modality ?? '').trim().toLowerCase()
+    return !m || VISUAL_MODALITIES.has(m)
+  })
+  return resolveVocabulary(rec?.agent ?? {}, { hasVisualWorks })
 }

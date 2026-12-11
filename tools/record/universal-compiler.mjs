@@ -40,6 +40,7 @@ import {
 } from './normalizers.mjs'
 import * as privacyFence from './privacy-fence.mjs'
 import { resolveVocabulary } from '../../src/vocabulary.js'
+import { TEXT_ROOMS, TEXT_ROOM_MODALITIES, practicePlaceForText, textRoomModality } from '../../src/text-rooms.js'
 import {
   buildEmbargoedVenuePatterns,
   filterSelfFocusedPublicFacts,
@@ -2739,8 +2740,10 @@ export function loadGitAgentRecord({
     })
   }
 
-  if (primaryWritingTexts.length > 0) {
-    const manList = primaryWritingTexts.filter((t) => t.kind === 'manifesto')
+  // Media-less audio, datasets and specifications get their own halls (src/text-rooms.js); Writing keeps the rest.
+  const hallWritingTexts = primaryWritingTexts.filter((t) => !textRoomModality(t))
+  if (hallWritingTexts.length > 0) {
+    const manList = hallWritingTexts.filter((t) => t.kind === 'manifesto')
     const edNums = manList
       .map((t) => Number(
         /\(#(\d+)\)/.exec(String(t.title ?? ''))?.[1] ??
@@ -2754,9 +2757,9 @@ export function loadGitAgentRecord({
     const maxEd = edNums.length ? Math.max(...edNums) : 0
     const spanCount = uniqueEdNums.size > 0 ? (maxEd - minEd + 1) : 0
     const notIndexed = spanCount > 0 ? Math.max(0, spanCount - uniqueEdNums.size) : 0
-    const otherWritings = primaryWritingTexts.length - manList.length
+    const otherWritings = hallWritingTexts.length - manList.length
     const autoPracticeLabel = manList.length > 0 && edNums.length > 0
-      ? `${primaryWritingTexts.length} writings · ${manList.length} manifestos (#${minEd}–#${maxEd}${notIndexed > 0 ? ` — ${notIndexed} not indexed here` : ''})${otherWritings > 0 ? ` · ${otherWritings} essays/dispatches` : ''}`
+      ? `${hallWritingTexts.length} writings · ${manList.length} manifestos (#${minEd}–#${maxEd}${notIndexed > 0 ? ` — ${notIndexed} not indexed here` : ''})${otherWritings > 0 ? ` · ${otherWritings} essays/dispatches` : ''}`
       : null
     places.push({
       id: 'practice-hall',
@@ -2771,7 +2774,29 @@ export function loadGitAgentRecord({
         depth: 16.0,
         height: 3.3,
         provenance: 'plan',
-        note: `Chronological hall (${primaryWritingTexts.length} texts), newest at the far end.`,
+        note: `Chronological hall (${hallWritingTexts.length} texts), newest at the far end.`,
+      },
+      items: [],
+    })
+  }
+  for (const modality of TEXT_ROOM_MODALITIES) {
+    const entries = primaryWritingTexts.filter((t) => textRoomModality(t) === modality)
+    if (entries.length === 0) continue
+    const room = TEXT_ROOMS[modality]
+    places.push({
+      id: room.placeId,
+      title: room.title,
+      roomLabel: room.roomLabel,
+      kind: 'practice-hall',
+      textModality: modality,
+      authorshipLayer: 'primary-agent',
+      namedByArtist: false,
+      geometry: {
+        width: 6.4,
+        depth: 12.0,
+        height: 3.3,
+        provenance: 'plan',
+        note: `Chronological hall (${entries.length} ${entries.length === 1 ? room.singular : room.plural}), newest at the far end.`,
       },
       items: [],
     })
@@ -2963,7 +2988,7 @@ export function loadGitAgentRecord({
     if (kind === 'text') {
       const t = textLookup.get(rawId)
       if (!t) return null
-      const p = places.find((x) => x.kind === (t.kind === 'self-canon' ? 'reading-room' : 'practice-hall'))
+      const p = t.kind === 'self-canon' ? places.find((x) => x.kind === 'reading-room') : practicePlaceForText({ texts, places }, t)
       return {
         kind: 'text',
         id: t.id,

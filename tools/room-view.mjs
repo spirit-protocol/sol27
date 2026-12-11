@@ -13,6 +13,7 @@
 //   - Relative bearing_deg in (-180, 180]: negative = left of gaze, positive = right of gaze
 import { slugify } from './record/normalizers.mjs'
 import { labelsFor } from '../src/vocabulary.js'
+import { textKindLabel, textsForPlace } from '../src/text-rooms.js'
 
 export const ROOM_VIEW_SCHEMA_VERSION = 'cultural-agent.room-view/v1'
 
@@ -923,7 +924,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
   let effectiveDepth = D
 
   if (place.kind === 'practice-hall') {
-    const primaryTexts = (record?.texts ?? []).filter((t) => t.kind !== 'self-canon')
+    const primaryTexts = textsForPlace(record, place)
     const manifestos = primaryTexts
       .filter((t) => t.kind === 'manifesto')
       .sort((a, b) => String(a.publishedDate ?? '').localeCompare(String(b.publishedDate ?? '')))
@@ -969,6 +970,8 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       rawItems.push({
         id: t.id,
         kind: 'text',
+        // Datasets, specifications and audio logs say what they are; writing keeps its existing shape.
+        ...(textKindLabel(t) ? { textKind: textKindLabel(t) } : {}),
         title: t.title ?? t.id,
         date: t.publishedDate ?? 'undated',
         address: `#/text/${t.id}`,
@@ -992,6 +995,8 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       rawItems.push({
         id: t.id,
         kind: 'text',
+        // Datasets, specifications and audio logs say what they are; writing keeps its existing shape.
+        ...(textKindLabel(t) ? { textKind: textKindLabel(t) } : {}),
         title: t.title ?? t.id,
         date: t.publishedDate ?? 'undated',
         address: `#/text/${t.id}`,

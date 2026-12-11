@@ -12,6 +12,7 @@ import {
   wireImageFallbacks,
 } from './record-store.js'
 import { labelsFor } from './vocabulary.js'
+import { textKindLabel } from './text-rooms.js'
 
 const BASE_KIND_TABS = [
   ['all', 'All'],
@@ -40,7 +41,7 @@ function humanKindPill(kind, item = null, store = null) {
     if (recText?.subkind === 'correspondence') return 'Correspondence'
     if (recText?.kind === 'manifesto') return 'Manifesto'
     if (recText?.kind === 'self-canon') return labelsFor(store?.raw).statementLabel
-    return 'Essay'
+    return textKindLabel(recText) ?? 'Essay'
   }
   if (kind === 'motion' || kind === 'film') return 'Film'
   if (kind === 'generation') return 'Studio Output'

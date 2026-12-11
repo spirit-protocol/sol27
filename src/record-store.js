@@ -3,6 +3,7 @@
 // exhibitions, texts, rulings, events, people, corrections — and hydrates extra sourced
 // edges from var/solworld-pack/people/graph.json when available locally.
 import { VOCABULARY_PRESETS, labelsFor } from './vocabulary.js'
+import { textsForPlace } from './text-rooms.js'
 
 export async function loadRecord(id = 'artist', packGraph = null, { stewards = false } = {}) {
   const params = new URLSearchParams()
@@ -132,11 +133,19 @@ export function indexRecord(rec, packGraph = null) {
     }
   }
 
-  const practiceHallPlace = (rec.places ?? []).find((p) => p && !p.unlisted && p.kind === 'practice-hall')
-    ?? (rec.places ?? []).find((p) => p && p.kind === 'practice-hall')
-  if (practiceHallPlace) {
+  // One pass per hall: the Writing hall, plus any hall for datasets / specifications / audio logs (textModality).
+  // Listed halls win over unlisted ones, as before.
+  const practiceHalls = [
+    ...(rec.places ?? []).filter((p) => p && !p.unlisted && p.kind === 'practice-hall'),
+    ...(rec.places ?? []).filter((p) => p && p.unlisted && p.kind === 'practice-hall'),
+  ]
+  const placedHallKinds = new Set()
+  for (const practiceHallPlace of practiceHalls) {
+    const hallKey = practiceHallPlace.textModality ?? ''
+    if (placedHallKinds.has(hallKey)) continue
+    placedHallKinds.add(hallKey)
     const phW = Number(practiceHallPlace.geometry?.width) || 6.4
-    const primaryTexts = (rec.texts ?? []).filter((t) => t && t.kind !== 'self-canon')
+    const primaryTexts = textsForPlace(rec, practiceHallPlace)
     const manifestos = primaryTexts
       .filter((t) => t.kind === 'manifesto')
       .slice()
