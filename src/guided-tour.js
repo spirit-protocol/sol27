@@ -6,6 +6,7 @@
 //     Off | Wall Notes | Voice bar, native recorded-audio playback with scrubber, and graceful
 //     speechSynthesis readout fallback when a studio voice track is not yet mounted.
 //   All CSS lives in src/style.css (#welcome-card / .gt-welcome* and #guide-bar / .gt-bar*).
+import { labelsFor } from './vocabulary.js'
 
 const GUIDE_MODE_KEY = 'solworld.guideMode.v1'
 const WELCOMED_PREFIX = 'solworld.welcomed.v1:'
@@ -215,7 +216,7 @@ function hasDeepLinkIntent() {
 
 function formatAgentDisplayName(record) {
   const agent = record?.agent
-  const raw = cleanText(agent?.displayName || agent?.name || agent?.id) || 'the Artist'
+  const raw = cleanText(agent?.displayName || agent?.name || agent?.id) || `the ${labelsFor(record).nameFallback}`
   if (raw === raw.toUpperCase() && /[A-Z]/.test(raw)) {
     return raw.toLowerCase().replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
   }
@@ -742,7 +743,7 @@ export function createGuidedTour({
       } else {
         voiceHtml = `
           <div class="gt-voice-row">
-            <span class="gt-voice-status">Artist voice track pending · showing wall note</span>
+            <span class="gt-voice-status">${esc(labelsFor(record).nameFallback)} voice track pending · showing wall note</span>
             <button type="button" class="gt-speak-btn" data-gt-speak aria-pressed="false">Read aloud</button>
           </div>
         `

@@ -24,6 +24,7 @@ import {
 } from './privacy-fence.mjs'
 import { loadGitAgentRecord, readGitHead } from './universal-compiler.mjs'
 import { buildLlmsTxt, buildRoomView, ROOM_VIEW_SCHEMA_VERSION } from '../room-view.mjs'
+import { practicePlaceForText, textsForPlace } from '../../src/text-rooms.js'
 
 const SAFE_GIT_REF_RE = /^(?:HEAD(?:~\d{1,3})?|[a-f0-9]{4,40})$/i
 const HEX_SHA_RE = /^[a-f0-9]{7,40}$/i
@@ -269,7 +270,9 @@ export function findPlacement(rec, kind, id) {
     }
     if (kind === 'text' && p.kind === 'practice-hall') {
       const t = (rec.texts ?? []).find((x) => x.id === id)
-      if (t && t.kind !== 'self-canon') return { placeId: p.id, roomSlug: slugify(p.title, p.id), roomTitle: p.title }
+      if (t && t.kind !== 'self-canon' && practicePlaceForText(rec, t)?.id === p.id) {
+        return { placeId: p.id, roomSlug: slugify(p.title, p.id), roomTitle: p.title }
+      }
     }
     if (kind === 'text' && p.kind === 'reading-room') {
       const t = (rec.texts ?? []).find((x) => x.id === id)
@@ -941,7 +944,7 @@ export function buildWalkManifestFromRecord(rec, commit = 'local', { room = '', 
       namedByArtist: Boolean(p.namedByArtist),
       hasDatedItems: Boolean(p.hasDatedItems),
       itemCount: p.kind === 'practice-hall'
-        ? (rec.texts ?? []).filter((t) => t.kind !== 'self-canon').length
+        ? textsForPlace(rec, p).length
         : p.kind === 'archive-vault'
           ? (genSum?.total ?? 0)
           : p.kind === 'reading-room'
@@ -966,13 +969,14 @@ export function buildWalkManifestFromRecord(rec, commit = 'local', { room = '', 
         ...(Array.isArray(p.publicFacts) ? { publicFacts: p.publicFacts } : {}),
       } : {}),
       ...(roomWorks.length ? { works: roomWorks } : {}),
-      ...(p.kind === 'practice-hall' ? {
+      ...(p.kind === 'practice-hall' && !p.textModality ? {
         textCounts: {
-          manifestos: (rec.texts ?? []).filter((t) => t.kind === 'manifesto').length,
-          essays: (rec.texts ?? []).filter((t) => t.kind === 'essay').length,
-          publications: (rec.texts ?? []).filter((t) => t.kind === 'publication').length,
+          manifestos: textsForPlace(rec, p).filter((t) => t.kind === 'manifesto').length,
+          essays: textsForPlace(rec, p).filter((t) => t.kind === 'essay').length,
+          publications: textsForPlace(rec, p).filter((t) => t.kind === 'publication').length,
         },
       } : {}),
+      ...(p.kind === 'practice-hall' && p.textModality ? { textModality: p.textModality } : {}),
       ...(p.kind === 'archive-vault' && genSum ? {
         archiveSummary: {
           images: genSum.total,

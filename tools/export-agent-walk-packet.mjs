@@ -8,12 +8,14 @@
 //
 // Usage:
 //   node tools/export-agent-walk-packet.mjs [--url http://127.0.0.1:4838] [--out ./dist/walk-packet] [--record <agent-id>] [--screenshots]
+//     [--allow-gestation-preview]   (required when the server reports a record in sheltered gestation)
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { slugify } from './record/normalizers.mjs'
 import { buildRoomView, displayRoomKind } from './room-view.mjs'
+import { GESTATION_PREVIEW_FLAG, gestationRefusalMessage } from './record/gestation.mjs'
 
 const PALACE_ROOT = resolve(import.meta.dirname, '..')
 
@@ -23,12 +25,14 @@ export function parseArgs(argv) {
     outDir: join(PALACE_ROOT, 'dist', 'walk-packet'),
     recordId: '',
     screenshots: false,
+    allowGestationPreview: false,
   }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--url' && argv[i + 1]) out.url = argv[++i].replace(/\/$/, '')
     else if (argv[i] === '--out' && argv[i + 1]) out.outDir = resolve(argv[++i])
     else if (argv[i] === '--record' && argv[i + 1]) out.recordId = argv[++i]
     else if (argv[i] === '--screenshots') out.screenshots = true
+    else if (argv[i] === GESTATION_PREVIEW_FLAG) out.allowGestationPreview = true
   }
   return out
 }
@@ -36,6 +40,19 @@ export function parseArgs(argv) {
 function safeSlugSegment(raw) {
   const s = slugify(raw, 'room')
   return s.replace(/[^a-z0-9_-]+/gi, '-') || 'room'
+}
+
+// What the server says about sheltered gestation: 'refused' (it will not serve the record), 'preview' (it serves a
+// steward preview), or null. Read from pack-info before anything is written.
+async function probeServerGestation(baseUrl, fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(`${baseUrl}/api/pack-info.json`, { headers: { accept: 'application/json' } })
+    const body = await res.json().catch(() => null)
+    if (!res.ok) return body?.gestation === true ? 'refused' : null
+    return body?.gestationPreview === true ? 'preview' : null
+  } catch {
+    return null
+  }
 }
 
 async function fetchJsonOrNull(url, fetchImpl = fetch) {
@@ -129,8 +146,16 @@ export async function exportAgentWalkPacket({
   recordId = '',
   screenshots = false,
   fetchImpl = fetch,
+  allowGestationPreview = false,
 } = {}) {
   const baseUrl = String(url).replace(/\/+$/, '')
+  const gestation = await probeServerGestation(baseUrl, fetchImpl)
+  if (gestation === 'refused') {
+    throw new Error(`${gestationRefusalMessage(`The record at ${baseUrl}`)} The server refused it; restart it with ${GESTATION_PREVIEW_FLAG} to preview.`)
+  }
+  if (gestation === 'preview' && !allowGestationPreview) {
+    throw new Error(gestationRefusalMessage(`The record at ${baseUrl}`))
+  }
   const absOutDir = resolve(outDir)
   const roomViewsDir = join(absOutDir, 'room-views')
   mkdirSync(roomViewsDir, { recursive: true })

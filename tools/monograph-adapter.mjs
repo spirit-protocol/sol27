@@ -7,7 +7,7 @@
 // Pavilions, Reading Room, Relations, Lineage, Walk Manifest, and Multi-Axis Campus support.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createSpatialRecordSource } from './record-adapter.mjs'
-import { normalizeWorkModality, sanitizeTextSubtitle, slugify, toIsoDate } from './record/normalizers.mjs'
+import { normalizeWorkModality, rowHasVisualAsset, sanitizeTextSubtitle, slugify, toIsoDate } from './record/normalizers.mjs'
 import { buildRecordEntityJsonLd, buildRecordLineage, buildWalkManifestFromRecord } from './record/query-engine.mjs'
 import { buildLlmsTxt, buildRoomView } from './room-view.mjs'
 
@@ -65,7 +65,7 @@ export function compileMonographToSpatialRecord(monograph) {
     const w = rawWorks[i]
     if (!w || typeof w !== 'object') continue
     const id = String(w.id ?? `work-${i + 1}`)
-    const modality = normalizeWorkModality(w.modality ?? w.kind, w.subkind)
+    const modality = normalizeWorkModality(w.modality ?? w.kind, w.subkind, { hasVisualAsset: rowHasVisualAsset(w) })
     const iso = w.date ? toIsoDate(w.date, generatedAt) : null
     if (iso) datesSet.add(iso)
     const excerpt = String(w.excerpt ?? w.subtitle ?? '').trim()
@@ -541,5 +541,6 @@ export function createExtraAgentSource(agentId, { monographPath = '', recordDir 
     return Boolean((monographPath && existsSync(monographPath)) || (recordDir && existsSync(recordDir)))
   }
 
-  return { agentId, isAvailable, getRecord, getEntity, getLineage, getWalkManifest, getRoomView, getLlmsTxt, search }
+  // recordDir is exposed so servers can check this record's own sheltered-gestation state.
+  return { agentId, recordDir, isAvailable, getRecord, getEntity, getLineage, getWalkManifest, getRoomView, getLlmsTxt, search }
 }

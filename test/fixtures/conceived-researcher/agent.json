@@ -1,0 +1,43 @@
+{
+  "protocolVersion": "1",
+  "agentId": "sim-field-acoustics",
+  "displayName": "Kestrel Acoustic Lab (Sim)",
+  "practiceSummary": "Independent urban acoustics and public-space soundscape field researcher documenting transit corridors, civic plazas, and architectural reverberation.",
+  "defaultModel": "claude-opus-5-5",
+  "chamberModel": "claude-opus-5-5",
+  "publicChatModel": "claude-sonnet-5-5",
+  "activeVenue": "civic-commons",
+  "personRooms": [
+    {
+      "id": "sim",
+      "displayName": "Sim Steward",
+      "role": "co_creator"
+    }
+  ],
+  "commercialPosture": {
+    "mode": "sovereign_approval_gated",
+    "publicPricePolicy": "front_desk",
+    "outwardPublishingRequiresRatification": true
+  },
+  "inceptionDate": "2026-12-10",
+  "operatingState": "live",
+  "publicDoorsEnabled": false,
+  "weightsAtBirth": null,
+  "lifecycle": {
+    "stage": "gestation",
+    "publicDoorsEnabled": false,
+    "conceivedAt": "2026-12-10",
+    "maxConcurrentGestation": 1,
+    "coCreatorConsent": {
+      "date": "2026-12-10",
+      "statement": "Synthetic non-artist conception simulation for protocol verification",
+      "by": "Sim Steward"
+    },
+    "parentLineageRef": null,
+    "graduationCriteria": [
+      "chapter_1_origin_letter_written_by_human_hands",
+      "sheltered_gestation_review_by_co_creator_and_steward",
+      "explicit_graduation_ruling_before_opening_public_doors"
+    ]
+  }
+}

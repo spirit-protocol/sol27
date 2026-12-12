@@ -8,6 +8,7 @@
 //   - Explicit privacy/retention notice ("This leaves the World. Voice and text only, no camera. The World keeps nothing."
 //     + optional record.agent.privacyUrl link) with exhibition/encounter rooms kept at rest
 //     unless explicitly configured otherwise (liveInRoom / coupleEncounterRoom).
+import { labelsFor } from './vocabulary.js'
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -20,9 +21,9 @@ function formatTalkDisplayName(record) {
     record?.agent?.displayName ||
     record?.agent?.name ||
     record?.agent?.id ||
-    'Artist',
+    labelsFor(record).nameFallback,
   ).trim()
-  if (!raw) return 'Artist'
+  if (!raw) return labelsFor(record).nameFallback
   if (raw.length > 2 && raw === raw.toUpperCase() && /^[A-Z\s-]+$/.test(raw)) {
     return raw
       .toLowerCase()
@@ -325,7 +326,7 @@ export function createLiveEncounter({
         selectRoomInCard?.(encPlaceId, { push: true })
       }
 
-      const agentName = record?.agent?.name || record?.agent?.displayName || 'Artist'
+      const agentName = record?.agent?.name || record?.agent?.displayName || labelsFor(record).nameFallback
       const labelNoArrow = formatExternalDialogueLabel(record).replace(/\s*↗$/, '').trim()
       modalEl.setAttribute('aria-label', labelNoArrow)
 

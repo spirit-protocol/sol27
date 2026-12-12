@@ -298,10 +298,12 @@ function resolveWorkModality(rawItem, kind, assetMime = '') {
   const rawMod = typeof rawItem?.modality === 'string' ? rawItem.modality.trim().toLowerCase() : ''
   if (rawMod && VALID_MODALITIES.has(rawMod)) return rawMod
   if (rawMod === 'image' || rawMod === 'visual') return 'artwork'
-  if (rawMod) return normalizeWorkModality(rawMod)
+  // The fetched asset's mime is what this caller knows about visual assets (the raw item has no assets[] yet).
+  const hasVisualAsset = assetMime.startsWith('image/') || assetMime.startsWith('video/')
+  if (rawMod) return normalizeWorkModality(rawMod, '', { hasVisualAsset })
   if (assetMime.startsWith('video/')) return 'film'
   if (assetMime.startsWith('audio/')) return 'audio'
-  return normalizeWorkModality(kind)
+  return normalizeWorkModality(kind, '', { hasVisualAsset })
 }
 
 function resolveSourcePrivacy(rawItem, trustPublic) {

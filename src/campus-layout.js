@@ -12,6 +12,9 @@
 //   - Dynamic axis discovery (`availableAxes`) ensures every Spirit Protocol agent only
 //     displays axes with >= 2 populated pavilions.
 
+import { labelsFor } from './vocabulary.js'
+import { TEXT_ROOMS, countLabelFor, textRoomModality } from './text-rooms.js'
+
 const VALID_ZONES = new Set(['exhibitions', 'practice', 'archive', 'screening'])
 const PRIVATE_SCOPE_RE = /^(?:stays_with:|confided:|private_self$|sealed)/i
 const NON_PUBLIC_SCOPE_RE = /^(?:stewards|private|stays_with:|confided:|draft|internal)/i
@@ -195,7 +198,7 @@ export function inferZone(place, campusZones = null) {
   return 'exhibitions'
 }
 
-export function itemCountLabel(place, { texts = [], genSummary = null } = {}) {
+export function itemCountLabel(place, { texts = [], genSummary = null, vocabulary = labelsFor(null), separateTextModalities = null } = {}) {
   if (typeof place.countLabel === 'string' && place.countLabel.trim()) {
     return place.countLabel.trim()
   }
@@ -203,20 +206,25 @@ export function itemCountLabel(place, { texts = [], genSummary = null } = {}) {
     const works = (place.items ?? []).filter((it) => it.entityKind === 'work').length
     const isTalk = isTalkExhibition(place)
     if (works > 0) return `${works} ${works === 1 ? 'work' : 'works'} · Live Installation`
-    if (isTalk) return 'Artist Talk'
+    if (isTalk) return vocabulary.talkEventLabel
     const facts = Array.isArray(place.publicFacts) ? place.publicFacts.length : 0
     return facts > 0 ? `Live Installation · ${facts} notes` : 'Live Installation'
   }
+  if (place.kind === 'practice-hall' && place.textModality && TEXT_ROOMS[place.textModality]) {
+    return countLabelFor(place.textModality, texts.filter((t) => textRoomModality(t) === place.textModality).length)
+  }
   if (place.kind === 'practice-hall') {
-    const primaryTexts = texts.filter((t) => t.kind !== 'self-canon')
+    // The Writing hall leaves out entries that have their own hall in this record.
+    const primaryTexts = texts.filter((t) => t.kind !== 'self-canon' && !separateTextModalities?.has(textRoomModality(t)))
     const manifestos = primaryTexts.filter((t) => t.kind === 'manifesto').length
     const others = primaryTexts.length - manifestos
+    const n = (count, one, many) => `${count.toLocaleString()} ${count === 1 ? one : many}`
     if (manifestos > 0) {
       return others > 0
-        ? `${manifestos.toLocaleString()} manifestos · ${others.toLocaleString()} writings`
-        : `${manifestos.toLocaleString()} manifestos`
+        ? `${n(manifestos, 'manifesto', 'manifestos')} · ${n(others, 'writing', 'writings')}`
+        : n(manifestos, 'manifesto', 'manifestos')
     }
-    return `${primaryTexts.length.toLocaleString()} texts`
+    return n(primaryTexts.length, 'text', 'texts')
   }
   if (place.kind === 'archive-vault') {
     const n = Number(genSummary?.total ?? 0)
@@ -224,7 +232,7 @@ export function itemCountLabel(place, { texts = [], genSummary = null } = {}) {
   }
   if (place.kind === 'reading-room') {
     const n = place.readingLayers?.length ?? 0
-    return n > 1 ? 'Statement & Rulings' : 'Artist Statement'
+    return n > 1 ? 'Statement & Rulings' : vocabulary.statementLabel
   }
   if (place.kind === 'viewing-room') {
     const films = Array.isArray(place.films) ? place.films : []
@@ -287,7 +295,9 @@ function buildPlaceLookup(rec) {
     places.find((p) => p.kind === 'encounter-pavilion')?.id ??
     places[0]?.id ??
     null
+  // Prefer the Writing hall; halls for datasets, specifications and audio logs carry textModality.
   const practicePlace =
+    places.find((p) => p.kind === 'practice-hall' && !p.textModality)?.id ??
     places.find((p) => p.kind === 'practice-hall')?.id ??
     places.find((p) => p.kind === 'reading-room')?.id ??
     firstArtworkPlace
@@ -310,6 +320,7 @@ function buildPlaceLookup(rec) {
     viewingPlace,
     forecastPlace,
     readingPlace,
+    textHallFor: (modality) => places.find((p) => p.kind === 'practice-hall' && p.textModality === modality)?.id ?? null,
   }
 }
 
@@ -486,8 +497,8 @@ function projectExhibitionAxis(rec, lookup) {
     let badge = 'Solo Exhibition'
     let typeSummary = 'Solo Exhibition'
     if (isTalk) {
-      badge = 'Artist Talk'
-      typeSummary = 'Artist Talk'
+      badge = labelsFor(rec).talkEventLabel
+      typeSummary = labelsFor(rec).talkEventLabel
     } else if (encounter) {
       badge = 'Live Installation'
       typeSummary = 'Live Installation'
@@ -1154,6 +1165,16 @@ function projectModalityAxis(rec, lookup, genSummary) {
     else buckets.artwork.push(w)
   }
 
+  // The compiler routes media-less audio, datasets and specifications into rec.texts: bucket those by their own
+  // modality so they get their pavilions, and count only writing as Writing.
+  const textBuckets = { audio: [], dataset: [], specification: [] }
+  const writingTexts = []
+  for (const t of texts) {
+    const m = textRoomModality(t)
+    if (m) textBuckets[m].push(t)
+    else writingTexts.push(t)
+  }
+
   const pavilions = []
 
   // 1. Artworks (incl. editions when no separate edition wing is needed)
@@ -1196,9 +1217,9 @@ function projectModalityAxis(rec, lookup, genSummary) {
   }
 
   // 2. Writing & Manifestos
-  const writingCount = texts.length + buckets.writing.length
+  const writingCount = writingTexts.length + buckets.writing.length
   if (writingCount > 0) {
-    const hasManifestos = texts.some((t) => t.kind === 'manifesto')
+    const hasManifestos = writingTexts.some((t) => t.kind === 'manifesto')
     pavilions.push({
       id: 'mod-writing',
       title: hasManifestos ? 'Writing & Manifestos' : 'Writing & Essays',
@@ -1320,7 +1341,8 @@ function projectModalityAxis(rec, lookup, genSummary) {
   }
 
   // 6. Universal Carbon Ruling v3 modalities (Specifications, Datasets, Dispatches, Audio)
-  if (buckets.specification.length > 0) {
+  const specCount = buckets.specification.length + textBuckets.specification.length
+  if (specCount > 0) {
     pavilions.push({
       id: 'mod-specification',
       title: 'Specifications',
@@ -1328,17 +1350,21 @@ function projectModalityAxis(rec, lookup, genSummary) {
       zone: 'practice',
       axis: 'modality',
       isVirtual: true,
-      targetPlaceId: lookup.practicePlace,
+      targetPlaceId: lookup.textHallFor('specification') ?? lookup.practicePlace,
       modality: 'specification',
+      ...(textBuckets.specification.length ? { textModality: 'specification' } : {}),
       badge: 'Specification',
-      countLabel: `${buckets.specification.length} specs`,
+      countLabel: countLabelFor('specification', specCount),
       roomLabel: 'Authored specifications, market designs, and protocol instructions.',
       geometry: { width: 8.6, depth: 6.2, height: 3.4 },
       authorshipLayer: 'primary-agent',
     })
   }
 
-  if (buckets.dataset.length > 0) {
+  const datasetCount = buckets.dataset.length + textBuckets.dataset.length
+  if (datasetCount > 0) {
+    // Never routes into the Studio Archive (archive-vault, pavilion 'mod-generations'): record datasets live in
+    // their own hall, or with the works that carry them.
     pavilions.push({
       id: 'mod-dataset',
       title: 'Datasets & Index',
@@ -1346,10 +1372,12 @@ function projectModalityAxis(rec, lookup, genSummary) {
       zone: 'archive',
       axis: 'modality',
       isVirtual: true,
-      targetPlaceId: lookup.archivePlace ?? lookup.practicePlace,
+      targetPlaceId: lookup.textHallFor('dataset') ??
+        dominantPlaceForWorks(buckets.dataset, lookup, lookup.practicePlace),
       modality: 'dataset',
+      ...(textBuckets.dataset.length ? { textModality: 'dataset' } : {}),
       badge: 'Dataset',
-      countLabel: `${buckets.dataset.length} ${buckets.dataset.length === 1 ? 'dataset' : 'datasets'}`,
+      countLabel: countLabelFor('dataset', datasetCount),
       roomLabel: 'Structured indexes, snapshots, and published datasets.',
       geometry: { width: 8.6, depth: 6.2, height: 3.4 },
       authorshipLayer: 'primary-agent',
@@ -1382,7 +1410,9 @@ function projectModalityAxis(rec, lookup, genSummary) {
     })
   }
 
-  if (buckets.audio.length > 0) {
+  // Audio & Sound counts playable audio works (rec.works) and media-less audio logs (rec.texts).
+  const audioCount = buckets.audio.length + textBuckets.audio.length
+  if (audioCount > 0) {
     pavilions.push({
       id: 'mod-audio',
       title: 'Audio & Sound',
@@ -1390,18 +1420,22 @@ function projectModalityAxis(rec, lookup, genSummary) {
       zone: 'screening',
       axis: 'modality',
       isVirtual: true,
-      targetPlaceId: lookup.firstArtworkPlace,
+      targetPlaceId: buckets.audio.length ? lookup.firstArtworkPlace : (lookup.textHallFor('audio') ?? lookup.practicePlace),
       modality: 'audio',
+      ...(textBuckets.audio.length ? { textModality: 'audio' } : {}),
       badge: 'Audio',
-      countLabel: `${buckets.audio.length} recordings`,
+      countLabel: countLabelFor('audio', audioCount),
       roomLabel: 'Spoken broadcasts, scores, and acoustic recordings.',
       geometry: { width: 8.6, depth: 6.2, height: 3.5 },
       authorshipLayer: 'primary-agent',
     })
   }
 
-  // If a non-visual agent has writing + public rulings, give Rulings a Reading Room pavilion
-  if (pavilions.length === 1 && (rec?.rulings?.length ?? 0) >= 2) {
+  // If a non-visual agent has writing + public rulings, give Rulings a Reading Room pavilion (also when its practice
+  // spans several non-visual pavilions, e.g. writing + datasets)
+  const NON_VISUAL_PAVILIONS = new Set(['mod-writing', 'mod-specification', 'mod-dataset', 'mod-audio', 'mod-social-dispatch'])
+  const allNonVisual = pavilions.length > 1 && pavilions.every((p) => NON_VISUAL_PAVILIONS.has(p.id))
+  if ((pavilions.length === 1 || allNonVisual) && (rec?.rulings?.length ?? 0) >= 2) {
     pavilions.push({
       id: 'mod-rulings',
       title: 'Rulings & Statement',
@@ -1413,7 +1447,7 @@ function projectModalityAxis(rec, lookup, genSummary) {
       modality: 'ruling',
       badge: 'Rulings',
       countLabel: `${rec.rulings.length} rulings`,
-      roomLabel: 'Self-authored rulings and artist statement.',
+      roomLabel: `Self-authored rulings and ${labelsFor(rec).statementLabel.toLowerCase()}.`,
       geometry: { width: 8.6, depth: 6.2, height: 3.1 },
       authorshipLayer: 'primary-agent',
     })
@@ -1505,11 +1539,14 @@ function zoneTitlesForAxis(axis, pavilions) {
  */
 export function computeCampusLayout(
   placesOrRec = [],
-  { axis = 'body', campusZones = null, texts = null, genSummary = null } = {},
+  { axis = 'body', campusZones = null, texts = null, genSummary = null, vocabulary = null } = {},
 ) {
   let list = []
   let resolvedTexts = Array.isArray(texts) ? texts : []
   let resolvedZones = campusZones
+  let separateTextModalities = null
+  // Callers passing projected places (not the record) pass the record's labels in `vocabulary`.
+  const resolvedVocabulary = vocabulary ?? labelsFor(Array.isArray(placesOrRec) ? null : placesOrRec)
 
   if (Array.isArray(placesOrRec)) {
     list = placesOrRec.filter(Boolean)
@@ -1530,6 +1567,8 @@ export function computeCampusLayout(
     }
   }
 
+  // Text modalities that have their own hall here, so the Writing hall does not count them twice.
+  separateTextModalities = new Set(list.filter((p) => p.kind === 'practice-hall' && p.textModality).map((p) => p.textModality))
   const enriched = list.map((p, idx) => {
     const fp = footprintFor(p)
     const zone = inferZone(p, resolvedZones)
@@ -1568,7 +1607,8 @@ export function computeCampusLayout(
       w: fp.w,
       d: fp.d,
       h: fp.h,
-      countLabel: itemCountLabel(p, { texts: resolvedTexts, genSummary }),
+      ...(p.textModality ? { textModality: p.textModality } : {}),
+      countLabel: itemCountLabel(p, { texts: resolvedTexts, genSummary, vocabulary: resolvedVocabulary, separateTextModalities }),
     }
   })
 

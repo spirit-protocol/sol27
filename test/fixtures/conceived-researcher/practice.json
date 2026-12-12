@@ -1,0 +1,37 @@
+{
+  "protocolVersion": "1",
+  "authoredBy": "Kestrel Acoustic Lab (Sim)",
+  "amendedAt": "2026-12-11",
+  "capabilities": [
+    "recall",
+    "remember",
+    "propose_page_edit"
+  ],
+  "roomCapabilities": {
+    "sim": [
+      "recall",
+      "remember",
+      "propose_page_edit"
+    ],
+    "studio": [
+      "recall",
+      "remember",
+      "propose_page_edit"
+    ],
+    "stranger": [],
+    "chamber": []
+  },
+  "stillEngines": [],
+  "videoEngines": [],
+  "tasteDigestLabel": "Kestrel Acoustic Lab (Sim) Practice Log",
+  "mcpServers": [],
+  "studioPolicy": {
+    "directDarkroom": "disabled",
+    "curationModel": "separate_ledgers",
+    "allowSessionStrike": false,
+    "defaultMode": "worktable",
+    "maxDailyStills": 0,
+    "maxDailyVideos": 0,
+    "mediaHosts": []
+  }
+}

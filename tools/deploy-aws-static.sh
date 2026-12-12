@@ -9,6 +9,7 @@
 set -euo pipefail
 
 APPLY=0
+ALLOW_GESTATION_PREVIEW="${SOL27_ALLOW_GESTATION_PREVIEW:-0}"
 PROFILE="${AWS_PROFILE:-default}"
 REGION="${AWS_REGION:-us-east-1}"
 BUCKET="${SOLWORLD_S3_BUCKET:-sol27-public-museum}"
@@ -17,12 +18,13 @@ BUNDLE="${SOLWORLD_STATIC_BUNDLE:-./dist/static-bundle}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --apply) APPLY=1; shift ;;
+    --allow-gestation-preview) ALLOW_GESTATION_PREVIEW=1; shift ;;
     --profile) PROFILE="$2"; shift 2 ;;
     --region) REGION="$2"; shift 2 ;;
     --bucket) BUCKET="$2"; shift 2 ;;
     --bundle) BUNDLE="$2"; shift 2 ;;
     -h|--help)
-      echo "Usage: $0 [--apply] [--profile default] [--region us-east-1] [--bucket my-sol27-museum] [--bundle ./dist/static-bundle]"
+      echo "Usage: $0 [--apply] [--allow-gestation-preview] [--profile default] [--region us-east-1] [--bucket my-sol27-museum] [--bundle ./dist/static-bundle]"
       exit 0 ;;
     *) echo "Unknown arg: $1" >&2; exit 1 ;;
   esac
@@ -32,6 +34,18 @@ if [[ ! -f "$BUNDLE/index.html" || ! -f "$BUNDLE/DEPLOY-MANIFEST.json" ]]; then
   echo "Bundle not found at $BUNDLE. Export it first:" >&2
   echo "  npm run export:static -- --clean --max-width 1024" >&2
   exit 1
+fi
+
+# A bundle exported from a sheltered (still-gestating) record is a steward preview, not a public release.
+# Refuse before any AWS call unless the steward opts in explicitly.
+if node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).gestationPreview === true ? 0 : 1)' "$BUNDLE/DEPLOY-MANIFEST.json"; then
+  if [[ "$ALLOW_GESTATION_PREVIEW" != "1" ]]; then
+    echo "Refusing to deploy: $BUNDLE is a gestation preview (DEPLOY-MANIFEST.json gestationPreview: true)." >&2
+    echo "The record is still sheltered; this bundle is a steward preview, not a public release." >&2
+    echo "Pass --allow-gestation-preview (or set SOL27_ALLOW_GESTATION_PREVIEW=1) to deploy it anyway." >&2
+    exit 1
+  fi
+  echo "WARNING: deploying a gestation preview bundle (steward preview, noindex) because it was explicitly allowed." >&2
 fi
 
 echo "== SolWorld AWS Static Deploy =="

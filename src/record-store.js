@@ -2,6 +2,8 @@
 // Builds a rich bidirectional Obsidian-style Mycelium graph across places, bodies, works,
 // exhibitions, texts, rulings, events, people, corrections — and hydrates extra sourced
 // edges from var/solworld-pack/people/graph.json when available locally.
+import { VOCABULARY_PRESETS, labelsFor } from './vocabulary.js'
+import { textsForPlace } from './text-rooms.js'
 
 export async function loadRecord(id = 'artist', packGraph = null, { stewards = false } = {}) {
   const params = new URLSearchParams()
@@ -59,9 +61,9 @@ export function buildCanonicalEntityUrl(kind, id, store = null) {
 
 export function formatScholarlyCitation(entity, kind, store = null, url = '') {
   const rec = store?.raw ?? store ?? null
-  const agentName = String(rec?.agent?.name ?? 'Artist').trim() || 'Artist'
+  const agentName = String(rec?.agent?.name ?? labelsFor(rec).nameFallback).trim() || labelsFor(rec).nameFallback
   const rawTitle = kind === 'text'
-    ? (humanTextTitle(entity) || entity?.title || entity?.id || 'Untitled')
+    ? (humanTextTitle(entity, labelsFor(rec)) || entity?.title || entity?.id || 'Untitled')
     : (entity?.title ?? entity?.name ?? entity?.summary ?? entity?.id ?? 'Untitled')
   const cleanTitle = String(rawTitle).trim()
   const parentBody = kind === 'work' && entity?.bodyId ? store?.get?.('body', entity.bodyId) : null
@@ -131,11 +133,19 @@ export function indexRecord(rec, packGraph = null) {
     }
   }
 
-  const practiceHallPlace = (rec.places ?? []).find((p) => p && !p.unlisted && p.kind === 'practice-hall')
-    ?? (rec.places ?? []).find((p) => p && p.kind === 'practice-hall')
-  if (practiceHallPlace) {
+  // One pass per hall: the Writing hall, plus any hall for datasets / specifications / audio logs (textModality).
+  // Listed halls win over unlisted ones, as before.
+  const practiceHalls = [
+    ...(rec.places ?? []).filter((p) => p && !p.unlisted && p.kind === 'practice-hall'),
+    ...(rec.places ?? []).filter((p) => p && p.unlisted && p.kind === 'practice-hall'),
+  ]
+  const placedHallKinds = new Set()
+  for (const practiceHallPlace of practiceHalls) {
+    const hallKey = practiceHallPlace.textModality ?? ''
+    if (placedHallKinds.has(hallKey)) continue
+    placedHallKinds.add(hallKey)
     const phW = Number(practiceHallPlace.geometry?.width) || 6.4
-    const primaryTexts = (rec.texts ?? []).filter((t) => t && t.kind !== 'self-canon')
+    const primaryTexts = textsForPlace(rec, practiceHallPlace)
     const manifestos = primaryTexts
       .filter((t) => t.kind === 'manifesto')
       .slice()
@@ -535,11 +545,12 @@ export function dedupeContributors(list) {
   return out
 }
 
-export function humanTextTitle(txt) {
+// Pass the record's labels (labelsFor(rec)) so the self page is titled in the being's own vocabulary.
+export function humanTextTitle(txt, vocabulary = labelsFor(null)) {
   if (!txt) return ''
   const rawTitle = String(txt.title ?? '').trim()
   if (txt.id === 'self-page' || /^self\/page\.md$/i.test(rawTitle)) {
-    return 'Artist Statement'
+    return vocabulary.statementLabel
   }
   if (/^[\w/-]+\.(?:md|jsonl|txt|json)$/i.test(rawTitle)) {
     const base = rawTitle.replace(/^.*\//, '').replace(/\.(?:md|jsonl|txt|json)$/i, '')
@@ -556,7 +567,9 @@ export function stripLeadingTitle(text, title = '') {
   const cleanTitle = String(title ?? '').trim()
   if (cleanTitle) candidates.push(cleanTitle)
   if (/^self\/page\.md$/i.test(cleanTitle)) {
-    candidates.push('ARTIST STATEMENT', 'Artist Statement')
+    // Content match, not a label: strips a heading already written at the top of the self page. Matching is
+    // case-insensitive, so this one entry covers the upper-case form too. Kept as-is so existing pages strip alike.
+    candidates.push(VOCABULARY_PRESETS.artist.statementLabel)
   }
 
   for (const cand of candidates) {

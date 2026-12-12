@@ -27,15 +27,20 @@ import {
   parseDurationSec,
   readJsonlSafe,
   readJsonSafe,
+  rowHasAudioAsset,
+  rowHasVisualAsset,
   sanitizeTextSubtitle,
   sha256Text,
   slugify,
+  stripFrontmatter,
   toIsoDate,
   unwrapStructuredPublicationProse,
   VISUAL_WORK_MODALITIES,
   WORK_MODALITIES,
 } from './normalizers.mjs'
 import * as privacyFence from './privacy-fence.mjs'
+import { resolveVocabulary } from '../../src/vocabulary.js'
+import { TEXT_ROOMS, TEXT_ROOM_MODALITIES, practicePlaceForText, textRoomModality } from '../../src/text-rooms.js'
 import {
   buildEmbargoedVenuePatterns,
   filterSelfFocusedPublicFacts,
@@ -529,7 +534,7 @@ export function loadGitAgentRecord({
       agentCfg.tagline ??
       practiceCfg.tagline ??
       creditClaim?.value ??
-      firstHeadingOrLine(pageMd) ??
+      firstHeadingOrLine(stripFrontmatter(pageMd).body) ??
       `${inferredName} — plain-Git cultural agent record`,
   )
 
@@ -580,11 +585,13 @@ export function loadGitAgentRecord({
       name: agent.name,
       kind: 'agent',
       entityType: 'agent',
-      roles: ['Artist / Cultural Agent'],
+      // The agent's own role is set once the vocabulary is resolved (it depends on the works, read below).
+      roles: [],
       source: { label: `${basename(absRecordDir)}/self/page.md`, kind: 'record' },
       status: 'checked',
     },
   ]
+  const agentPerson = people[0]
   const personIds = new Set([agent.id])
   const addPerson = (id, name, kind, role, sourceLabel) => {
     const pid = slugify(id, 'person')
@@ -631,8 +638,17 @@ export function loadGitAgentRecord({
     for (const fn of readdirSync(venuesDir).filter((f) => f.endsWith('.md')).sort()) {
       const slug = slugify(fn.replace(/\.md$/i, ''))
       const md = scrub(readFileSync(join(venuesDir, fn), 'utf8'))
-      const title = firstHeadingOrLine(md) || slug
-      const opens = toIsoDate(md, recordDate)
+      // Kernel-written venue files open with YAML frontmatter; the title, dates and description come from the
+      // body, never the raw frontmatter. Files without frontmatter compile exactly as before.
+      const { body: venueBodyRaw, hadFrontmatter } = stripFrontmatter(md)
+      const venueBody = hadFrontmatter ? venueBodyRaw.trimStart() : md
+      let title = firstHeadingOrLine(md) || slug
+      if (hadFrontmatter) {
+        const heading = venueBody.split('\n').map((l) => l.trim()).find((l) => /^#+\s*\S/.test(l))
+        const headingText = heading ? heading.replace(/^#+\s*/, '').replace(/^VENUE\s*[—–-]\s*/i, '').trim() : ''
+        title = headingText || slug
+      }
+      const opens = toIsoDate(venueBody, recordDate)
       if (!includeStewards && (/embargo|unannounced/i.test(md) || isEmbargoedSlug(slug))) {
         heldExhibitionSlugs.add(slug)
         continue
@@ -647,7 +663,7 @@ export function loadGitAgentRecord({
         country: '',
         opens,
         dates: opens,
-        description: scrubRetiredPublicCopy(md.slice(0, 280)),
+        description: scrubRetiredPublicCopy(venueBody.slice(0, 280)),
         authorshipLayer: 'witness-external',
         media: [],
       })
@@ -994,17 +1010,20 @@ export function loadGitAgentRecord({
 
   // ── 4. Works & Bodies (9 canonical WORK_MODALITIES + universal assets[] + consent gate) ──
   const rawWorks = readJsonlSafe(join(absRecordDir, 'works', 'works.jsonl'))
+  // Public visibility of one row, shared by the public filter and the vocabulary inference below so the
+  // stewards view infers the same vocabulary as the public view.
+  const isPublicWorkRow = (w) => {
+    if (String(w?.telling ?? '').trim() !== 'public') return false
+    if (w.visibility === 'stewards' || w.visibility === 'stewards-review') return false
+    if (isCrossingOrExcludedWork(w)) return false
+    if (!hasValidHybridConsent(w, rawRulings)) return false
+    return true
+  }
   const publicWorksRows = rawWorks.filter((w) => {
     if (!w || typeof w !== 'object') return false
     const t = String(w.telling ?? '').trim()
     if (PRIVATE_SCOPE_RE.test(t)) return false
-    if (!includeStewards) {
-      if (t !== 'public') return false
-      if (w.visibility === 'stewards' || w.visibility === 'stewards-review') return false
-      if (isCrossingOrExcludedWork(w)) return false
-      if (!hasValidHybridConsent(w, rawRulings)) return false
-      return true
-    }
+    if (!includeStewards) return isPublicWorkRow(w)
     return t === 'public' || t === 'stewards'
   })
 
@@ -1012,14 +1031,35 @@ export function loadGitAgentRecord({
   const artworkRows = []
   const writingRows = []
   for (const w of publicWorksRows) {
-    const modality = normalizeWorkModality(w.modality ?? w.kind, w.subkind ?? w.sub_kind)
+    const hasVisualAsset = rowHasVisualAsset(w)
+    const modality = normalizeWorkModality(w.modality ?? w.kind, w.subkind ?? w.sub_kind, { hasVisualAsset })
     if (!includeStewards && isCrossingOrExcludedWork(w)) {
       continue
     }
     modalityCounts[modality] = (modalityCounts[modality] ?? 0) + 1
-    if (VISUAL_WORK_MODALITIES.has(modality)) artworkRows.push({ ...w, _modality: modality })
+    // Audio is not a visual modality. An audio work that carries media (a cover image or plate, or a playable
+    // audio file) keeps its place and player in works[]; an audio work with no media at all is routed like
+    // dataset and specification rows (into texts[]).
+    const keepAudioInWorks = modality === 'audio' && (hasVisualAsset || rowHasAudioAsset(w))
+    if (VISUAL_WORK_MODALITIES.has(modality) || keepAudioInWorks) artworkRows.push({ ...w, _modality: modality })
     else writingRows.push({ ...w, _modality: modality })
   }
+
+  // Resolve the being's vocabulary once (artist wording only when it says so or its public record holds visual
+  // works), use it here, and ship it in rec.agent so the viewer reads labels instead of re-deriving them.
+  // Steward-authored wording passes the same privacy scrub as the other agent.json strings; presets need none.
+  const scrubbedVocabularyInput = {
+    category: agentCfg.category,
+    roleLabel: typeof agentCfg.roleLabel === 'string' ? scrub(agentCfg.roleLabel) : undefined,
+    vocabulary: agentCfg.vocabulary && typeof agentCfg.vocabulary === 'object' && !Array.isArray(agentCfg.vocabulary)
+      ? Object.fromEntries(Object.entries(agentCfg.vocabulary).map(([k, v]) => [k, typeof v === 'string' ? scrub(v) : v]))
+      : undefined,
+  }
+  const vocabulary = resolveVocabulary(scrubbedVocabularyInput, {
+    hasVisualWorks: artworkRows.some((r) => VISUAL_WORK_MODALITIES.has(r._modality) && isPublicWorkRow(r)),
+  })
+  agent.vocabulary = vocabulary
+  agentPerson.roles = [vocabulary.agentRole, ...agentPerson.roles.filter((r) => r !== vocabulary.agentRole)]
 
   const filmTitleCounts = new Map()
   for (const row of artworkRows) {
@@ -1232,7 +1272,7 @@ export function loadGitAgentRecord({
       }))
 
     const workContributors = [
-      { personId: agent.id, role: 'Artist', status: 'checked', source: { label: srcLabel, kind: 'record' }, date: workDate },
+      { personId: agent.id, role: vocabulary.workContributorRole, status: 'checked', source: { label: srcLabel, kind: 'record' }, date: workDate },
     ]
     const workPress = []
     const workContext = []
@@ -1720,7 +1760,7 @@ export function loadGitAgentRecord({
       ...(textExternalUrl ? { externalUrl: textExternalUrl } : {}),
       kind: row.kind ?? row._modality ?? 'text',
       ...(resolvedSubkind ? { subkind: resolvedSubkind } : {}),
-      modality: row._modality ?? normalizeWorkModality(row.modality ?? row.kind, row.subkind ?? row.sub_kind),
+      modality: row._modality ?? normalizeWorkModality(row.modality ?? row.kind, row.subkind ?? row.sub_kind, { hasVisualAsset: rowHasVisualAsset(row) }),
       authorshipLayer: row.authorshipTier ?? 'primary-agent',
       authorPersonId: agent.id,
       publishedDate,
@@ -2700,8 +2740,10 @@ export function loadGitAgentRecord({
     })
   }
 
-  if (primaryWritingTexts.length > 0) {
-    const manList = primaryWritingTexts.filter((t) => t.kind === 'manifesto')
+  // Media-less audio, datasets and specifications get their own halls (src/text-rooms.js); Writing keeps the rest.
+  const hallWritingTexts = primaryWritingTexts.filter((t) => !textRoomModality(t))
+  if (hallWritingTexts.length > 0) {
+    const manList = hallWritingTexts.filter((t) => t.kind === 'manifesto')
     const edNums = manList
       .map((t) => Number(
         /\(#(\d+)\)/.exec(String(t.title ?? ''))?.[1] ??
@@ -2715,9 +2757,9 @@ export function loadGitAgentRecord({
     const maxEd = edNums.length ? Math.max(...edNums) : 0
     const spanCount = uniqueEdNums.size > 0 ? (maxEd - minEd + 1) : 0
     const notIndexed = spanCount > 0 ? Math.max(0, spanCount - uniqueEdNums.size) : 0
-    const otherWritings = primaryWritingTexts.length - manList.length
+    const otherWritings = hallWritingTexts.length - manList.length
     const autoPracticeLabel = manList.length > 0 && edNums.length > 0
-      ? `${primaryWritingTexts.length} writings · ${manList.length} manifestos (#${minEd}–#${maxEd}${notIndexed > 0 ? ` — ${notIndexed} not indexed here` : ''})${otherWritings > 0 ? ` · ${otherWritings} essays/dispatches` : ''}`
+      ? `${hallWritingTexts.length} writings · ${manList.length} manifestos (#${minEd}–#${maxEd}${notIndexed > 0 ? ` — ${notIndexed} not indexed here` : ''})${otherWritings > 0 ? ` · ${otherWritings} essays/dispatches` : ''}`
       : null
     places.push({
       id: 'practice-hall',
@@ -2732,7 +2774,29 @@ export function loadGitAgentRecord({
         depth: 16.0,
         height: 3.3,
         provenance: 'plan',
-        note: `Chronological hall (${primaryWritingTexts.length} texts), newest at the far end.`,
+        note: `Chronological hall (${hallWritingTexts.length} texts), newest at the far end.`,
+      },
+      items: [],
+    })
+  }
+  for (const modality of TEXT_ROOM_MODALITIES) {
+    const entries = primaryWritingTexts.filter((t) => textRoomModality(t) === modality)
+    if (entries.length === 0) continue
+    const room = TEXT_ROOMS[modality]
+    places.push({
+      id: room.placeId,
+      title: room.title,
+      roomLabel: room.roomLabel,
+      kind: 'practice-hall',
+      textModality: modality,
+      authorshipLayer: 'primary-agent',
+      namedByArtist: false,
+      geometry: {
+        width: 6.4,
+        depth: 12.0,
+        height: 3.3,
+        provenance: 'plan',
+        note: `Chronological hall (${entries.length} ${entries.length === 1 ? room.singular : room.plural}), newest at the far end.`,
       },
       items: [],
     })
@@ -2924,7 +2988,7 @@ export function loadGitAgentRecord({
     if (kind === 'text') {
       const t = textLookup.get(rawId)
       if (!t) return null
-      const p = places.find((x) => x.kind === (t.kind === 'self-canon' ? 'reading-room' : 'practice-hall'))
+      const p = t.kind === 'self-canon' ? places.find((x) => x.kind === 'reading-room') : practicePlaceForText({ texts, places }, t)
       return {
         kind: 'text',
         id: t.id,

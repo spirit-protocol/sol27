@@ -16,6 +16,7 @@ import {
   makeWireBorder,
   wrapCanvasText,
 } from './room-kit.js'
+import { TEXT_ROOMS, textKindLabel, textsForPlace } from './text-rooms.js'
 
 function cleanPracticeExcerpt(raw, title = '') {
   let s = String(raw ?? '')
@@ -54,6 +55,8 @@ function cleanPracticeExcerpt(raw, title = '') {
 function steleKindLabel(txt) {
   if (txt?.subkind === 'correspondence') return 'LETTER'
   if (txt?.kind === 'forecast-issue') return 'FORECAST ISSUE'
+  const roomKind = textKindLabel(txt)
+  if (roomKind) return roomKind.toUpperCase()
   return String(txt?.kind ?? 'TEXT').toUpperCase()
 }
 
@@ -241,7 +244,9 @@ export function buildPracticeHall(store, placeDef, opts = {}) {
   const skin = rec.skin
   const pal = skin.room
   const scope = createRoomScope()
-  const primaryTexts = rec.texts.filter((t) => t.kind !== 'self-canon')
+  // Only this hall's entries: the Writing hall, or a hall for datasets / specifications / audio logs.
+  const primaryTexts = textsForPlace(rec, placeDef)
+  const hallRoom = placeDef?.textModality ? TEXT_ROOMS[placeDef.textModality] ?? null : null
   const manifestos = primaryTexts
     .filter((t) => t.kind === 'manifesto')
     .sort((a, b) => a.publishedDate.localeCompare(b.publishedDate))
@@ -273,7 +278,7 @@ export function buildPracticeHall(store, placeDef, opts = {}) {
   }
 
   // Right wall: strict chronological order (oldest -> newest at far end); always retain Canon Letters + Forecast Issues
-  const forecastIssues = Array.isArray(rec.forecastIssues)
+  const forecastIssues = !hallRoom && Array.isArray(rec.forecastIssues)
     ? rec.forecastIssues.slice().sort((a, b) => String(a.publishedDate ?? a.date ?? '').localeCompare(String(b.publishedDate ?? b.date ?? '')))
     : []
   const letters = essaysAndPubs.filter((t) => t.subkind === 'correspondence')
@@ -588,7 +593,7 @@ export function buildPracticeHall(store, placeDef, opts = {}) {
     }
     const breakdownParts = [
       activeManifestos ? `${activeManifestos} MANIFESTOS` : '',
-      activeEssays ? `${activeEssays} ESSAYS` : '',
+      activeEssays ? `${activeEssays} ${hallRoom ? (activeEssays === 1 ? hallRoom.singular : hallRoom.plural).toUpperCase() : 'ESSAYS'}` : '',
       activeLetters ? `${activeLetters} LETTERS` : '',
       activePubs ? `${activePubs} PUBLICATIONS` : '',
       forecastIssues.length ? `${forecastIssues.length} FORECASTS` : '',
@@ -616,21 +621,21 @@ export function buildPracticeHall(store, placeDef, opts = {}) {
       ctx.fillStyle = '#8fd4c8'
       ctx.font = `bold 20px ${skin.fontMono}`
       ctx.fillText(
-        fitCanvasLine(ctx, allAuthoredByAgent ? `I WROTE THESE — ${rec.agent.name}` : 'WRITINGS IN THIS HALL', maxLineW),
+        fitCanvasLine(ctx, allAuthoredByAgent ? `I WROTE THESE — ${rec.agent.name}` : (hallRoom ? `${hallRoom.title.toUpperCase()} IN THIS HALL` : 'WRITINGS IN THIS HALL'), maxLineW),
         w / 2,
         74,
       )
       ctx.fillStyle = '#f4f4f2'
       ctx.font = `bold 40px ${skin.fontDisplay}`
       ctx.fillText(
-        fitCanvasLine(ctx, `${activeManifestos + activeEssays + activeLetters + activePubs} OF ${primaryTexts.length} TEXTS`, maxLineW),
+        fitCanvasLine(ctx, `${activeManifestos + activeEssays + activeLetters + activePubs} OF ${primaryTexts.length} ${hallRoom ? hallRoom.plural.toUpperCase() : 'TEXTS'}`, maxLineW),
         w / 2,
         152,
       )
       ctx.fillStyle = '#c9ccd2'
       ctx.font = `18px ${skin.fontMono}`
       ctx.fillText(
-        fitCanvasLine(ctx, breakdownParts.slice(0, 3).join(' · ') || 'WRITINGS', maxLineW),
+        fitCanvasLine(ctx, breakdownParts.slice(0, 3).join(' · ') || (hallRoom ? hallRoom.title.toUpperCase() : 'WRITINGS'), maxLineW),
         w / 2,
         226,
       )

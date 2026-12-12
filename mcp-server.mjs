@@ -11,6 +11,8 @@
 //     node mcp-server.mjs [--record-dir ./example-record] [--cas-dir ...] [--pack-dir ...] [--spatial-layout ...] [--no-legacy]
 //   Zero-clone remote museum (HTTPS or loopback HTTP):
 //     node mcp-server.mjs --url https://your-museum.example
+//   A local record in sheltered gestation is refused unless --allow-gestation-preview (or
+//   SOL27_ALLOW_GESTATION_PREVIEW=1) is given; the check runs at start and on every request.
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -23,6 +25,12 @@ import {
 } from './tools/record-adapter.mjs'
 import { createViewingRoomRegistry } from './tools/viewing-room.mjs'
 import { slugify } from './tools/record/normalizers.mjs'
+import {
+  createShelterProbe,
+  envAllowsGestationPreview,
+  GESTATION_PREVIEW_FLAG,
+  gestationRefusalMessage,
+} from './tools/record/gestation.mjs'
 import {
   approachTarget,
   buildLlmsTxt,
@@ -1006,6 +1014,7 @@ function parseArgs(argv) {
     enableLegacyRoutes: process.env.SOLWORLD_DISABLE_LEGACY !== '1',
     viewingRoom: process.env.SOLWORLD_VIEWING_ROOM === '1',
     viewingRoomConfig: process.env.SOLWORLD_VIEWING_ROOM_CONFIG ?? '',
+    allowGestationPreview: envAllowsGestationPreview(),
   }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--url' && argv[i + 1]) args.remoteUrl = argv[++i]
@@ -1016,6 +1025,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--no-legacy') args.enableLegacyRoutes = false
     else if (argv[i] === '--viewing-room') args.viewingRoom = true
     else if (argv[i] === '--viewing-room-config' && argv[i + 1]) args.viewingRoomConfig = argv[++i]
+    else if (argv[i] === GESTATION_PREVIEW_FLAG) args.allowGestationPreview = true
   }
   if (args.remoteUrl && args.remoteUrl.trim()) {
     return {
@@ -1035,12 +1045,22 @@ function parseArgs(argv) {
     spatialLayoutPath: args.explicitLayoutPath,
     viewingRoom: args.viewingRoom,
     viewingRoomConfig: args.viewingRoomConfig,
+    allowGestationPreview: args.allowGestationPreview,
   }
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]
 if (isMain) {
   const cfg = parseArgs(process.argv.slice(2))
+  // Remote mode reads a server, which applies its own gestation guard. Local mode checks the record itself.
+  const shelterProbe = cfg.remoteUrl ? () => false : createShelterProbe(cfg.recordDir)
+  if (shelterProbe()) {
+    if (!cfg.allowGestationPreview) {
+      process.stderr.write(`[sol27-mcp] ${gestationRefusalMessage('This record')}\n`)
+      process.exit(1)
+    }
+    process.stderr.write('[sol27-mcp] GESTATION PREVIEW: serving a sheltered record to a steward session; not a public release.\n')
+  }
   let source
   if (cfg.remoteUrl) {
     source = createRemoteSpatialSource(cfg.remoteUrl)
@@ -1071,6 +1091,17 @@ if (isMain) {
         msg = JSON.parse(trimmed)
       } catch {
         process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) + '\n')
+        return
+      }
+      // Per request: a record that returns to gestation stops answering without a restart.
+      if (!cfg.allowGestationPreview && shelterProbe()) {
+        if (msg?.id !== undefined && msg?.id !== null) {
+          process.stdout.write(JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32000, message: gestationRefusalMessage('This record') },
+          }) + '\n')
+        }
         return
       }
       try {

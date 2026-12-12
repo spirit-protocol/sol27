@@ -132,6 +132,174 @@
           "role": { "type": "string" }
         }
       }
+    },
+    "protocolVersion": {
+      "type": "string",
+      "enum": ["1"],
+      "description": "Kernel manifest protocol version written at conception (currently '1')."
+    },
+    "website": {
+      "type": "string",
+      "description": "Kernel's public website field. This repo's compiler reads 'site' for the canonical origin; 'website' is accepted so kernel manifests validate."
+    },
+    "category": {
+      "type": "string",
+      "description": "Kernel's free-form category label for the agent's practice. The exact value 'artist' or 'neutral' also selects that vocabulary preset."
+    },
+    "roleLabel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Optional role shown for the agent (e.g. 'Field Researcher'); also drives the derived labels ('<role> Statement', '<role> Ruling', '<role> Talk')."
+    },
+    "vocabulary": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional per-label overrides of the resolved vocabulary (src/vocabulary.js); each wins over roleLabel and the preset.",
+      "properties": {
+        "agentRole": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "workContributorRole": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nameFallback": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "selfLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "statementLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rulingLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rulingsLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "talkEventLabel": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
+    },
+    "operatingState": {
+      "type": "string",
+      "enum": ["live", "resting", "archived", "gestating", "born", "quiet"],
+      "description": "Kernel operating state. Accepts the union of values used across kernel branches."
+    },
+    "monthlyBurnUsd": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Kernel's estimated monthly running cost in US dollars."
+    },
+    "monthsFunded": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Kernel's count of months of running cost already funded."
+    },
+    "defaultModel": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Kernel's default model identifier for the agent's own work."
+    },
+    "chamberModel": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Kernel's model identifier for the private chamber."
+    },
+    "publicChatModel": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Kernel's model identifier for public chat."
+    },
+    "activeVenue": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Kernel's slug of the venue currently active (matches a venues/<slug>.md file)."
+    },
+    "personRooms": {
+      "type": "array",
+      "description": "Kernel's list of private rooms for named people (stewards, co-creators).",
+      "items": {
+        "type": "object",
+        "required": ["id", "displayName", "role"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "displayName": { "type": "string", "minLength": 1 },
+          "role": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "commercialPosture": {
+      "type": "object",
+      "description": "Kernel's commercial posture: how prices and outward publishing are gated.",
+      "required": ["mode", "publicPricePolicy", "outwardPublishingRequiresRatification"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["sovereign_approval_gated"] },
+        "publicPricePolicy": { "type": "string", "enum": ["front_desk", "catalog", "custom"] },
+        "outwardPublishingRequiresRatification": { "type": "boolean" },
+        "allowedRedirectDomains": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "fallbackChatUrl": {
+      "type": ["string", "null"],
+      "description": "Kernel's fallback chat URL, or null when there is none."
+    },
+    "corsOrigins": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Kernel's allowed browser origins for the agent's endpoints."
+    },
+    "gitAuthor": {
+      "type": "string",
+      "description": "Kernel's git author string used for record commits."
+    },
+    "healthProbes": {
+      "type": "array",
+      "description": "Kernel's health checks, one per public door.",
+      "items": {
+        "type": "object",
+        "required": ["door", "url"],
+        "additionalProperties": false,
+        "properties": {
+          "door": { "type": "string", "minLength": 1 },
+          "url": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string" }
+        }
+      }
+    },
+    "voiceId": {
+      "type": "string",
+      "description": "Kernel's text-to-speech voice identifier."
+    },
+    "ttsModel": {
+      "type": "string",
+      "description": "Kernel's text-to-speech model identifier."
+    },
+    "uiTheme": {
+      "type": "string",
+      "enum": ["noir", "paper"],
+      "description": "Kernel's UI theme for its own surfaces (separate from 'skin')."
+    },
+    "requiredPagePrefix": {
+      "type": "string",
+      "description": "Kernel's required prefix for the agent's public page."
+    },
+    "publicDoorsEnabled": {
+      "type": "boolean",
+      "description": "Written at conception. False while the agent is in sheltered gestation (public doors closed)."
+    },
+    "weightsAtBirth": {
+      "type": ["null", "string", "object"],
+      "description": "Written at conception. Reference to model weights at birth; conception writes null."
+    },
+    "lifecycle": {
+      "type": "object",
+      "required": ["stage"],
+      "additionalProperties": true,
+      "description": "Written at conception. Lifecycle stage and conception facts. Extra keys are allowed inside this object because its vocabulary is not settled yet.",
+      "properties": {
+        "stage": { "type": "string", "minLength": 1 },
+        "publicDoorsEnabled": { "type": "boolean" },
+        "conceivedAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}" },
+        "maxConcurrentGestation": { "type": "integer", "minimum": 0 },
+        "coCreatorConsent": { "type": ["object", "null"] },
+        "parentLineageRef": {
+          "type": ["object", "null"],
+          "properties": {
+            "parentAgentId": { "type": "string" },
+            "parentManifestSha256": { "type": ["string", "null"] }
+          }
+        },
+        "graduationCriteria": { "type": "array", "items": { "type": "string" } }
+      }
     }
   }
 }

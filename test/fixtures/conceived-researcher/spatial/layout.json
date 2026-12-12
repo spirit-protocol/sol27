@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "cultural-agent.spatial/v1",
+  "roomOrder": [
+    "threshold",
+    "works",
+    "spine"
+  ],
+  "roomTitles": {
+    "threshold": "Threshold",
+    "works": "Practice Archive",
+    "spine": "Standing Rulings"
+  },
+  "welcomeIntro": "Kestrel Acoustic Lab (Sim) — Sovereign Archive"
+}

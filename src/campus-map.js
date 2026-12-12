@@ -9,6 +9,8 @@ import {
   computeCampusLayout,
   projectPlacesForAxis,
 } from './campus-layout.js'
+import { labelsFor } from './vocabulary.js'
+import { TEXT_ROOMS } from './text-rooms.js'
 import { esc } from './record-store.js'
 
 function archetypeBadgeFor(p) {
@@ -18,6 +20,8 @@ function archetypeBadgeFor(p) {
   if (p.kind === 'viewing-room') return 'SCREENING'
   if (p.exhibitionRole === 'talk' || p.exhibitionKind === 'talk') return 'TALK'
   if (p.kind === 'encounter-pavilion') return 'INSTALLATION'
+  // Halls and pavilions for datasets, specifications and audio logs name their own kind (never "Studio Archive").
+  if (p.textModality && TEXT_ROOMS[p.textModality]) return TEXT_ROOMS[p.textModality].title.toUpperCase()
   if (p.kind === 'practice-hall' || p.kind === 'reading-room') return 'WRITINGS'
   if (p.kind === 'archive-vault') return 'STUDIO ARCHIVE'
   return 'GALLERY'
@@ -237,6 +241,7 @@ export function createCampusMap(
       campusZones,
       texts: rec.texts,
       genSummary,
+      vocabulary: labelsFor(rec),
     })
     lastLayout = layout
 

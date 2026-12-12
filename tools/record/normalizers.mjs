@@ -77,9 +77,51 @@ const MODALITY_ALIASES = new Map([
   ['index', 'dataset'],
 ])
 
-export const VISUAL_WORK_MODALITIES = new Set(['artwork', 'edition', 'live-work', 'film', 'audio'])
+// Audio is not visual. The compiler keeps an audio work in works[] only when it carries media
+// (rowHasVisualAsset or rowHasAudioAsset); otherwise it is routed with the non-visual rows.
+export const VISUAL_WORK_MODALITIES = new Set(['artwork', 'edition', 'live-work', 'film'])
 
-export function normalizeWorkModality(rawKind, rawSubkind = '') {
+const NON_VISUAL_ASSET_ROLES = new Set(['audio', 'transcript', 'text', 'source', 'data'])
+
+// True when a work row carries at least one image or video asset (assets[] or the legacy image fields).
+// An asset whose type cannot be told from its mime or file extension counts as visual unless its role
+// says otherwise, so existing visual records keep compiling as they did. A bare row.sha256 is not counted:
+// kernel-written rows use it for the source text file.
+export function rowHasVisualAsset(row) {
+  if (!row || typeof row !== 'object') return false
+  for (const key of ['image_url', 'image_path', 'image_sha256', 'subject_image_url', 'subject_image_path', 'subject_image_sha256']) {
+    if (typeof row[key] === 'string' && row[key].trim()) return true
+  }
+  if (!Array.isArray(row.assets)) return false
+  return row.assets.some((a) => {
+    if (!a || typeof a !== 'object') return false
+    const declared = String(a.mime ?? a.mimeType ?? '').trim().toLowerCase()
+    const where = String(a.localPath ?? a.path ?? a.remoteUrl ?? a.url ?? '').split(/[?#]/)[0]
+    const mime = declared || EXT_MIME[extname(where).toLowerCase()] || ''
+    if (mime) return mime.startsWith('image/') || mime.startsWith('video/')
+    return !NON_VISUAL_ASSET_ROLES.has(String(a.role ?? '').trim().toLowerCase())
+  })
+}
+
+// True when a work row carries a playable audio asset (assets[] entry with an audio mime, extension or role,
+// or a legacy audio_url). Audio works with one keep their player in the compiled works[].
+export function rowHasAudioAsset(row) {
+  if (!row || typeof row !== 'object') return false
+  if (typeof row.audio_url === 'string' && row.audio_url.trim()) return true
+  if (!Array.isArray(row.assets)) return false
+  return row.assets.some((a) => {
+    if (!a || typeof a !== 'object') return false
+    if (String(a.role ?? '').trim().toLowerCase() === 'audio') return true
+    const declared = String(a.mime ?? a.mimeType ?? '').trim().toLowerCase()
+    const where = String(a.localPath ?? a.path ?? a.remoteUrl ?? a.url ?? '').split(/[?#]/)[0]
+    return (declared || EXT_MIME[extname(where).toLowerCase()] || '').startsWith('audio/')
+  })
+}
+
+// Maps a row's kind/subkind to one of WORK_MODALITIES. An unrecognised or absent kind is not silently an
+// artwork: it falls back to 'writing', unless the caller says the row carries a visual asset
+// ({ hasVisualAsset: true }), in which case it stays 'artwork' as before.
+export function normalizeWorkModality(rawKind, rawSubkind = '', { hasVisualAsset = false } = {}) {
   const candidates = [rawKind, rawSubkind]
   for (const c of candidates) {
     if (typeof c !== 'string' || !c.trim()) continue
@@ -88,7 +130,7 @@ export function normalizeWorkModality(rawKind, rawSubkind = '') {
     const kebab = key.replace(/_/g, '-')
     if (MODALITY_ALIASES.has(kebab)) return MODALITY_ALIASES.get(kebab)
   }
-  return 'artwork'
+  return hasVisualAsset ? 'artwork' : 'writing'
 }
 
 export function readJsonSafe(p) {
@@ -260,6 +302,16 @@ export function unwrapStructuredPublicationProse(raw) {
   } catch {
     return String(raw ?? '')
   }
+}
+
+const FRONTMATTER_RE = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/
+
+// Removes a leading YAML frontmatter block ('---' ... '---'), as the kernel writes at the top of venue files.
+// Text without frontmatter is returned unchanged.
+export function stripFrontmatter(md) {
+  const text = String(md ?? '')
+  const m = text.match(FRONTMATTER_RE)
+  return m ? { body: text.slice(m[0].length), hadFrontmatter: true } : { body: text, hadFrontmatter: false }
 }
 
 export function firstHeadingOrLine(md) {

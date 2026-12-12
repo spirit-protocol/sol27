@@ -15,6 +15,7 @@
 //   - East Wall: Vitrine / Context Wall rendering `onView[]` and `publicFacts[]` cleanly.
 import * as THREE from 'three'
 import { addRoomDoorways } from './room-doorways.js'
+import { labelsFor } from './vocabulary.js'
 import {
   buildRoomShell,
   createRoomScope,
@@ -141,6 +142,7 @@ export function resolveEncounterMeta(store, placeDef) {
     physicalSpec,
     portalUrl,
     portalLabel,
+    labels: labelsFor(rec),
   }
 }
 
@@ -228,7 +230,7 @@ function makeColophonWallTex(meta, skin, scope) {
 
     const roleMap = {
       fair: 'FAIR PRESENTATION',
-      talk: 'ARTIST TALK · DIALOGUE',
+      talk: `${meta.labels.talkEventLabel.toUpperCase()} · DIALOGUE`,
       solo: 'SOLO EXHIBITION',
       group: 'GROUP EXHIBITION',
       exhibition: 'EXHIBITION',
@@ -364,7 +366,7 @@ function makeVitrineWallTex(meta, skin, scope) {
   }, scope)
 }
 
-function makeTombstoneTex(meta, skin, agentName = 'Artist', scope = null) {
+function makeTombstoneTex(meta, skin, agentName = meta?.labels?.nameFallback, scope = null) {
   return makeCanvasTexture(640, 412, (ctx, w, h) => {
     ctx.fillStyle = '#f4f2ec'
     ctx.fillRect(0, 0, w, h)
@@ -376,7 +378,7 @@ function makeTombstoneTex(meta, skin, agentName = 'Artist', scope = null) {
     const maxW = w - padX * 2
     ctx.fillStyle = '#1b1a18'
     ctx.font = `600 26px ${skin.fontDisplay}`
-    ctx.fillText(fitCanvasLine(ctx, String(agentName || 'ARTIST').toUpperCase(), maxW), padX, 74)
+    ctx.fillText(fitCanvasLine(ctx, String(agentName || meta?.labels?.nameFallback || '').toUpperCase(), maxW), padX, 74)
 
     ctx.fillStyle = '#22211e'
     ctx.font = 'italic 400 29px Georgia, "Times New Roman", serif'
@@ -496,7 +498,7 @@ function makeLecternSheetTex(meta, skin, scope) {
     const maxW = w - 88
     ctx.fillStyle = '#6c7078'
     ctx.font = `600 18px ${skin.fontMono}`
-    ctx.fillText('ARTIST TALK · DIALOGUE FORMAT', 44, 64)
+    ctx.fillText(`${meta.labels.talkEventLabel.toUpperCase()} · DIALOGUE FORMAT`, 44, 64)
 
     ctx.fillStyle = '#141518'
     ctx.font = `700 38px ${skin.fontDisplay}`
@@ -533,7 +535,7 @@ export function buildEncounterPavilion(store, placeDef, opts = {}) {
     room: { wall: '#ebeae4', floor: '#c9c7c0', ceiling: '#f4f3ee', light: '#ecebe6', bg: '#e3e2dc' },
   }
   const meta = resolveEncounterMeta(store, placeDef)
-  const agentName = String(rec.agent?.name ?? 'Artist').trim() || 'Artist'
+  const agentName = String(rec.agent?.name ?? meta.labels.nameFallback).trim() || meta.labels.nameFallback
   const scope = createRoomScope()
   const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 

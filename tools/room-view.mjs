@@ -12,6 +12,8 @@
 //   - Compass yaw_deg in [0, 360): 0 = North (-Z), 90 = East (+X), 180 = South (+Z), 270 = West (-X)
 //   - Relative bearing_deg in (-180, 180]: negative = left of gaze, positive = right of gaze
 import { slugify } from './record/normalizers.mjs'
+import { labelsFor } from '../src/vocabulary.js'
+import { textKindLabel, textsForPlace } from '../src/text-rooms.js'
 
 export const ROOM_VIEW_SCHEMA_VERSION = 'cultural-agent.room-view/v1'
 
@@ -879,7 +881,7 @@ function buildCounterpartWallItem({ primaryItem, rawPlaceItem, entity, record, W
             side_by_side: cpSideBySide,
             ...(isFacingWalls ? { facing_wall: wall } : {}),
             counterpart_title: primaryItem.title,
-            counterpart_credit: String(record?.agent?.name ?? 'Primary artist').trim(),
+            counterpart_credit: String(record?.agent?.name ?? `Primary ${labelsFor(record).nameFallback.toLowerCase()}`).trim(),
           },
         }
       : {}),
@@ -922,7 +924,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
   let effectiveDepth = D
 
   if (place.kind === 'practice-hall') {
-    const primaryTexts = (record?.texts ?? []).filter((t) => t.kind !== 'self-canon')
+    const primaryTexts = textsForPlace(record, place)
     const manifestos = primaryTexts
       .filter((t) => t.kind === 'manifesto')
       .sort((a, b) => String(a.publishedDate ?? '').localeCompare(String(b.publishedDate ?? '')))
@@ -968,6 +970,8 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       rawItems.push({
         id: t.id,
         kind: 'text',
+        // Datasets, specifications and audio logs say what they are; writing keeps its existing shape.
+        ...(textKindLabel(t) ? { textKind: textKindLabel(t) } : {}),
         title: t.title ?? t.id,
         date: t.publishedDate ?? 'undated',
         address: `#/text/${t.id}`,
@@ -991,6 +995,8 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       rawItems.push({
         id: t.id,
         kind: 'text',
+        // Datasets, specifications and audio logs say what they are; writing keeps its existing shape.
+        ...(textKindLabel(t) ? { textKind: textKindLabel(t) } : {}),
         title: t.title ?? t.id,
         date: t.publishedDate ?? 'undated',
         address: `#/text/${t.id}`,
@@ -1024,7 +1030,7 @@ function buildWallItemsForPlace(record, place, { W, D, shortCommit, fullTextById
       const ruling = kind === 'ruling' ? rulingsById.get(eid) : null
       const txt = kind === 'text' ? textsById.get(eid) : null
       const rawTitle = layer.title ?? ruling?.title ?? txt?.title ?? eid
-      const displayTitle = /(?:^|\/)page\.md$/i.test(String(rawTitle)) ? 'Artist Statement' : String(rawTitle)
+      const displayTitle = /(?:^|\/)page\.md$/i.test(String(rawTitle)) ? labelsFor(record).statementLabel : String(rawTitle)
       const renderSize = { w: 1.26, h: 1.4 }
       rawItems.push({
         id: eid,
@@ -1991,7 +1997,7 @@ export function buildLlmsTxt(record, { origin = '', commit = '', headers = null,
     `# ${agentName} — Walkable Spatial Museum & Canonical Record`,
     '',
     ...(tagline ? [`> ${tagline}`, ''] : []),
-    `- Artist / Agent: ${agentName} (\`${agentId}\`)`,
+    `- ${labelsFor(record).selfLabel}: ${agentName} (\`${agentId}\`)`,
     ...(resolvedOrigin ? [`- Museum URL: ${resolvedOrigin}`] : []),
     `- Commit Pin: \`${commitPin}\``,
     `- Schema: \`sol27\` / \`${ROOM_VIEW_SCHEMA_VERSION}\``,

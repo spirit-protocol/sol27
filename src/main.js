@@ -27,6 +27,7 @@ import { createGuidedTour } from './guided-tour.js'
 import { getInitialUrlSnapshot, createUrlRouter } from './url-router.js'
 import { createViewCoordinator } from './view-coordinator.js'
 import { createLiveEncounter } from './live-encounter.js'
+import { labelsFor } from './vocabulary.js'
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;',
@@ -2216,7 +2217,7 @@ function startRenderLoop() {
           const dTitle = hoveredHit.targetTitle || hoveredHit.title || shortRailTitle(store?.get('place', hoveredHit.targetId), hoveredHit.targetId)
           reticleLabel.textContent = `Walk through or click → Enter ${dTitle}`
         } else if (hoveredHit.kind === 'encounter-seat') {
-          reticleLabel.textContent = hoveredHit.title || `Sit down · Talk with ${store?.raw?.agent?.name ?? 'Artist'}`
+          reticleLabel.textContent = hoveredHit.title || `Sit down · Talk with ${store?.raw?.agent?.name ?? labelsFor(store?.raw).nameFallback}`
         } else {
           reticleLabel.textContent = hoveredHit.onSelect
             ? hoveredHit.title
