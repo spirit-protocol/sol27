@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * One-Command Sovereign Being Birth CLI (`scripts/birth-being.ts`, `npm run birth`).
+ * One-Command Sovereign Being Birth CLI (`runtime/scripts/birth-being.ts`, `npm run birth`).
  *
  * Orchestrates the full universal conception & verification loop in a single command for any
  * cultural being (researcher, composer, critic, strategist, writer, visual artist, or custom):
@@ -87,13 +87,14 @@ function getOpt(argv: string[], flag: string): { present: boolean; value: string
   return values.length === 1 ? { present: true, value: values[0] } : { present: false, value: '' }
 }
 
-function runStarterValidator(recordDir: string, starterRoot: string): BirthStarterValidation {
+function runStarterValidator(recordDir: string, starterRoot: string, strict = true): BirthStarterValidation {
   const validator = path.join(path.resolve(starterRoot), 'record', 'validate.mjs')
   if (!fs.existsSync(validator)) {
     throw new Error(`sol27-starter validator not found at ${validator}`)
   }
+  const args = strict ? [validator, '--strict', recordDir] : [validator, recordDir]
   try {
-    const stdout = execFileSync(process.execPath, [validator, '--strict', recordDir], {
+    const stdout = execFileSync(process.execPath, args, {
       cwd: path.resolve(starterRoot),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -104,7 +105,7 @@ function runStarterValidator(recordDir: string, starterRoot: string): BirthStart
     const stdout = typeof e.stdout === 'string' ? e.stdout : e.stdout ? e.stdout.toString('utf8') : ''
     const stderr = typeof e.stderr === 'string' ? e.stderr : e.stderr ? e.stderr.toString('utf8') : ''
     throw new Error(
-      `sol27-starter strict validation failed for ${recordDir}:\n${[stdout, stderr, e.message].filter(Boolean).join('\n')}`
+      `sol27-starter ${strict ? 'strict ' : ''}validation failed for ${recordDir}:\n${[stdout, stderr, e.message].filter(Boolean).join('\n')}`
     )
   }
 }
@@ -190,7 +191,7 @@ export function birthBeing(opts: BirthBeingOptions): BirthBeingResult {
       : ''
     const starterRootRaw = (opts.starterRoot ?? process.env.SOL27_STARTER_ROOT ?? defaultStarterRoot).trim()
     const starterValidation: BirthStarterValidation = starterRootRaw
-      ? runStarterValidator(recordDir, starterRootRaw)
+      ? runStarterValidator(recordDir, starterRootRaw, !opts.noGit)
       : { executed: false, ok: true, starterRoot: null, stdout: '', stderr: '' }
 
     const nextSteps = [
@@ -246,7 +247,7 @@ export function runBirthBeingCli(argv: string[]): BirthBeingResult {
   const consentOpt = getOpt(argv, '--co-creator-consent')
   if (!agentId || !outDir || !consentOpt.present) {
     throw new Error(
-      'Usage: node scripts/birth-being.ts --id=<slug> --out=<parent-dir> --co-creator-consent="YYYY-MM-DD: <statement>" [--name="<Name>"] [--role="<Role Label>"] [--category="<Category>"] [--practice="..."] [--co-creator="<Name>"] [--steward="<Name>"] [--collaborators="id:Name:role,..."] [--parent-record=<dir>] [--venue=<id>] [--date=YYYY-MM-DD] [--record-dir=<dir>] [--sealed=<dir>] [--keys=<dir>] [--starter-root=<dir>] [--skip-drill] [--no-git]'
+      'Usage: node runtime/scripts/birth-being.ts --id=<slug> --out=<parent-dir> --co-creator-consent="YYYY-MM-DD: <statement>" [--name="<Name>"] [--role="<Role Label>"] [--category="<Category>"] [--practice="..."] [--co-creator="<Name>"] [--steward="<Name>"] [--collaborators="id:Name:role,..."] [--parent-record=<dir>] [--venue=<id>] [--date=YYYY-MM-DD] [--record-dir=<dir>] [--sealed=<dir>] [--keys=<dir>] [--starter-root=<dir>] [--skip-drill] [--no-git]'
     )
   }
 

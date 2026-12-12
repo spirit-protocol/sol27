@@ -200,13 +200,24 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   rl.on('line', async (line) => {
     const trimmed = line.trim()
     if (!trimmed) return
+    let req: JsonRpcRequest
     try {
-      const req = JSON.parse(trimmed) as JsonRpcRequest
+      req = JSON.parse(trimmed) as JsonRpcRequest
+    } catch (err) {
+      process.stdout.write(
+        `${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Parse error: ${err instanceof Error ? err.message : String(err)}` } })}\n`
+      )
+      return
+    }
+    const reqId = req && typeof req === 'object' ? (req.id ?? null) : null
+    try {
       const resp = await handleMcpRequest(req, { recordDir })
       if (resp) process.stdout.write(`${JSON.stringify(resp)}\n`)
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const code = /unknown room|invalid|required/i.test(msg) ? -32602 : -32603
       process.stdout.write(
-        `${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: String(err) } })}\n`
+        `${JSON.stringify({ jsonrpc: '2.0', id: reqId, error: { code, message: msg } })}\n`
       )
     }
   })

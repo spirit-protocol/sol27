@@ -11,7 +11,7 @@
 import { composeContext, scanPublicEgress, type ComposedContext } from './compose.ts'
 import { getModelSpec, LOCAL_MLX_MODEL, LOCAL_MLX_URL, RECORD_DIR, type ModelSpec, type RoomId } from './config.ts'
 import type { EncodedImage } from './media-cas.ts'
-import { loadAgentManifest, loadPracticeManifest, resolveRoomSpecForAgent, roomHasCapability } from './protocol.ts'
+import { loadAgentManifest, resolveRoomSpecForAgent, roomHasCapability, type PracticeCapability } from './protocol.ts'
 import { runTool, TOOL_DEFINITIONS, type ToolContext } from './tools.ts'
 
 export interface ChatTurnInput {
@@ -60,10 +60,9 @@ export interface SpeakResult {
 }
 
 function toolsForRoom(room: RoomId, recordDir: string): Array<Record<string, unknown>> {
-  const practice = loadPracticeManifest(recordDir)
   return (TOOL_DEFINITIONS as Array<Record<string, unknown>>).filter((def) => {
     const name = String(def.name ?? '')
-    return name === 'recall' || roomHasCapability(room, name, practice)
+    return name === 'recall' || roomHasCapability(room, name as PracticeCapability, { recordDir })
   })
 }
 

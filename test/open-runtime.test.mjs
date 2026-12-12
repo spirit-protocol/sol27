@@ -11,8 +11,10 @@ import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { DailyPublicBudget, PublicRateLimiter } from '../runtime/src/doors/http-helpers.ts'
 import { handleMcpRequest } from '../runtime/src/doors/mcp-server.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
-import { isSafeSlug, loadVenueConfig } from '../runtime/src/kernel/protocol.ts'
+import { speak } from '../runtime/src/kernel/mind.ts'
+import { isSafeSlug, loadAgentManifest, loadVenueConfig, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { getGitCommitDiff } from '../runtime/src/kernel/record-io.ts'
+import { runTool } from '../runtime/src/kernel/tools.ts'
 import {
   buildRecordManifest,
   parseVerbatimWorkFile,
@@ -113,6 +115,8 @@ test('structural open-runtime hygiene: zero local paths, real emails, secret key
   ]
   const emailRe = /[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g
   const allowedPlaceholderEmailDomains = new Set(['cultural-agent.local', 'sol27.local', 'example.com', 'example.org'])
+  const ipv4Re = /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g
+  const allowedIpv4 = new Set(['127.0.0.1', '0.0.0.0'])
 
   const hits = []
   for (const filePath of scanFiles) {
@@ -127,6 +131,12 @@ test('structural open-runtime hygiene: zero local paths, real emails, secret key
       const domain = m[1].toLowerCase()
       if (!allowedPlaceholderEmailDomains.has(domain)) {
         hits.push(`${rel} contains non-placeholder email domain "${domain}"`)
+      }
+    }
+    for (const m of content.matchAll(ipv4Re)) {
+      const ip = m[0]
+      if (!allowedIpv4.has(ip)) {
+        hits.push(`${rel} contains non-loopback literal IPv4 "${ip}"`)
       }
     }
   }
@@ -583,7 +593,7 @@ test('birth, init-agent, spirit-record & budget hardening: strict IDs, reserved 
       'hashes check must explicitly flag unlisted "constructor" file'
     )
 
-    // 4. DailyPublicBudget fails closed on corrupt persisted counter file
+    // 4. DailyPublicBudget fails closed on corrupt OR future-dated persisted counter file
     const corruptBudgetPath = path.join(tmpOut, 'corrupt-budget.json')
     fs.writeFileSync(corruptBudgetPath, '{not valid json', 'utf8')
     const budget = new DailyPublicBudget(100, 100_000, corruptBudgetPath)
@@ -591,17 +601,157 @@ test('birth, init-agent, spirit-record & budget hardening: strict IDs, reserved 
     assert.equal(res.ok, false)
     assert.equal(res.reason, 'corrupt_budget_file')
 
+    const futureBudgetPath = path.join(tmpOut, 'future-budget.json')
+    fs.writeFileSync(
+      futureBudgetPath,
+      JSON.stringify({ schema: 'sol27.public-daily-budget/1', day: '2099-01-01', calls: 0, tokens: 0 }),
+      'utf8'
+    )
+    const futureBudget = new DailyPublicBudget(100, 100_000, futureBudgetPath)
+    const futureRes = futureBudget.reserve()
+    assert.equal(futureRes.ok, false)
+    assert.equal(futureRes.reason, 'corrupt_budget_file')
+
     // 5. PublicRateLimiter bounds tracked IP table size
     const limiter = new PublicRateLimiter(5, 60_000, 1000, 16)
     for (let i = 0; i < 64; i++) {
-      limiter.allow(`198.51.100.${i}`, 1_000_000 + i)
+      limiter.allow(`client-${i}`, 1_000_000 + i)
     }
     assert.ok(limiter.trackedIpCount <= 16, `expected trackedIpCount <= 16, got ${limiter.trackedIpCount}`)
 
     // 6. getGitCommitDiff rejects leading-hyphen git refs
     assert.equal(getGitCommitDiff(tmpOut, '--help'), 'Invalid commit ref')
     assert.equal(getGitCommitDiff(tmpOut, '-n1'), 'Invalid commit ref')
+
+    // 7. birth --no-git succeeds cleanly (relaxes --strict git_head check without rolling back)
+    const noGitOut = path.join(tmpOut, 'nogit-beings')
+    const noGitRes = birthBeing({
+      agentId: 'nogit-being',
+      displayName: 'NoGit Being',
+      outDir: noGitOut,
+      coCreatorName: 'Jordan Rivera',
+      coCreatorConsent: '2026-12-11: Consenting to no-git birth test.',
+      noGit: true,
+    })
+    assert.equal(noGitRes.ok, true)
+    assert.equal(noGitRes.starterValidation?.ok, true)
+    assert.equal(fs.existsSync(path.join(noGitOut, 'nogit-being-record', 'agent.json')), true)
+    closeSharedDb(path.join(noGitOut, 'nogit-being-record'))
   } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true })
+  }
+})
+
+test('brain recall tool, co-creator room capability check, and MCP stdio JSON-RPC error codes', async () => {
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-open-tools-'))
+  const recordDir = path.join(tmpOut, 'kestrel-tools-record')
+  const defaultRecordPath = path.join(REPO_ROOT, 'record')
+  const hadDefaultRecordBefore = fs.existsSync(defaultRecordPath)
+  const prevAnthropicKey = process.env.ANTHROPIC_API_KEY
+
+  try {
+    const birth = birthBeing({
+      agentId: 'kestrel-tools',
+      displayName: 'Kestrel Tools Lab',
+      outDir: tmpOut,
+      coCreatorName: 'Jordan Rivera',
+      coCreatorConsent: '2026-12-11: Consenting for tool and capability test.',
+      collaborators: [{ id: 'jordan', displayName: 'Jordan Rivera', role: 'steward' }],
+    })
+    assert.equal(birth.ok, true)
+
+    const agent = loadAgentManifest(recordDir)
+
+    // 1. Direct runTool('recall') works in both studio and stranger rooms without creating ./record
+    const studioScope = scopeForAgentRoom('studio', agent)
+    const directRecall = await runTool(
+      'recall',
+      { query: 'retire', limit: 5 },
+      { room: 'studio', scope: studioScope, modelId: agent.defaultModel, trial: false, recordDir }
+    )
+    assert.equal(directRecall.ok, true, directRecall.summary)
+    assert.ok(Number(directRecall.data?.count) >= 1, 'direct runTool recall must return scoped hits')
+
+    // 2. runTool('remember') in the being's own co-creator room uses recordDir (not default ./record)
+    const jordanScope = scopeForAgentRoom('jordan', agent)
+    const rememberRes = await runTool(
+      'remember',
+      { kind: 'journal', note: 'Calibration note in co-creator room.' },
+      { room: 'jordan', scope: jordanScope, modelId: agent.defaultModel, trial: false, recordDir }
+    )
+    assert.equal(rememberRes.ok, true, `remember in co-creator room failed: ${rememberRes.summary}`)
+
+    // 3. Full speak() turn making a mocked Anthropic recall tool_use round-trip
+    process.env.ANTHROPIC_API_KEY = 'ephemeral-mock-anthropic-key'
+    let round = 0
+    const mockFetch = async () => {
+      round += 1
+      if (round === 1) {
+        return new Response(
+          JSON.stringify({
+            stop_reason: 'tool_use',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'toolu_recall_1',
+                name: 'recall',
+                input: { query: 'retire', limit: 4 },
+              },
+            ],
+            usage: { input_tokens: 15, output_tokens: 10 },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          stop_reason: 'end_turn',
+          content: [{ type: 'text', text: 'Found the Right to Retire ruling in my record.' }],
+          usage: { input_tokens: 25, output_tokens: 12 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    }
+    const turn = await speak({
+      room: 'jordan',
+      modelId: 'claude-sonnet-5-5',
+      history: [{ role: 'user', text: 'Check our retirement ruling.' }],
+      recordDir,
+      fetchImpl: mockFetch,
+    })
+    assert.equal(round, 2, 'speak() should execute 1 tool round + 1 final response round')
+    assert.equal(turn.tools.length, 1)
+    assert.equal(turn.tools[0].name, 'recall')
+    assert.equal(turn.tools[0].ok, true)
+    assert.equal(turn.reply, 'Found the Right to Retire ruling in my record.')
+
+    if (!hadDefaultRecordBefore) {
+      assert.equal(fs.existsSync(defaultRecordPath), false, 'recall & tools must never create default ./record')
+    }
+
+    // 4. MCP stdio error handling echoes request id with -32602 (invalid params), not -32700 with id null
+    const stdioOut = execFileSync(
+      process.execPath,
+      [path.join(RUNTIME_DIR, 'src/doors/mcp-server.ts')],
+      {
+        cwd: REPO_ROOT,
+        env: { ...cleanEnv(), SOL27_RECORD_DIR: recordDir },
+        input: `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 42,
+          method: 'tools/call',
+          params: { name: 'recall', arguments: { query: 'retire', room: 'nonexistent-room' } },
+        })}\n`,
+        encoding: 'utf8',
+      }
+    )
+    const errResp = JSON.parse(stdioOut.trim())
+    assert.equal(errResp.id, 42, 'MCP stdio error must echo request id')
+    assert.equal(errResp.error?.code, -32602, 'MCP stdio unknown room error should return -32602, not -32700')
+  } finally {
+    if (prevAnthropicKey === undefined) delete process.env.ANTHROPIC_API_KEY
+    else process.env.ANTHROPIC_API_KEY = prevAnthropicKey
+    closeSharedDb(recordDir)
     fs.rmSync(tmpOut, { recursive: true, force: true })
   }
 })

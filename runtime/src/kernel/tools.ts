@@ -14,7 +14,7 @@ import path from 'node:path'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
 import { gitCommitRecordAsync } from './git-queue.ts'
 import { indexItemIncremental, scopedRecall, type Shelf } from './index.ts'
-import { loadAgentManifest, loadPracticeManifest, roomHasCapability } from './protocol.ts'
+import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
 import {
   getGitCommitDiff as getGitCommitDiffIo,
   getGitHead as getGitHeadIo,
@@ -102,18 +102,26 @@ function executeRecall(input: Record<string, unknown>, ctx: ToolContext): ToolOu
   const query = String(input.query ?? '').trim()
   if (!query) return { ok: false, summary: 'recall requires a non-empty query' }
   const shelfRaw = typeof input.shelf === 'string' && input.shelf !== 'all' ? (input.shelf as Shelf) : undefined
+  const shelvesRaw = Array.isArray(input.shelves)
+    ? (input.shelves.filter((s): s is Shelf => typeof s === 'string' && s !== 'all') as Shelf[])
+    : undefined
+  const shelves = shelvesRaw && shelvesRaw.length > 0 ? shelvesRaw : shelfRaw ? [shelfRaw] : undefined
   const limit = Math.max(1, Math.min(20, Number(input.limit) || 8))
-  const hits = scopedRecall({
-    query,
-    scope: ctx.scope,
-    shelf: shelfRaw,
-    limit,
-    recordDir: ctx.recordDir,
-  })
+  const result = scopedRecall(
+    ctx.scope,
+    {
+      query,
+      shelves,
+      rulingRef: typeof input.ruling_ref === 'string' ? input.ruling_ref : undefined,
+      workIds: Array.isArray(input.work_ids) ? input.work_ids.map(String) : undefined,
+      limit,
+    },
+    ctx.recordDir || RECORD_DIR
+  )
   return {
     ok: true,
-    summary: `Found ${hits.length} scoped matches for "${query}".`,
-    data: { count: hits.length, hits },
+    summary: `Found ${result.hits.length} scoped matches for "${query}".`,
+    data: { count: result.hits.length, hits: result.hits },
   }
 }
 
@@ -241,11 +249,10 @@ export async function runTool(
   input: Record<string, unknown>,
   ctx: ToolContext
 ): Promise<ToolOutcome> {
-  const practice = loadPracticeManifest(ctx.recordDir || RECORD_DIR)
   if (name === 'recall') {
     return executeRecall(input, ctx)
   }
-  if (!roomHasCapability(ctx.room, name, practice)) {
+  if (!roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
     return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
   }
   if (name === 'remember') return executeRemember(input, ctx)

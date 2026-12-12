@@ -239,7 +239,11 @@ export class DailyPublicBudget {
       ) {
         return { ok: false }
       }
-      if (parsed.day !== day) {
+      if (parsed.day > day) {
+        // A future date in the persisted budget file cannot reset the cap: treat as corrupt and fail closed.
+        return { ok: false }
+      }
+      if (parsed.day < day) {
         return { ok: true, state: { schema: 'sol27.public-daily-budget/1', day, calls: 0, tokens: 0 } }
       }
       return {

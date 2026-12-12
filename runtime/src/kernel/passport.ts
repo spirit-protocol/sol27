@@ -1,6 +1,6 @@
 /**
  * Layer 3 Optional Pack: Spirit Continuity Proof, Restore Drill & Spirit Index Passport
- * (`src/packs/spirit-passport/passport.ts`).
+ * (`runtime/src/kernel/passport.ts`).
  *
  * Extracted from `src/kernel/spirit-record.ts` so the Tier-1 kernel module stays focused strictly
  * on the `spirit-record/1.0` suitcase, AES-256-GCM withdrawable sealed store, and 10-invariant verifier,
