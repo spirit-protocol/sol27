@@ -11,6 +11,7 @@ import { emitCohortDistribution } from '../runtime/src/kernel/cohort-distributio
 import {
   applyCohortRetirements,
   evaluateCohort,
+  isSiblingListed,
   proposeNextGeneration,
   retireSibling,
 } from '../runtime/src/kernel/cohort-fitness.ts'
@@ -281,8 +282,12 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
 
     const retired = applyCohortRetirements({ cohortDir, report: finalReport, now: afterWindow })
     assert.equal(retired.length, 2)
-
+    const archive = emitCohortDistribution({ cohortDir, outDir: distDir, includeRetired: true })
     for (const r of retired) {
+      assert.ok(archive.emittedSiblings.includes(r.agentId))
+      const page = fs.readFileSync(path.join(distDir, 'siblings', r.agentId, 'index.html'), 'utf8')
+      assert.match(page, /retired/)
+      assert.doesNotMatch(page, /<form/)
       assert.equal(r.operatingState, 'archived')
       assert.equal(r.archivedIntact, true)
       assert.equal(r.alreadyRetired, false)
@@ -409,6 +414,35 @@ test('default breed and distribute leave sheltered records out of every public l
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ offerId: member.offerId }),
   })
   assert.equal(checkout.status, 404)
+
+  // Retirement cannot be a back door to publishing a never-opened record.
+  const result = JSON.parse(cli('evaluate-cohort.ts', '--cohort-dir', cohortDir, '--apply-retirements', '--force', '--json'))
+  assert.equal(result.retired.length, 4)
+  const directory = await (await fetch(url)).text()
+  for (const retired of result.retired) assert.doesNotMatch(directory, new RegExp(retired.agentId))
+  assert.deepEqual((await (await fetch(url + '/api/cohort/scoreboard')).json()).report.siblings, [])
+  assert.equal((await fetch(url + '/beings/' + member.agentId + '/api/commerce/status')).status, 404)
+  cli('emit-distribution.ts', '--cohort-dir', cohortDir, '--out', outDir, '--include-retired')
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(outDir, 'catalog.json'))).siblings, [])
+  assert.equal(fs.existsSync(path.join(outDir, 'siblings')), false)
+  assert.doesNotMatch(fs.readFileSync(path.join(outDir, 'feed.xml'), 'utf8'), /<item>/)
+})
+
+test('older retired records require evidence of launch, and a later private retirement wins', t => {
+  const recordDir = makeTempDir('sol27-legacy-retired-')
+  t.after(() => fs.rmSync(recordDir, { recursive: true, force: true }))
+  const listed = fields => {
+    const lifecycle = { stage: 'retired', publicDoorsEnabled: false, ...fields }
+    fs.writeFileSync(path.join(recordDir, 'agent.json'), JSON.stringify({
+      operatingState: 'archived', publicDoorsEnabled: false, lifecycle,
+    }))
+    return isSiblingListed({ recordDir, status: 'retired' })
+  }
+  const openedAt = '2026-12-01T00:00:00.000Z'
+  assert.equal(listed({}), false)
+  assert.equal(listed({ openedAt: 'unknown' }), false)
+  assert.equal(listed({ openedAt }), true)
+  assert.equal(listed({ openedAt, retiredFrom: 'sheltered' }), false)
 })
 
 test('open example is preview-only even with a public base, and re-export removes newly sheltered pages', t => {

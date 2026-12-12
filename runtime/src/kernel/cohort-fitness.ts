@@ -30,7 +30,7 @@ import {
   type CohortSiblingSpec,
   type CohortState,
 } from './cohort.ts'
-import { isShelteredGestation } from './gestation.ts'
+import { isShelteredGestation, type GestationSignals } from './gestation.ts'
 import { resolveOpsDir } from './cohort-fulfillment.ts'
 import { buildRecordManifest } from './spirit-record.ts'
 import { RIGHT_TO_RETIRE_RULING_ID } from '../../scripts/conceive-being.ts'
@@ -144,6 +144,12 @@ export interface RetireSiblingResult {
 
 type MemberRecord = Pick<CohortMemberState, 'status' | 'recordDir'>
 
+function hasOpenDoors(agent: GestationSignals): boolean {
+  return !isShelteredGestation(agent) && agent.operatingState === 'live' &&
+    agent.publicDoorsEnabled === true && agent.lifecycle?.stage === 'born' &&
+    agent.lifecycle.publicDoorsEnabled === true
+}
+
 /** Read the current ruling on every request, even if the cohort snapshot is older. */
 export function siblingDoorState(member: MemberRecord): 'retired' | 'sheltered' | 'open' | 'unavailable' {
   if (member.status === 'gestating') return 'sheltered'
@@ -151,12 +157,14 @@ export function siblingDoorState(member: MemberRecord): 'retired' | 'sheltered' 
     const agent = JSON.parse(fs.readFileSync(path.join(member.recordDir, 'agent.json'), 'utf8'))
     if (!agent || typeof agent !== 'object' || Array.isArray(agent)) return 'unavailable'
     if (agent.operatingState === 'gestating' || agent.lifecycle?.stage === 'gestation') return 'sheltered'
-    if (agent.operatingState === 'archived' || agent.lifecycle?.stage === 'retired') return 'retired'
+    if (agent.operatingState === 'archived' || agent.lifecycle?.stage === 'retired') {
+      // Older cohort records have no retiredFrom. Only an explicit launch stamped openedAt.
+      const { retiredFrom, openedAt } = agent.lifecycle ?? {}
+      const legacyLaunch = retiredFrom === undefined && typeof openedAt === 'string' && Number.isFinite(Date.parse(openedAt))
+      return retiredFrom === 'open' || legacyLaunch ? 'retired' : 'unavailable'
+    }
     if (member.status !== 'active' && member.status !== 'promoted') return 'unavailable'
-    if (isShelteredGestation(agent) || agent.publicDoorsEnabled !== true ||
-        agent.lifecycle?.publicDoorsEnabled !== true || agent.lifecycle.stage !== 'born' ||
-        agent.operatingState !== 'live') return 'sheltered'
-    return 'open'
+    return hasOpenDoors(agent) ? 'open' : 'sheltered'
   } catch {
     // An unreadable record gives no permission to list an archive.
     return 'unavailable'
@@ -558,11 +566,14 @@ export function retireSibling(opts: {
     }
   }
 
+  // Capture visibility before closing both public-door flags for all retirements.
+  const retiredFrom = hasOpenDoors(agent) ? 'open' : 'sheltered'
   agent.operatingState = 'archived'
   agent.publicDoorsEnabled = false
   agent.lifecycle = {
     ...prevLifecycle,
     stage: 'retired',
+    retiredFrom,
     publicDoorsEnabled: false,
     retiredAt,
     retireReason: opts.reason,

@@ -31,6 +31,7 @@ cohorts/cohort-01.json (sol27.cohort/v1)
         ▼  npm run cohort:distribute -- --cohort-dir ./work/cohort-01 --out ./dist/cohort-01
 2. DISTRIBUTION PACKS (runtime/src/kernel/cohort-distribution.ts)
    • Skips sheltered siblings and removes their old landing pages and MCP configs on re-export
+   • --include-retired lists only previously public archives. Retiring a sheltered being keeps it private.
    • Emits a preview without an order form when checkout uses a reserved example domain
    • Emits per-sibling MCP client config snippet (mcp-config.json)
    • Emits machine-readable catalog (catalog.json), RSS 2.0 feed (feed.xml), and cohort index.html
