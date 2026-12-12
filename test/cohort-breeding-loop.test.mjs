@@ -32,24 +32,24 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 }
 
-test('cohort-01.json validates cleanly and spans unrestricted regulated + unregulated domains', () => {
+test('cohort-01.json validates cleanly as a neutral public reference manifest supporting optional complianceDisclosure', () => {
   const raw = JSON.parse(fs.readFileSync(COHORT_01_PATH, 'utf8'))
   const manifest = validateCohortManifest(raw)
 
   assert.equal(manifest.cohortId, 'cohort-01')
   assert.equal(manifest.generation, 1)
-  assert.equal(manifest.siblings.length, 8)
+  assert.equal(manifest.siblings.length, 4)
   assert.equal(MAX_CONCURRENT_GESTATION, 1, 'default single-being slow-birth gate remains 1')
 
-  const regulated = manifest.siblings.filter((s) => s.regulatedNotice)
-  const unregulated = manifest.siblings.filter((s) => !s.regulatedNotice)
-  assert.ok(regulated.length >= 5, 'includes regulated advisory categories without censorship')
-  assert.ok(unregulated.length >= 3, 'includes unregulated utility categories')
+  const disclosed = manifest.siblings.filter((s) => s.regulatedNotice)
+  const utility = manifest.siblings.filter((s) => !s.regulatedNotice)
+  assert.ok(disclosed.length >= 1, 'includes disclosure-flagged example sibling')
+  assert.ok(utility.length >= 3, 'includes neutral utility siblings')
 
-  for (const s of regulated) {
+  for (const s of disclosed) {
     assert.ok(
       typeof s.offer.complianceDisclosure === 'string' && s.offer.complianceDisclosure.length > 20,
-      `regulated sibling ${s.agentId} carries explicit complianceDisclosure`
+      `disclosure-flagged sibling ${s.agentId} carries explicit complianceDisclosure`
     )
   }
 })
@@ -75,12 +75,6 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
   try {
     const cohort01 = JSON.parse(fs.readFileSync(COHORT_01_PATH, 'utf8'))
     const subset = structuredClone(cohort01)
-    subset.siblings = [
-      cohort01.siblings[0], // odds-line-scout (regulated)
-      cohort01.siblings[2], // tax-entity-planner (regulated)
-      cohort01.siblings[5], // git-chronicle-press (unregulated)
-      cohort01.siblings[7], // local-field-concierge (unregulated)
-    ]
     const subsetManifestPath = path.join(tmp, 'cohort-01-subset.json')
     fs.writeFileSync(subsetManifestPath, JSON.stringify(subset, null, 2) + '\n', 'utf8')
 
@@ -109,19 +103,19 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
       /existing cohort-state\.json/i
     )
 
-    // Verify regulated complianceDisclosure landed in commerce/offers.json metadata
-    const oddsOffers = JSON.parse(
-      fs.readFileSync(path.join(cohortDir, 'odds-line-scout-record', 'commerce', 'offers.json'), 'utf8')
+    // Verify complianceDisclosure landed in commerce/offers.json metadata
+    const briefOffers = JSON.parse(
+      fs.readFileSync(path.join(cohortDir, 'policy-brief-synthesizer-record', 'commerce', 'offers.json'), 'utf8')
     )
-    assert.ok(oddsOffers.offers[0].metadata.complianceDisclosure.includes('Not a licensed sportsbook'))
+    assert.ok(briefOffers.offers[0].metadata.complianceDisclosure.includes('Informational public-record summary only'))
 
     // Verify honest steward provenance on launch ruling (not forged as self/ratified)
-    const oddsRulings = fs
-      .readFileSync(path.join(cohortDir, 'odds-line-scout-record', 'rulings', 'register.jsonl'), 'utf8')
+    const briefRulings = fs
+      .readFileSync(path.join(cohortDir, 'policy-brief-synthesizer-record', 'rulings', 'register.jsonl'), 'utf8')
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l))
-    const launchRuling = oddsRulings.find((r) => r.scope === 'cohort-launch')
+    const launchRuling = briefRulings.find((r) => r.scope === 'cohort-launch')
     assert.equal(launchRuling.written_by, 'steward')
     assert.equal(launchRuling.ratified, false)
     assert.equal(launchRuling.telling, 'stewards')
@@ -134,9 +128,9 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
     })
     assert.equal(dist.ok, true)
     assert.equal(dist.emittedSiblings.length, 4)
-    const oddsHtml = fs.readFileSync(path.join(distDir, 'siblings', 'odds-line-scout', 'index.html'), 'utf8')
-    assert.ok(oddsHtml.includes('Not a licensed sportsbook'))
-    assert.ok(oddsHtml.includes('/beings/odds-line-scout/api/commerce/checkout'))
+    const briefHtml = fs.readFileSync(path.join(distDir, 'siblings', 'policy-brief-synthesizer', 'index.html'), 'utf8')
+    assert.ok(briefHtml.includes('Informational public-record summary only'))
+    assert.ok(briefHtml.includes('/beings/policy-brief-synthesizer/api/commerce/checkout'))
 
     // Record episodes: verified webhook orders, shadow order (excluded), unverified order (excluded), affiliated order (excluded)
     const founderHash = crypto.createHash('sha256').update('founder@example.org').digest('hex')
@@ -146,14 +140,14 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
     fs.writeFileSync(affiliatedFile, `${founderHash}\n`, 'utf8')
     const nowIso = new Date().toISOString()
 
-    // odds-line-scout: 2 verified stranger orders ($38 gross) + 1 affiliated + 1 shadow + 1 unverified - $4 burn = +$34 net -> PROMOTE
+    // policy-brief-synthesizer: 2 verified stranger orders ($38 gross) + 1 affiliated + 1 shadow + 1 unverified - $4 burn = +$34 net -> PROMOTE
     fs.writeFileSync(
-      path.join(cohortDir, 'odds-line-scout-record', 'commerce', 'episodes.jsonl'),
+      path.join(cohortDir, 'policy-brief-synthesizer-record', 'commerce', 'episodes.jsonl'),
       [
-        { schema: 'sol27.episode/1', agentId: 'odds-line-scout', event: 'visit', ts: nowIso },
+        { schema: 'sol27.episode/1', agentId: 'policy-brief-synthesizer', event: 'visit', ts: nowIso },
         {
           schema: 'sol27.episode/1',
-          agentId: 'odds-line-scout',
+          agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
           verifiedBy: 'stripe-webhook',
           amountCents: 1900,
@@ -162,7 +156,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
         },
         {
           schema: 'sol27.episode/1',
-          agentId: 'odds-line-scout',
+          agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
           verifiedBy: 'stripe-webhook',
           amountCents: 1900,
@@ -171,7 +165,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
         },
         {
           schema: 'sol27.episode/1',
-          agentId: 'odds-line-scout',
+          agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
           verifiedBy: 'stripe-webhook',
           amountCents: 1900,
@@ -180,7 +174,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
         },
         {
           schema: 'sol27.episode/1',
-          agentId: 'odds-line-scout',
+          agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
           shadow: true,
           verifiedBy: 'shadow-simulator',
@@ -190,7 +184,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
         },
         {
           schema: 'sol27.episode/1',
-          agentId: 'odds-line-scout',
+          agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
           amountCents: 1900,
           ts: nowIso,
@@ -201,7 +195,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
       'utf8'
     )
     fs.writeFileSync(
-      path.join(cohortDir, 'odds-line-scout-ops', 'spend-ledger.json'),
+      path.join(cohortDir, 'policy-brief-synthesizer-ops', 'spend-ledger.json'),
       JSON.stringify({ totalBurnCents: 400 }),
       'utf8'
     )
@@ -226,27 +220,27 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
       'utf8'
     )
 
-    // tax-entity-planner: ONLY affiliated + shadow + unverified orders -> 0 verified stranger orders -> RETIRE
+    // resale-comp-appraiser: ONLY affiliated + shadow orders -> 0 verified stranger orders -> RETIRE
     fs.writeFileSync(
-      path.join(cohortDir, 'tax-entity-planner-record', 'commerce', 'episodes.jsonl'),
+      path.join(cohortDir, 'resale-comp-appraiser-record', 'commerce', 'episodes.jsonl'),
       [
         {
           schema: 'sol27.episode/1',
-          agentId: 'tax-entity-planner',
+          agentId: 'resale-comp-appraiser',
           event: 'order_settled',
           verifiedBy: 'stripe-webhook',
-          amountCents: 3500,
+          amountCents: 1500,
           buyerHash: founderHash,
           ts: nowIso,
         },
         {
           schema: 'sol27.episode/1',
-          agentId: 'tax-entity-planner',
+          agentId: 'resale-comp-appraiser',
           event: 'order_settled',
           shadow: true,
           verifiedBy: 'shadow-simulator',
           stranger: true,
-          amountCents: 3500,
+          amountCents: 1500,
           ts: nowIso,
         },
       ]
@@ -361,7 +355,7 @@ test('distribution emitter escapes HTML/XML payloads and strips XML-illegal cont
     breedCohort({ manifest, outDir: cohortDir, noGit: true, starterRoot: REPO_ROOT })
     emitCohortDistribution({ cohortDir, outDir: distDir })
 
-    const html = fs.readFileSync(path.join(distDir, 'siblings', 'odds-line-scout', 'index.html'), 'utf8')
+    const html = fs.readFileSync(path.join(distDir, 'siblings', 'policy-brief-synthesizer', 'index.html'), 'utf8')
     const feed = fs.readFileSync(path.join(distDir, 'feed.xml'), 'utf8')
     assert.ok(!html.includes('<script>alert(1)</script>'))
     assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
@@ -416,7 +410,7 @@ test('multi-being cohort router: form-encoded checkout, authenticated complaints
   let liveSrv
   try {
     const base = JSON.parse(fs.readFileSync(COHORT_01_PATH, 'utf8'))
-    base.siblings = [base.siblings[0], base.siblings[5]]
+    base.siblings = [base.siblings[0], base.siblings[1]]
     const cohortDir = path.join(tmp, 'work')
     breedCohort({ manifest: base, outDir: cohortDir, openDoors: true, noGit: true, starterRoot: REPO_ROOT })
 
@@ -452,14 +446,14 @@ test('multi-being cohort router: form-encoded checkout, authenticated complaints
 
     // 3. Anonymous settlement (no buyerEmail/buyerHash) is marked unverified, NOT stranger!
     const anonCo = await (
-      await fetch(`${baseUrl}/beings/odds-line-scout/api/commerce/checkout`, {
+      await fetch(`${baseUrl}/beings/policy-brief-synthesizer/api/commerce/checkout`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ offerId: 'pre-event-edge-dossier' }),
+        body: JSON.stringify({ offerId: 'public-filing-summary-brief' }),
       })
     ).json()
     const anonSettle = await (
-      await fetch(`${baseUrl}/beings/odds-line-scout/api/commerce/shadow/settle`, {
+      await fetch(`${baseUrl}/beings/policy-brief-synthesizer/api/commerce/shadow/settle`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId: anonCo.sessionId }),
@@ -516,16 +510,16 @@ test('multi-being cohort router: form-encoded checkout, authenticated complaints
 
     // Under includeShadow=true, anonymous shadow order classifies as unverified (NOT affiliated)
     const shadowEval = evaluateCohort({ cohortDir, includeShadow: true })
-    const oddsShadow = shadowEval.siblings.find((s) => s.agentId === 'odds-line-scout')
-    assert.equal(oddsShadow.unverifiedOrdersIgnored, 1)
-    assert.equal(oddsShadow.affiliatedOrders, 0)
+    const briefShadow = shadowEval.siblings.find((s) => s.agentId === 'policy-brief-synthesizer')
+    assert.equal(briefShadow.unverifiedOrdersIgnored, 1)
+    assert.equal(briefShadow.affiliatedOrders, 0)
 
     // 5. Malformed offers.json on disk returns clean 500 without crashing server
-    fs.writeFileSync(path.join(cohortDir, 'odds-line-scout-record', 'commerce', 'offers.json'), '{bad json', 'utf8')
-    const errRes = await fetch(`${baseUrl}/beings/odds-line-scout/api/commerce/checkout`, {
+    fs.writeFileSync(path.join(cohortDir, 'policy-brief-synthesizer-record', 'commerce', 'offers.json'), '{bad json', 'utf8')
+    const errRes = await fetch(`${baseUrl}/beings/policy-brief-synthesizer/api/commerce/checkout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ offerId: 'pre-event-edge-dossier' }),
+      body: JSON.stringify({ offerId: 'public-filing-summary-brief' }),
     })
     assert.equal(errRes.status, 500)
     assert.equal((await errRes.json()).error, 'internal_error')
@@ -544,16 +538,16 @@ test('fulfillment runner writes to opsDir outside recordDir, refuses symlinks, e
     const cohortDir = path.join(tmp, 'work')
     breedCohort({ manifest: base, outDir: cohortDir, openDoors: true, noGit: true, starterRoot: REPO_ROOT })
 
-    const recDir = path.join(cohortDir, 'odds-line-scout-record')
-    const opsDir = path.join(cohortDir, 'odds-line-scout-ops')
+    const recDir = path.join(cohortDir, 'policy-brief-synthesizer-record')
+    const opsDir = path.join(cohortDir, 'policy-brief-synthesizer-ops')
 
     const first = enqueueFulfillmentJob({
       recordDir: recDir,
       opsDir,
       orderId: 'ord_test_001',
-      offerId: 'pre-event-edge-dossier',
+      offerId: 'public-filing-summary-brief',
       intake: {
-        summary: 'Check <script>alert(1)</script> matchup line',
+        summary: 'Check <script>alert(1)</script> docket text',
         targetUrl: 'https://fcbarcelona.com/match',
       },
     })
@@ -565,7 +559,7 @@ test('fulfillment runner writes to opsDir outside recordDir, refuses symlinks, e
       recordDir: recDir,
       opsDir,
       orderId: 'ord_test_001',
-      offerId: 'pre-event-edge-dossier',
+      offerId: 'public-filing-summary-brief',
     })
     assert.equal(dup.existed, true)
     assert.equal(dup.intakeToken, null)
@@ -574,7 +568,7 @@ test('fulfillment runner writes to opsDir outside recordDir, refuses symlinks, e
       recordDir: recDir,
       opsDir,
       orderId: 'ord_awaiting_002',
-      offerId: 'pre-event-edge-dossier',
+      offerId: 'public-filing-summary-brief',
       intake: null,
     })
 
@@ -595,7 +589,7 @@ test('fulfillment runner writes to opsDir outside recordDir, refuses symlinks, e
     const html = fs.readFileSync(receipt.htmlPath, 'utf8')
     assert.ok(!html.includes('<script>alert(1)</script>'))
     assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
-    assert.ok(html.includes('Not a licensed sportsbook'))
+    assert.ok(html.includes('Informational public-record summary only'))
 
     // Idempotent second run via CLI produces 0 duplicate deliveries
     const cliOut = execFileSync(
@@ -616,7 +610,7 @@ test('CLI scripts (breed, cohort:distribute, cohort:eval --force) execute end-to
   const tmp = makeTempDir('sol27-cohort-cli-')
   try {
     const base = JSON.parse(fs.readFileSync(COHORT_01_PATH, 'utf8'))
-    base.siblings = [base.siblings[0], base.siblings[5]]
+    base.siblings = [base.siblings[0], base.siblings[1]]
     const mPath = path.join(tmp, 'c1.json')
     fs.writeFileSync(mPath, JSON.stringify(base, null, 2) + '\n', 'utf8')
 
@@ -636,10 +630,10 @@ test('CLI scripts (breed, cohort:distribute, cohort:eval --force) execute end-to
     )
 
     fs.writeFileSync(
-      path.join(workDir, 'odds-line-scout-record', 'commerce', 'episodes.jsonl'),
+      path.join(workDir, 'policy-brief-synthesizer-record', 'commerce', 'episodes.jsonl'),
       JSON.stringify({
         schema: 'sol27.episode/1',
-        agentId: 'odds-line-scout',
+        agentId: 'policy-brief-synthesizer',
         event: 'order_settled',
         verifiedBy: 'stripe-webhook',
         stranger: true,
