@@ -22,6 +22,8 @@
     "export:cloud": "node tools/export-cloud-snapshot.mjs",
     "export:static": "node tools/export-static-bundle.mjs",
     "export:nursery": "node tools/export-nursery.mjs",
+    "export:showcase": "node tools/export-showcase.mjs",
+    "probe:world": "node tools/probe-world.mjs",
     "walk-packet": "node tools/export-agent-walk-packet.mjs",
     "mcp": "node mcp-server.mjs",
     "birth": "node runtime/scripts/birth-being.ts",
