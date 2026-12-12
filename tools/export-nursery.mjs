@@ -763,6 +763,12 @@ export async function exportNursery({
       ) + '\n',
       'utf8',
     )
+  } else {
+    // Clean any stale preview-only artifacts from a previous preview export into the same folder
+    for (const stale of ['GESTATION-PREVIEW.json', 'robots.txt', '_headers']) {
+      const p = join(absOut, stale)
+      if (existsSync(p)) rmSync(p, { force: true })
+    }
   }
 
   return {

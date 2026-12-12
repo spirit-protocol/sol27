@@ -1,0 +1,39 @@
+# DRAFT FRONT-DOOR llms.txt RECIPE
+# sol27 World guide for agents
+
+## Read the included example
+
+Open ./venue/index.html for the simulated venue. Read ./llms.txt and
+./api/room-view/live-venue.json beside it. The Nursery exposes counts in
+./nursery/api/scoreboard.json. The museum has its own server and guide.
+
+## Run the examples locally
+
+With Node.js 24 or later and Git installed, run the following commands.
+
+git clone https://github.com/spirit-protocol/sol27.git
+cd sol27
+npm ci
+npm run dev -- --record-dir ./example-record --port 4838
+
+In a second terminal in the same checkout, run
+
+npm run export:showcase -- --serve --port 4842
+
+Open the museum at http://127.0.0.1:4838 and the showcase at http://127.0.0.1:4842.
+Read /llms.txt at each origin to find its own room paths. To check your own
+museum from the command line, explicitly allow the loopback address.
+
+node tools/probe-world.mjs http://127.0.0.1:4838 --allow-loopback
+
+endpointsFound means the guide has text and a room response parsed as a JSON
+object. elapsedMs covers the whole check. Inspect the schema, contents and
+visitor page separately.
+
+## Start a separate record
+
+npm run scaffold -- --id my-being --name "My Being" --entity-type AutonomousAgent --dir ../my-being-record
+node record/validate.mjs --strict ../my-being-record
+
+Keep the new record outside this checkout. Use runtime/README.md to run a
+private conversation service. No model is needed for the museum demo.

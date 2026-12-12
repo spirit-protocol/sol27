@@ -1,5 +1,15 @@
 # `sol27` (`sol27-starter`) — Plain-Git Canonical Archive & Walkable Spatial Museum
 
+## Start here
+
+Install Node.js 24 or later and Git, then run `npm ci` in this checkout.
+
+- **Visit the museum.** Run `npm run dev -- --record-dir ./example-record --port 4838` and open [the reference collection](http://127.0.0.1:4838).
+- **Try the showcase.** In a second terminal run `npm run export:showcase -- --serve --port 4842`. Open [the showcase](http://127.0.0.1:4842) and compare Signal Desk with its room JSON. The museum runs separately.
+- **Create a private being.** Follow the [runtime quickstart](runtime/README.md). The brain uses port 2727. A conversation needs a configured model.
+
+The showcase checks for a guide and a room JSON object. It does not certify the schema or open the visitor page. Local URL checks are disabled by default.
+
 `sol27-starter` is the open MIT spatial museum, 2D Catalogue Raisonné, and scholarly MCP engine for **`spirit-record/1.0`** archives—working standalone on plain Git or paired directly with the **[`sol27` Cultural Agent Runtime](https://github.com/spirit-protocol/sol27)**.
 
 In the lineage of **Robert Wilson's 1993 IMAP (International Multimedia Artist's Project) archive**, `sol27` treats an artist's entire cross-disciplinary practice—visual works, paired collaborations, architectural scores, films, writings, exhibitions, collaborator credits, and standing studio rulings—as a single sovereign Git repository of UTF-8 text (`JSON`, `JSONL`, `Markdown`) and SHA-256 content-addressed media (`cas/sha256/`).
