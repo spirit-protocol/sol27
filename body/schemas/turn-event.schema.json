@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/body/turn-event.schema.json",
+  "title": "Body contract: Tier 1 turn stream event",
+  "description": "Status: built in a private reference runtime, not published here. Behaviour built; field names are the contract's, not the private runtime's. One server-sent event in the reply to a turn request. 'speech' carries a complete sentence ready to speak; 'delta' carries a text fragment; the stream ends with 'done' or 'error'.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "speech"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "delta"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "done"
+        },
+        "first_words_ms": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Time to first words, in milliseconds."
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "type",
+        "error"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "error"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "A short message safe to show; never internal details."
+        }
+      }
+    }
+  ]
+}

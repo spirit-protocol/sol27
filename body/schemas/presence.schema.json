@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/body/presence.schema.json",
+  "title": "Body contract: presence",
+  "description": "Two parts. 'event' is built for venue kiosks in a private reference runtime, not published here. Behaviour built; field names are the contract's, not the private runtime's. The device reports when a visitor sits down or leaves; person_left discards that sitting's history. Refusing the sitting's pass after person_left is proposed, not built. 'state' is a proposal: the states a body shows, with the rule that any state in which the microphone feeds the agent is visible.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "event": {
+      "enum": [
+        "person_joined",
+        "person_left"
+      ]
+    },
+    "state": {
+      "enum": [
+        "rest",
+        "listening",
+        "speaking",
+        "quiet_hours",
+        "mic_muted",
+        "offline"
+      ],
+      "description": "'listening' and 'speaking' must be visible on the object."
+    }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "event"
+      ]
+    },
+    {
+      "required": [
+        "state"
+      ]
+    }
+  ]
+}

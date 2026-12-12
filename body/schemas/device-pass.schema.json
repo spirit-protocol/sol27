@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/body/device-pass.schema.json",
+  "title": "Body contract: signed per-sitting device pass (payload)",
+  "description": "Status: built for venue kiosks in a private reference runtime, not published here. Behaviour built; field names are the contract's, not the private runtime's. The decoded payload of a short-lived pass minted for one sitting by the server side; the device never holds the signing secret. Wire form: '<version>.<base64url(JSON payload)>.<base64url(HMAC-SHA256 over '<version>.<payload>')>', sent as a bearer credential. Built: one pass per sitting; that sitting's history is discarded when the device reports person_left; a malformed, forged, expired or unregistered pass fails closed and never falls back to a weaker check. Proposed, not built: refusing a pass after person_left (today it is accepted until it expires). Proof of device possession and replay protection are not yet specified.",
+  "type": "object",
+  "required": [
+    "device",
+    "venue",
+    "session_id",
+    "issued_at",
+    "expires_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "device": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$",
+      "description": "Registered device id."
+    },
+    "venue": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$",
+      "description": "Id of the venue or installation the device is registered to."
+    },
+    "session_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9:_-]{8,120}$",
+      "description": "Fresh id for this sitting only. Never reused for another visitor."
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "At most 25 minutes after issued_at."
+    }
+  }
+}
