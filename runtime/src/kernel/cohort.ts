@@ -355,6 +355,11 @@ export function validateCohortManifest(raw: unknown): CohortManifest {
   return m as CohortManifest
 }
 
+// A reserved example hostname is a placeholder, even after opening a fixture's doors.
+export function isExampleCheckout(base: string): boolean {
+  return /(^|\.)example(\.(org|net|com))?$/i.test(new URL(base).hostname.replace(/\.+$/, ''))
+}
+
 function buildOffersDocument(manifest: CohortManifest, sibling: CohortSiblingSpec): Record<string, unknown> {
   const meta: Record<string, string> = {}
   if (sibling.offer.metadata) {
@@ -388,7 +393,9 @@ function buildOffersDocument(manifest: CohortManifest, sibling: CohortSiblingSpe
   return {
     schemaVersion: COMMERCE_OFFERS_SCHEMA_VERSION,
     updatedAt: manifest.createdAt,
-    checkoutBaseUrl: manifest.fixed.checkoutBaseUrl.replace(/\/+$/, ''),
+    ...(isExampleCheckout(manifest.fixed.checkoutBaseUrl) ? {} : {
+      checkoutBaseUrl: manifest.fixed.checkoutBaseUrl.replace(/\/+$/, ''),
+    }),
     offers: [offerEntry],
   }
 }
@@ -698,16 +705,11 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
       nurseryOutDir = path.resolve(opts.exportNurseryDir)
       const exporter = path.join(starterRoot, 'tools', 'export-nursery.mjs')
       const recordList = spawnedSiblings.map((s) => s.recordDir).join(',')
-      const args = [
-        exporter,
-        '--records',
-        recordList,
-        '--out',
-        nurseryOutDir,
-        '--checkout-base',
-        manifest.fixed.checkoutBaseUrl,
-      ]
-      if (!openDoors || opts.allowGestationPreview) {
+      const args = [exporter, '--records', recordList, '--out', nurseryOutDir]
+      if (!isExampleCheckout(manifest.fixed.checkoutBaseUrl)) {
+        args.push('--checkout-base', manifest.fixed.checkoutBaseUrl)
+      }
+      if (opts.allowGestationPreview) {
         args.push('--allow-gestation-preview')
       }
       execFileSync(process.execPath, args, {

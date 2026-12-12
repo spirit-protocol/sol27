@@ -75,6 +75,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
   try {
     const cohort01 = JSON.parse(fs.readFileSync(COHORT_01_PATH, 'utf8'))
     const subset = structuredClone(cohort01)
+    subset.fixed.checkoutBaseUrl = 'http://127.0.0.1:2790'
     const subsetManifestPath = path.join(tmp, 'cohort-01-subset.json')
     fs.writeFileSync(subsetManifestPath, JSON.stringify(subset, null, 2) + '\n', 'utf8')
 
@@ -130,7 +131,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
     assert.equal(dist.emittedSiblings.length, 4)
     const briefHtml = fs.readFileSync(path.join(distDir, 'siblings', 'policy-brief-synthesizer', 'index.html'), 'utf8')
     assert.ok(briefHtml.includes('Informational public-record summary only'))
-    assert.ok(briefHtml.includes('/beings/policy-brief-synthesizer/api/commerce/checkout'))
+    assert.ok(briefHtml.includes('<form method="post" action="http://127.0.0.1:2790/beings/policy-brief-synthesizer/api/commerce/checkout"'))
 
     // Record episodes: verified webhook orders, shadow order (excluded), unverified order (excluded), affiliated order (excluded)
     const founderHash = crypto.createHash('sha256').update('founder@example.org').digest('hex')
@@ -342,6 +343,96 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
   }
 })
 
+test('default breed and distribute leave sheltered records out of every public listing', async t => {
+  const tmp = makeTempDir('sol27-closed-')
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const cohortDir = path.join(tmp, 'work')
+  const outDir = path.join(tmp, 'dist')
+  const cli = (script, ...args) => execFileSync(process.execPath, [path.join(REPO_ROOT, 'runtime/scripts', script), ...args])
+  cli('breed-cohort.ts', '--manifest', COHORT_01_PATH, '--out', cohortDir)
+  cli('emit-distribution.ts', '--cohort-dir', cohortDir, '--out', outDir)
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(outDir, 'catalog.json'))).siblings, [])
+  assert.equal(fs.existsSync(path.join(outDir, 'siblings')), false)
+  assert.doesNotMatch(fs.readFileSync(path.join(outDir, 'index.html'), 'utf8'), /siblings\//)
+  assert.doesNotMatch(fs.readFileSync(path.join(outDir, 'feed.xml'), 'utf8'), /<item>/)
+  const { server, url } = await startCohortCommerceServer({ cohortDir, port: 0 })
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const [member] = JSON.parse(fs.readFileSync(path.join(cohortDir, 'cohort-state.json'))).siblings
+  assert.doesNotMatch(await (await fetch(url)).text(), new RegExp(member.agentId))
+  assert.deepEqual((await (await fetch(url + '/api/cohort/scoreboard')).json()).report.siblings, [])
+  const checkout = await fetch(url + '/beings/' + member.agentId + '/api/commerce/checkout', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ offerId: member.offerId }),
+  })
+  assert.equal(checkout.status, 404)
+})
+
+test('open example is preview-only even with a public base, and re-export removes newly sheltered pages', t => {
+  const tmp = makeTempDir('sol27-preview-')
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const cohortDir = path.join(tmp, 'work')
+  const outDir = path.join(tmp, 'dist')
+  const nursery = path.join(tmp, 'nursery')
+  const { state } = breedCohort({ manifestPath: COHORT_01_PATH, outDir: cohortDir, openDoors: true,
+    noGit: true, starterRoot: REPO_ROOT, exportNurseryDir: nursery })
+  const emit = () => emitCohortDistribution({ cohortDir, outDir, publicBaseUrl: 'http://localhost:2790', includeRetired: true })
+  assert.equal(emit().emittedSiblings.length, state.siblings.length)
+  const catalog = JSON.parse(fs.readFileSync(path.join(outDir, 'catalog.json')))
+  for (const item of catalog.siblings) {
+    const html = fs.readFileSync(path.join(outDir, item.landingPath), 'utf8')
+    assert.match(html, /preview/i)
+    assert.doesNotMatch(html, /<form|type="submit"|checkout\.example\.org/)
+    assert.equal(item.checkoutUrl, null)
+    assert.equal(item.offer.active, false)
+  }
+  assert.doesNotMatch(fs.readFileSync(path.join(nursery, 'index.html'), 'utf8'), /data-checkout-slot="live"/)
+  for (const [i, member] of state.siblings.entries()) {
+    const file = path.join(member.recordDir, 'agent.json')
+    const agent = JSON.parse(fs.readFileSync(file))
+    if (i === 0) agent.publicDoorsEnabled = false
+    if (i === 1) agent.lifecycle.stage = 'gestation'
+    if (i === 2) agent.lifecycle.publicDoorsEnabled = false
+    if (i === 3) agent.operatingState = 'gestating'
+    fs.writeFileSync(file, JSON.stringify(agent))
+  }
+  assert.deepEqual(emit().emittedSiblings, [])
+  for (const file of catalog.siblings.flatMap(s => [s.landingPath, s.mcpConfigPath])) {
+    assert.equal(fs.existsSync(path.join(outDir, file)), false)
+  }
+})
+
+test('re-export withdraws a working checkout when the current record no longer confirms open doors', async t => {
+  const tmp = makeTempDir('sol27-withdraw-')
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const manifest = JSON.parse(fs.readFileSync(COHORT_01_PATH))
+  manifest.siblings = [manifest.siblings[0]]
+  manifest.fixed.checkoutBaseUrl = 'http://127.0.0.1:2790'
+  const cohortDir = path.join(tmp, 'work')
+  const outDir = path.join(tmp, 'dist')
+  const { state } = breedCohort({ manifest, outDir: cohortDir, openDoors: true, noGit: true })
+  const [member] = state.siblings
+  emitCohortDistribution({ cohortDir, outDir })
+  const page = path.join(outDir, 'siblings', member.agentId, 'index.html')
+  assert.match(fs.readFileSync(page, 'utf8'), /<form method="post"/)
+  const file = path.join(member.recordDir, 'agent.json')
+  const agent = JSON.parse(fs.readFileSync(file))
+  const { server, url } = await startCohortCommerceServer({ cohortDir, port: 0 })
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const post = (action, body) => fetch(url + '/beings/' + member.agentId + '/api/commerce/' + action, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+  const { sessionId } = await (await post('checkout', { offerId: member.offerId })).json()
+  assert.ok(sessionId)
+  fs.writeFileSync(file, JSON.stringify({ ...agent, publicDoorsEnabled: false }))
+  assert.equal((await post('shadow/settle', { sessionId })).status, 404)
+  assert.equal((await post('checkout', { offerId: member.offerId })).status, 404)
+  assert.deepEqual(emitCohortDistribution({ cohortDir, outDir }).emittedSiblings, [])
+  assert.equal(fs.existsSync(page), false)
+  delete agent.publicDoorsEnabled
+  fs.writeFileSync(file, JSON.stringify(agent))
+  assert.deepEqual(emitCohortDistribution({ cohortDir, outDir }).emittedSiblings, [])
+  assert.equal(fs.existsSync(page), false)
+})
+
 test('distribution emitter escapes HTML/XML payloads and strips XML-illegal control characters', () => {
   const tmp = makeTempDir('sol27-cohort-xss-')
   try {
@@ -352,7 +443,7 @@ test('distribution emitter escapes HTML/XML payloads and strips XML-illegal cont
     const cohortDir = path.join(tmp, 'cohort')
     const distDir = path.join(tmp, 'dist')
 
-    breedCohort({ manifest, outDir: cohortDir, noGit: true, starterRoot: REPO_ROOT })
+    breedCohort({ manifest, outDir: cohortDir, openDoors: true, noGit: true, starterRoot: REPO_ROOT })
     emitCohortDistribution({ cohortDir, outDir: distDir })
 
     const html = fs.readFileSync(path.join(distDir, 'siblings', 'policy-brief-synthesizer', 'index.html'), 'utf8')

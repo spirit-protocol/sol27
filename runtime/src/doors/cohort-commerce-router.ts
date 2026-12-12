@@ -20,6 +20,8 @@ import http from 'node:http'
 import path from 'node:path'
 import {
   evaluateCohort,
+  isSiblingListed,
+  siblingDoorState,
   isSiblingRetired,
   loadAffiliatedHashes,
   loadCohortState,
@@ -219,7 +221,7 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
 
       if (method === 'GET' && pathname === '/') {
         const state = loadCohortState(cohortDir)
-        const items = state.siblings
+        const items = state.siblings.filter(isSiblingListed)
           .map(
             (s) =>
               `<li><strong>${escapeHtml(s.displayName)}</strong> (<code>${escapeHtml(s.agentId)}</code>) &middot; ${escapeHtml(s.domain)} &middot; $${(s.priceCents / 100).toFixed(2)} ${escapeHtml(s.currency.toUpperCase())} &middot; status: <code>${escapeHtml(isSiblingRetired(s) ? 'retired' : s.status)}</code> &middot; <a href="/beings/${encodeURIComponent(s.agentId)}/api/commerce/status">status</a></li>`
@@ -245,6 +247,7 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
           affiliatedHashesPath: opts.affiliatedHashesPath,
           affiliatedHashes: opts.affiliatedHashes,
           includeShadow: includeShadowOnScoreboard,
+          publicOnly: true,
         })
         sendJson(res, 200, { ok: true, shadow: !liveMode, report })
         return
@@ -265,7 +268,7 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
       }
       const subRoute = beingMatch[2]
       const member = resolveMember(agentId)
-      if (!member) {
+      if (!member || !isSiblingListed(member)) {
         sendJson(res, 404, { error: 'unknown_being' })
         return
       }
@@ -291,6 +294,7 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
           affiliatedHashesPath: opts.affiliatedHashesPath,
           affiliatedHashes: opts.affiliatedHashes,
           includeShadow: includeShadowOnScoreboard,
+          publicOnly: true,
         })
         const row = report.siblings.find((s) => s.agentId === member.agentId)
         sendJson(res, 200, { ok: true, shadow: !liveMode, sibling: row ?? null })
@@ -376,13 +380,13 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
           sendJson(res, 503, { error: 'live_rail_not_configured' })
           return
         }
-        if (isSiblingRetired(member)) {
-          sendJson(res, 409, { error: 'sibling_retired' })
-          return
-        }
         const parsed = await readRequestBody(req)
         if (!parsed.ok) {
           sendJson(res, parsed.status, { error: parsed.error })
+          return
+        }
+        if (siblingDoorState(member) !== 'open') {
+          sendJson(res, 409, { error: 'orders_closed' })
           return
         }
         const offerId = String(parsed.body.offerId ?? '').trim()
@@ -467,6 +471,10 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
         const parsed = await readRequestBody(req)
         if (!parsed.ok) {
           sendJson(res, parsed.status, { error: parsed.error })
+          return
+        }
+        if (siblingDoorState(member) !== 'open') {
+          sendJson(res, 409, { error: 'orders_closed' })
           return
         }
         const sessionId = String(parsed.body.sessionId ?? '').trim()

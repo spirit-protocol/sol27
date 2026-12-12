@@ -29,6 +29,7 @@ import {
   type CohortSiblingSpec,
   type CohortState,
 } from './cohort.ts'
+import { isShelteredGestation } from './gestation.ts'
 import { resolveOpsDir } from './cohort-fulfillment.ts'
 import { buildRecordManifest } from './spirit-record.ts'
 import { RIGHT_TO_RETIRE_RULING_ID } from '../../scripts/conceive-being.ts'
@@ -140,19 +141,35 @@ export interface RetireSiblingResult {
   alreadyRetired: boolean
 }
 
-export function isSiblingRetired(member: Pick<CohortMemberState, 'status' | 'recordDir'>): boolean {
-  if (member.status === 'retired') return true
-  const agentPath = path.join(member.recordDir, 'agent.json')
-  if (!fs.existsSync(agentPath)) return true
+type MemberRecord = Pick<CohortMemberState, 'status' | 'recordDir'>
+
+/** Read the current ruling on every request, even if the cohort snapshot is older. */
+export function siblingDoorState(member: MemberRecord): 'retired' | 'sheltered' | 'open' | 'unavailable' {
+  if (member.status === 'gestating') return 'sheltered'
   try {
-    const agent = JSON.parse(fs.readFileSync(agentPath, 'utf8')) as {
-      operatingState?: string
-      lifecycle?: { stage?: string }
-    }
-    return agent.operatingState === 'archived' || agent.lifecycle?.stage === 'retired'
+    const agent = JSON.parse(fs.readFileSync(path.join(member.recordDir, 'agent.json'), 'utf8'))
+    if (!agent || typeof agent !== 'object' || Array.isArray(agent)) return 'unavailable'
+    if (agent.operatingState === 'gestating' || agent.lifecycle?.stage === 'gestation') return 'sheltered'
+    if (agent.operatingState === 'archived' || agent.lifecycle?.stage === 'retired') return 'retired'
+    if (member.status !== 'active' && member.status !== 'promoted') return 'unavailable'
+    if (isShelteredGestation(agent) || agent.publicDoorsEnabled !== true ||
+        agent.lifecycle?.publicDoorsEnabled !== true || agent.lifecycle.stage !== 'born' ||
+        agent.operatingState !== 'live') return 'sheltered'
+    return 'open'
   } catch {
-    return true
+    // An unreadable record gives no permission to list an archive.
+    return 'unavailable'
   }
+}
+
+export function isSiblingRetired(member: MemberRecord): boolean {
+  const doors = siblingDoorState(member)
+  return doors === 'retired' || doors === 'unavailable'
+}
+
+export function isSiblingListed(member: MemberRecord): boolean {
+  const doors = siblingDoorState(member)
+  return doors === 'open' || doors === 'retired'
 }
 
 export function loadAffiliatedHashes(filePath?: string | null, inlineHashes?: string[]): Set<string> {
@@ -288,6 +305,7 @@ export function evaluateCohort(opts: {
   affiliatedHashesPath?: string | null
   affiliatedHashes?: string[]
   includeShadow?: boolean
+  publicOnly?: boolean
   now?: Date
 }): CohortEvaluationReport {
   const state = loadCohortState(opts.cohortDir)
@@ -312,6 +330,7 @@ export function evaluateCohort(opts: {
   let totalBurnCents = 0
 
   for (const member of state.siblings) {
+    if (opts.publicOnly && !isSiblingListed(member)) continue
     const rows = readSiblingEpisodes(member.recordDir)
     const burnCents = readComputeBurnCents(member.recordDir, member.opsDir)
 
