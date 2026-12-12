@@ -16,7 +16,7 @@
 // Usage:
 //   node tools/export-nursery.mjs --records-dir ./nursery-records --out ./dist/nursery [--episodes ./episodes.jsonl] [--checkout-base https://...] [--allow-gestation-preview]
 //   node tools/export-nursery.mjs --records ./a-record,./b-record --out ./dist/nursery [--allow-gestation-preview]
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
@@ -27,6 +27,13 @@ import {
   isShelteredGestation,
   readShelteredGestation,
 } from './record/gestation.mjs'
+import { validateAgainstSchema } from '../record/validate.mjs'
+
+const AGENT_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const OFFERS_SCHEMA = JSON.parse(
+  readFileSync(resolve(import.meta.dirname, '../schemas/commerce-offers.schema.json'), 'utf8'),
+)
+const OFFER_ITEM_SCHEMA = OFFERS_SCHEMA.properties.offers.items
 
 const ZERO_COUNTS = () => ({
   visits: 0,
@@ -51,9 +58,22 @@ function esc(raw) {
 function readJsonSafe(filePath, fallback = null) {
   if (!filePath || !existsSync(filePath)) return fallback
   try {
+    if (lstatSync(filePath).isSymbolicLink()) return fallback
     return JSON.parse(readFileSync(filePath, 'utf8'))
   } catch {
     return fallback
+  }
+}
+
+export function parseSafeHttpBaseUrl(raw) {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    return trimmed.replace(/\/+$/, '')
+  } catch {
+    return null
   }
 }
 
@@ -81,9 +101,11 @@ export function formatOfferPrice(priceCents, currency = 'usd') {
  * counts-only metrics per agentId. Never retains conversation text or buyer identifiers.
  */
 export function aggregateEpisodeLog(rawInput, knownAgentIds = []) {
+  const hasKnownFilter = Array.isArray(knownAgentIds) && knownAgentIds.length > 0
+  const knownSet = new Set(hasKnownFilter ? knownAgentIds.filter(Boolean) : [])
   const byAgent = {}
-  for (const id of knownAgentIds) {
-    if (id) byAgent[id] = ZERO_COUNTS()
+  for (const id of knownSet) {
+    byAgent[id] = ZERO_COUNTS()
   }
 
   let rows = []
@@ -117,6 +139,7 @@ export function aggregateEpisodeLog(rawInput, knownAgentIds = []) {
     if (!ev || typeof ev !== 'object') continue
     const agentId = String(ev.agentId ?? ev.agent_id ?? ev.agent ?? '').trim()
     if (!agentId) continue
+    if (hasKnownFilter && !knownSet.has(agentId)) continue
     if (!byAgent[agentId]) byAgent[agentId] = ZERO_COUNTS()
 
     const kind = String(ev.event ?? ev.type ?? ev.kind ?? '').trim().toLowerCase()
@@ -186,10 +209,11 @@ function countPublicWorks(recordDir) {
 }
 
 function resolveCheckoutHref(beingId, offer, globalCheckoutBase, offersDocCheckoutBase) {
-  const base = String(globalCheckoutBase || offersDocCheckoutBase || '').trim().replace(/\/+$/, '')
+  const base = parseSafeHttpBaseUrl(globalCheckoutBase) ?? parseSafeHttpBaseUrl(offersDocCheckoutBase)
   if (!base) return null
-  const pathSuffix = offer.checkoutPath || '/api/commerce/checkout'
-  const sep = base.endsWith(pathSuffix) ? '' : pathSuffix
+  const rawPath = offer.checkoutPath === undefined ? '/api/commerce/checkout' : String(offer.checkoutPath)
+  if (!/^\/(?!\/)/.test(rawPath)) return null
+  const sep = base.endsWith(rawPath) ? '' : rawPath
   const qs = `agentId=${encodeURIComponent(beingId)}&offerId=${encodeURIComponent(offer.offerId)}`
   return `${base}${sep}?${qs}`
 }
@@ -197,22 +221,42 @@ function resolveCheckoutHref(beingId, offer, globalCheckoutBase, offersDocChecko
 function discoverRecordDirs({ recordDirs = [], recordsDir = '' } = {}) {
   const out = []
   const seen = new Set()
-  const addIfRecord = (d) => {
+  const addIfRecord = (d, explicit = false) => {
     const abs = resolve(d)
     if (seen.has(abs)) return
-    if (existsSync(join(abs, 'agent.json'))) {
-      seen.add(abs)
-      out.push(abs)
+    let st
+    try {
+      st = lstatSync(abs)
+    } catch {
+      return
     }
+    if (st.isSymbolicLink()) {
+      if (explicit) throw new Error(`Refusing symlinked record directory: ${abs}`)
+      return
+    }
+    if (!st.isDirectory()) return
+    const agentFile = join(abs, 'agent.json')
+    if (!existsSync(agentFile)) return
+    try {
+      if (lstatSync(agentFile).isSymbolicLink()) {
+        if (explicit) throw new Error(`Refusing symlinked agent.json: ${agentFile}`)
+        return
+      }
+    } catch {
+      return
+    }
+    seen.add(abs)
+    out.push(abs)
   }
-  for (const d of recordDirs) addIfRecord(d)
+  for (const d of recordDirs) addIfRecord(d, true)
   if (recordsDir && existsSync(recordsDir)) {
     const parent = resolve(recordsDir)
+    if (lstatSync(parent).isSymbolicLink()) {
+      throw new Error(`Refusing symlinked records directory: ${parent}`)
+    }
     for (const name of readdirSync(parent).sort()) {
       const child = join(parent, name)
-      try {
-        if (statSync(child).isDirectory()) addIfRecord(child)
-      } catch { /* ignore */ }
+      addIfRecord(child, false)
     }
   }
   return out
@@ -276,6 +320,9 @@ function renderCheckoutSlot(being, offer, checkoutHref) {
   }
   if (being.state === 'retired' || offer.active === false) {
     return `<span class="btn disabled" data-checkout-slot="closed" data-agent-id="${esc(being.agentId)}" data-offer-id="${esc(offer.offerId)}">Offer closed</span>`
+  }
+  if (being.state === 'conceived') {
+    return `<span class="btn" data-checkout-slot="preview" data-agent-id="${esc(being.agentId)}" data-offer-id="${esc(offer.offerId)}" data-price-cents="${esc(offer.priceCents)}" data-currency="${esc(offer.currency)}">Checkout slot · ${esc(formatOfferPrice(offer.priceCents, offer.currency))} (preview)</span>`
   }
   if (checkoutHref) {
     return `<a class="btn primary" data-checkout-slot="live" data-agent-id="${esc(being.agentId)}" data-offer-id="${esc(offer.offerId)}" href="${esc(checkoutHref)}">Checkout · ${esc(formatOfferPrice(offer.priceCents, offer.currency))} →</a>`
@@ -481,8 +528,13 @@ export async function exportNursery({
   checkoutBaseUrl = '',
   title = 'The Nursery · sol27',
   allowGestationPreview = envAllowsGestationPreview(),
-  clean = true,
+  clean = false,
 } = {}) {
+  const safeGlobalCheckoutBase = checkoutBaseUrl ? parseSafeHttpBaseUrl(checkoutBaseUrl) : null
+  if (checkoutBaseUrl && !safeGlobalCheckoutBase) {
+    throw new Error(`Invalid checkoutBaseUrl "${checkoutBaseUrl}": must be an http:// or https:// URL.`)
+  }
+
   const dirs = discoverRecordDirs({ recordDirs, recordsDir })
   if (dirs.length === 0) {
     throw new Error('exportNursery requires at least one record directory containing agent.json.')
@@ -496,28 +548,51 @@ export async function exportNursery({
   }
   const isPreview = shelteredDirs.length > 0 && Boolean(allowGestationPreview)
 
+  const seenAgentIds = new Set()
   const beings = dirs.map((dir) => {
     const agent = readJsonSafe(join(dir, 'agent.json'), {})
     const agentId = String(agent.agentId ?? agent.id ?? basename(dir)).trim()
+    if (!AGENT_ID_RE.test(agentId)) {
+      throw new Error(`Invalid agentId "${agentId}" in ${basename(dir)}/agent.json: must match ^[a-z0-9]+(-[a-z0-9]+)*$.`)
+    }
+    if (seenAgentIds.has(agentId)) {
+      throw new Error(`Duplicate agentId "${agentId}" across nursery records.`)
+    }
+    seenAgentIds.add(agentId)
+
     const displayName = String(agent.displayName ?? agent.name ?? agentId).trim()
     const practiceSummary = String(agent.practiceSummary ?? agent.tagline ?? '').trim()
     const roleLabel = typeof agent.roleLabel === 'string' ? agent.roleLabel.trim() : ''
     const state = deriveBeingState(agent)
     const offersDoc = readJsonSafe(join(dir, 'commerce', 'offers.json'), null)
-    const rawOffers = Array.isArray(offersDoc?.offers) ? offersDoc.offers : []
-    const offers = rawOffers.map((o) => ({
-      offerId: o.offerId,
-      title: o.title,
-      oneLinePromise: o.oneLinePromise,
-      priceCents: o.priceCents,
-      currency: o.currency,
-      fulfilmentType: o.fulfilmentType,
-      deliveryPromise: o.deliveryPromise,
-      refundTerms: o.refundTerms,
-      active: o.active !== false,
-      ...(o.checkoutPath ? { checkoutPath: o.checkoutPath } : {}),
-      checkoutHref: resolveCheckoutHref(agentId, o, checkoutBaseUrl, offersDoc?.checkoutBaseUrl),
-    }))
+    const docErrors = offersDoc && typeof offersDoc === 'object'
+      ? validateAgainstSchema(offersDoc, OFFERS_SCHEMA)
+      : []
+    const safeDocCheckoutBase =
+      docErrors.length === 0 && offersDoc?.checkoutBaseUrl
+        ? parseSafeHttpBaseUrl(offersDoc.checkoutBaseUrl)
+        : null
+    const rawOffers = offersDoc && typeof offersDoc === 'object' && Array.isArray(offersDoc.offers)
+      ? offersDoc.offers
+      : []
+    const offers = []
+    for (const o of rawOffers) {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) continue
+      if (validateAgainstSchema(o, OFFER_ITEM_SCHEMA).length > 0) continue
+      offers.push({
+        offerId: o.offerId,
+        title: o.title,
+        oneLinePromise: o.oneLinePromise,
+        priceCents: o.priceCents,
+        currency: o.currency,
+        fulfilmentType: o.fulfilmentType,
+        deliveryPromise: o.deliveryPromise,
+        refundTerms: o.refundTerms,
+        active: o.active !== false,
+        ...(o.checkoutPath ? { checkoutPath: o.checkoutPath } : {}),
+        checkoutHref: resolveCheckoutHref(agentId, o, safeGlobalCheckoutBase, safeDocCheckoutBase),
+      })
+    }
     const primaryOffer = offers.find((o) => o.active) ?? offers[0] ?? null
     return {
       agentId,
@@ -539,12 +614,12 @@ export async function exportNursery({
   if (episodes !== null) {
     if (Array.isArray(episodes)) episodeChunks.push(episodes.map((e) => JSON.stringify(e)).join('\n'))
     else if (typeof episodes === 'string') episodeChunks.push(episodes)
-  } else if (episodesPath && existsSync(episodesPath)) {
+  } else if (episodesPath && existsSync(episodesPath) && !lstatSync(episodesPath).isSymbolicLink()) {
     episodeChunks.push(readFileSync(episodesPath, 'utf8'))
   }
   for (const dir of dirs) {
     const recEp = join(dir, 'commerce', 'episodes.jsonl')
-    if (existsSync(recEp)) {
+    if (existsSync(recEp) && !lstatSync(recEp).isSymbolicLink()) {
       episodeChunks.push(readFileSync(recEp, 'utf8'))
     }
   }
@@ -554,7 +629,13 @@ export async function exportNursery({
   )
 
   const absOut = resolve(outDir)
-  if (clean && existsSync(absOut)) rmSync(absOut, { recursive: true, force: true })
+  if (clean && existsSync(absOut)) {
+    const entries = readdirSync(absOut)
+    if (entries.length > 0 && !existsSync(join(absOut, 'api', 'nursery.json'))) {
+      throw new Error(`Refusing to clean non-empty directory "${absOut}" that does not appear to be a prior nursery export.`)
+    }
+    rmSync(absOut, { recursive: true, force: true })
+  }
   mkdirSync(join(absOut, 'api'), { recursive: true })
   mkdirSync(join(absOut, 'rooms'), { recursive: true })
 

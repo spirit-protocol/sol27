@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { aggregateEpisodeLog, deriveBeingState, exportNursery } from '../tools/export-nursery.mjs'
@@ -26,9 +26,10 @@ test('commerce/offers.json validation rejects secrets, duplicate offerIds, and m
     const recDir = join(tmp, 'cedar-brief')
     cpSync(join(NURSERY_FIXTURES, 'cedar-brief'), recDir, { recursive: true })
 
-    // 1. Secret pattern must be rejected
+    // 1. Secret pattern must be rejected (built from parts so secret scanners do not flag test fixtures)
     const badSecret = JSON.parse(readFileSync(join(recDir, 'commerce', 'offers.json'), 'utf8'))
-    badSecret.offers[0].deliveryPromise = 'Uses sk_live_1234567890abcdef internally'
+    const fakeToken = ['sk', 'live', '1234567890abcdef'].join('_')
+    badSecret.offers[0].deliveryPromise = `Uses ${fakeToken} internally`
     writeFileSync(join(recDir, 'commerce', 'offers.json'), JSON.stringify(badSecret, null, 2))
     const r1 = validateRecordDir(recDir)
     assert.equal(r1.ok, false)
@@ -100,7 +101,10 @@ test('nursery export builds index, 4 rooms, checkout slots, gestation preview gu
     assert.match(indexHtml, /noindex, nofollow/)
     assert.match(indexHtml, /Cedar Brief/)
     assert.match(indexHtml, /Daily Municipal Zoning Digest/)
-    assert.match(indexHtml, /https:\/\/checkout\.example\.test\/api\/commerce\/checkout\?agentId=cedar-brief&amp;offerId=daily-zoning-digest/)
+    // Conceived being must stay preview-only even when checkoutBaseUrl is set
+    assert.match(indexHtml, /data-checkout-slot="preview"[^>]*data-agent-id="cedar-brief"/)
+    // Born being gets the live checkout link
+    assert.match(indexHtml, /data-checkout-slot="live"[^>]*data-agent-id="kestrel-index"[^>]*href="https:\/\/checkout\.example\.test\/api\/commerce\/checkout\?agentId=kestrel-index&amp;offerId=gtfs-weekly-diff"/)
     assert.match(indexHtml, /data-checkout-slot="closed"[^>]*data-agent-id="slate-archive"/)
 
     for (const slug of ['cedar-brief', 'loam-ledger', 'kestrel-index', 'slate-archive']) {
@@ -150,4 +154,104 @@ test('deriveBeingState and aggregateEpisodeLog handle retired, born, conceived, 
   assert.equal(sb.byAgent.a.strangerOrderSettled, 1)
   assert.equal(sb.byAgent.b.visits, 0)
   assert.equal(JSON.stringify(sb).includes('ignored'), false)
+})
+
+test('nursery hardening: path traversal, duplicate agentId, script-injection URLs, scoreboard isolation, non-destructive --out, malformed offers, and symlinks', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-nursery-hardening-'))
+  try {
+    // 1. Path traversal agentId refused
+    const badIdDir = join(tmp, 'bad-id-rec')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), badIdDir, { recursive: true })
+    const badAgent = JSON.parse(readFileSync(join(badIdDir, 'agent.json'), 'utf8'))
+    badAgent.agentId = '../../escaped'
+    writeFileSync(join(badIdDir, 'agent.json'), JSON.stringify(badAgent, null, 2))
+    await assert.rejects(
+      () => exportNursery({ recordDirs: [badIdDir], outDir: join(tmp, 'out-bad-id') }),
+      /Invalid agentId/i,
+    )
+
+    // 1b. Duplicate agentId refused
+    const dupA = join(tmp, 'dup-a')
+    const dupB = join(tmp, 'dup-b')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), dupA, { recursive: true })
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), dupB, { recursive: true })
+    await assert.rejects(
+      () => exportNursery({ recordDirs: [dupA, dupB], outDir: join(tmp, 'out-dup') }),
+      /Duplicate agentId/i,
+    )
+
+    // 2. Script injection via --checkout-base refused; javascript: checkoutBaseUrl & // checkoutPath in offers.json blocked
+    await assert.rejects(
+      () => exportNursery({
+        recordDirs: [join(NURSERY_FIXTURES, 'kestrel-index')],
+        outDir: join(tmp, 'out-js-base'),
+        checkoutBaseUrl: 'javascript:alert(1)//',
+      }),
+      /Invalid checkoutBaseUrl/i,
+    )
+    const xssRec = join(tmp, 'xss-rec')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), xssRec, { recursive: true })
+    const xssOffers = JSON.parse(readFileSync(join(xssRec, 'commerce', 'offers.json'), 'utf8'))
+    xssOffers.checkoutBaseUrl = 'javascript:alert(document.domain)//'
+    xssOffers.offers[0].checkoutPath = '//evil.example/steal'
+    writeFileSync(join(xssRec, 'commerce', 'offers.json'), JSON.stringify(xssOffers, null, 2))
+    const xssOut = join(tmp, 'out-xss')
+    await exportNursery({ recordDirs: [xssRec], outDir: xssOut })
+    const xssHtml = readFileSync(join(xssOut, 'index.html'), 'utf8')
+    assert.doesNotMatch(xssHtml, /javascript:|evil\.example/i)
+
+    // 3. Scoreboard drops unexported/sheltered beings from byAgent and totals
+    const isolatedSb = aggregateEpisodeLog([
+      { agentId: 'kestrel-index', event: 'visit', stranger: true },
+      { agentId: 'secret-sheltered-being', event: 'visit', stranger: true },
+      { agentId: 'secret-sheltered-being', event: 'order_settled', stranger: true },
+    ], ['kestrel-index'])
+    assert.equal(isolatedSb.byAgent['secret-sheltered-being'], undefined)
+    assert.equal(isolatedSb.totals.visits, 1)
+    assert.equal(isolatedSb.totals.strangerOrderSettled, 0)
+
+    // 4. --out does not delete pre-existing unrelated files by default; clean:true refuses non-nursery folder
+    const existingOut = join(tmp, 'existing-dir')
+    mkdirSync(existingOut, { recursive: true })
+    writeFileSync(join(existingOut, 'keep-me.txt'), 'unrelated')
+    await assert.rejects(
+      () => exportNursery({
+        recordDirs: [join(NURSERY_FIXTURES, 'kestrel-index')],
+        outDir: existingOut,
+        clean: true,
+      }),
+      /Refusing to clean/i,
+    )
+    await exportNursery({
+      recordDirs: [join(NURSERY_FIXTURES, 'kestrel-index')],
+      outDir: existingOut,
+    })
+    assert.equal(existsSync(join(existingOut, 'keep-me.txt')), true, 'default clean=false must preserve existing unrelated files')
+
+    // 5. Malformed offers ([null] and non-integer priceCents) do not crash and are skipped
+    const badOffersRec = join(tmp, 'bad-offers-rec')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), badOffersRec, { recursive: true })
+    writeFileSync(
+      join(badOffersRec, 'commerce', 'offers.json'),
+      JSON.stringify({
+        schemaVersion: 'sol27.commerce-offers/v1',
+        offers: [null, { offerId: 'bad-price', title: 'Bad', oneLinePromise: 'x', priceCents: 'oops', currency: 'usd', fulfilmentType: 'x', deliveryPromise: 'x', refundTerms: 'x' }],
+      }),
+    )
+    const badOffersRes = await exportNursery({
+      recordDirs: [badOffersRec],
+      outDir: join(tmp, 'out-bad-offers'),
+    })
+    assert.equal(badOffersRes.beings[0].offers.length, 0)
+
+    // 6. Symlinked record directory refused
+    const symDir = join(tmp, 'symlinked-rec')
+    symlinkSync(join(NURSERY_FIXTURES, 'kestrel-index'), symDir)
+    await assert.rejects(
+      () => exportNursery({ recordDirs: [symDir], outDir: join(tmp, 'out-sym') }),
+      /Refusing symlinked/i,
+    )
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
 })
