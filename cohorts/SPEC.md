@@ -41,6 +41,9 @@ cohorts/cohort-01.json (sol27.cohort/v1)
         ▼  npm run cohort:eval -- --cohort-dir ./work/cohort-01 [--apply-retirements] [--propose-next]
 3. FITNESS, RETIREMENT & GEN N+1 MUTATION (runtime/src/kernel/cohort-fitness.ts)
    • Reads each sibling's commerce/episodes.jsonl (sol27.episode/1)
+   • Counts only the first eligible settlement per sibling and trimmed orderId.
+     Missing, blank and non-string order IDs count as unverified. Backfill stable IDs
+     on legacy records before using their scores for selection.
    • Filters out affiliated buyer hashes (local sha256 file or event.stranger === false)
    • Computes: strangerRevenueCents, refundedCents, netStrangerCents, computeBurnCents,
      netMarginCents, conversionRate, complaintRate, and verdict (promote | survive | retire)
