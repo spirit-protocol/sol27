@@ -381,6 +381,8 @@ test('validateIntakePayload blocks all SSRF bypasses and allows legitimate fc/fd
     'http://[::]/',
     'http://[::127.0.0.1]/',
     'http://[64:ff9b::7f00:1]/',
+    'http://[2002:7f00:0001::]/',
+    'http://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/',
     'http://[fec0::1]/',
     'http://localhost./admin',
     'http://224.0.0.1/',
@@ -507,10 +509,16 @@ test('multi-being cohort router: form-encoded checkout, authenticated complaints
     assert.ok(epRaw.includes('"agentId":"git-chronicle-press"'))
     assert.ok(epRaw.includes('"shadow":true'))
 
-    // Default evaluateCohort (includeShadow=false) MUST ignore all shadow orders!
+    // Default evaluateCohort (includeShadow=false) MUST ignore all shadow orders and shadow complaints!
     const liveEval = evaluateCohort({ cohortDir })
     assert.equal(liveEval.totals.strangerOrders, 0)
     assert.equal(liveEval.totals.shadowOrdersIgnored, 2)
+
+    // Under includeShadow=true, anonymous shadow order classifies as unverified (NOT affiliated)
+    const shadowEval = evaluateCohort({ cohortDir, includeShadow: true })
+    const oddsShadow = shadowEval.siblings.find((s) => s.agentId === 'odds-line-scout')
+    assert.equal(oddsShadow.unverifiedOrdersIgnored, 1)
+    assert.equal(oddsShadow.affiliatedOrders, 0)
 
     // 5. Malformed offers.json on disk returns clean 500 without crashing server
     fs.writeFileSync(path.join(cohortDir, 'odds-line-scout-record', 'commerce', 'offers.json'), '{bad json', 'utf8')
