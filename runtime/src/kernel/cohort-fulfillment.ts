@@ -2,19 +2,22 @@
  * Cohort Buyer Intake & Post-Settlement Fulfillment Queue
  * (`runtime/src/kernel/cohort-fulfillment.ts`).
  *
- * Closes the two core gaps between `order_settled` and buyer delivery:
- *   1. Validated, SSRF-safe buyer intake capture (`validateIntakePayload`)
- *   2. Append-only fulfillment job ledger (`commerce/fulfillment-jobs.jsonl`,
- *      `schema: "sol27.fulfillment-job/1"`, `telling: "stewards"`) plus
- *      `order_delivered` episode logging (`commerce/episodes.jsonl`) with SLA tracking.
+ * Operational buyer state (`fulfillment-jobs.jsonl`, `deliverables/`) lives in a
+ * stewards-only sibling directory (`opsDir`, e.g. `<out>/<agentId>-ops/`) strictly OUTSIDE
+ * the public Git `recordDir`, so buyer intake briefs are never hashed into `MANIFEST.json`
+ * or accidentally committed to public repositories.
  *
  * Security invariants:
- *   - Never writes raw buyer email or credentials into public files.
- *   - Rejects private/loopback/link-local IP literals and non-http(s) URLs in intake URLs (SSRF guard).
- *   - Enforces strict payload size limits and safe object keys (zero prototype pollution).
+ *   - Uses `net.isIP()` + `net.BlockList` covering all private, loopback, link-local,
+ *     multicast, reserved, IPv4-mapped IPv6, and NAT64 prefixes without false-positiving
+ *     public domains like `fcbarcelona.com` or `fdic.gov`.
+ *   - NOTE ON DNS REBINDING: `validatePublicHttpUrl` performs static URL/IP validation only.
+ *     Any pluggable generator that actually fetches buyer-supplied URLs MUST also verify
+ *     resolved IPs at socket connect time using `isBlockedIpAddress` inside a custom DNS lookup.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 
 export const FULFILLMENT_JOB_SCHEMA = 'sol27.fulfillment-job/1' as const
@@ -22,11 +25,48 @@ export const EPISODE_SCHEMA = 'sol27.episode/1' as const
 
 const MAX_INTAKE_BYTES = 32 * 1024
 const MAX_URL_LIST_ITEMS = 50
+const MAX_SLA_HOURS = 720
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const ORDER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,79}$/
 const OFFER_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SECRET_RE =
   /(?:sk_(?:live|test)_[A-Za-z0-9]{12,}|whsec_[A-Za-z0-9]{12,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/
+
+const v4 = (a: number, b: number, c: number, d: number): string => `${a}.${b}.${c}.${d}`
+const BLOCKED_NETS = new net.BlockList()
+// Special-use / private IPv4 ranges (RFC 6890 / RFC 1918 / RFC 6598 / multicast / broadcast)
+for (const [octets, prefix] of [
+  [[0, 0, 0, 0], 8],
+  [[10, 0, 0, 0], 8],
+  [[100, 64, 0, 0], 10],
+  [[127, 0, 0, 0], 8],
+  [[169, 254, 0, 0], 16],
+  [[172, 16, 0, 0], 12],
+  [[192, 0, 0, 0], 24],
+  [[192, 0, 2, 0], 24],
+  [[192, 168, 0, 0], 16],
+  [[198, 18, 0, 0], 15],
+  [[198, 51, 100, 0], 24],
+  [[203, 0, 113, 0], 24],
+  [[224, 0, 0, 0], 4],
+  [[240, 0, 0, 0], 4],
+] as const) {
+  BLOCKED_NETS.addSubnet(v4(octets[0], octets[1], octets[2], octets[3]), prefix, 'ipv4')
+}
+BLOCKED_NETS.addAddress(v4(255, 255, 255, 255), 'ipv4')
+// Special-use / private / mapped / NAT64 IPv6 ranges
+BLOCKED_NETS.addAddress('::', 'ipv6')
+BLOCKED_NETS.addAddress('::1', 'ipv6')
+BLOCKED_NETS.addSubnet('::', 96, 'ipv6') // IPv4-compatible IPv6
+BLOCKED_NETS.addSubnet('::ffff:0:0', 96, 'ipv6') // IPv4-mapped IPv6
+BLOCKED_NETS.addSubnet('64:ff9b::', 96, 'ipv6') // NAT64 well-known prefix
+BLOCKED_NETS.addSubnet('64:ff9b:1::', 48, 'ipv6') // NAT64 local-use prefix
+BLOCKED_NETS.addSubnet('100::', 64, 'ipv6') // Discard prefix
+BLOCKED_NETS.addSubnet('2001:db8::', 32, 'ipv6') // Documentation
+BLOCKED_NETS.addSubnet('fc00::', 7, 'ipv6') // Unique local (fc00::/7, includes fd00::/8)
+BLOCKED_NETS.addSubnet('fe80::', 10, 'ipv6') // Link-local
+BLOCKED_NETS.addSubnet('fec0::', 10, 'ipv6') // Deprecated site-local
+BLOCKED_NETS.addSubnet('ff00::', 8, 'ipv6') // Multicast
 
 export interface BuyerIntakePayload {
   summary?: string
@@ -38,12 +78,14 @@ export interface BuyerIntakePayload {
 export interface FulfillmentJobRow {
   schema: typeof FULFILLMENT_JOB_SCHEMA
   telling: 'stewards'
+  agentId: string
   orderId: string
   offerId: string
   status: 'awaiting_intake' | 'queued' | 'delivered' | 'failed'
+  slaHours: number
   createdAt: string
   updatedAt: string
-  slaDueAt: string
+  slaDueAt: string | null
   intakeTokenHash: string
   intakeReceivedAt: string | null
   intake: BuyerIntakePayload | null
@@ -53,24 +95,40 @@ export interface FulfillmentJobRow {
   deliveryNote: string | null
 }
 
-function isPrivateOrLocalHost(hostname: string): boolean {
-  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
-  if (!h) return true
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) {
-    return true
+/**
+ * Checks whether a literal IPv4 or IPv6 address falls in any private, loopback,
+ * link-local, multicast, NAT64, or mapped special-use range.
+ * Use this both in URL validation and inside custom DNS lookup callbacks before connecting.
+ */
+export function isBlockedIpAddress(ipRaw: string): boolean {
+  const clean = ipRaw.trim().replace(/^\[|\]$/g, '').split('%')[0]
+  const ver = net.isIP(clean)
+  if (ver === 4) return BLOCKED_NETS.check(clean, 'ipv4')
+  if (ver === 6) return BLOCKED_NETS.check(clean, 'ipv6')
+  return false
+}
+
+function isBlockedHostname(hostname: string): boolean {
+  // Strip IPv6 brackets and trailing DNS root dots (e.g. "localhost.")
+  const stripped = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+  if (!stripped) return true
+
+  const ipVer = net.isIP(stripped.split('%')[0])
+  if (ipVer !== 0) {
+    return isBlockedIpAddress(stripped)
   }
-  if (h === '::1' || h === '0:0:0:0:0:0:0:1' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) {
+
+  // Domain-name checks (never match IPv6 prefixes like fc/fd against hostnames such as fcbarcelona.com or fdic.gov)
+  if (
+    stripped === 'localhost' ||
+    stripped.endsWith('.localhost') ||
+    stripped.endsWith('.local') ||
+    stripped.endsWith('.internal') ||
+    stripped.endsWith('.nip.io') ||
+    stripped.endsWith('.sslip.io') ||
+    stripped.endsWith('.xip.io')
+  ) {
     return true
-  }
-  // IPv4 literal check (loopback 127/8, RFC1918 10/8, 172.16/12, 192.168/16, link-local 169.254/16, 0/8)
-  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (ipv4) {
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
-    if (a === 0 || a === 10 || a === 127) return true
-    if (a === 169 && b === 254) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 100 && b >= 64 && b <= 127) return true
   }
   return false
 }
@@ -91,8 +149,8 @@ export function validatePublicHttpUrl(raw: unknown, label: string): string {
   if (parsed.username || parsed.password) {
     throw new Error(`${label} must not embed credentials`)
   }
-  if (isPrivateOrLocalHost(parsed.hostname)) {
-    throw new Error(`${label} points to a private, loopback, or link-local host (SSRF blocked)`)
+  if (isBlockedHostname(parsed.hostname)) {
+    throw new Error(`${label} points to a private, loopback, link-local, or special-use host (SSRF blocked)`)
   }
   return parsed.toString()
 }
@@ -106,7 +164,7 @@ export function validateIntakePayload(raw: unknown): BuyerIntakePayload {
     throw new Error(`Intake payload exceeds ${MAX_INTAKE_BYTES} byte cap`)
   }
   if (SECRET_RE.test(serialized)) {
-    throw new Error('Intake payload rejected: contains credential or private-key shaped token')
+    throw new Error('Intake payload rejected: contains secret or private-key shaped token')
   }
 
   const input = raw as Record<string, unknown>
@@ -161,18 +219,26 @@ export function hashIntakeToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex')
 }
 
-export function fulfillmentJobsPath(recordDir: string): string {
-  return path.join(path.resolve(recordDir), 'commerce', 'fulfillment-jobs.jsonl')
+export function resolveOpsDir(recordDir: string, opsDir?: string): string {
+  if (opsDir) return path.resolve(opsDir)
+  const resolved = path.resolve(recordDir)
+  const base = path.basename(resolved)
+  const siblingName = base.endsWith('-record') ? `${base.slice(0, -7)}-ops` : `${base}-ops`
+  return path.join(path.dirname(resolved), siblingName)
 }
 
-function appendJobRow(recordDir: string, row: FulfillmentJobRow): void {
-  const filePath = fulfillmentJobsPath(recordDir)
+export function fulfillmentJobsPath(recordDir: string, opsDir?: string): string {
+  return path.join(resolveOpsDir(recordDir, opsDir), 'fulfillment-jobs.jsonl')
+}
+
+function appendJobRow(recordDir: string, row: FulfillmentJobRow, opsDir?: string): void {
+  const filePath = fulfillmentJobsPath(recordDir, opsDir)
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   fs.appendFileSync(filePath, JSON.stringify(row) + '\n', 'utf8')
 }
 
-export function readLatestFulfillmentJobs(recordDir: string): Map<string, FulfillmentJobRow> {
-  const filePath = fulfillmentJobsPath(recordDir)
+export function readLatestFulfillmentJobs(recordDir: string, opsDir?: string): Map<string, FulfillmentJobRow> {
+  const filePath = fulfillmentJobsPath(recordDir, opsDir)
   const latest = new Map<string, FulfillmentJobRow>()
   if (!fs.existsSync(filePath)) return latest
   const text = fs.readFileSync(filePath, 'utf8')
@@ -191,36 +257,72 @@ export function readLatestFulfillmentJobs(recordDir: string): Map<string, Fulfil
   return latest
 }
 
+export function verifyOrderIntakeToken(opts: {
+  recordDir: string
+  opsDir?: string
+  orderId: string
+  intakeToken: string
+}): FulfillmentJobRow | null {
+  const latest = readLatestFulfillmentJobs(opts.recordDir, opts.opsDir).get(opts.orderId)
+  if (!latest || !opts.intakeToken) return null
+  const expectedBuf = Buffer.from(latest.intakeTokenHash, 'hex')
+  const actualBuf = Buffer.from(hashIntakeToken(opts.intakeToken), 'hex')
+  if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+    return null
+  }
+  return latest
+}
+
+function readAgentIdFromRecord(recordDir: string): string {
+  try {
+    const agent = JSON.parse(fs.readFileSync(path.join(recordDir, 'agent.json'), 'utf8')) as { agentId?: string }
+    if (typeof agent.agentId === 'string' && agent.agentId.trim()) return agent.agentId.trim()
+  } catch {
+    // fallback
+  }
+  return path.basename(recordDir).replace(/-record$/, '')
+}
+
 export function enqueueFulfillmentJob(opts: {
   recordDir: string
+  opsDir?: string
+  agentId?: string
   orderId: string
   offerId: string
   intakeToken?: string
   intake?: BuyerIntakePayload | null
   slaHours?: number
   now?: Date
-}): { job: FulfillmentJobRow; intakeToken: string } {
+}): { job: FulfillmentJobRow; intakeToken: string | null; existed: boolean } {
   if (!ORDER_ID_RE.test(opts.orderId)) throw new Error(`Invalid orderId "${opts.orderId}"`)
   if (!OFFER_ID_RE.test(opts.offerId)) throw new Error(`Invalid offerId "${opts.offerId}"`)
 
-  const existing = readLatestFulfillmentJobs(opts.recordDir).get(opts.orderId)
-  const intakeToken = opts.intakeToken ?? crypto.randomBytes(24).toString('hex')
-  if (existing) {
-    return { job: existing, intakeToken }
+  const slaHours = opts.slaHours ?? 24
+  if (typeof slaHours !== 'number' || !Number.isFinite(slaHours) || slaHours <= 0 || slaHours > MAX_SLA_HOURS) {
+    throw new Error(`slaHours must be a finite number between 1 and ${MAX_SLA_HOURS}`)
   }
 
+  const existing = readLatestFulfillmentJobs(opts.recordDir, opts.opsDir).get(opts.orderId)
+  if (existing) {
+    // Never return a fresh mismatched random token for an already-existing job
+    return { job: existing, intakeToken: null, existed: true }
+  }
+
+  const intakeToken = opts.intakeToken ?? crypto.randomBytes(24).toString('hex')
   const now = opts.now ?? new Date()
-  const slaHours = opts.slaHours ?? 24
   const validatedIntake = opts.intake ? validateIntakePayload(opts.intake) : null
   const isoNow = now.toISOString()
-  const slaDueAt = new Date(now.getTime() + slaHours * 3600 * 1000).toISOString()
+  // SLA clock starts once buyer intake is received
+  const slaDueAt = validatedIntake ? new Date(now.getTime() + slaHours * 3600 * 1000).toISOString() : null
 
   const row: FulfillmentJobRow = {
     schema: FULFILLMENT_JOB_SCHEMA,
     telling: 'stewards',
+    agentId: opts.agentId ?? readAgentIdFromRecord(opts.recordDir),
     orderId: opts.orderId,
     offerId: opts.offerId,
     status: validatedIntake ? 'queued' : 'awaiting_intake',
+    slaHours,
     createdAt: isoNow,
     updatedAt: isoNow,
     slaDueAt,
@@ -233,18 +335,19 @@ export function enqueueFulfillmentJob(opts: {
     deliveryNote: null,
   }
 
-  appendJobRow(opts.recordDir, row)
-  return { job: row, intakeToken }
+  appendJobRow(opts.recordDir, row, opts.opsDir)
+  return { job: row, intakeToken, existed: false }
 }
 
 export function submitOrderIntake(opts: {
   recordDir: string
+  opsDir?: string
   orderId: string
   intakeToken: string
   intake: unknown
   now?: Date
 }): FulfillmentJobRow {
-  const latest = readLatestFulfillmentJobs(opts.recordDir).get(opts.orderId)
+  const latest = readLatestFulfillmentJobs(opts.recordDir, opts.opsDir).get(opts.orderId)
   if (!latest) throw new Error(`Order "${opts.orderId}" not found in fulfillment queue`)
 
   const expectedBuf = Buffer.from(latest.intakeTokenHash, 'hex')
@@ -257,34 +360,45 @@ export function submitOrderIntake(opts: {
   }
 
   const validated = validateIntakePayload(opts.intake)
-  const isoNow = (opts.now ?? new Date()).toISOString()
+  const now = opts.now ?? new Date()
+  const isoNow = now.toISOString()
+  const slaDueAt = new Date(now.getTime() + (latest.slaHours || 24) * 3600 * 1000).toISOString()
   const updated: FulfillmentJobRow = {
     ...latest,
     status: 'queued',
     updatedAt: isoNow,
     intakeReceivedAt: isoNow,
+    slaDueAt,
     intake: validated,
   }
-  appendJobRow(opts.recordDir, updated)
+  appendJobRow(opts.recordDir, updated, opts.opsDir)
   return updated
 }
 
 export function completeFulfillmentJob(opts: {
   recordDir: string
+  opsDir?: string
   orderId: string
   artifactRef: string
   deliveryNote?: string
   now?: Date
-}): FulfillmentJobRow {
-  const latest = readLatestFulfillmentJobs(opts.recordDir).get(opts.orderId)
+}): { job: FulfillmentJobRow; alreadyDelivered: boolean } {
+  const latest = readLatestFulfillmentJobs(opts.recordDir, opts.opsDir).get(opts.orderId)
   if (!latest) throw new Error(`Order "${opts.orderId}" not found in fulfillment queue`)
+  if (latest.status === 'delivered') {
+    // Idempotent: never duplicate order_delivered episodes
+    return { job: latest, alreadyDelivered: true }
+  }
+  if (latest.status !== 'queued') {
+    throw new Error(`Cannot complete order "${opts.orderId}" in status "${latest.status}" (must be "queued")`)
+  }
   if (!opts.artifactRef.trim() || opts.artifactRef.length > 512) {
     throw new Error('artifactRef must be a non-empty string up to 512 chars')
   }
 
   const now = opts.now ?? new Date()
   const isoNow = now.toISOString()
-  const withinSla = now.getTime() <= Date.parse(latest.slaDueAt)
+  const withinSla = latest.slaDueAt ? now.getTime() <= Date.parse(latest.slaDueAt) : true
 
   const delivered: FulfillmentJobRow = {
     ...latest,
@@ -295,7 +409,7 @@ export function completeFulfillmentJob(opts: {
     artifactRef: opts.artifactRef.trim(),
     deliveryNote: opts.deliveryNote?.trim() ?? null,
   }
-  appendJobRow(opts.recordDir, delivered)
+  appendJobRow(opts.recordDir, delivered, opts.opsDir)
 
   // Append counts-only `order_delivered` episode to commerce/episodes.jsonl (zero buyer PII)
   const episodesPath = path.join(path.resolve(opts.recordDir), 'commerce', 'episodes.jsonl')
@@ -303,6 +417,7 @@ export function completeFulfillmentJob(opts: {
   const episode = {
     schema: EPISODE_SCHEMA,
     telling: 'stewards',
+    agentId: latest.agentId,
     event: 'order_delivered',
     ts: isoNow,
     offerId: latest.offerId,
@@ -310,24 +425,34 @@ export function completeFulfillmentJob(opts: {
     withinSla,
   }
   fs.appendFileSync(episodesPath, JSON.stringify(episode) + '\n', 'utf8')
-  return delivered
+  return { job: delivered, alreadyDelivered: false }
 }
 
-export function summarizeFulfillmentQueue(recordDir: string): {
+export function summarizeFulfillmentQueue(
+  recordDir: string,
+  opsDir?: string,
+  now: Date = new Date()
+): {
   total: number
   awaitingIntake: number
   queued: number
   delivered: number
   failed: number
   slaBreaches: number
+  overdueQueued: number
 } {
-  const jobs = [...readLatestFulfillmentJobs(recordDir).values()]
+  const jobs = [...readLatestFulfillmentJobs(recordDir, opsDir).values()]
+  const nowMs = now.getTime()
+  const overdueQueued = jobs.filter(
+    (j) => j.status === 'queued' && j.slaDueAt !== null && Date.parse(j.slaDueAt) < nowMs
+  ).length
   return {
     total: jobs.length,
     awaitingIntake: jobs.filter((j) => j.status === 'awaiting_intake').length,
     queued: jobs.filter((j) => j.status === 'queued').length,
     delivered: jobs.filter((j) => j.status === 'delivered').length,
     failed: jobs.filter((j) => j.status === 'failed').length,
-    slaBreaches: jobs.filter((j) => j.withinSla === false).length,
+    slaBreaches: jobs.filter((j) => j.withinSla === false).length + overdueQueued,
+    overdueQueued,
   }
 }

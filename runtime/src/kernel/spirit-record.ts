@@ -60,7 +60,7 @@ const IGNORED_TOP_NAMES = new Set(['.git', '.cache', '.DS_Store', 'node_modules'
  *     `receipts/transcript-repairs-*.jsonl`) so live turns never dirty the sealed MANIFEST.json.
  */
 const IGNORED_REL_RE =
-  /^(?:works\/drafts\/|rooms\/[^/]+\/(?:darkroom|uploads)\/|rooms\/(?:stranger|chamber)\/transcripts\/|receipts\/(?:filter-refusals|transcript-repairs)-\d{4}-\d{2}-\d{2}\.jsonl$)/
+  /^(?:works\/drafts\/|rooms\/[^/]+\/(?:darkroom|uploads)\/|rooms\/(?:stranger|chamber)\/transcripts\/|receipts\/(?:filter-refusals|transcript-repairs)-\d{4}-\d{2}-\d{2}\.jsonl$|commerce\/(?:episodes\.jsonl|fulfillment-jobs\.jsonl|spend-ledger\.json|deliverables\/))/
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/i
 
 export const sha256Hex = (input: Buffer | string): string =>

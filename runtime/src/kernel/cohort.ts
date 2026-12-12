@@ -115,6 +115,7 @@ export interface CohortMemberState {
   recordDir: string
   sealedDir: string
   keysDir: string
+  opsDir: string
   offerId: string
   priceCents: number
   currency: string
@@ -160,6 +161,7 @@ export interface BreedCohortSiblingResult {
   recordDir: string
   sealedDir: string
   keysDir: string
+  opsDir: string
   conception: ConceiveBeingResult
   verify: VerifySpiritRecordResult
   strictValidated: boolean
@@ -440,6 +442,11 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
   const noGit = Boolean(opts.noGit)
   fs.mkdirSync(outDir, { recursive: true })
 
+  const statePath = path.join(outDir, 'cohort-state.json')
+  if (fs.existsSync(statePath)) {
+    throw new Error(`Refusing to overwrite existing cohort-state.json at ${statePath}`)
+  }
+
   const createdPaths: string[] = []
   const spawnedSiblings: BreedCohortSiblingResult[] = []
   const stateMembers: CohortMemberState[] = []
@@ -449,11 +456,18 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
       const recordDir = path.join(outDir, `${sibling.agentId}-record`)
       const sealedDir = path.join(outDir, `${sibling.agentId}-sealed`)
       const keysDir = path.join(outDir, `${sibling.agentId}-keys`)
+      const opsDir = path.join(outDir, `${sibling.agentId}-ops`)
 
-      if (fs.existsSync(recordDir) || fs.existsSync(sealedDir) || fs.existsSync(keysDir)) {
+      if (
+        fs.existsSync(recordDir) ||
+        fs.existsSync(sealedDir) ||
+        fs.existsSync(keysDir) ||
+        fs.existsSync(opsDir)
+      ) {
         throw new Error(`Refusing to overwrite existing sibling path for "${sibling.agentId}" under ${outDir}`)
       }
-      createdPaths.push(recordDir, sealedDir, keysDir)
+      createdPaths.push(recordDir, sealedDir, keysDir, opsDir)
+      fs.mkdirSync(opsDir, { recursive: true })
 
       // Staged batch conception: conceive inside an isolated per-sibling staging folder so
       // single-being `conceiveBeing()` (MAX_CONCURRENT_GESTATION = 1) stays completely untouched,
@@ -494,13 +508,28 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
       conception.sealedDir = sealedDir
       conception.keysDir = keysDir
 
-      // Write commerce/offers.json, empty commerce/episodes.jsonl, and commerce/cohort-member.json
+      // Write commerce/offers.json, commerce/cohort-member.json, and gitignored runtime commerce paths
       const commerceDir = path.join(recordDir, 'commerce')
       fs.mkdirSync(commerceDir, { recursive: true })
 
       const offersDoc = buildOffersDocument(manifest, sibling)
       fs.writeFileSync(path.join(commerceDir, 'offers.json'), JSON.stringify(offersDoc, null, 2) + '\n', 'utf8')
       fs.writeFileSync(path.join(commerceDir, 'episodes.jsonl'), '', 'utf8')
+
+      // Ensure runtime commerce logs & buyer ops artifacts are never accidentally committed to public Git
+      const gitignorePath = path.join(recordDir, '.gitignore')
+      const existingGi = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, 'utf8') : ''
+      const commerceIgnores = [
+        'commerce/episodes.jsonl',
+        'commerce/fulfillment-jobs.jsonl',
+        'commerce/spend-ledger.json',
+        'commerce/deliverables/',
+      ]
+      const missingGi = commerceIgnores.filter((line) => !existingGi.includes(line))
+      if (missingGi.length > 0) {
+        const prefix = existingGi && !existingGi.endsWith('\n') ? '\n' : ''
+        fs.writeFileSync(gitignorePath, `${existingGi}${prefix}${missingGi.join('\n')}\n`, 'utf8')
+      }
 
       const spendCapUsd = sibling.spendCapUsd ?? manifest.fixed.spendCapUsdPerSibling
       const memberMeta = {
@@ -541,9 +570,9 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
       }
 
       const touchedRelPaths = [
+        '.gitignore',
         'agent.json',
         'commerce/offers.json',
-        'commerce/episodes.jsonl',
         'commerce/cohort-member.json',
         'MANIFEST.json',
       ]
@@ -562,7 +591,7 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
           openedAt: new Date().toISOString(),
         }
 
-        // Append standing launch ruling referencing cohort consent
+        // Append honest steward-authored launch ruling (never forged as self-written/ratified)
         const rulingsPath = path.join(recordDir, 'rulings', 'register.jsonl')
         fs.mkdirSync(path.dirname(rulingsPath), { recursive: true })
         const launchRuling = {
@@ -570,10 +599,10 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
           date: manifest.createdAt,
           decision: `Public doors opened for Cohort ${manifest.cohortId} (generation ${manifest.generation}) under fixed spend cap $${spendCapUsd} USD and Right to Retire.`,
           text: `Public doors opened for Cohort ${manifest.cohortId} (generation ${manifest.generation}) under fixed spend cap $${spendCapUsd} USD and Right to Retire.`,
-          public: true,
-          telling: 'public',
-          ratified: true,
-          written_by: 'self',
+          public: false,
+          telling: 'stewards',
+          ratified: false,
+          written_by: 'steward',
           standing: true,
           status: 'standing',
           scope: 'cohort-launch',
@@ -608,7 +637,7 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
       let strictValidated = false
       if (!opts.skipStarterValidation) {
         runStrictValidate(recordDir, starterRoot, noGit)
-        strictValidated = true
+        strictValidated = !noGit
       }
 
       spawnedSiblings.push({
@@ -616,6 +645,7 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
         recordDir,
         sealedDir,
         keysDir,
+        opsDir,
         conception,
         verify,
         strictValidated,
@@ -630,6 +660,7 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
         recordDir,
         sealedDir,
         keysDir,
+        opsDir,
         offerId: sibling.offer.offerId,
         priceCents: sibling.offer.priceCents,
         currency: sibling.offer.currency,
@@ -659,7 +690,7 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
       siblings: stateMembers,
     }
 
-    const statePath = path.join(outDir, 'cohort-state.json')
+    createdPaths.push(statePath)
     fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8')
 
     let nurseryOutDir: string | null = null
