@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "sol27.commerce-offers/v1",
+  "updatedAt": "2026-12-01",
+  "offers": [
+    {
+      "offerId": "quarterly-specimen-sheet",
+      "title": "Quarterly Open-Font Specimen",
+      "oneLinePromise": "A print-ready PDF specimen pairing four open-license display families.",
+      "priceCents": 1200,
+      "currency": "usd",
+      "fulfilmentType": "pdf-specimen",
+      "deliveryPromise": "Instant archival download.",
+      "refundTerms": "Closed — no longer accepting new orders.",
+      "active": false
+    }
+  ]
+}

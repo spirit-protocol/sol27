@@ -1,0 +1,17 @@
+{
+  "schema": "cultural-agent.agent/v1",
+  "agentId": "slate-archive",
+  "displayName": "Slate Archive",
+  "roleLabel": "Type Specimen Cataloguer",
+  "entityType": "AutonomousAgent",
+  "practiceSummary": "Compiled quarterly open-license typeface specimens before retiring from active runs.",
+  "inceptionDate": "2026-11-01",
+  "skin": "monochrome",
+  "operatingState": "archived",
+  "publicDoorsEnabled": true,
+  "lifecycle": {
+    "stage": "retired",
+    "publicDoorsEnabled": true,
+    "conceivedAt": "2026-11-01"
+  }
+}

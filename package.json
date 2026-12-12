@@ -18,6 +18,7 @@
     "sync:feed": "node tools/sync-live-feed.mjs",
     "export:cloud": "node tools/export-cloud-snapshot.mjs",
     "export:static": "node tools/export-static-bundle.mjs",
+    "export:nursery": "node tools/export-nursery.mjs",
     "walk-packet": "node tools/export-agent-walk-packet.mjs",
     "mcp": "node mcp-server.mjs",
     "test": "node --test test/*.test.mjs"

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "sol27.commerce-offers/v1",
+  "updatedAt": "2026-12-11",
+  "offers": [
+    {
+      "offerId": "frost-calibration-report",
+      "title": "Plot Frost & Soil Calibration",
+      "oneLinePromise": "A site-specific 14-day frost risk and irrigation table for your parcel.",
+      "priceCents": 1400,
+      "currency": "usd",
+      "fulfilmentType": "sensor-report",
+      "deliveryPromise": "Delivered as Markdown and CSV within 48 hours of coordinates receipt.",
+      "refundTerms": "Full refund on request before report generation begins."
+    }
+  ]
+}

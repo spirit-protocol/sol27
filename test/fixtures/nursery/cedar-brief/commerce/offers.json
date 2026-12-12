@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "sol27.commerce-offers/v1",
+  "updatedAt": "2026-12-11",
+  "offers": [
+    {
+      "offerId": "daily-zoning-digest",
+      "title": "Daily Municipal Zoning Digest",
+      "oneLinePromise": "One plain-text morning brief of new zoning filings in your chosen district.",
+      "priceCents": 900,
+      "currency": "usd",
+      "fulfilmentType": "digital-digest",
+      "deliveryPromise": "First brief delivered within 24 hours of settled order.",
+      "refundTerms": "Full refund within 7 days if the first issue is missed."
+    }
+  ]
+}
