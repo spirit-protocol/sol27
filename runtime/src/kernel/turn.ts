@@ -1,0 +1,87 @@
+/**
+ * Unified Turn Pipeline (`runtime/src/kernel/turn.ts`).
+ *
+ * Runs `speakWithFailover`, persists private-room transcripts strictly inside the active
+ * `ScopeToken`, and keeps public Open Door turns zero-disk-write by default.
+ */
+import { RECORD_DIR, type RoomId } from './config.ts'
+import { ProviderCircuitBreaker, sharedBreaker, speakWithFailover } from './failover.ts'
+import { speak, type ChatTurnInput, type SpeakResult } from './mind.ts'
+import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
+import { appendTranscriptTurn } from './tools.ts'
+
+export interface RunTurnOptions {
+  room: RoomId
+  history: ChatTurnInput[]
+  userMessage?: string
+  speakerName?: string | null
+  modelId?: string
+  trial?: boolean
+  maxTokens?: number
+  compound?: boolean
+  recordDir?: string
+  breaker?: ProviderCircuitBreaker
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}
+
+export interface RunTurnResult extends SpeakResult {
+  persisted: boolean
+}
+
+export async function runTurn(
+  opts: RunTurnOptions,
+  speakImpl: typeof speak = speak
+): Promise<RunTurnResult> {
+  const recordDir = opts.recordDir ?? RECORD_DIR
+  const agent = loadAgentManifest(recordDir)
+  const spec = resolveRoomSpecForAgent(opts.room, agent)
+  const scope = scopeForAgentRoom(opts.room, agent, { compound: opts.compound })
+  const modelId = opts.modelId || spec.defaultModel || agent.defaultModel || 'claude-opus-5-5'
+  const isPublic = scope.visibility === 'public'
+
+  const result = await speakWithFailover(
+    {
+      room: opts.room,
+      history: opts.history,
+      modelId,
+      trial: opts.trial,
+      maxTokens: opts.maxTokens,
+      compound: opts.compound,
+      declaredSpeaker: opts.speakerName,
+      recordDir,
+      signal: opts.signal,
+      fetchImpl: opts.fetchImpl,
+    },
+    opts.breaker ?? sharedBreaker,
+    speakImpl
+  )
+
+  let persisted = false
+  if (!opts.trial && !isPublic && result.reply) {
+    const userText = (opts.userMessage ?? opts.history[opts.history.length - 1]?.text ?? '').trim()
+    if (userText) {
+      appendTranscriptTurn({
+        recordDir,
+        room: opts.room,
+        scope,
+        role: 'user',
+        text: userText,
+        speaker: opts.speakerName ?? opts.room,
+        modelId: result.modelId,
+      })
+    }
+    appendTranscriptTurn({
+      recordDir,
+      room: opts.room,
+      scope,
+      role: 'assistant',
+      text: result.reply,
+      speaker: agent.agentId,
+      modelId: result.modelId,
+    })
+    persisted = true
+  }
+
+  return { ...result, persisted }
+}

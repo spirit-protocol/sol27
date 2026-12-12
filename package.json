@@ -9,6 +9,9 @@
   },
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs",
@@ -20,6 +23,13 @@
     "export:static": "node tools/export-static-bundle.mjs",
     "walk-packet": "node tools/export-agent-walk-packet.mjs",
     "mcp": "node mcp-server.mjs",
+    "birth": "node runtime/scripts/birth-being.ts",
+    "conceive": "node runtime/scripts/conceive-being.ts",
+    "init-agent": "node runtime/scripts/init-agent.ts",
+    "spirit-record": "node runtime/scripts/spirit-record.ts",
+    "brain": "node runtime/src/brain-service.ts",
+    "chat": "node runtime/src/doors/cli.ts",
+    "mcp:runtime": "node runtime/src/doors/mcp-server.ts",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {

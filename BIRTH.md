@@ -75,5 +75,5 @@ In a single pass, `npm run birth`:
 ## Repositories & Contracts
 
 - **World Engine, JSON Schemas & Validator (Public):** `github.com/spirit-protocol/sol27` (`sol27-starter`)
-- **Sovereign Runtime & Conception CLI:** `sol27` (`scripts/conceive-being.ts`, `scripts/birth-being.ts`)
+- **Sovereign Runtime & Conception CLI:** `runtime/` (`runtime/scripts/conceive-being.ts`, `runtime/scripts/birth-being.ts`)
 - **Record Format:** `spirit-record/1.0` · **Spatial Layout Schema:** `cultural-agent.spatial/v1`
