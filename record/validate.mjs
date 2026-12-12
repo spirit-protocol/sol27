@@ -127,6 +127,12 @@ export function validateAgainstSchema(value, schema, { rootSchema = schema, path
     if (typeof schema.exclusiveMinimum === 'number' && value <= schema.exclusiveMinimum) {
       errors.push(`${path}: must be > ${schema.exclusiveMinimum}`)
     }
+    if (typeof schema.maximum === 'number' && value > schema.maximum) {
+      errors.push(`${path}: must be <= ${schema.maximum}`)
+    }
+    if (typeof schema.exclusiveMaximum === 'number' && value >= schema.exclusiveMaximum) {
+      errors.push(`${path}: must be < ${schema.exclusiveMaximum}`)
+    }
   }
 
   if (Array.isArray(value)) {

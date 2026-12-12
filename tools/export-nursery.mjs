@@ -16,8 +16,8 @@
 // Usage:
 //   node tools/export-nursery.mjs --records-dir ./nursery-records --out ./dist/nursery [--episodes ./episodes.jsonl] [--checkout-base https://...] [--allow-gestation-preview]
 //   node tools/export-nursery.mjs --records ./a-record,./b-record --out ./dist/nursery [--allow-gestation-preview]
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   envAllowsGestationPreview,
@@ -30,6 +30,8 @@ import {
 import { validateAgainstSchema } from '../record/validate.mjs'
 
 const AGENT_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const MAX_AGENT_ID_LEN = 64
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const OFFERS_SCHEMA = JSON.parse(
   readFileSync(resolve(import.meta.dirname, '../schemas/commerce-offers.schema.json'), 'utf8'),
 )
@@ -55,11 +57,43 @@ function esc(raw) {
     .replace(/'/g, '&#39;')
 }
 
-function readJsonSafe(filePath, fallback = null) {
-  if (!filePath || !existsSync(filePath)) return fallback
+/**
+ * Strictly reads a file confined inside `recordDir`. Refuses any symlink at any path
+ * component (folder or file) and verifies the resolved realpath stays inside `recordDir`.
+ * Returns `null` if the file (or an intermediate directory) does not exist.
+ */
+function readRecordFileStrict(recordDir, relSegments) {
+  const recordReal = realpathSync(recordDir)
+  let cur = recordReal
+  for (const seg of relSegments) {
+    cur = join(cur, seg)
+    if (!existsSync(cur)) {
+      // Check for dangling symlink before treating as absent
+      try {
+        if (lstatSync(cur).isSymbolicLink()) {
+          throw new Error(`Refusing symlinked path inside record: ${cur}`)
+        }
+      } catch (err) {
+        if (err?.message?.startsWith('Refusing symlinked')) throw err
+      }
+      return null
+    }
+    if (lstatSync(cur).isSymbolicLink()) {
+      throw new Error(`Refusing symlinked path inside record: ${cur}`)
+    }
+  }
+  const targetReal = realpathSync(cur)
+  if (!targetReal.startsWith(recordReal + sep)) {
+    throw new Error(`Refusing file outside record boundary: ${targetReal}`)
+  }
+  return readFileSync(targetReal, 'utf8')
+}
+
+function readRecordJsonStrict(recordDir, relSegments, fallback = null) {
+  const text = readRecordFileStrict(recordDir, relSegments)
+  if (text === null) return fallback
   try {
-    if (lstatSync(filePath).isSymbolicLink()) return fallback
-    return JSON.parse(readFileSync(filePath, 'utf8'))
+    return JSON.parse(text)
   } catch {
     return fallback
   }
@@ -102,8 +136,8 @@ export function formatOfferPrice(priceCents, currency = 'usd') {
  */
 export function aggregateEpisodeLog(rawInput, knownAgentIds = []) {
   const hasKnownFilter = Array.isArray(knownAgentIds) && knownAgentIds.length > 0
-  const knownSet = new Set(hasKnownFilter ? knownAgentIds.filter(Boolean) : [])
-  const byAgent = {}
+  const knownSet = new Set(hasKnownFilter ? knownAgentIds.filter((id) => id && !UNSAFE_KEYS.has(id)) : [])
+  const byAgent = Object.create(null)
   for (const id of knownSet) {
     byAgent[id] = ZERO_COUNTS()
   }
@@ -138,9 +172,9 @@ export function aggregateEpisodeLog(rawInput, knownAgentIds = []) {
   for (const ev of rows) {
     if (!ev || typeof ev !== 'object') continue
     const agentId = String(ev.agentId ?? ev.agent_id ?? ev.agent ?? '').trim()
-    if (!agentId) continue
+    if (!agentId || UNSAFE_KEYS.has(agentId)) continue
     if (hasKnownFilter && !knownSet.has(agentId)) continue
-    if (!byAgent[agentId]) byAgent[agentId] = ZERO_COUNTS()
+    if (!Object.prototype.hasOwnProperty.call(byAgent, agentId)) byAgent[agentId] = ZERO_COUNTS()
 
     const kind = String(ev.event ?? ev.type ?? ev.kind ?? '').trim().toLowerCase()
     const isStranger =
@@ -182,29 +216,22 @@ export function aggregateEpisodeLog(rawInput, knownAgentIds = []) {
 }
 
 function readSelfStatement(recordDir) {
-  const p = join(recordDir, 'self', 'page.md')
-  if (!existsSync(p)) return ''
-  try {
-    return readFileSync(p, 'utf8').trim()
-  } catch {
-    return ''
-  }
+  const text = readRecordFileStrict(recordDir, ['self', 'page.md'])
+  return text ? text.trim() : ''
 }
 
 function countPublicWorks(recordDir) {
-  const p = join(recordDir, 'works', 'works.jsonl')
-  if (!existsSync(p)) return 0
+  const text = readRecordFileStrict(recordDir, ['works', 'works.jsonl'])
+  if (!text) return 0
   let count = 0
-  try {
-    for (const line of readFileSync(p, 'utf8').split(/\r?\n/)) {
-      const t = line.trim()
-      if (!t) continue
-      try {
-        const row = JSON.parse(t)
-        if (row?.telling === 'public') count += 1
-      } catch { /* ignore */ }
-    }
-  } catch { /* ignore */ }
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim()
+    if (!t) continue
+    try {
+      const row = JSON.parse(t)
+      if (row?.telling === 'public') count += 1
+    } catch { /* ignore */ }
+  }
   return count
 }
 
@@ -549,11 +576,14 @@ export async function exportNursery({
   const isPreview = shelteredDirs.length > 0 && Boolean(allowGestationPreview)
 
   const seenAgentIds = new Set()
+  const perRecordEpisodeRows = []
   const beings = dirs.map((dir) => {
-    const agent = readJsonSafe(join(dir, 'agent.json'), {})
+    const agent = readRecordJsonStrict(dir, ['agent.json'], {})
     const agentId = String(agent.agentId ?? agent.id ?? basename(dir)).trim()
-    if (!AGENT_ID_RE.test(agentId)) {
-      throw new Error(`Invalid agentId "${agentId}" in ${basename(dir)}/agent.json: must match ^[a-z0-9]+(-[a-z0-9]+)*$.`)
+    if (!AGENT_ID_RE.test(agentId) || agentId.length > MAX_AGENT_ID_LEN) {
+      throw new Error(
+        `Invalid agentId "${agentId.slice(0, 80)}" in ${basename(dir)}/agent.json: must match ^[a-z0-9]+(-[a-z0-9]+)*$ and be <= ${MAX_AGENT_ID_LEN} chars.`,
+      )
     }
     if (seenAgentIds.has(agentId)) {
       throw new Error(`Duplicate agentId "${agentId}" across nursery records.`)
@@ -564,7 +594,7 @@ export async function exportNursery({
     const practiceSummary = String(agent.practiceSummary ?? agent.tagline ?? '').trim()
     const roleLabel = typeof agent.roleLabel === 'string' ? agent.roleLabel.trim() : ''
     const state = deriveBeingState(agent)
-    const offersDoc = readJsonSafe(join(dir, 'commerce', 'offers.json'), null)
+    const offersDoc = readRecordJsonStrict(dir, ['commerce', 'offers.json'], null)
     const docErrors = offersDoc && typeof offersDoc === 'object'
       ? validateAgainstSchema(offersDoc, OFFERS_SCHEMA)
       : []
@@ -579,6 +609,11 @@ export async function exportNursery({
     for (const o of rawOffers) {
       if (!o || typeof o !== 'object' || Array.isArray(o)) continue
       if (validateAgainstSchema(o, OFFER_ITEM_SCHEMA).length > 0) continue
+      const isActive = o.active !== false
+      const checkoutHref =
+        state === 'born' && isActive
+          ? resolveCheckoutHref(agentId, o, safeGlobalCheckoutBase, safeDocCheckoutBase)
+          : null
       offers.push({
         offerId: o.offerId,
         title: o.title,
@@ -588,12 +623,27 @@ export async function exportNursery({
         fulfilmentType: o.fulfilmentType,
         deliveryPromise: o.deliveryPromise,
         refundTerms: o.refundTerms,
-        active: o.active !== false,
+        active: isActive,
         ...(o.checkoutPath ? { checkoutPath: o.checkoutPath } : {}),
-        checkoutHref: resolveCheckoutHref(agentId, o, safeGlobalCheckoutBase, safeDocCheckoutBase),
+        checkoutHref,
       })
     }
     const primaryOffer = offers.find((o) => o.active) ?? offers[0] ?? null
+
+    // Read per-record commerce/episodes.jsonl strictly confined to `dir`, keeping ONLY rows matching this record's agentId
+    const recEpText = readRecordFileStrict(dir, ['commerce', 'episodes.jsonl'])
+    if (recEpText) {
+      for (const line of recEpText.split(/\r?\n/)) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        try {
+          const ev = JSON.parse(trimmed)
+          const evAgent = String(ev?.agentId ?? ev?.agent_id ?? ev?.agent ?? '').trim()
+          if (evAgent === agentId) perRecordEpisodeRows.push(ev)
+        } catch { /* skip malformed line */ }
+      }
+    }
+
     return {
       agentId,
       displayName,
@@ -605,11 +655,11 @@ export async function exportNursery({
       selfStatement: readSelfStatement(dir),
       offers,
       primaryOffer,
-      primaryCheckoutHref: primaryOffer?.checkoutHref ?? null,
+      primaryCheckoutHref: state === 'born' ? (primaryOffer?.checkoutHref ?? null) : null,
     }
   })
 
-  // Collect episode log rows from optional explicit episodes/episodesPath + per-record commerce/episodes.jsonl
+  // Collect episode log rows from optional explicit episodes/episodesPath + filtered per-record rows
   const episodeChunks = []
   if (episodes !== null) {
     if (Array.isArray(episodes)) episodeChunks.push(episodes.map((e) => JSON.stringify(e)).join('\n'))
@@ -617,11 +667,8 @@ export async function exportNursery({
   } else if (episodesPath && existsSync(episodesPath) && !lstatSync(episodesPath).isSymbolicLink()) {
     episodeChunks.push(readFileSync(episodesPath, 'utf8'))
   }
-  for (const dir of dirs) {
-    const recEp = join(dir, 'commerce', 'episodes.jsonl')
-    if (existsSync(recEp) && !lstatSync(recEp).isSymbolicLink()) {
-      episodeChunks.push(readFileSync(recEp, 'utf8'))
-    }
+  if (perRecordEpisodeRows.length > 0) {
+    episodeChunks.push(perRecordEpisodeRows.map((e) => JSON.stringify(e)).join('\n'))
   }
   const scoreboard = aggregateEpisodeLog(
     episodeChunks.join('\n'),
@@ -629,15 +676,36 @@ export async function exportNursery({
   )
 
   const absOut = resolve(outDir)
+  const priorManifestPath = join(absOut, 'api', 'nursery.json')
+  let priorBeingIds = []
+  if (existsSync(priorManifestPath)) {
+    try {
+      const prior = JSON.parse(readFileSync(priorManifestPath, 'utf8'))
+      if (Array.isArray(prior?.beings)) {
+        priorBeingIds = prior.beings
+          .map((b) => String(b?.agentId ?? '').trim())
+          .filter((id) => AGENT_ID_RE.test(id) && id.length <= MAX_AGENT_ID_LEN)
+      }
+    } catch { /* ignore */ }
+  }
+
   if (clean && existsSync(absOut)) {
     const entries = readdirSync(absOut)
-    if (entries.length > 0 && !existsSync(join(absOut, 'api', 'nursery.json'))) {
+    if (entries.length > 0 && !existsSync(priorManifestPath)) {
       throw new Error(`Refusing to clean non-empty directory "${absOut}" that does not appear to be a prior nursery export.`)
     }
     rmSync(absOut, { recursive: true, force: true })
   }
   mkdirSync(join(absOut, 'api'), { recursive: true })
   mkdirSync(join(absOut, 'rooms'), { recursive: true })
+
+  // Remove stale room folders created by an earlier export that are no longer in the current set
+  for (const oldId of priorBeingIds) {
+    if (!seenAgentIds.has(oldId)) {
+      const staleRoom = join(absOut, 'rooms', oldId)
+      if (existsSync(staleRoom)) rmSync(staleRoom, { recursive: true, force: true })
+    }
+  }
 
   // Index HTML
   writeFileSync(

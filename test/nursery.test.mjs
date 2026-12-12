@@ -255,3 +255,126 @@ test('nursery hardening: path traversal, duplicate agentId, script-injection URL
     rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('nursery pre-merge hardening: symlinked files/folders, conceived nursery.json null checkoutHref, cross-record episodes, __proto__ safety, agentId length & priceCents max, stale rooms cleanup', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-nursery-premerge-'))
+  try {
+    const outsideSecret = join(tmp, 'outside-secret.txt')
+    writeFileSync(outsideSecret, 'TOP_SECRET_OUTSIDE_RECORD')
+    const outsideDir = join(tmp, 'outside-dir')
+    mkdirSync(outsideDir, { recursive: true })
+    writeFileSync(join(outsideDir, 'page.md'), 'OUTSIDE_FOLDER_SECRET')
+    writeFileSync(join(outsideDir, 'offers.json'), readFileSync(join(NURSERY_FIXTURES, 'kestrel-index', 'commerce', 'offers.json')))
+
+    // 1a. Symlinked self/page.md refused before writing anything
+    const symFileRec = join(tmp, 'sym-file-rec')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), symFileRec, { recursive: true })
+    rmSync(join(symFileRec, 'self', 'page.md'))
+    symlinkSync(outsideSecret, join(symFileRec, 'self', 'page.md'))
+    const symFileOut = join(tmp, 'out-sym-file')
+    await assert.rejects(
+      () => exportNursery({ recordDirs: [symFileRec], outDir: symFileOut }),
+      /Refusing symlinked|outside record/i,
+    )
+    assert.equal(existsSync(symFileOut), false)
+
+    // 1b. Symlinked self/ folder refused
+    const symSelfDirRec = join(tmp, 'sym-self-dir-rec')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), symSelfDirRec, { recursive: true })
+    rmSync(join(symSelfDirRec, 'self'), { recursive: true })
+    symlinkSync(outsideDir, join(symSelfDirRec, 'self'))
+    await assert.rejects(
+      () => exportNursery({ recordDirs: [symSelfDirRec], outDir: join(tmp, 'out-sym-self-dir') }),
+      /Refusing symlinked|outside record/i,
+    )
+
+    // 1c. Symlinked commerce/ folder refused
+    const symCommDirRec = join(tmp, 'sym-comm-dir-rec')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), symCommDirRec, { recursive: true })
+    rmSync(join(symCommDirRec, 'commerce'), { recursive: true })
+    symlinkSync(outsideDir, join(symCommDirRec, 'commerce'))
+    await assert.rejects(
+      () => exportNursery({ recordDirs: [symCommDirRec], outDir: join(tmp, 'out-sym-comm-dir') }),
+      /Refusing symlinked|outside record/i,
+    )
+
+    // 2. api/nursery.json has null checkoutHref & primaryCheckoutHref for conceived beings even with checkoutBaseUrl
+    const previewOut = join(tmp, 'out-preview-json')
+    await exportNursery({
+      recordsDir: NURSERY_FIXTURES,
+      outDir: previewOut,
+      checkoutBaseUrl: 'https://checkout.example.test',
+      allowGestationPreview: true,
+    })
+    const nurseryJson = JSON.parse(readFileSync(join(previewOut, 'api', 'nursery.json'), 'utf8'))
+    const cedar = nurseryJson.beings.find((b) => b.agentId === 'cedar-brief')
+    const kestrel = nurseryJson.beings.find((b) => b.agentId === 'kestrel-index')
+    assert.equal(cedar.primaryCheckoutHref, null)
+    assert.equal(cedar.offers[0].checkoutHref, null)
+    assert.ok(kestrel.primaryCheckoutHref.startsWith('https://checkout.example.test/api/commerce/checkout?'))
+
+    // 3. Cross-record episode poisoning: Record A cannot credit Record B
+    const recA = join(tmp, 'rec-a')
+    const recB = join(tmp, 'rec-b')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), recA, { recursive: true })
+    cpSync(join(NURSERY_FIXTURES, 'slate-archive'), recB, { recursive: true })
+    writeFileSync(
+      join(recA, 'commerce', 'episodes.jsonl'),
+      JSON.stringify({ schema: 'sol27.episode/1', agentId: 'slate-archive', event: 'visit', stranger: true }) + '\n',
+    )
+    writeFileSync(join(recB, 'commerce', 'episodes.jsonl'), '')
+    const crossRes = await exportNursery({ recordDirs: [recA, recB], outDir: join(tmp, 'out-cross') })
+    assert.equal(crossRes.scoreboard.byAgent['slate-archive'].visits, 0, 'record A must not credit record B')
+
+    // 4. Prototype pollution safety on aggregateEpisodeLog without knownAgentIds
+    const protoSb = aggregateEpisodeLog([
+      { agentId: '__proto__', event: 'visit', stranger: true },
+      { agentId: 'constructor', event: 'visit', stranger: true },
+      { agentId: 'normal-agent', event: 'visit', stranger: true },
+    ])
+    assert.equal(({}).visits, undefined, 'Object.prototype must not be polluted')
+    assert.equal(Object.getPrototypeOf(protoSb.byAgent), null)
+    assert.equal(protoSb.byAgent['normal-agent'].visits, 1)
+    assert.equal(protoSb.totals.visits, 1)
+
+    // 5a. agentId > 64 chars refused before writing anything
+    const longIdRec = join(tmp, 'long-id-rec')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), longIdRec, { recursive: true })
+    const longAgent = JSON.parse(readFileSync(join(longIdRec, 'agent.json'), 'utf8'))
+    longAgent.agentId = 'a'.repeat(65)
+    writeFileSync(join(longIdRec, 'agent.json'), JSON.stringify(longAgent, null, 2))
+    const longOut = join(tmp, 'out-long-id')
+    await assert.rejects(
+      () => exportNursery({ recordDirs: [longIdRec], outDir: longOut }),
+      /Invalid agentId/i,
+    )
+    assert.equal(existsSync(longOut), false, 'overlong agentId must fail before writing index.html')
+
+    // 5b. priceCents exceeding schema maximum rejected by validateRecordDir and skipped by exporter
+    const hugePriceRec = join(tmp, 'huge-price-rec')
+    cpSync(join(NURSERY_FIXTURES, 'kestrel-index'), hugePriceRec, { recursive: true })
+    const hugeOffers = JSON.parse(readFileSync(join(hugePriceRec, 'commerce', 'offers.json'), 'utf8'))
+    hugeOffers.offers[0].priceCents = 1e300
+    writeFileSync(join(hugePriceRec, 'commerce', 'offers.json'), JSON.stringify(hugeOffers, null, 2))
+    const hugeVal = validateRecordDir(hugePriceRec)
+    assert.equal(hugeVal.ok, false)
+    const hugeRes = await exportNursery({ recordDirs: [hugePriceRec], outDir: join(tmp, 'out-huge-price') })
+    assert.equal(hugeRes.beings[0].offers.length, 0)
+
+    // 6. Re-export cleans stale room folders created by an earlier export
+    const reexportOut = join(tmp, 'out-reexport')
+    await exportNursery({
+      recordDirs: [join(NURSERY_FIXTURES, 'kestrel-index'), join(NURSERY_FIXTURES, 'slate-archive')],
+      outDir: reexportOut,
+    })
+    assert.equal(existsSync(join(reexportOut, 'rooms', 'slate-archive', 'index.html')), true)
+    await exportNursery({
+      recordDirs: [join(NURSERY_FIXTURES, 'kestrel-index')],
+      outDir: reexportOut,
+    })
+    assert.equal(existsSync(join(reexportOut, 'rooms', 'slate-archive')), false, 'stale room folder must be removed on re-export')
+    assert.equal(existsSync(join(reexportOut, 'rooms', 'kestrel-index', 'index.html')), true)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
