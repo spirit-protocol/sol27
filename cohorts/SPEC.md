@@ -76,6 +76,9 @@ npm run breed -- --manifest cohorts/cohort-01.json --out ./work/cohort-01 --open
 # Emit static landing pages, MCP configs, catalog JSON, and RSS feed
 npm run cohort:distribute -- --cohort-dir ./work/cohort-01 --out ./dist/cohort-01
 
+# Serve local multi-being shadow storefront (checkout, SSRF-safe intake, fulfillment queue, live scoreboard)
+npm run cohort:serve -- --cohort-dir ./work/cohort-01 --port 2790
+
 # Evaluate stranger revenue, retire zero-stranger siblings (archiving intact), and propose Gen 2
 npm run cohort:eval -- --cohort-dir ./work/cohort-01 --apply-retirements --propose-next ./work/cohort-02.json
 ```
