@@ -38,7 +38,9 @@ function main(): void {
         'Usage: npm run cohort:eval -- --cohort-dir <dir> [options]',
         'Options:',
         '  --affiliated <file>       Newline-separated sha256 hashes (or raw emails to hash) excluded as affiliated',
+        '  --include-shadow          Include shadow-simulator dry-run orders in evaluation',
         '  --apply-retirements       Execute Right-to-Retire archival for siblings with verdict=retire',
+        '  --force                   Allow --apply-retirements before fixed.windowDays has elapsed',
         '  --propose-next <file>     Write Generation N+1 mutated manifest JSON to <file>',
         '  --source-manifest <file>  Override source cohort manifest path for mutation',
         '  --json                    Print JSON output',
@@ -56,10 +58,15 @@ function main(): void {
   const report = evaluateCohort({
     cohortDir: path.resolve(cohortDir),
     affiliatedHashesPath: readFlag(argv, '--affiliated') ?? process.env.SOL27_AFFILIATED_HASHES_FILE ?? null,
+    includeShadow: hasFlag(argv, '--include-shadow'),
   })
 
   const retired = hasFlag(argv, '--apply-retirements')
-    ? applyCohortRetirements({ cohortDir: path.resolve(cohortDir), report })
+    ? applyCohortRetirements({
+        cohortDir: path.resolve(cohortDir),
+        report,
+        force: hasFlag(argv, '--force'),
+      })
     : []
 
   const nextOut = readFlag(argv, '--propose-next')

@@ -1,22 +1,23 @@
 /**
  * Pluggable Cohort Fulfillment Runner (`runtime/src/kernel/cohort-fulfillment-runner.ts`).
  *
- * Processes `queued` jobs from `<recordDir>/commerce/fulfillment-jobs.jsonl`, renders
- * Markdown + standalone XSS-escaped HTML deliverables under
- * `<recordDir>/commerce/deliverables/<orderId>.{md,html}`, computes SHA-256 provenance,
- * and marks each job `delivered` (appending a counts-only `order_delivered` episode to
- * `commerce/episodes.jsonl` with SLA compliance tracking).
+ * Writes Markdown + standalone XSS-escaped HTML deliverables into the stewards-only
+ * operational directory `<opsDir>/deliverables/<orderId>.{md,html}` (strictly outside the
+ * public Git `recordDir`), verifies symlink safety via `realpathSync` + `lstatSync` and
+ * atomic temp-file-and-rename writes, and appends `order_delivered` to `episodes.jsonl`.
  *
- * By default runs a deterministic offline/structured generator (zero network, zero API keys);
- * callers can supply a custom async `generate` function (e.g. wired to `speakWithFailover`).
+ * NOTE: The `.md` deliverable embeds validated intake text as plain Markdown; any downstream
+ * Markdown-to-HTML renderer MUST disable raw HTML or sanitize output. The `.html` artifact
+ * emitted here escapes all dynamic text strictly inside `<pre>`.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { loadCohortState, type CohortMemberState } from './cohort-fitness.ts'
+import { isSiblingRetired, loadCohortState, type CohortMemberState } from './cohort-fitness.ts'
 import {
   completeFulfillmentJob,
   readLatestFulfillmentJobs,
+  resolveOpsDir,
   type BuyerIntakePayload,
   type FulfillmentJobRow,
 } from './cohort-fulfillment.ts'
@@ -203,13 +204,36 @@ function renderDeliverableHtml(opts: {
 `
 }
 
-function assertSafeDeliverablePath(deliverablesDir: string, fileName: string): string {
-  const rootReal = path.resolve(deliverablesDir)
-  const target = path.resolve(rootReal, fileName)
-  if (!target.startsWith(rootReal + path.sep)) {
-    throw new Error(`Refusing deliverable write outside ${rootReal}`)
+function ensureRealNonSymlinkDir(baseDir: string, subDirName: string): string {
+  fs.mkdirSync(baseDir, { recursive: true })
+  const baseReal = fs.realpathSync(baseDir)
+  const target = path.join(baseReal, subDirName)
+  if (fs.existsSync(target)) {
+    if (fs.lstatSync(target).isSymbolicLink()) {
+      throw new Error(`Refusing symlinked deliverables directory: ${target}`)
+    }
+  } else {
+    fs.mkdirSync(target, { recursive: true })
   }
-  return target
+  const targetReal = fs.realpathSync(target)
+  if (!targetReal.startsWith(baseReal + path.sep)) {
+    throw new Error(`Deliverables directory escapes ops root: ${targetReal}`)
+  }
+  return targetReal
+}
+
+function writeAtomicNoSymlink(dirReal: string, fileName: string, content: string): string {
+  const dest = path.resolve(dirReal, fileName)
+  if (!dest.startsWith(dirReal + path.sep)) {
+    throw new Error(`Refusing deliverable write outside ${dirReal}`)
+  }
+  if (fs.existsSync(dest) && fs.lstatSync(dest).isSymbolicLink()) {
+    throw new Error(`Refusing to overwrite symlinked deliverable: ${dest}`)
+  }
+  const tmpFile = path.join(dirReal, `.tmp-${crypto.randomBytes(8).toString('hex')}-${fileName}`)
+  fs.writeFileSync(tmpFile, content, { encoding: 'utf8', flag: 'wx' })
+  fs.renameSync(tmpFile, dest)
+  return dest
 }
 
 export async function runCohortFulfillment(opts: FulfillCohortOptions): Promise<FulfillCohortResult> {
@@ -222,12 +246,13 @@ export async function runCohortFulfillment(opts: FulfillCohortOptions): Promise<
 
   for (const member of state.siblings) {
     if (opts.agentId && member.agentId !== opts.agentId) continue
-    if (member.status === 'retired' && !opts.includeRetired) {
+    if (isSiblingRetired(member) && !opts.includeRetired) {
       skippedRetiredSiblings++
       continue
     }
 
-    const jobs = [...readLatestFulfillmentJobs(member.recordDir).values()]
+    const opsDir = resolveOpsDir(member.recordDir, member.opsDir)
+    const jobs = [...readLatestFulfillmentJobs(member.recordDir, opsDir).values()]
     for (const job of jobs) {
       if (job.status === 'delivered') {
         skippedAlreadyDelivered++
@@ -250,13 +275,8 @@ export async function runCohortFulfillment(opts: FulfillCohortOptions): Promise<
         intake: job.intake,
       })
 
-      const deliverablesDir = path.join(member.recordDir, 'commerce', 'deliverables')
-      fs.mkdirSync(deliverablesDir, { recursive: true })
-
-      const mdPath = assertSafeDeliverablePath(deliverablesDir, `${job.orderId}.md`)
-      const htmlPath = assertSafeDeliverablePath(deliverablesDir, `${job.orderId}.html`)
+      const deliverablesDir = ensureRealNonSymlinkDir(opsDir, 'deliverables')
       const sha256 = crypto.createHash('sha256').update(generated.markdown, 'utf8').digest('hex')
-
       const html = renderDeliverableHtml({
         title: generated.title,
         member,
@@ -266,12 +286,13 @@ export async function runCohortFulfillment(opts: FulfillCohortOptions): Promise<
         sha256,
       })
 
-      fs.writeFileSync(mdPath, generated.markdown, 'utf8')
-      fs.writeFileSync(htmlPath, html, 'utf8')
+      const mdPath = writeAtomicNoSymlink(deliverablesDir, `${job.orderId}.md`, generated.markdown)
+      const htmlPath = writeAtomicNoSymlink(deliverablesDir, `${job.orderId}.html`, html)
 
-      const artifactRef = `commerce/deliverables/${job.orderId}.html`
-      const completed = completeFulfillmentJob({
+      const artifactRef = `ops/deliverables/${job.orderId}.html`
+      const { job: completed } = completeFulfillmentJob({
         recordDir: member.recordDir,
+        opsDir,
         orderId: job.orderId,
         artifactRef,
         deliveryNote: `sha256:${sha256}`,

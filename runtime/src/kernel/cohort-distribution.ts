@@ -16,7 +16,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { loadCohortState, type CohortMemberState } from './cohort-fitness.ts'
+import { isSiblingRetired, loadCohortState, type CohortMemberState } from './cohort-fitness.ts'
 
 export interface EmitDistributionOptions {
   cohortDir: string
@@ -44,7 +44,9 @@ function escapeHtml(raw: unknown): string {
 }
 
 function escapeXml(raw: unknown): string {
-  return escapeHtml(raw)
+  // Strip XML 1.0 illegal control characters before entity-escaping
+  const cleaned = String(raw ?? '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+  return escapeHtml(cleaned)
 }
 
 function safeHttpOrigin(raw: string): string {
@@ -187,18 +189,21 @@ export function emitCohortDistribution(opts: EmitDistributionOptions): EmitDistr
   const indexCards: string[] = []
 
   for (const member of state.siblings) {
-    if (!opts.includeRetired && member.status === 'retired') continue
+    const retired = isSiblingRetired(member)
+    if (!opts.includeRetired && retired) continue
     const offer = readOfferFromRecord(member, defaultCheckoutPath)
     const siblingOut = path.join(outDir, 'siblings', member.agentId)
     fs.mkdirSync(siblingOut, { recursive: true })
 
-    const checkoutUrl = `${checkoutOrigin}${offer.checkoutPath}`
+    const checkoutUrl = offer.checkoutPath.startsWith('/beings/')
+      ? `${checkoutOrigin}${offer.checkoutPath}`
+      : `${checkoutOrigin}/beings/${member.agentId}${offer.checkoutPath}`
     const landingUrl = `${publicBase}/siblings/${member.agentId}/index.html`
 
     const html = renderSiblingHtml({
       cohortId: state.cohortId,
       generation: state.generation,
-      member,
+      member: { ...member, status: retired ? 'retired' : member.status },
       offer,
       checkoutUrl,
     })

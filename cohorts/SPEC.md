@@ -34,7 +34,8 @@ cohorts/cohort-01.json (sol27.cohort/v1)
    • Emits machine-readable catalog (catalog.json), RSS 2.0 feed (feed.xml), and cohort index.html
    • Strict HTML/XML escaping + URL scheme validation (http/https only)
         │
-        ▼  (External traffic + verified payment webhooks write commerce/episodes.jsonl)
+        ▼  (Verified payment webhooks write `verifiedBy: "stripe-webhook" | "x402-facilitator"`
+            episodes; this branch ships the shadow dry-run router + provenance contract only)
         ▼  npm run cohort:eval -- --cohort-dir ./work/cohort-01 [--apply-retirements] [--propose-next]
 3. FITNESS, RETIREMENT & GEN N+1 MUTATION (runtime/src/kernel/cohort-fitness.ts)
    • Reads each sibling's commerce/episodes.jsonl (sol27.episode/1)

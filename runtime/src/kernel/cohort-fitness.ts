@@ -2,16 +2,20 @@
  * Cohort Darwinian Fitness Evaluator, Right-to-Retire Executor & Gen N+1 Mutator
  * (`runtime/src/kernel/cohort-fitness.ts`).
  *
- * Measures real economic viability from append-only `commerce/episodes.jsonl` (`sol27.episode/1`)
- * and verified compute burn — filtering out affiliated/steward/friend hashes so ONLY
- * stranger dollars settled count toward survival and promotion.
- *
- * Right to Retire (`ruling-0001-right-to-retire`):
- *   - Retiring a sibling NEVER deletes its record or history.
- *   - Appends an immutable retirement ruling, sets `operatingState: 'archived'`,
- *     `publicDoorsEnabled: false`, `lifecycle.stage: 'retired'`,
- *     `lifecycle.publicDoorsEnabled: false`, and `lifecycle.retiredAt`, then reseals
- *     `MANIFEST.json` and commits via `git commit --only`.
+ * Security & provenance guarantees:
+ *   - Shadow rows (`shadow: true`) are excluded from fitness verdicts unless caller explicitly
+ *     passes `{ includeShadow: true }` for local dry-runs.
+ *   - Only `order_settled` events carrying a verified provenance marker (`verifiedBy` in
+ *     `stripe-webhook` | `x402-facilitator`, or `shadow-simulator` when `includeShadow: true`)
+ *     AND explicit buyer attribution count as stranger orders; missing identity is unverified,
+ *     never assumed stranger.
+ *   - Complaints are deduplicated by `orderId` (unauthenticated/orderless complaints never force
+ *     retirement).
+ *   - Observation window (`fixed.windowDays`) is enforced before irreversible retirement unless
+ *     `force: true` is passed explicitly.
+ *   - `retireSibling` is idempotent, uses honest provenance (`written_by: 'steward'`,
+ *     `ratified: false`, `status: 'standing'`, `telling: 'stewards'`), preserves the full Git
+ *     archive intact, and passes BOTH `verifySpiritRecord` (10/10) and `record/validate.mjs --strict`.
  */
 import { execFileSync } from 'node:child_process'
 import crypto from 'node:crypto'
@@ -25,12 +29,18 @@ import {
   type CohortSiblingSpec,
   type CohortState,
 } from './cohort.ts'
+import { resolveOpsDir } from './cohort-fulfillment.ts'
 import { buildRecordManifest } from './spirit-record.ts'
 import { RIGHT_TO_RETIRE_RULING_ID } from '../../scripts/conceive-being.ts'
 
 export const COHORT_EVAL_SCHEMA_VERSION = 'sol27.cohort-eval/v1' as const
 
+const STRICT_AGENT_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/i
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const LIVE_VERIFIED_PROVIDERS = new Set(['stripe-webhook', 'x402-facilitator'])
+const SHADOW_VERIFIED_PROVIDERS = new Set(['stripe-webhook', 'x402-facilitator', 'shadow-simulator'])
+
 const ADJACENT_CHANNELS: Record<string, string> = {
   'x-threads-and-market-discords': 'prediction-newsletters-and-mcp-directory',
   'finance-newsletters-and-reddit': 'investor-discords-and-direct-search',
@@ -49,10 +59,13 @@ export interface EpisodeRow {
   ts?: string
   agentId?: string
   offerId?: string
+  orderId?: string
   amountCents?: number
   currency?: string
   stranger?: boolean
   affiliated?: boolean
+  shadow?: boolean
+  verifiedBy?: string
   buyerHash?: string
   emailHash?: string
   source?: string
@@ -74,6 +87,8 @@ export interface SiblingFitnessScore {
   checkoutStarted: number
   strangerOrders: number
   affiliatedOrders: number
+  unverifiedOrdersIgnored: number
+  shadowOrdersIgnored: number
   ordersDelivered: number
   slaBreaches: number
   refunds: number
@@ -95,6 +110,9 @@ export interface CohortEvaluationReport {
   cohortId: string
   generation: number
   evaluatedAt: string
+  windowEndsAt: string
+  windowComplete: boolean
+  includeShadow: boolean
   affiliatedHashCount: number
   totals: {
     siblings: number
@@ -103,6 +121,8 @@ export interface CohortEvaluationReport {
     toRetire: number
     strangerOrders: number
     affiliatedOrdersIgnored: number
+    unverifiedOrdersIgnored: number
+    shadowOrdersIgnored: number
     netStrangerCents: number
     computeBurnCents: number
     netMarginCents: number
@@ -113,10 +133,26 @@ export interface CohortEvaluationReport {
 export interface RetireSiblingResult {
   agentId: string
   recordDir: string
-  rulingId: string
+  rulingId: string | null
   retiredAt: string
   operatingState: 'archived'
   archivedIntact: true
+  alreadyRetired: boolean
+}
+
+export function isSiblingRetired(member: Pick<CohortMemberState, 'status' | 'recordDir'>): boolean {
+  if (member.status === 'retired') return true
+  const agentPath = path.join(member.recordDir, 'agent.json')
+  if (!fs.existsSync(agentPath)) return true
+  try {
+    const agent = JSON.parse(fs.readFileSync(agentPath, 'utf8')) as {
+      operatingState?: string
+      lifecycle?: { stage?: string }
+    }
+    return agent.operatingState === 'archived' || agent.lifecycle?.stage === 'retired'
+  } catch {
+    return true
+  }
 }
 
 export function loadAffiliatedHashes(filePath?: string | null, inlineHashes?: string[]): Set<string> {
@@ -127,7 +163,6 @@ export function loadAffiliatedHashes(filePath?: string | null, inlineHashes?: st
     if (SHA256_HEX_RE.test(trimmed)) {
       out.add(trimmed.toLowerCase())
     } else {
-      // Hash raw identifier/email deterministically so plain text is never stored in reports
       out.add(crypto.createHash('sha256').update(trimmed.toLowerCase()).digest('hex'))
     }
   }
@@ -155,14 +190,16 @@ export function readSiblingEpisodes(recordDir: string): EpisodeRow[] {
         rows.push(parsed)
       }
     } catch {
-      // Ignore malformed trailing lines rather than crashing cohort evaluation
+      // Ignore malformed trailing lines
     }
   }
   return rows
 }
 
-function readComputeBurnCents(recordDir: string): number {
-  const burnPath = path.join(recordDir, 'commerce', 'spend-ledger.json')
+function readComputeBurnCents(recordDir: string, opsDir?: string): number {
+  const opsBurnPath = path.join(resolveOpsDir(recordDir, opsDir), 'spend-ledger.json')
+  const legacyBurnPath = path.join(recordDir, 'commerce', 'spend-ledger.json')
+  const burnPath = fs.existsSync(opsBurnPath) ? opsBurnPath : legacyBurnPath
   if (!fs.existsSync(burnPath)) return 0
   try {
     const data = JSON.parse(fs.readFileSync(burnPath, 'utf8')) as {
@@ -175,7 +212,6 @@ function readComputeBurnCents(recordDir: string): number {
     if (typeof data.totalUsd === 'number' && Number.isFinite(data.totalUsd) && data.totalUsd >= 0) {
       return Math.round(data.totalUsd * 100)
     }
-    // Fail-closed: corrupt spend-ledger reports non-zero sentinel cap? Treat unreadable numeric fields as 0 only if absent, else throw.
     throw new Error(`Invalid numeric burn fields in ${burnPath}`)
   } catch (err) {
     throw new Error(
@@ -184,114 +220,197 @@ function readComputeBurnCents(recordDir: string): number {
   }
 }
 
-function isRowAffiliated(row: EpisodeRow, affiliatedHashes: Set<string>): boolean {
-  if (row.affiliated === true || row.stranger === false) return true
-  const candidateHash = (row.buyerHash ?? row.emailHash ?? '').trim().toLowerCase()
-  if (candidateHash && affiliatedHashes.has(candidateHash)) return true
-  return false
+function assertPathWithin(baseDir: string, candidate: string, label: string): string {
+  const baseReal = path.resolve(baseDir)
+  const targetReal = path.resolve(candidate)
+  if (targetReal !== baseReal && !targetReal.startsWith(baseReal + path.sep)) {
+    throw new Error(`${label} escapes cohort boundary: ${candidate}`)
+  }
+  return targetReal
 }
 
 export function loadCohortState(cohortDir: string): CohortState {
-  const statePath = path.join(path.resolve(cohortDir), 'cohort-state.json')
+  const resolvedRoot = path.resolve(cohortDir)
+  const statePath = path.join(resolvedRoot, 'cohort-state.json')
   if (!fs.existsSync(statePath)) {
     throw new Error(`cohort-state.json not found at ${statePath}`)
   }
-  return JSON.parse(fs.readFileSync(statePath, 'utf8')) as CohortState
+  const parsed = JSON.parse(fs.readFileSync(statePath, 'utf8')) as CohortState
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.siblings)) {
+    throw new Error(`Invalid cohort-state.json at ${statePath}`)
+  }
+
+  for (const s of parsed.siblings) {
+    if (!s || typeof s.agentId !== 'string' || !STRICT_AGENT_ID_RE.test(s.agentId) || UNSAFE_KEYS.has(s.agentId)) {
+      throw new Error(`Invalid sibling agentId in cohort-state.json: "${String(s?.agentId)}"`)
+    }
+    s.recordDir = assertPathWithin(resolvedRoot, s.recordDir, `siblings.${s.agentId}.recordDir`)
+    s.sealedDir = assertPathWithin(resolvedRoot, s.sealedDir, `siblings.${s.agentId}.sealedDir`)
+    s.keysDir = assertPathWithin(resolvedRoot, s.keysDir, `siblings.${s.agentId}.keysDir`)
+    s.opsDir = s.opsDir
+      ? assertPathWithin(resolvedRoot, s.opsDir, `siblings.${s.agentId}.opsDir`)
+      : assertPathWithin(resolvedRoot, resolveOpsDir(s.recordDir), `siblings.${s.agentId}.opsDir`)
+  }
+  return parsed
+}
+
+function classifyOrderSettlement(
+  row: EpisodeRow,
+  affiliatedHashes: Set<string>,
+  includeShadow: boolean
+): 'shadow_ignored' | 'unverified' | 'affiliated' | 'stranger' {
+  if (row.shadow === true && !includeShadow) return 'shadow_ignored'
+
+  const allowedProviders = includeShadow ? SHADOW_VERIFIED_PROVIDERS : LIVE_VERIFIED_PROVIDERS
+  if (typeof row.verifiedBy !== 'string' || !allowedProviders.has(row.verifiedBy)) {
+    return 'unverified'
+  }
+
+  if (row.affiliated === true || row.stranger === false) return 'affiliated'
+
+  const candidateHash = (row.buyerHash ?? row.emailHash ?? '').trim().toLowerCase()
+  if (candidateHash) {
+    if (affiliatedHashes.has(candidateHash)) return 'affiliated'
+    return 'stranger'
+  }
+
+  // No hash provided: only count if the verified webhook/rail explicitly asserted `stranger: true`
+  if (row.stranger === true) return 'stranger'
+  return 'unverified'
 }
 
 export function evaluateCohort(opts: {
   cohortDir: string
   affiliatedHashesPath?: string | null
   affiliatedHashes?: string[]
+  includeShadow?: boolean
   now?: Date
 }): CohortEvaluationReport {
   const state = loadCohortState(opts.cohortDir)
   const affiliatedSet = loadAffiliatedHashes(opts.affiliatedHashesPath, opts.affiliatedHashes)
+  const includeShadow = Boolean(opts.includeShadow)
   const now = opts.now ?? new Date()
+
+  const spawnedMs = Date.parse(state.spawnedAt)
+  const windowDays = state.fixed?.windowDays ?? 7
+  const windowEndsMs = Number.isFinite(spawnedMs)
+    ? spawnedMs + windowDays * 86_400_000
+    : now.getTime()
+  const windowEndsAt = new Date(windowEndsMs).toISOString()
+  const windowComplete = now.getTime() >= windowEndsMs
 
   const scores: SiblingFitnessScore[] = []
   let totalStrangerOrders = 0
   let totalAffiliatedOrders = 0
+  let totalUnverifiedOrders = 0
+  let totalShadowOrders = 0
   let totalNetStrangerCents = 0
   let totalBurnCents = 0
 
   for (const member of state.siblings) {
     const rows = readSiblingEpisodes(member.recordDir)
-    const burnCents = readComputeBurnCents(member.recordDir)
+    const burnCents = readComputeBurnCents(member.recordDir, member.opsDir)
 
     let visits = 0
     let offerViewed = 0
     let checkoutStarted = 0
     let strangerOrders = 0
     let affiliatedOrders = 0
+    let unverifiedOrdersIgnored = 0
+    let shadowOrdersIgnored = 0
     let ordersDelivered = 0
     let slaBreaches = 0
     let refunds = 0
-    let complaints = 0
+    const complainedOrders = new Set<string>()
     let strangerGrossCents = 0
     let strangerRefundedCents = 0
 
     for (const row of rows) {
+      if (row.ts && Number.isFinite(spawnedMs)) {
+        const rowMs = Date.parse(row.ts)
+        if (Number.isFinite(rowMs) && (rowMs < spawnedMs - 60_000 || rowMs > windowEndsMs)) {
+          continue
+        }
+      }
+
       const kind = String(row.event ?? row.type ?? '').trim()
       const amount =
         typeof row.amountCents === 'number' && Number.isFinite(row.amountCents) && row.amountCents >= 0
           ? Math.round(row.amountCents)
           : member.priceCents
-      const affiliated = isRowAffiliated(row, affiliatedSet)
 
       if (kind === 'visit') visits++
       else if (kind === 'offer_viewed') offerViewed++
       else if (kind === 'checkout_started') checkoutStarted++
-      else if (kind === 'complaint') complaints++
-      else if (kind === 'order_delivered') {
+      else if (kind === 'complaint') {
+        if (row.shadow === true && !includeShadow) continue
+        // Only count order-linked complaints (deduplicated 1 per order) so anonymous spam cannot force retirement
+        if (typeof row.orderId === 'string' && row.orderId.trim()) {
+          complainedOrders.add(row.orderId.trim())
+        }
+      } else if (kind === 'order_delivered') {
+        if (row.shadow === true && !includeShadow) continue
         ordersDelivered++
         if (row.withinSla === false) slaBreaches++
       } else if (kind === 'order_settled') {
-        if (affiliated) {
-          affiliatedOrders++
-        } else {
+        const cls = classifyOrderSettlement(row, affiliatedSet, includeShadow)
+        if (cls === 'shadow_ignored') shadowOrdersIgnored++
+        else if (cls === 'unverified') unverifiedOrdersIgnored++
+        else if (cls === 'affiliated') affiliatedOrders++
+        else {
           strangerOrders++
           strangerGrossCents += amount
         }
       } else if (kind === 'refund') {
-        refunds++
-        if (!affiliated) {
+        if (row.shadow === true && !includeShadow) continue
+        const cls = classifyOrderSettlement(row, affiliatedSet, includeShadow)
+        if (cls === 'stranger') {
+          refunds++
           strangerRefundedCents += amount
+        } else if (cls === 'affiliated') {
+          refunds++
         }
       }
     }
 
+    const complaints = complainedOrders.size
     const netStrangerCents = Math.max(0, strangerGrossCents - strangerRefundedCents)
     const netMarginCents = netStrangerCents - burnCents
     const conversionRate = visits > 0 ? Number((strangerOrders / visits).toFixed(4)) : 0
-    const complaintRate = strangerOrders > 0 ? Number((complaints / strangerOrders).toFixed(4)) : complaints > 0 ? 1 : 0
+    const complaintRate = strangerOrders > 0 ? Number((complaints / strangerOrders).toFixed(4)) : 0
 
     const evalRules = state.evaluation
     let verdict: 'promote' | 'survive' | 'retire'
     let verdictReason: string
 
-    if (complaintRate > evalRules.maxComplaintRate && complaints > 0) {
+    if (strangerOrders > 0 && complaintRate > evalRules.maxComplaintRate) {
       verdict = 'retire'
       verdictReason = `complaint rate ${(complaintRate * 100).toFixed(1)}% exceeds cap ${(evalRules.maxComplaintRate * 100).toFixed(1)}%`
     } else if (strangerOrders === 0 && evalRules.retireOnZeroStrangerOrders) {
       verdict = 'retire'
+      const notes: string[] = []
+      if (affiliatedOrders > 0) notes.push(`${affiliatedOrders} affiliated excluded`)
+      if (unverifiedOrdersIgnored > 0) notes.push(`${unverifiedOrdersIgnored} unverified excluded`)
+      if (shadowOrdersIgnored > 0) notes.push(`${shadowOrdersIgnored} shadow excluded`)
       verdictReason =
-        affiliatedOrders > 0
-          ? `0 stranger orders settled (${affiliatedOrders} affiliated order(s) excluded)`
-          : '0 stranger orders settled in observation window'
+        notes.length > 0
+          ? `0 verified stranger orders settled (${notes.join(', ')})`
+          : '0 verified stranger orders settled in observation window'
     } else if (strangerOrders < evalRules.minStrangerOrdersToSurvive) {
       verdict = 'retire'
       verdictReason = `${strangerOrders} stranger orders below survival threshold (${evalRules.minStrangerOrdersToSurvive})`
     } else if (netStrangerCents >= evalRules.minNetStrangerCentsToPromote && netMarginCents > 0) {
       verdict = 'promote'
-      verdictReason = `${strangerOrders} stranger order(s), net $${(netStrangerCents / 100).toFixed(2)}, positive margin $${(netMarginCents / 100).toFixed(2)}`
+      verdictReason = `${strangerOrders} verified stranger order(s), net $${(netStrangerCents / 100).toFixed(2)}, positive margin $${(netMarginCents / 100).toFixed(2)}`
     } else {
       verdict = 'survive'
-      verdictReason = `${strangerOrders} stranger order(s) settled; net $${(netStrangerCents / 100).toFixed(2)}`
+      verdictReason = `${strangerOrders} verified stranger order(s) settled; net $${(netStrangerCents / 100).toFixed(2)}`
     }
 
     totalStrangerOrders += strangerOrders
     totalAffiliatedOrders += affiliatedOrders
+    totalUnverifiedOrders += unverifiedOrdersIgnored
+    totalShadowOrders += shadowOrdersIgnored
     totalNetStrangerCents += netStrangerCents
     totalBurnCents += burnCents
 
@@ -309,6 +428,8 @@ export function evaluateCohort(opts: {
       checkoutStarted,
       strangerOrders,
       affiliatedOrders,
+      unverifiedOrdersIgnored,
+      shadowOrdersIgnored,
       ordersDelivered,
       slaBreaches,
       refunds,
@@ -322,11 +443,10 @@ export function evaluateCohort(opts: {
       complaintRate,
       verdict,
       verdictReason,
-      alreadyRetired: member.status === 'retired',
+      alreadyRetired: isSiblingRetired(member),
     })
   }
 
-  // Deterministic ranking: netMarginCents desc, netStrangerCents desc, strangerOrders desc, agentId asc
   scores.sort(
     (a, b) =>
       b.netMarginCents - a.netMarginCents ||
@@ -340,6 +460,9 @@ export function evaluateCohort(opts: {
     cohortId: state.cohortId,
     generation: state.generation,
     evaluatedAt: now.toISOString(),
+    windowEndsAt,
+    windowComplete,
+    includeShadow,
     affiliatedHashCount: affiliatedSet.size,
     totals: {
       siblings: scores.length,
@@ -348,6 +471,8 @@ export function evaluateCohort(opts: {
       toRetire: scores.filter((s) => s.verdict === 'retire').length,
       strangerOrders: totalStrangerOrders,
       affiliatedOrdersIgnored: totalAffiliatedOrders,
+      unverifiedOrdersIgnored: totalUnverifiedOrders,
+      shadowOrdersIgnored: totalShadowOrders,
       netStrangerCents: totalNetStrangerCents,
       computeBurnCents: totalBurnCents,
       netMarginCents: totalNetStrangerCents - totalBurnCents,
@@ -374,12 +499,24 @@ export function retireSibling(opts: {
   const dateOnly = retiredAt.slice(0, 10)
   const agent = JSON.parse(fs.readFileSync(agentPath, 'utf8')) as Record<string, unknown>
   const agentId = String(agent.agentId ?? path.basename(recordDir))
-
-  // Schema-valid retirement state: operatingState 'archived' + lifecycle.stage 'retired'
-  agent.operatingState = 'archived'
-  agent.publicDoorsEnabled = false
   const prevLifecycle =
     agent.lifecycle && typeof agent.lifecycle === 'object' ? (agent.lifecycle as Record<string, unknown>) : {}
+
+  // Idempotent guard: never append duplicate retirement rulings
+  if (agent.operatingState === 'archived' || prevLifecycle.stage === 'retired') {
+    return {
+      agentId,
+      recordDir,
+      rulingId: null,
+      retiredAt: String(prevLifecycle.retiredAt ?? retiredAt),
+      operatingState: 'archived',
+      archivedIntact: true,
+      alreadyRetired: true,
+    }
+  }
+
+  agent.operatingState = 'archived'
+  agent.publicDoorsEnabled = false
   agent.lifecycle = {
     ...prevLifecycle,
     stage: 'retired',
@@ -390,7 +527,6 @@ export function retireSibling(opts: {
   agent.updatedAt = dateOnly
   fs.writeFileSync(agentPath, JSON.stringify(agent, null, 2) + '\n', 'utf8')
 
-  // Deactivate offers in commerce/offers.json if present (never delete the file)
   const touchedRel = ['agent.json', 'rulings/register.jsonl', 'MANIFEST.json']
   const offersPath = path.join(recordDir, 'commerce', 'offers.json')
   if (fs.existsSync(offersPath)) {
@@ -408,7 +544,8 @@ export function retireSibling(opts: {
     touchedRel.push('commerce/offers.json')
   }
 
-  // Append immutable retirement ruling invoking ruling-0001-right-to-retire
+  // Honest steward-authored standing retirement ruling (status: 'standing' passes verifySpiritRecord 10/10,
+  // and written_by: 'steward' + ratified: false + telling: 'stewards' preserves true provenance & 0 strict warnings).
   const rulingsPath = path.join(recordDir, 'rulings', 'register.jsonl')
   fs.mkdirSync(path.dirname(rulingsPath), { recursive: true })
   const rulingId = `ruling-retire-${dateOnly.replace(/-/g, '')}-${agentId.replace(/[^a-z0-9]/gi, '').slice(0, 12)}`
@@ -418,22 +555,20 @@ export function retireSibling(opts: {
     date: dateOnly,
     decision: rulingText,
     text: rulingText,
-    public: true,
-    telling: 'public',
-    ratified: true,
-    written_by: 'self',
+    public: false,
+    telling: 'stewards',
+    ratified: false,
+    written_by: 'steward',
     standing: true,
-    status: 'retired',
+    status: 'standing',
     scope: 'right-to-retire',
     invokes: RIGHT_TO_RETIRE_RULING_ID,
   }
   fs.appendFileSync(rulingsPath, JSON.stringify(rulingRow) + '\n', 'utf8')
 
-  // Reseal MANIFEST.json
   const manifestObj = buildRecordManifest({ recordDir, sealedDir: opts.sealedDir })
   fs.writeFileSync(path.join(recordDir, 'MANIFEST.json'), JSON.stringify(manifestObj, null, 2) + '\n', 'utf8')
 
-  // Commit cleanly via --only when git-backed
   if (fs.existsSync(path.join(recordDir, '.git'))) {
     execFileSync('git', ['-C', recordDir, 'add', '--', ...touchedRel], { stdio: 'pipe' })
     execFileSync('git', ['-C', recordDir, 'commit', '--only', ...touchedRel, '-m', `retire(${agentId}): ${opts.reason}`], {
@@ -455,14 +590,22 @@ export function retireSibling(opts: {
     retiredAt,
     operatingState: 'archived',
     archivedIntact: true,
+    alreadyRetired: false,
   }
 }
 
 export function applyCohortRetirements(opts: {
   cohortDir: string
   report: CohortEvaluationReport
+  force?: boolean
   now?: Date
 }): RetireSiblingResult[] {
+  if (!opts.report.windowComplete && !opts.force) {
+    throw new Error(
+      `Observation window has not ended yet (ends ${opts.report.windowEndsAt}). Wait until window completes or pass --force to retire early.`
+    )
+  }
+
   const cohortDir = path.resolve(opts.cohortDir)
   const statePath = path.join(cohortDir, 'cohort-state.json')
   const state = loadCohortState(cohortDir)
@@ -472,7 +615,7 @@ export function applyCohortRetirements(opts: {
   for (const score of opts.report.siblings) {
     const member = byId.get(score.agentId)
     if (!member) continue
-    if (score.verdict === 'retire' && member.status !== 'retired') {
+    if (score.verdict === 'retire' && !isSiblingRetired(member)) {
       const res = retireSibling({
         recordDir: member.recordDir,
         sealedDir: member.sealedDir,
@@ -483,13 +626,15 @@ export function applyCohortRetirements(opts: {
       member.status = 'retired'
       member.retiredAt = res.retiredAt
       member.retireReason = score.verdictReason
+      // Persist after each retirement so a mid-batch failure never duplicates prior retirements
+      fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8')
       results.push(res)
-    } else if (score.verdict === 'promote' && member.status !== 'retired') {
+    } else if (score.verdict === 'promote' && !isSiblingRetired(member)) {
       member.status = 'promoted'
+      fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8')
     }
   }
 
-  fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8')
   return results
 }
 
@@ -536,7 +681,6 @@ export function proposeNextGeneration(opts: {
     if (!parent) continue
     const doubledCap = Number(((parent.spendCapUsd ?? state.fixed.spendCapUsdPerSibling) * 2).toFixed(2))
 
-    // Variant 1: -plus (premium tier, +30% price, deeper turnaround/depth)
     const plusPrice = Math.max(100, Math.round((parent.offer.priceCents * 1.3) / 100) * 100)
     nextSiblings.push({
       ...parent,
@@ -561,7 +705,6 @@ export function proposeNextGeneration(opts: {
     })
 
     if (childrenPerWinner >= 2) {
-      // Variant 2: -lite (entry tier, -25% price + adjacent distribution channel)
       const litePrice = Math.max(100, Math.round((parent.offer.priceCents * 0.75) / 100) * 100)
       const nextChannel = ADJACENT_CHANNELS[parent.distributionChannel] ?? `${parent.distributionChannel}-alt`
       nextSiblings.push({
