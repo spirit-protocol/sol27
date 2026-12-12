@@ -18,7 +18,7 @@
 //   node tools/export-showcase.mjs --out ./dist/showcase [--retrospective-url https://...] [--allow-gestation-preview]
 //   node tools/export-showcase.mjs --out ./dist/showcase --allow-gestation-preview --serve [--port 4842]
 import http from 'node:http'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { exportNursery } from './export-nursery.mjs'
@@ -286,9 +286,9 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
             ${
               retroUrl
                 ? `<a class="btn primary" href="${esc(retroUrl)}" target="_blank" rel="noopener noreferrer">Open Museum ↗</a>
-                   <button type="button" class="btn" onclick="probePreset('${esc(retroUrl)}')">Validate</button>`
+                   <button type="button" class="btn" data-probe-url="${esc(retroUrl)}">Validate</button>`
                 : `<span class="btn primary">Run: npm run dev (:4838)</span>
-                   <button type="button" class="btn" onclick="probePreset('http://127.0.0.1:4838')">Validate Local</button>`
+                   <button type="button" class="btn" data-probe-url="http://127.0.0.1:4838">Validate Local</button>`
             }
           </div>
         </article>
@@ -356,13 +356,13 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
           Paste any public World URL to verify both halves of Dual Sight: <code>/llms.txt</code> and
           <code>/api/room-view/*.json</code>.
         </p>
-        <form class="input-row" onsubmit="runProbe(event)">
+        <form id="probe-form" class="input-row">
           <input id="probe-url" type="url" required placeholder="https://world.example" value="${esc(defaultProbeUrl)}" />
           <button id="probe-btn" class="btn primary" type="submit">Validate</button>
         </form>
         <div class="tag-row">
-          ${retroUrl ? `<button type="button" class="btn" onclick="probePreset('${esc(retroUrl)}')">Try Retrospective</button>` : ''}
-          <button type="button" class="btn" onclick="probePreset(location.origin)">Try This Showcase</button>
+          ${retroUrl ? `<button type="button" class="btn" data-probe-url="${esc(retroUrl)}">Try Retrospective</button>` : ''}
+          <button type="button" class="btn" data-probe-self="1">Try This Showcase</button>
         </div>
         <div id="probe-out" class="probe-out">Enter a World URL and click Validate — or run from any terminal:
 node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
@@ -373,10 +373,10 @@ node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
     <section class="section" aria-label="Thirty-second overview by audience">
       <div class="eyebrow" style="margin-bottom:8px;">Thirty-Second Front Door (Draft Copy for Review)</div>
       <div class="tabs" role="tablist">
-        <button type="button" class="active" onclick="showDoor('artist', this)">For an Artist</button>
-        <button type="button" onclick="showDoor('dev', this)">For a Developer</button>
-        <button type="button" onclick="showDoor('partner', this)">For a Partner / Studio</button>
-        <button type="button" onclick="showDoor('agent', this)">For an Agent (llms.txt)</button>
+        <button type="button" class="active" data-door="artist">For an Artist</button>
+        <button type="button" data-door="dev">For a Developer</button>
+        <button type="button" data-door="partner">For a Partner / Studio</button>
+        <button type="button" data-door="agent">For an Agent (llms.txt)</button>
       </div>
 
       <div id="door-artist" class="door-panel active">
@@ -418,10 +418,27 @@ node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
     }
 
     function probePreset(u) {
-      if (!/^https?:\\/\\//i.test(u)) return;
+      if (!/^https?:\\/\\//i.test(String(u || ''))) return;
       document.getElementById('probe-url').value = u;
       runProbe();
     }
+
+    document.addEventListener('click', (ev) => {
+      const target = ev.target && ev.target.closest ? ev.target : null;
+      if (!target) return;
+      const doorBtn = target.closest('[data-door]');
+      if (doorBtn) {
+        showDoor(doorBtn.getAttribute('data-door'), doorBtn);
+        return;
+      }
+      const probeBtn = target.closest('[data-probe-url],[data-probe-self]');
+      if (!probeBtn) return;
+      const u = probeBtn.hasAttribute('data-probe-self') ? location.origin : probeBtn.getAttribute('data-probe-url');
+      if (u) probePreset(u);
+    });
+
+    const probeForm = document.getElementById('probe-form');
+    if (probeForm) probeForm.addEventListener('submit', runProbe);
 
     async function runProbe(e) {
       if (e) e.preventDefault();
@@ -523,10 +540,16 @@ export async function exportShowcase({
   const nurserySummary = await exportNursery(nurseryOpts)
   const isPreview = Boolean(nurserySummary.isPreview)
 
-  const llmsRecipeText = readTextSafe(
+  const rawLlmsRecipe = readTextSafe(
     join(ROOT, 'docs', 'front-door', 'LLMS-RECIPE.txt'),
     '# sol27 Dual-Sight World Protocol\n',
   )
+  // Strip internal draft-only header lines before embedding in generated showcase HTML
+  const llmsRecipeText = rawLlmsRecipe
+    .split(/\r?\n/)
+    .filter((line) => !/^#\s*DRAFT\b/i.test(line))
+    .join('\n')
+    .trimStart()
 
   const showcaseLlmsTxt = [
     '# sol27 · Dual-Sight World Protocol Showcase',
@@ -614,6 +637,11 @@ export async function exportShowcase({
       ) + '\n',
       'utf8',
     )
+  } else {
+    for (const stale of ['GESTATION-PREVIEW.json', 'robots.txt', '_headers']) {
+      const p = join(absOut, stale)
+      if (existsSync(p)) rmSync(p, { force: true })
+    }
   }
 
   return {
@@ -624,18 +652,69 @@ export async function exportShowcase({
   }
 }
 
-export function createShowcaseServer({ outDir, allowLoopbackProbe = true, isPreview = false } = {}) {
-  const absRoot = resolve(outDir)
-  return http.createServer(async (req, res) => {
-    const reqUrl = new URL(req.url || '/', 'http://127.0.0.1')
-    const pathname = decodeURIComponent(reqUrl.pathname)
+function isAllowedLoopbackHostHeader(hostHeader, boundPort) {
+  const h = String(hostHeader || '').trim().toLowerCase()
+  if (!h) return false
+  const allowed = new Set([
+    `127.0.0.1:${boundPort}`,
+    `localhost:${boundPort}`,
+    `[::1]:${boundPort}`,
+  ])
+  if (boundPort === 80) {
+    allowed.add('127.0.0.1')
+    allowed.add('localhost')
+    allowed.add('[::1]')
+  }
+  return allowed.has(h)
+}
 
+export function createShowcaseServer({ outDir, allowLoopbackProbe = false, isPreview = false } = {}) {
+  const absRoot = realpathSync(resolve(outDir))
+  const server = http.createServer(async (req, res) => {
     const commonHeaders = {
       'X-Content-Type-Options': 'nosniff',
       ...(isPreview ? { 'X-Robots-Tag': GESTATION_PREVIEW_ROBOTS } : {}),
     }
 
+    const boundAddr = server.address()
+    const boundPort = typeof boundAddr === 'object' && boundAddr ? boundAddr.port : 80
+    if (req.headers.host && !isAllowedLoopbackHostHeader(req.headers.host, boundPort)) {
+      res.writeHead(403, { ...commonHeaders, 'Content-Type': 'text/plain' })
+      res.end('Forbidden host')
+      return
+    }
+
+    let reqUrl
+    let pathname
+    try {
+      reqUrl = new URL(req.url || '/', 'http://127.0.0.1')
+      pathname = decodeURIComponent(reqUrl.pathname)
+    } catch {
+      res.writeHead(400, { ...commonHeaders, 'Content-Type': 'text/plain' })
+      res.end('Bad request')
+      return
+    }
+
     if (pathname === '/api/probe' && req.method === 'GET') {
+      // Block cross-site browser CSRF requests against /api/probe
+      const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase()
+      if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+        res.writeHead(403, { ...commonHeaders, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+        res.end(JSON.stringify({ ok: false, error: 'Cross-site probe requests are forbidden.' }))
+        return
+      }
+      const originHdr = String(req.headers.origin || '').trim().toLowerCase()
+      const allowedOrigins = new Set([
+        `http://127.0.0.1:${boundPort}`,
+        `http://localhost:${boundPort}`,
+        `http://[::1]:${boundPort}`,
+      ])
+      if (originHdr && !allowedOrigins.has(originHdr)) {
+        res.writeHead(403, { ...commonHeaders, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+        res.end(JSON.stringify({ ok: false, error: 'Foreign Origin header is forbidden.' }))
+        return
+      }
+
       const target = reqUrl.searchParams.get('url') || ''
       const rvPath = reqUrl.searchParams.get('roomViewPath') || ''
       try {
@@ -660,7 +739,7 @@ export function createShowcaseServer({ outDir, allowLoopbackProbe = true, isPrev
       res.end('Forbidden')
       return
     }
-    if (existsSync(candidate) && lstatSync(candidate).isDirectory()) {
+    if (existsSync(candidate) && !lstatSync(candidate).isSymbolicLink() && lstatSync(candidate).isDirectory()) {
       candidate = join(candidate, 'index.html')
     }
     if (!existsSync(candidate) || lstatSync(candidate).isSymbolicLink() || !lstatSync(candidate).isFile()) {
@@ -668,10 +747,24 @@ export function createShowcaseServer({ outDir, allowLoopbackProbe = true, isPrev
       res.end('Not found')
       return
     }
-    const mime = STATIC_MIME[extname(candidate).toLowerCase()] || 'application/octet-stream'
+    let realCandidate
+    try {
+      realCandidate = realpathSync(candidate)
+    } catch {
+      res.writeHead(404, { ...commonHeaders, 'Content-Type': 'text/plain' })
+      res.end('Not found')
+      return
+    }
+    if (!realCandidate.startsWith(absRoot + sep)) {
+      res.writeHead(403, { ...commonHeaders, 'Content-Type': 'text/plain' })
+      res.end('Forbidden')
+      return
+    }
+    const mime = STATIC_MIME[extname(realCandidate).toLowerCase()] || 'application/octet-stream'
     res.writeHead(200, { ...commonHeaders, 'Content-Type': mime, 'Cache-Control': 'no-store' })
-    res.end(readFileSync(candidate))
+    res.end(readFileSync(realCandidate))
   })
+  return server
 }
 
 function parseArgs(argv) {
@@ -682,7 +775,9 @@ function parseArgs(argv) {
     retrospectiveUrl: '',
     retrospectiveRoomViewPath: '/api/room-view/light-chambers.json',
     allowGestationPreview: envAllowsGestationPreview(),
+    clean: false,
     serve: false,
+    allowLoopbackProbe: false,
     port: 4842,
     host: '127.0.0.1',
   }
@@ -694,7 +789,9 @@ function parseArgs(argv) {
     else if (a === '--retrospective-url' && argv[i + 1]) out.retrospectiveUrl = argv[++i]
     else if (a === '--retrospective-room-view' && argv[i + 1]) out.retrospectiveRoomViewPath = argv[++i]
     else if (a === GESTATION_PREVIEW_FLAG) out.allowGestationPreview = true
+    else if (a === '--clean') out.clean = true
     else if (a === '--serve') out.serve = true
+    else if (a === '--allow-loopback-probe') out.allowLoopbackProbe = true
     else if (a === '--port' && argv[i + 1]) out.port = Number(argv[++i])
   }
   return out
@@ -711,10 +808,15 @@ if (isDirectRun) {
       retrospectiveUrl: args.retrospectiveUrl,
       retrospectiveRoomViewPath: args.retrospectiveRoomViewPath,
       allowGestationPreview: args.allowGestationPreview,
+      clean: args.clean,
     })
     console.log(`PASS exported showcase (preview=${res.isPreview}, worlds=${res.manifest.worlds.length}) -> ${res.outDir}`)
     if (args.serve) {
-      const server = createShowcaseServer({ outDir: res.outDir, allowLoopbackProbe: true, isPreview: res.isPreview })
+      const server = createShowcaseServer({
+        outDir: res.outDir,
+        allowLoopbackProbe: args.allowLoopbackProbe,
+        isPreview: res.isPreview,
+      })
       server.listen(args.port, args.host, () => {
         console.log(`Showcase local preview live at http://${args.host}:${args.port}`)
       })
