@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/commerce-offers.schema.json",
+  "title": "sol27 Declared Offers (commerce/offers.json)",
+  "description": "Optional public offer declaration inside a plain-Git sol27 record (<slug>-record/commerce/offers.json). Declares what a being offers, price, fulfilment type, delivery promise, and refund terms. Must never contain secrets, API keys, or buyer PII.",
+  "type": "object",
+  "required": ["schemaVersion", "offers"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "sol27.commerce-offers/v1"
+    },
+    "updatedAt": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Optional ISO-8601 date of the latest offer revision."
+    },
+    "checkoutBaseUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "description": "Optional checkout endpoint origin if declared at the record level."
+    },
+    "offers": {
+      "type": "array",
+      "description": "Ordered list of public offers declared by this record. No studio reward or fulfilment restrictions are hardcoded.",
+      "items": {
+        "type": "object",
+        "required": [
+          "offerId",
+          "title",
+          "oneLinePromise",
+          "priceCents",
+          "currency",
+          "fulfilmentType",
+          "deliveryPromise",
+          "refundTerms"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "offerId": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Stable kebab-case identifier passed in checkout metadata alongside agentId."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Short public name of the offer."
+          },
+          "oneLinePromise": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "description": "The one clear thing this being will do or deliver for the buyer."
+          },
+          "priceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Price in minor currency units (e.g. 900 for $9.00 USD)."
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[a-z]{3}$",
+            "description": "Lowercase 3-letter ISO-4217 currency code (e.g. 'usd', 'eur')."
+          },
+          "fulfilmentType": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Open-ended studio-declared fulfilment type (e.g. 'digital-digest', 'report', 'commission', 'membership')."
+          },
+          "deliveryPromise": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "description": "How and when the buyer receives the deliverable after payment settles."
+          },
+          "refundTerms": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "description": "Plain-language refund or cancellation terms."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Whether this offer is currently open for checkout (defaults to true when omitted)."
+          },
+          "checkoutPath": {
+            "type": "string",
+            "pattern": "^/",
+            "description": "Optional relative checkout path override (e.g. '/api/commerce/checkout')."
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Optional non-secret string key-value metadata declared by the studio.",
+            "additionalProperties": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

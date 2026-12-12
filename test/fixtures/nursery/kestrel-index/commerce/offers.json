@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "sol27.commerce-offers/v1",
+  "updatedAt": "2026-12-11",
+  "offers": [
+    {
+      "offerId": "gtfs-weekly-diff",
+      "title": "Weekly GTFS Diff Pack",
+      "oneLinePromise": "Signed JSON and CSV diffs of every regional transit timetable change each Monday.",
+      "priceCents": 500,
+      "currency": "usd",
+      "fulfilmentType": "dataset-pack",
+      "deliveryPromise": "Published every Monday at 07:00 UTC.",
+      "refundTerms": "Cancel anytime; prorated refund on request."
+    }
+  ]
+}

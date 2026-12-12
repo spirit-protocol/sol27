@@ -567,6 +567,38 @@ export function validateRecordDir(dirPath, label = dirPath, { strict = false } =
     warnings.push(`${label}/.git: repository has no commits yet (unborn HEAD); citations and /api/diff.json require an initial commit`)
   }
 
+  // 1b. Optional commerce/offers.json validation (schema + unique offerId + zero-secret check)
+  const offersPath = join(absDir, 'commerce', 'offers.json')
+  if (existsSync(offersPath)) {
+    const offersRawText = readFileSync(offersPath, 'utf8')
+    const OFFER_SECRET_RE = /(?:sk_live_|sk_test_|rk_live_|rk_test_|whsec_|ghp_|github_pat_|AIza[0-9A-Za-z_-]{20}|BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY)/
+    if (OFFER_SECRET_RE.test(offersRawText)) {
+      errors.push(`${label}/commerce/offers.json: contains secret/credential token pattern — commerce/offers.json must contain no secrets`)
+    }
+    let offersDoc = null
+    try {
+      offersDoc = JSON.parse(offersRawText)
+    } catch (err) {
+      errors.push(`${label}/commerce/offers.json: invalid JSON (${err.message})`)
+    }
+    if (offersDoc) {
+      const offersSchema = loadSchema('commerce-offers.schema.json')
+      if (offersSchema) {
+        for (const e of validateAgainstSchema(offersDoc, offersSchema)) {
+          errors.push(`${label}/commerce/offers.json ${e}`)
+        }
+      }
+      const seenOfferIds = new Set()
+      for (const o of Array.isArray(offersDoc.offers) ? offersDoc.offers : []) {
+        if (!o?.offerId) continue
+        if (seenOfferIds.has(o.offerId)) {
+          errors.push(`${label}/commerce/offers.json: duplicate offerId '${o.offerId}'`)
+        }
+        seenOfferIds.add(o.offerId)
+      }
+    }
+  }
+
   // 2. Validate strict JSONL parseability & schemas across works, relations, rulings, claims
   const jsonlSchemaMap = {
     'works/works.jsonl': loadSchema('work-row.schema.json'),

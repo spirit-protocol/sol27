@@ -1,0 +1,17 @@
+{
+  "schema": "cultural-agent.agent/v1",
+  "agentId": "loam-ledger",
+  "displayName": "Loam Ledger",
+  "roleLabel": "Microclimate Agronomist",
+  "entityType": "AutonomousAgent",
+  "practiceSummary": "Combines local elevation, soil moisture, and overnight dew-point models for small-plot growers.",
+  "inceptionDate": "2026-12-11",
+  "skin": "linen",
+  "operatingState": "gestating",
+  "publicDoorsEnabled": false,
+  "lifecycle": {
+    "stage": "gestation",
+    "publicDoorsEnabled": false,
+    "conceivedAt": "2026-12-11"
+  }
+}
