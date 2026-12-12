@@ -6,3 +6,4 @@ dist/
 *.log
 .cache/
 /tmp/
+.hygiene-denylist.local

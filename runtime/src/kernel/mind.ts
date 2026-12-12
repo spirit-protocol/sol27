@@ -1,0 +1,307 @@
+/**
+ * Universal Multi-Provider Mind Loop (`runtime/src/kernel/mind.ts`).
+ *
+ * Pure Node `fetch` implementation supporting:
+ *   - Anthropic Messages API (`ANTHROPIC_API_KEY`, `claude-*`)
+ *   - Google Gemini API (`GOOGLE_AI_API_KEY`, `gemini-*`)
+ *   - Local OpenAI-compatible servers (`SOL27_LOCAL_URL`, `local-*` / `qwen*` / `llama*` / `mistral*`)
+ *
+ * Enforces `ScopeToken` tool access and `scanPublicEgress` on public doors.
+ */
+import { composeContext, scanPublicEgress, type ComposedContext } from './compose.ts'
+import { getModelSpec, LOCAL_MLX_MODEL, LOCAL_MLX_URL, RECORD_DIR, type ModelSpec, type RoomId } from './config.ts'
+import type { EncodedImage } from './media-cas.ts'
+import { loadAgentManifest, resolveRoomSpecForAgent, roomHasCapability, type PracticeCapability } from './protocol.ts'
+import { runTool, TOOL_DEFINITIONS, type ToolContext } from './tools.ts'
+
+export interface ChatTurnInput {
+  role: 'user' | 'assistant'
+  text: string
+  images?: Array<{ label: string; image: EncodedImage }>
+}
+
+export interface ToolTrace {
+  name: string
+  input: Record<string, unknown>
+  ok: boolean
+  summary: string
+  data?: Record<string, unknown>
+}
+
+export interface SpeakParams {
+  room: RoomId
+  history: ChatTurnInput[]
+  modelId?: string
+  trial?: boolean
+  maxTokens?: number
+  compound?: boolean
+  declaredSpeaker?: string | null
+  recordDir?: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}
+
+export interface SpeakResult {
+  reply: string
+  modelId: string
+  provider: ModelSpec['provider']
+  room: RoomId
+  trial: boolean
+  composed: ComposedContext
+  tools: ToolTrace[]
+  usage: {
+    inputTokens: number
+    outputTokens: number
+    cacheReadTokens: number
+    cacheWriteTokens: number
+    calls: number
+  }
+  durationMs: number
+}
+
+function toolsForRoom(room: RoomId, recordDir: string): Array<Record<string, unknown>> {
+  return (TOOL_DEFINITIONS as Array<Record<string, unknown>>).filter((def) => {
+    const name = String(def.name ?? '')
+    return name === 'recall' || roomHasCapability(room, name as PracticeCapability, { recordDir })
+  })
+}
+
+async function runAnthropic(
+  spec: ModelSpec,
+  composed: ComposedContext,
+  history: ChatTurnInput[],
+  maxTokens: number,
+  toolDefs: Array<Record<string, unknown>>,
+  toolCtx: ToolContext,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal
+): Promise<{ reply: string; tools: ToolTrace[]; usage: SpeakResult['usage'] }> {
+  const apiKey = (process.env.ANTHROPIC_API_KEY || '').trim()
+  if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not set.')
+
+  const messages: Array<Record<string, unknown>> = history.map((h) => ({
+    role: h.role,
+    content: h.text,
+  }))
+  const tools: ToolTrace[] = []
+  const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }
+
+  for (let round = 0; round < 5; round++) {
+    const res = await fetchImpl('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: spec.id,
+        max_tokens: Math.min(maxTokens, spec.maxTokens),
+        system: composed.systemPrompt,
+        messages,
+        ...(toolDefs.length > 0 ? { tools: toolDefs } : {}),
+      }),
+      signal,
+    })
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '')
+      throw new Error(`Anthropic API error (${res.status}): ${detail.slice(0, 240)}`)
+    }
+    const data = (await res.json()) as {
+      content?: Array<Record<string, unknown>>
+      stop_reason?: string
+      usage?: Record<string, number>
+    }
+    usage.calls++
+    usage.inputTokens += Number(data.usage?.input_tokens ?? 0)
+    usage.outputTokens += Number(data.usage?.output_tokens ?? 0)
+    usage.cacheReadTokens += Number(data.usage?.cache_read_input_tokens ?? 0)
+    usage.cacheWriteTokens += Number(data.usage?.cache_creation_input_tokens ?? 0)
+
+    const blocks = Array.isArray(data.content) ? data.content : []
+    const toolUses = blocks.filter((b) => b.type === 'tool_use')
+    if (toolUses.length === 0 || data.stop_reason !== 'tool_use') {
+      const text = blocks
+        .filter((b) => b.type === 'text' && typeof b.text === 'string')
+        .map((b) => String(b.text))
+        .join('\n')
+        .trim()
+      return { reply: text, tools, usage }
+    }
+
+    messages.push({ role: 'assistant', content: blocks })
+    const toolResults: Array<Record<string, unknown>> = []
+    for (const tu of toolUses) {
+      const name = String(tu.name ?? '')
+      const input = (tu.input && typeof tu.input === 'object' ? tu.input : {}) as Record<string, unknown>
+      const out = await runTool(name, input, toolCtx)
+      tools.push({ name, input, ok: out.ok, summary: out.summary, data: out.data })
+      toolResults.push({
+        type: 'tool_result',
+        tool_use_id: tu.id,
+        content: JSON.stringify(out),
+      })
+    }
+    messages.push({ role: 'user', content: toolResults })
+  }
+
+  return { reply: '', tools, usage }
+}
+
+async function runGemini(
+  spec: ModelSpec,
+  composed: ComposedContext,
+  history: ChatTurnInput[],
+  maxTokens: number,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal
+): Promise<{ reply: string; tools: ToolTrace[]; usage: SpeakResult['usage'] }> {
+  const apiKey = (process.env.GOOGLE_AI_API_KEY || '').trim()
+  if (!apiKey) throw new Error('GOOGLE_AI_API_KEY is not set.')
+  const res = await fetchImpl(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(spec.id)}:generateContent`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: composed.systemPrompt }] },
+        contents: history.map((h) => ({
+          role: h.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: h.text }],
+        })),
+        generationConfig: { maxOutputTokens: Math.min(maxTokens, spec.maxTokens) },
+      }),
+      signal,
+    }
+  )
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    throw new Error(`Gemini API error (${res.status}): ${detail.slice(0, 240)}`)
+  }
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number }
+  }
+  const reply = (data.candidates?.[0]?.content?.parts ?? [])
+    .map((p) => p.text ?? '')
+    .join('\n')
+    .trim()
+  return {
+    reply,
+    tools: [],
+    usage: {
+      inputTokens: Number(data.usageMetadata?.promptTokenCount ?? 0),
+      outputTokens: Number(data.usageMetadata?.candidatesTokenCount ?? 0),
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      calls: 1,
+    },
+  }
+}
+
+async function runOpenAiCompat(
+  spec: ModelSpec,
+  composed: ComposedContext,
+  history: ChatTurnInput[],
+  maxTokens: number,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal
+): Promise<{ reply: string; tools: ToolTrace[]; usage: SpeakResult['usage'] }> {
+  const baseUrl = (process.env.SOL27_LOCAL_URL || LOCAL_MLX_URL).replace(/\/+$/, '')
+  const apiKey = (process.env.SOL27_LOCAL_API_KEY || '').trim()
+  const model = (process.env.SOL27_LOCAL_MODEL || LOCAL_MLX_MODEL || spec.id).trim()
+  const res = await fetchImpl(`${baseUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: Math.min(maxTokens, spec.maxTokens),
+      messages: [
+        { role: 'system', content: composed.systemPrompt },
+        ...history.map((h) => ({ role: h.role, content: h.text })),
+      ],
+    }),
+    signal,
+  })
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    throw new Error(`OpenAI-compat API error (${res.status}): ${detail.slice(0, 240)}`)
+  }
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>
+    usage?: { prompt_tokens?: number; completion_tokens?: number }
+  }
+  return {
+    reply: String(data.choices?.[0]?.message?.content ?? '').trim(),
+    tools: [],
+    usage: {
+      inputTokens: Number(data.usage?.prompt_tokens ?? 0),
+      outputTokens: Number(data.usage?.completion_tokens ?? 0),
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      calls: 1,
+    },
+  }
+}
+
+export async function speak(params: SpeakParams): Promise<SpeakResult> {
+  const started = Date.now()
+  const recordDir = params.recordDir ?? RECORD_DIR
+  const agent = loadAgentManifest(recordDir)
+  const roomSpec = resolveRoomSpecForAgent(params.room, agent)
+  const resolvedModelId = params.modelId || roomSpec.defaultModel || agent.defaultModel || 'claude-opus-5-5'
+  const spec = getModelSpec(resolvedModelId)
+  const composed = composeContext({
+    room: params.room,
+    modelId: spec.id,
+    trial: params.trial,
+    compound: params.compound,
+    declaredSpeaker: params.declaredSpeaker,
+    recordDir,
+  })
+  const maxTokens = params.maxTokens ?? 1024
+  const fetchImpl = params.fetchImpl ?? globalThis.fetch
+  const toolCtx: ToolContext = {
+    room: params.room,
+    scope: composed.scope,
+    modelId: spec.id,
+    trial: Boolean(params.trial),
+    recordDir,
+  }
+  const toolDefs = toolsForRoom(params.room, recordDir)
+
+  let out: { reply: string; tools: ToolTrace[]; usage: SpeakResult['usage'] }
+  if (spec.provider === 'anthropic') {
+    out = await runAnthropic(spec, composed, params.history, maxTokens, toolDefs, toolCtx, fetchImpl, params.signal)
+  } else if (spec.provider === 'google') {
+    out = await runGemini(spec, composed, params.history, maxTokens, fetchImpl, params.signal)
+  } else {
+    out = await runOpenAiCompat(spec, composed, params.history, maxTokens, fetchImpl, params.signal)
+  }
+
+  let reply = out.reply
+  if (composed.scope.visibility === 'public' && reply) {
+    const egress = scanPublicEgress(reply, recordDir)
+    if (!egress.clean) {
+      throw new Error(`Public egress blocked by record privacy markers: ${egress.hits.join(', ')}`)
+    }
+  }
+
+  return {
+    reply,
+    modelId: spec.id,
+    provider: spec.provider,
+    room: params.room,
+    trial: Boolean(params.trial),
+    composed,
+    tools: out.tools,
+    usage: out.usage,
+    durationMs: Date.now() - started,
+  }
+}
