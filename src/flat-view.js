@@ -222,12 +222,25 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
               </div>`
             }
 
+            const selParts = []
+            if (w.selection) {
+              if (w.selection.summary) selParts.push(w.selection.summary)
+              else {
+                if (w.selection.round !== undefined && w.selection.round !== null) selParts.push(`Round ${w.selection.round}`)
+                if (w.selection.dao) selParts.push(w.selection.dao)
+                if (w.selection.poolSize) selParts.push(`Pool of ${w.selection.poolSize}`)
+                if (w.selection.votingPower) selParts.push(`VP ${w.selection.votingPower}`)
+                if (w.selection.voterCount) selParts.push(`${w.selection.voterCount} voters`)
+              }
+            }
+            const selectionLine = selParts.join(' · ')
             return `<article class="fv-card ${isFilm ? 'is-film' : ''} ${isAudio ? 'is-audio' : ''} ${isHi}" id="fv-work-${esc(w.id)}" data-inspect-card="work" data-inspect-card-id="${esc(w.id)}" tabindex="0" role="button" style="cursor:pointer;">
               ${mediaStageHtml}
               <div class="fv-card-body">
                 <div class="sw-eyebrow">${esc(body.name)}${dateDisplay ? ` · ${esc(dateDisplay)}` : ''}</div>
                 <h3>${esc(w.title)}</h3>
                 ${w.subtitle && !/^(?:https?:\/\/|\/p\/)/i.test(String(w.subtitle).trim()) ? `<div class="fv-sub">${esc(w.subtitle)}</div>` : ''}
+                ${selectionLine ? `<div class="fv-meta">${esc(selectionLine)}</div>` : ''}
                 ${w.medium?.value ? `<p class="fv-p">${esc(w.medium.value)}</p>` : ''}
                 ${durLabel && (isVideo || isAudio || w.durationSec) ? `<div class="fv-meta">Duration · ${esc(durLabel)}</div>` : ''}
                 ${w.dimensions?.value ? `<div class="fv-meta">${esc(w.dimensions.value)}</div>` : ''}

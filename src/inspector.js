@@ -256,15 +256,38 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         visitorBody += `<div class="sw-media-pair">${imgs}</div>`
       }
 
-      // (b) Calm Museum Wall-Label (above the fold): Date, Medium, Dimensions, Duration
+      // (b) Calm Museum Wall-Label (above the fold): Date, Selection, Medium, Dimensions, Duration
       const facts = []
       const rawCreated = entity.created?.value
+      const dateHeading = entity.dateKind === 'closed'
+        ? 'Vote Closed'
+        : entity.dateKind === 'selected'
+          ? 'Selected'
+          : entity.dateKind === 'published'
+            ? 'Published'
+            : 'Date'
       if (rawCreated && rawCreated !== 'undated') {
-        facts.push(`<div><span>Date</span><strong>${esc(formatDateHuman(rawCreated))}</strong></div>`)
+        facts.push(`<div><span>${esc(dateHeading)}</span><strong>${esc(formatDateHuman(rawCreated))}</strong></div>`)
       } else {
         const parentBody = entity.bodyId ? store.get('body', entity.bodyId) : null
         if (parentBody?.dates?.value) {
           facts.push(`<div><span>Series</span><strong>${esc(parentBody.name)} · ${esc(parentBody.dates.value)}</strong></div>`)
+        }
+      }
+      if (entity.selection) {
+        const s = entity.selection
+        const selBits = s.summary
+          ? [s.summary]
+          : [
+              s.round !== undefined && s.round !== null ? `Round ${s.round}` : '',
+              s.dao || '',
+              s.mechanism || '',
+              s.poolSize ? `Pool of ${s.poolSize}` : '',
+              s.votingPower ? `VP ${s.votingPower}` : '',
+              s.voterCount ? `${s.voterCount} voters` : '',
+            ].filter(Boolean)
+        if (selBits.length) {
+          facts.push(`<div><span>Selection</span><strong>${esc(selBits.join(' · '))}</strong></div>`)
         }
       }
       if (entity.medium?.value) facts.push(`<div><span>Medium</span><strong>${esc(entity.medium.value)}</strong></div>`)

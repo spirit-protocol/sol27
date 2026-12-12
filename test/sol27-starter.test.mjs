@@ -167,6 +167,7 @@ test('5-minute quickstart: npm run scaffold generates a valid plain-Git record t
         '--id', 'theo-kline',
         '--name', 'Theo Kline',
         '--tagline', 'Kinetic sculpture and field recordings.',
+        '--with-sample',
         '--dir', recDir,
       ],
       { encoding: 'utf8' },
@@ -1243,6 +1244,148 @@ test('sol27 v1.4 protocol hardening: searchable/citable claims, natural-language
     assert.match(exportedClaims, /\$50 USDC/)
     assert.match(exportedClaims, /\$0\.42/)
     assert.doesNotMatch(exportedClaims, /\$25,000|221B Baker Street/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('sol27 v1.5: room splitting for 52-work bodies, selection provenance, no Unconfirmed default medium, clean empty scaffold, AutonomousAgent @type & citationBaseUrl', async () => {
+  const { createHash } = await import('node:crypto')
+  const { mkdirSync } = await import('node:fs')
+  const { createSpatialRecordSource } = await import('../tools/record/query-engine.mjs')
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-v15-'))
+  try {
+    // 1. Default scaffold must be empty of fabricated works, exhibitions, collaborators, rulings, and WILL.md
+    const recDir = join(tmp, 'dao-artist-record')
+    execFileSync(
+      process.execPath,
+      [
+        join(ROOT, 'tools/scaffold-agent.mjs'),
+        '--id', 'mosaic-dao',
+        '--name', 'Mosaic',
+        '--entity-type', 'AutonomousAgent',
+        '--citation-base-url', 'https://archive.mosaic.example',
+        '--skin', 'obsidian',
+        '--dir', recDir,
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.equal(existsSync(join(recDir, 'WILL.md')), false, 'default scaffold must not fabricate WILL.md in artist voice')
+    assert.equal(readFileSync(join(recDir, 'works', 'works.jsonl'), 'utf8').trim(), '', 'default scaffold works.jsonl must be empty')
+    assert.equal(readFileSync(join(recDir, 'rulings', 'register.jsonl'), 'utf8').trim(), '', 'default scaffold rulings must be empty')
+    assert.equal(readFileSync(join(recDir, 'relations', 'relations.jsonl'), 'utf8').trim(), '', 'default scaffold relations must be empty')
+    assert.deepEqual(JSON.parse(readFileSync(join(recDir, 'memory', 'exhibitions.json'), 'utf8')).EXHIBITIONS, [])
+
+    const valEmpty = execFileSync(process.execPath, [join(ROOT, 'record/validate.mjs'), '--strict', recDir], { encoding: 'utf8' })
+    assert.match(valEmpty, /PASS/i)
+
+    // 2. Populate 52 weekly-voted works in body "genesis" with selection provenance and NO explicit medium
+    const agentJson = JSON.parse(readFileSync(join(recDir, 'agent.json'), 'utf8'))
+    agentJson.site = 'https://mosaic.example'
+    agentJson.maxWorksPerRoom = 14
+    writeFileSync(join(recDir, 'agent.json'), JSON.stringify(agentJson, null, 2) + '\n', 'utf8')
+
+    writeFileSync(
+      join(recDir, 'spatial', 'layout.json'),
+      JSON.stringify({
+        schemaVersion: 'cultural-agent.spatial/v1',
+        skin: 'obsidian',
+        maxWorksPerRoom: 14,
+        roomOrder: ['body-genesis'],
+      }, null, 2) + '\n',
+      'utf8',
+    )
+
+    const casDir = join(recDir, 'cas', 'sha256')
+    const pngBuf = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(160, 0x42),
+    ])
+    const pngSha = createHash('sha256').update(pngBuf).digest('hex')
+    mkdirSync(join(casDir, pngSha.slice(0, 2)), { recursive: true })
+    writeFileSync(join(casDir, pngSha.slice(0, 2), `${pngSha}.png`), pngBuf)
+
+    const rows = []
+    for (let r = 0; r < 52; r++) {
+      const month = String(1 + (r % 12)).padStart(2, '0')
+      const day = String(1 + (r % 28)).padStart(2, '0')
+      const yr = r < 12 ? 2021 : 2022
+      const closedAt = `${yr}-${month}-${day}`
+      rows.push(JSON.stringify({
+        id: `round-${String(r).padStart(3, '0')}`,
+        title: `Weekly Winner #${r}`,
+        modality: 'artwork',
+        kind: 'artwork',
+        telling: 'public',
+        ratified: true,
+        body_id: 'genesis',
+        body_title: 'Genesis',
+        selection: {
+          mechanism: 'weekly-vote',
+          round: r,
+          period: 'Genesis',
+          pool_size: 350,
+          voting_power: 1200000 + r * 1000,
+          dao: 'MosaicDAO',
+          closed_at: closedAt,
+        },
+        assets: [{ role: 'primary', sha256: pngSha, mime: 'image/png', bytes: pngBuf.length, width: 2400, height: 2400 }],
+      }))
+    }
+    writeFileSync(join(recDir, 'works', 'works.jsonl'), rows.join('\n') + '\n', 'utf8')
+
+    const valPopulated = execFileSync(process.execPath, [join(ROOT, 'record/validate.mjs'), '--strict', recDir], { encoding: 'utf8' })
+    assert.match(valPopulated, /PASS/i)
+
+    const source = createSpatialRecordSource({ recordDir: recDir, casDir })
+    const built = source.getRecord()
+    const rec = built.rec ?? built
+
+    // Check 1: 52 works split into 4 balanced eye-level rooms of 13 works each
+    const genesisParts = rec.places.filter((p) => p.id.startsWith('body-genesis-part-'))
+    assert.equal(genesisParts.length, 4, '52 works with maxWorksPerRoom=14 must split into 4 rooms')
+    assert.deepEqual(genesisParts.map((p) => p.id), [
+      'body-genesis-part-1',
+      'body-genesis-part-2',
+      'body-genesis-part-3',
+      'body-genesis-part-4',
+    ])
+    for (const part of genesisParts) {
+      assert.equal(part.items.length, 13)
+      assert.ok(part.items.every((it) => it.pos[1] === 1.56), 'split rooms must hang at single eye-level y=1.56')
+    }
+    assert.equal(genesisParts[0].roomLabel, 'Rounds 0–12 · 13 works')
+    assert.equal(genesisParts[3].roomLabel, 'Rounds 39–51 · 13 works')
+
+    // Check 2 & 3: selection provenance + vote-closed primary date + NO Unconfirmed default medium
+    const w0 = rec.works.find((w) => w.id === 'round-000')
+    assert.ok(w0)
+    assert.equal(w0.medium, undefined, 'work without explicit medium must not fabricate "Public work in catalogue" or unverified medium')
+    assert.equal(w0.dateKind, 'selected')
+    assert.equal(w0.created.date, '2021-01-01')
+    assert.equal(w0.created.status, 'checked')
+    assert.equal(w0.selection.round, 0)
+    assert.equal(w0.selection.dao, 'MosaicDAO')
+    assert.equal(w0.selection.poolSize, 350)
+
+    // Check 5: AutonomousAgent @type + citationBaseUrl decoupled from agent.site
+    const citedWork = source.getEntity('work', 'round-000')
+    assert.equal(citedWork.creator['@type'], 'AutonomousAgent')
+    assert.equal(citedWork['@id'], 'https://archive.mosaic.example/#/work/round-000')
+    assert.ok(citedWork.url.startsWith('https://archive.mosaic.example/#/work/round-000@'))
+    assert.equal(citedWork.selection.dao, 'MosaicDAO')
+    assert.equal(citedWork.datePublished, '2021-01-01')
+
+    const citedAgent = source.getEntity('person', 'mosaic-dao')
+    assert.equal(citedAgent['@type'], 'AutonomousAgent')
+
+    // Check 5c: empty citationBaseUrl suppresses agent.site and emits relative #/ links
+    agentJson.citationBaseUrl = ''
+    writeFileSync(join(recDir, 'agent.json'), JSON.stringify(agentJson, null, 2) + '\n', 'utf8')
+    const relSource = createSpatialRecordSource({ recordDir: recDir, casDir })
+    const relCited = relSource.getEntity('work', 'round-000')
+    assert.equal(relCited['@id'], '#/work/round-000')
+    assert.equal(relCited.url, undefined)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

@@ -118,6 +118,28 @@
       "type": "boolean",
       "description": "When true, explicitly couples top-bar dialogue to an in-world encounter room. Defaults to false (exhibition/encounter rooms stay at rest)."
     },
+    "entityType": {
+      "type": "string",
+      "enum": ["Person", "AutonomousAgent", "SoftwareAgent", "Organization", "Collective"],
+      "description": "JSON-LD @type emitted for the artist/agent in citations (defaults to 'Person' when omitted)."
+    },
+    "citationBaseUrl": {
+      "type": "string",
+      "description": "Optional base origin for citation links and JSON-LD @id/url, decoupled from agent.site. Set to '' to emit relative #/ links instead of agent.site."
+    },
+    "maxWorksPerRoom": {
+      "type": "integer",
+      "minimum": 4,
+      "maximum": 60,
+      "description": "Optional default work cap per gallery room; larger bodies of work automatically split into sequential rooms."
+    },
+    "maxImageWidth": {
+      "oneOf": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "string", "enum": ["original", "none"] }
+      ],
+      "description": "Optional default maximum public image width in pixels (or 'original'/0 for unscaled originals)."
+    },
     "publicCredits": {
       "type": "array",
       "description": "Standing public studio or curatorial credits.",

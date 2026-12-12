@@ -250,7 +250,7 @@ export function validateRecord(rec, label = 'record') {
   // Check works (including no-price rule for catalogue integrity)
   for (const w of rec.works ?? []) {
     req(ids.body.has(w.bodyId), `work.${w.id}: unknown bodyId '${w.bodyId}'`)
-    checkClaim(w.medium, `work.${w.id}.medium`)
+    if (w.medium) checkClaim(w.medium, `work.${w.id}.medium`)
     if (w.dimensions) checkClaim(w.dimensions, `work.${w.id}.dimensions`)
     if (w.created) checkClaim(w.created, `work.${w.id}.created`)
     if (w.note) checkClaim(w.note, `work.${w.id}.note`)

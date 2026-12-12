@@ -549,6 +549,22 @@ export function loadGitAgentRecord({
   }
   const agentEncounterUrl = safeHttpUrl(agentCfg.encounterUrl)
   const agentPrivacyUrl = safeHttpUrl(agentCfg.privacyUrl)
+  const hasExplicitCitationBase = Object.prototype.hasOwnProperty.call(agentCfg, 'citationBaseUrl')
+  const agentCitationBaseUrl = hasExplicitCitationBase
+    ? (agentCfg.citationBaseUrl === '' ? '' : safeHttpUrl(agentCfg.citationBaseUrl))
+    : undefined
+  const agentEntityType = typeof agentCfg.entityType === 'string' && agentCfg.entityType.trim()
+    ? agentCfg.entityType.trim()
+    : undefined
+  const agentMaxWorksPerRoom = Number.isInteger(agentCfg.maxWorksPerRoom) && agentCfg.maxWorksPerRoom >= 4
+    ? agentCfg.maxWorksPerRoom
+    : undefined
+  const agentMaxImageWidth =
+    agentCfg.maxImageWidth === 'original' || agentCfg.maxImageWidth === 'none' || agentCfg.maxImageWidth === 0
+      ? 0
+      : Number.isInteger(agentCfg.maxImageWidth) && agentCfg.maxImageWidth > 0
+        ? agentCfg.maxImageWidth
+        : undefined
 
   const agent = {
     id: inferredId,
@@ -556,6 +572,10 @@ export function loadGitAgentRecord({
     tagline: inferredTagline,
     ...(creditClaim?.value ? { creditLine: scrub(creditClaim.value) } : {}),
     ...(agentCfg.site ? { site: agentCfg.site } : {}),
+    ...(agentCitationBaseUrl !== undefined ? { citationBaseUrl: agentCitationBaseUrl } : {}),
+    ...(agentEntityType ? { entityType: agentEntityType } : {}),
+    ...(agentMaxWorksPerRoom ? { maxWorksPerRoom: agentMaxWorksPerRoom } : {}),
+    ...(agentMaxImageWidth !== undefined ? { maxImageWidth: agentMaxImageWidth } : {}),
     ...(agentEncounterUrl ? { encounterUrl: agentEncounterUrl } : {}),
     ...(agentPrivacyUrl ? { privacyUrl: agentPrivacyUrl } : {}),
     ...(typeof agentCfg.privacyNotice === 'string' && agentCfg.privacyNotice.trim() ? { privacyNotice: scrub(agentCfg.privacyNotice.trim()) } : {}),
@@ -1247,12 +1267,41 @@ export function loadGitAgentRecord({
       .sort((a, b) => a.opens.localeCompare(b.opens))[0]
       ?? null
 
-    const hasExplicitDate = Boolean(row.date && String(row.date).trim())
+    const rawSelection = row.selection && typeof row.selection === 'object' && !Array.isArray(row.selection)
+      ? row.selection
+      : null
+    const selectionClosedRaw = row.selected_at ?? row.selectedAt ?? rawSelection?.closed_at ?? rawSelection?.closedAt ?? null
+    const normalizedSelection = rawSelection
+      ? (() => {
+          const out = {}
+          if (typeof rawSelection.mechanism === 'string' && rawSelection.mechanism.trim()) out.mechanism = scrubPublic(rawSelection.mechanism.trim())
+          if (rawSelection.round !== undefined && rawSelection.round !== null && rawSelection.round !== '') out.round = rawSelection.round
+          if (typeof rawSelection.period === 'string' && rawSelection.period.trim()) out.period = scrubPublic(rawSelection.period.trim())
+          const poolSize = rawSelection.pool_size ?? rawSelection.poolSize
+          if (Number.isFinite(Number(poolSize)) && Number(poolSize) > 0) out.poolSize = Number(poolSize)
+          const votingPower = rawSelection.voting_power ?? rawSelection.votingPower
+          if (votingPower !== undefined && votingPower !== null && votingPower !== '') out.votingPower = votingPower
+          const voterCount = rawSelection.voter_count ?? rawSelection.voterCount
+          if (Number.isFinite(Number(voterCount)) && Number(voterCount) >= 0) out.voterCount = Number(voterCount)
+          const daoName = rawSelection.dao ?? rawSelection.body
+          if (typeof daoName === 'string' && daoName.trim()) out.dao = scrubPublic(daoName.trim())
+          if (selectionClosedRaw && String(selectionClosedRaw).trim()) out.closedAt = toIsoDate(String(selectionClosedRaw), recordDate)
+          if (typeof rawSelection.summary === 'string' && rawSelection.summary.trim()) out.summary = scrubPublic(rawSelection.summary.trim())
+          return Object.keys(out).length > 0 ? out : null
+        })()
+      : null
+    const rawDateCandidate = (row.date && String(row.date).trim())
+      ? String(row.date).trim()
+      : (selectionClosedRaw && String(selectionClosedRaw).trim() ? String(selectionClosedRaw).trim() : '')
+    const hasExplicitDate = Boolean(rawDateCandidate)
     const backfilledDate = !hasExplicitDate && inferredExh?.opens ? inferredExh.opens : null
     const workDate = hasExplicitDate
-      ? toIsoDate(String(row.date), recordDate)
+      ? toIsoDate(rawDateCandidate, recordDate)
       : (backfilledDate ?? recordDate)
     const isDated = hasExplicitDate || Boolean(backfilledDate)
+    const dateKind = typeof (row.date_kind ?? row.dateKind) === 'string' && String(row.date_kind ?? row.dateKind).trim()
+      ? String(row.date_kind ?? row.dateKind).trim().toLowerCase()
+      : (!(row.date && String(row.date).trim()) && selectionClosedRaw ? 'selected' : 'created')
     const srcLabel = row.source ?? 'works/works.jsonl'
     const rawRowRelations = (Array.isArray(row.relations) ? row.relations : [])
       .map((s) => String(s ?? '').trim())
@@ -1405,14 +1454,15 @@ export function loadGitAgentRecord({
         ? (row._modality === 'film' || row._modality === 'audio' ? 'poster' : 'image')
         : 'none'
     )
-    const defaultMediumLabel = row._modality === 'audio'
+    const modalityMediumLabel = row._modality === 'audio'
       ? 'Audio recording'
       : row._modality === 'film'
         ? 'Moving image'
-        : 'Public work in catalogue'
+        : ''
     const explicitMedium = typeof row.medium === 'string' && row.medium.trim()
       ? scrubRetiredPublicCopy(scrubPublic(row.medium.trim()))
       : ''
+    const resolvedMedium = explicitMedium || modalityMediumLabel
 
     const workObj = {
       id: wid,
@@ -1422,12 +1472,16 @@ export function loadGitAgentRecord({
       ...(workSubtitle ? { subtitle: workSubtitle } : {}),
       ...(typeof row.seriesContext === 'string' && row.seriesContext.trim() ? { seriesContext: scrubPublic(row.seriesContext.trim()) } : {}),
       ...(workCreditText ? { creditText: workCreditText } : {}),
-      medium: claim(
-        explicitMedium || defaultMediumLabel,
-        srcLabel,
-        workDate,
-        explicitMedium ? 'checked' : 'unverified',
-      ),
+      ...(resolvedMedium
+        ? {
+            medium: claim(
+              resolvedMedium,
+              srcLabel,
+              workDate,
+              'checked',
+            ),
+          }
+        : {}),
       ...(row.dimensions ? { dimensions: claim(scrubPublic(row.dimensions), srcLabel, workDate, 'checked') } : {}),
       created: claim(
         hasExplicitDate ? (row.date_label ?? workDate) : (backfilledDate ?? 'undated'),
@@ -1435,6 +1489,9 @@ export function loadGitAgentRecord({
         workDate,
         isDated ? 'checked' : 'unverified',
       ),
+      ...(dateKind && dateKind !== 'created' ? { dateKind } : {}),
+      ...(normalizedSelection ? { selection: normalizedSelection } : {}),
+      ...(row.sample === true ? { sample: true } : {}),
       ...(row.note ? { note: claim(scrubRetiredPublicCopy(scrubPublic(row.note)), srcLabel, workDate, 'checked') } : {}),
       provenance: {
         contributors: workContributors,
@@ -2353,11 +2410,70 @@ export function loadGitAgentRecord({
   const pairedWings = []
   const salonWings = []
   const remainingWorks = []
+  const splitRoomMap = new Map()
+
+  const envSplitLimit = process.env.SOL27_MAX_WORKS_PER_ROOM ? Number(process.env.SOL27_MAX_WORKS_PER_ROOM) : null
+  const globalSplitLimit =
+    (Number.isInteger(customSpatial?.maxWorksPerRoom) && customSpatial.maxWorksPerRoom >= 4 ? customSpatial.maxWorksPerRoom : null) ??
+    agentMaxWorksPerRoom ??
+    (Number.isInteger(envSplitLimit) && envSplitLimit >= 4 ? envSplitLimit : null)
+
+  const toRomanPart = (n) => {
+    const romans = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
+    return n >= 1 && n < romans.length ? romans[n] : String(n)
+  }
+
+  const buildSingleRowGalleryWing = (placeId, placeTitle, roomLabel, chunkWorks, bodyName) => {
+    const pairsPerSide = Math.max(2, Math.ceil(chunkWorks.length / 2))
+    const W = 5.6
+    const D = Math.max(10.8, 4.3 + pairsPerSide * 1.95)
+    const items = chunkWorks.map((w, idx) => {
+      const left = idx % 2 === 0
+      const slot = Math.floor(idx / 2)
+      const z = -2.95 - slot * 1.88
+      const x = left ? -W / 2 + 0.06 : W / 2 - 0.06
+      return {
+        id: `hang-${w.id}`,
+        entityKind: 'work',
+        entityId: w.id,
+        pos: [x, 1.56, z],
+        rotY: left ? Math.PI / 2 : -Math.PI / 2,
+        size: frameSizeFromAsset(w.mediaPointer, 1.12, 1.42, [1.05, 1.38]),
+        epistemicSource: spatialEpistemicFor(w, 'inferred'),
+        epistemicNote: w.mediaPointer
+          ? `Work in ${bodyName} via ${w.mediaPointer.pointer} (${w.mediaPointer.origin}).`
+          : `Work hung in ${bodyName}.`,
+        sinceDate: w.created?.status === 'checked' ? w.created.date : null,
+      }
+    })
+    return {
+      id: placeId,
+      title: placeTitle,
+      ...(roomLabel ? { roomLabel } : {}),
+      kind: 'restaged-room',
+      hasDatedItems: items.some((it) => Boolean(it.sinceDate)),
+      authorshipLayer: 'primary-agent',
+      namedByArtist: false,
+      geometry: {
+        width: W,
+        depth: D,
+        height: 3.1,
+        provenance: 'inferred',
+        note: `${placeTitle} gallery (${chunkWorks.length} ${chunkWorks.length === 1 ? 'work' : 'works'}).`,
+      },
+      items,
+    }
+  }
 
   for (const b of bodies) {
     const bWorks = sortFeaturedFirst(worksByBody.get(b.id) ?? [])
     if (bWorks.length === 0) continue
     const pairedCount = bWorks.filter((w) => w.counterpartImage).length
+    const bodyOverrideLimit =
+      Number.isInteger(customSpatial?.bodyRoomSplit?.[b.id]) && customSpatial.bodyRoomSplit[b.id] >= 4
+        ? customSpatial.bodyRoomSplit[b.id]
+        : null
+    const effectiveSplitLimit = bodyOverrideLimit ?? globalSplitLimit
 
     if (pairedCount >= 2) {
       const paired = bWorks.filter((w) => w.counterpartImage)
@@ -2455,6 +2571,30 @@ export function loadGitAgentRecord({
         },
         items,
       })
+    } else if (effectiveSplitLimit && bWorks.length > effectiveSplitLimit) {
+      const partCount = Math.ceil(bWorks.length / effectiveSplitLimit)
+      const baseSize = Math.floor(bWorks.length / partCount)
+      const remainder = bWorks.length % partCount
+      const generatedPartIds = []
+      let cursor = 0
+      for (let partIdx = 0; partIdx < partCount; partIdx++) {
+        const chunkLen = baseSize + (partIdx < remainder ? 1 : 0)
+        const chunk = bWorks.slice(cursor, cursor + chunkLen)
+        const startNum = cursor + 1
+        const endNum = cursor + chunk.length
+        cursor += chunk.length
+        const partId = `body-${b.id}-part-${partIdx + 1}`
+        const partTitle = `${b.name} · Part ${toRomanPart(partIdx + 1)}`
+        const numericRounds = chunk
+          .map((w) => (w.selection && Number.isFinite(Number(w.selection.round)) ? Number(w.selection.round) : null))
+          .filter((r) => r !== null)
+        const roomLabel = numericRounds.length === chunk.length && numericRounds.length > 0
+          ? `Rounds ${numericRounds[0]}–${numericRounds[numericRounds.length - 1]} · ${chunk.length} works`
+          : `Works ${startNum}–${endNum} of ${bWorks.length}`
+        generatedPartIds.push(partId)
+        salonWings.push(buildSingleRowGalleryWing(partId, partTitle, roomLabel, chunk, b.name))
+      }
+      splitRoomMap.set(`body-${b.id}`, generatedPartIds)
     } else if (bWorks.length >= 24) {
       const isFilmScreening = bWorks.every((w) => w.modality === 'film')
       const placeId = `body-${b.id}`
@@ -2938,7 +3078,8 @@ export function loadGitAgentRecord({
       }
     }
     if (explicitRoomOrder.length > 0) {
-      const orderRank = new Map(explicitRoomOrder.map((id, i) => [id, i]))
+      const expandedRoomOrder = explicitRoomOrder.flatMap((id) => splitRoomMap.get(id) ?? [id])
+      const orderRank = new Map(expandedRoomOrder.map((id, i) => [id, i]))
       places.sort((a, b) => (orderRank.get(a.id) ?? 999) - (orderRank.get(b.id) ?? 999))
     }
   }

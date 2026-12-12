@@ -13,7 +13,7 @@
 //   node server.mjs [--host 127.0.0.1] [--port 4838] [--record-dir ./example-record] [--cas-dir /path] [--mount-prefix /spatial] [--no-legacy] [--studio-preview]
 //     [--allow-gestation-preview]   (or SOL27_ALLOW_GESTATION_PREVIEW=1) serve a record in sheltered gestation as a
 //                                   noindex steward preview; without it such a record is refused at start and per request
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { createSpatialPackServer } from './src/pack-handler.mjs'
 import { createViewingRoomRegistry, VIEWING_ROOM_PUBLIC_RELEASE_APPROVED } from './tools/viewing-room.mjs'
@@ -47,6 +47,7 @@ function parseArgs(argv) {
     else if (a === '--studio-preview') out.studioPreview = true
     else if (a === '--viewing-room') out.viewingRoom = true
     else if (a === '--viewing-room-config' && argv[i + 1]) out.viewingRoomConfig = argv[++i]
+    else if (a === '--max-image-width' && argv[i + 1]) out.maxImageWidth = argv[++i]
     else if (a === '--extra-agent' && argv[i + 1]) out.extraAgentSpecs.push(argv[++i])
     else if (a === GESTATION_PREVIEW_FLAG) out.allowGestationPreview = true
   }
@@ -120,6 +121,27 @@ if (isLoopbackOnly) {
 
 const studioPreviewMode = isLoopbackOnly && (Boolean(args.studioPreview) || Object.keys(extraAgents).length > 0)
 
+const parseMaxImageWidth = (raw) => {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  const s = String(raw).trim().toLowerCase()
+  if (s === 'original' || s === 'none' || s === '0') return null
+  const n = Number(s)
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined
+}
+let agentJsonMaxWidth
+try {
+  const agentJsonPath = join(resolvedRecordDir, 'agent.json')
+  if (existsSync(agentJsonPath)) {
+    const parsedAgent = JSON.parse(readFileSync(agentJsonPath, 'utf8'))
+    agentJsonMaxWidth = parseMaxImageWidth(parsedAgent?.maxImageWidth)
+  }
+} catch {}
+const explicitMaxWidth =
+  parseMaxImageWidth(args.maxImageWidth) ??
+  parseMaxImageWidth(process.env.SOL27_MAX_IMAGE_WIDTH) ??
+  parseMaxImageWidth(process.env.SOLWORLD_MAX_IMAGE_WIDTH) ??
+  agentJsonMaxWidth
+
 const { server, source } = createSpatialPackServer({
   recordDir: resolvedRecordDir,
   ...(resolvedCasDir ? { casDir: resolvedCasDir } : {}),
@@ -132,9 +154,9 @@ const { server, source } = createSpatialPackServer({
   viewingRoom,
   extraAgents,
   allowGestationPreview: Boolean(args.allowGestationPreview),
-  maxPublicWidth: isLoopbackOnly
-    ? (process.env.SOLWORLD_MAX_IMAGE_WIDTH ? Number(process.env.SOLWORLD_MAX_IMAGE_WIDTH) : null)
-    : Number(process.env.SOLWORLD_MAX_IMAGE_WIDTH ?? 1600),
+  maxPublicWidth: explicitMaxWidth !== undefined
+    ? explicitMaxWidth
+    : (isLoopbackOnly ? null : 2400),
   rateLimit: { burst: 60, refillPerMin: 30, bypassLoopback: isLoopbackOnly },
   authorizeStewards: isLoopbackOnly
     ? (req) => {
