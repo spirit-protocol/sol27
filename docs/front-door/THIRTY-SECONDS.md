@@ -1,6 +1,6 @@
-# Front-Door Draft Copy (30-Second Versions for Seth Review)
+# Front-Door Draft Copy (30-Second Versions)
 
-> **Draft note:** Written for Seth to read and edit before any public site or rename. Uses current repository names (`sol27`) pending Seth's naming decision. Carries no secrets or private material.
+> **Draft:** Uses the current repository name (`sol27`).
 
 ---
 

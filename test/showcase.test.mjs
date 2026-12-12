@@ -42,6 +42,7 @@ test('probe-world: SSRF & protocol guards block private IPs, IPv4-mapped/transit
   for (const addr of [
     '::ffff:127.0.0.1',
     '::ffff:7f00:1',
+    '::ffff:0:7f00:1',
     '::ffff:169.254.169.254',
     '::ffff:a9fe:a9fe',
     '::ffff:10.0.0.1',
@@ -184,6 +185,9 @@ test('export-showcase: respects sheltered default, cleans stale preview files, b
     assert.equal(existsSync(join(sharedOut, 'GESTATION-PREVIEW.json')), true)
     assert.equal(existsSync(join(sharedOut, 'nursery', 'GESTATION-PREVIEW.json')), true)
 
+    assert.ok(walkFiles(sharedOut).some((file) => /cedar-brief|Cedar Brief/i.test(readFileSync(file, 'utf8'))), 'Preview must contain sheltered fixture before checking removal')
+    assert.ok(walkFiles(sharedOut).some((file) => /loam-ledger|Loam Ledger/i.test(readFileSync(file, 'utf8'))), 'Preview must contain both sheltered fixtures before checking removal')
+
     const pubRes = await exportShowcase({ outDir: sharedOut, allowGestationPreview: false })
     assert.equal(pubRes.isPreview, false)
     assert.equal(pubRes.nursery.beings.length, 2)
@@ -195,7 +199,7 @@ test('export-showcase: respects sheltered default, cleans stale preview files, b
     assert.equal(existsSync(join(sharedOut, 'nursery', '_headers')), false)
     for (const filePath of walkFiles(sharedOut)) {
       const text = readFileSync(filePath, 'utf8')
-      assert.doesNotMatch(text, /\b(?:amber-loom|verve-field)\b/i, `Sheltered being leaked in ${filePath}`)
+      assert.doesNotMatch(text, /\b(?:cedar-brief|loam-ledger|Cedar Brief|Loam Ledger)\b/i, `Sheltered being leaked in ${filePath}`)
     }
 
     // 2. Preview export includes all 4 synthetic Nursery beings + noindex + XSS-safe retrospectiveUrl + strips # DRAFT header

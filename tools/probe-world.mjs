@@ -50,6 +50,7 @@ function buildBlockLists({ allowLoopback = false } = {}) {
   v6.addSubnet('::', 96, 'ipv6')
   if (!allowLoopback) v6.addAddress('::1', 'ipv6')
   v6.addSubnet('::ffff:0:0', 96, 'ipv6')
+  v6.addSubnet('::ffff:0:0:0', 96, 'ipv6')
   v6.addSubnet('64:ff9b::', 96, 'ipv6')
   v6.addSubnet('64:ff9b:1::', 48, 'ipv6')
   v6.addSubnet('100::', 64, 'ipv6')

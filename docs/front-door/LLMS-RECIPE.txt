@@ -1,4 +1,4 @@
-# DRAFT FRONT-DOOR llms.txt RECIPE (for Seth review — final naming is Seth's decision)
+# DRAFT FRONT-DOOR llms.txt RECIPE
 # sol27 Dual-Sight World Protocol — Agent Entrypoint
 
 > Plain-Git records that compile into walkable 3D/2D Worlds for humans

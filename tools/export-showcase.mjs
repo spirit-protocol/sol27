@@ -363,6 +363,7 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
         <div class="tag-row">
           ${retroUrl ? `<button type="button" class="btn" data-probe-url="${esc(retroUrl)}">Try Retrospective</button>` : ''}
           <button type="button" class="btn" data-probe-self="1">Try This Showcase</button>
+          <p>Local demo buttons require the preview server flag <code>--allow-loopback-probe</code>.</p>
         </div>
         <div id="probe-out" class="probe-out">Enter a World URL and click Validate — or run from any terminal:
 node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
@@ -678,7 +679,7 @@ export function createShowcaseServer({ outDir, allowLoopbackProbe = false, isPre
 
     const boundAddr = server.address()
     const boundPort = typeof boundAddr === 'object' && boundAddr ? boundAddr.port : 80
-    if (req.headers.host && !isAllowedLoopbackHostHeader(req.headers.host, boundPort)) {
+    if (!req.headers.host || !isAllowedLoopbackHostHeader(req.headers.host, boundPort)) {
       res.writeHead(403, { ...commonHeaders, 'Content-Type': 'text/plain' })
       res.end('Forbidden host')
       return
@@ -819,6 +820,7 @@ if (isDirectRun) {
       })
       server.listen(args.port, args.host, () => {
         console.log(`Showcase local preview live at http://${args.host}:${args.port}`)
+        if (!args.allowLoopbackProbe) console.log("Local demo probes are disabled; add --allow-loopback-probe to enable them.")
       })
     }
   } catch (err) {
