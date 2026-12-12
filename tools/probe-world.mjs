@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Zero-dependency Dual-Sight Protocol Validator (`sol27`).
+// Zero-dependency World endpoint discovery (`sol27`).
 //
-// Probes any public World URL for Dual-Sight compliance:
+// Probes any public World URL for a guide and a room JSON object:
 //   1. GET <origin>/llms.txt                  (agent entrypoint)
 //   2. GET <origin>/api/room-view/<slug>.json (programmatic spatial sight)
 //
@@ -152,7 +152,7 @@ async function fetchPinnedBoundedText(resolved, pathStr, { timeoutMs = 4000, max
       const res = await fetchImpl(fullUrl, {
         signal: controller.signal,
         redirect: 'error',
-        headers: { Accept: 'application/json, text/plain;q=0.9, */*;q=0.1', 'User-Agent': 'sol27-dual-sight-validator/1.0' },
+        headers: { Accept: 'application/json, text/plain;q=0.9, */*;q=0.1', 'User-Agent': 'sol27-world-discovery/1.0' },
       })
       const cl = Number(res.headers?.get?.('content-length') ?? 0)
       if (Number.isFinite(cl) && cl > maxBytes) {
@@ -228,7 +228,7 @@ async function fetchPinnedBoundedText(resolved, pathStr, { timeoutMs = 4000, max
         headers: {
           Host: resolved.hostHeader,
           Accept: 'application/json, text/plain;q=0.9, */*;q=0.1',
-          'User-Agent': 'sol27-dual-sight-validator/1.0',
+          'User-Agent': 'sol27-world-discovery/1.0',
           Connection: 'close',
         },
       },
@@ -305,6 +305,7 @@ export async function probeWorldUrl(
     includeSnippets = false,
   } = {},
 ) {
+  const started = performance.now()
   const resolved = await validateProbeOrigin(rawUrl, { allowLoopback, lookupImpl })
   const llmsRes = await fetchPinnedBoundedText(resolved, '/llms.txt', { timeoutMs, maxBytes, fetchImpl })
   const llmsOk = llmsRes.ok && llmsRes.text.trim().length > 0
@@ -342,16 +343,13 @@ export async function probeWorldUrl(
 
   const roomOk = Boolean(roomJson)
   const online = llmsOk || roomOk || llmsRes.status > 0 || (roomRes?.status ?? 0) > 0
-  const dualSightCompliant = llmsOk && roomOk
-  const latencies = [llmsRes.ok ? llmsRes.latencyMs : Infinity, roomRes?.ok ? roomRes.latencyMs : Infinity]
-  const latencyMs = Math.min(...latencies)
-
+  // Endpoint discovery only. Even an empty JSON object is parseable.
   const report = {
-    schema: 'sol27.dual-sight-probe/v1',
+    schema: 'sol27.world-discovery/v1',
     origin: resolved.origin,
     online,
-    dualSightCompliant,
-    latencyMs: Number.isFinite(latencyMs) ? latencyMs : null,
+    endpointsFound: llmsOk && roomOk,
+    elapsedMs: Math.round(performance.now() - started),
     discoveredRoomViews: discovered.slice(0, 12),
     checks: {
       llmsTxt: {
@@ -397,7 +395,7 @@ if (isDirectRun) {
   try {
     const result = await probeWorldUrl(target, { roomViewPath, allowLoopback, includeSnippets: true })
     console.log(JSON.stringify(result, null, 2))
-    process.exit(result.dualSightCompliant ? 0 : 1)
+    process.exit(result.endpointsFound ? 0 : 1)
   } catch (err) {
     console.error(JSON.stringify({ ok: false, error: String(err?.message ?? err) }, null, 2))
     process.exit(2)

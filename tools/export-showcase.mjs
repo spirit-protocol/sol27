@@ -6,7 +6,7 @@
 //      - Museum-Grade Retrospective (configurable via --retrospective-url, or built-in Clara Voss reference)
 //      - Live Venue (synthetic real-time venue demo running the same /llms.txt + room-view JSON contract)
 //      - The Nursery + Counts-Only Scoreboard (compiled via tools/export-nursery.mjs)
-//   2. Paste-a-Link Dual-Sight Validator beside them (live /api/probe in --serve mode, CLI recipe in static mode).
+//   2. Find a World’s endpoints beside them (live /api/probe in --serve mode, CLI recipe in static mode).
 //   3. Plain 30-second front-door copy for Artists, Developers, Partners/Studios, and Agents (llms.txt).
 //
 // Security invariant:
@@ -147,7 +147,7 @@ h1 { margin: 6px 0 8px; font-size: 30px; letter-spacing: -0.025em; line-height: 
 .btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 600; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
 .panel h2 { margin: 0; font-size: 16px; }
-.input-row { display: flex; gap: 8px; flex-wrap: wrap; }
+[hidden] { display: none !important; }\n.input-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .input-row input { flex: 1; min-width: 180px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; color: var(--ink); font-family: var(--mono); font-size: 12px; }
 .input-row input:focus { outline: none; border-color: var(--border-strong); }
 .probe-out { background: #07080c; border: 1px solid var(--border); border-radius: 9px; padding: 11px; font-family: var(--mono); font-size: 11.5px; color: #d5dce7; white-space: pre-wrap; word-break: break-word; min-height: 110px; max-height: 320px; overflow: auto; }
@@ -198,7 +198,7 @@ function renderSyntheticVenueHtml(isPreview) {
     <div class="panel">
       <h2>Active Hosts (Synthetic Fixture)</h2>
       <div class="tag-row">${hostsHtml}</div>
-      <h2 style="margin-top:8px;">Live Room Boards</h2>
+      <h2 style="margin-top:8px;">Sample room boards</h2>
       <table class="mini-table">
         <thead><tr><th>Feed</th><th class="num">Current Reading</th></tr></thead>
         <tbody>${boardsHtml}</tbody>
@@ -232,7 +232,7 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
   const totals = nurserySummary.scoreboard.totals
   const beingsCount = nurserySummary.beings.length
   const retroUrl = safeRetrospectiveUrl(retrospective.url)
-  const defaultProbeUrl = retroUrl || 'https://world.example'
+  const defaultProbeUrl = retroUrl || ''
 
   return `<!doctype html>
 <html lang="en">
@@ -249,10 +249,9 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
     <header class="hero">
       <div>
         <div class="eyebrow">sol27 · Dual-Sight World Protocol Showcase</div>
-        <h1>Three Different Worlds. One Plain-Git Protocol.</h1>
+        <h1>Three Worlds built from Git records</h1>
         <p class="sub">
-          A quiet retrospective museum, a live real-time venue, and a multi-being Nursery with a counts-only scoreboard —
-          all compiled from plain-Git records and readable by both humans and AI agents.
+          Explore a museum, a simulated venue and a Nursery. Open a page as a visitor, then read the data an agent sees.
         </p>
       </div>
       <div class="pill-box">
@@ -270,7 +269,7 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
           <div class="tag-row">
             <span class="tag">${esc(retrospective.badge)}</span>
             <span class="tag">3D + 2D Catalogue</span>
-            <span class="tag">Dual Sight ✓</span>
+            <span class="tag">Room JSON</span>
           </div>
           <p class="desc">
             A museum-grade walkable 3D retrospective and printable 2D Catalogue Raisonné compiled from a plain-Git canonical record —
@@ -286,21 +285,20 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
             ${
               retroUrl
                 ? `<a class="btn primary" href="${esc(retroUrl)}" target="_blank" rel="noopener noreferrer">Open Museum ↗</a>
-                   <button type="button" class="btn" data-probe-url="${esc(retroUrl)}">Validate</button>`
-                : `<span class="btn primary">Run: npm run dev (:4838)</span>
-                   <button type="button" class="btn" data-probe-url="http://127.0.0.1:4838">Validate Local</button>`
+                   <button type="button" class="btn" data-probe-url="${esc(retroUrl)}">Find endpoints</button>`
+                : `<p>Start the museum separately with <code>npm run dev -- --record-dir ./example-record --port 4838</code>. Open <code>http://127.0.0.1:4838</code> to use the paths above.</p>`
             }
           </div>
         </article>
 
         <!-- World 2: Live Venue -->
         <article class="card" style="--accent: var(--cyan);" data-showcase-world="live-venue">
-          <div class="eyebrow">02 · Live Real-Time Venue</div>
+          <div class="eyebrow">02 · Simulated venue</div>
           <h2>Signal Desk (Fixture)</h2>
           <div class="tag-row">
             <span class="tag">Synthetic Demo</span>
-            <span class="tag">Live Boards</span>
-            <span class="tag">Dual Sight ✓</span>
+            <span class="tag">Sample boards</span>
+            <span class="tag">Room JSON</span>
           </div>
           <p class="desc">
             Demonstrates how a real-time hosted venue with live data boards and resident commentary exposes the exact same
@@ -309,7 +307,7 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
           <table class="mini-table">
             <tbody>
               <tr><th>Hosts</th><td class="num">2 on-air</td></tr>
-              <tr><th>Live Boards</th><td class="num">3 feeds</td></tr>
+              <tr><th>Sample boards</th><td class="num">3 feeds</td></tr>
             </tbody>
           </table>
           <div class="actions">
@@ -329,7 +327,7 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
           </div>
           <p class="desc">
             Multiple plain-Git records staged in one shared index: who each being would be, the one thing it offers
-            (<code>commerce/offers.json</code>), its lifecycle state, and a zero-PII counts-only scoreboard.
+            (<code>commerce/offers.json</code>), its lifecycle state, and a scoreboard of example counts.
           </p>
           <table class="mini-table" aria-label="Nursery scoreboard totals">
             <thead><tr><th>Visits</th><th>Checkouts</th><th class="num">Stranger Orders</th></tr></thead>
@@ -348,31 +346,30 @@ function renderShowcaseIndexHtml({ title, retrospective, nurserySummary, llmsRec
         </article>
       </section>
 
-      <!-- Paste-a-Link Dual-Sight Validator -->
-      <aside class="panel" id="validator" aria-label="Paste-a-link Dual-Sight Validator">
-        <div class="eyebrow">Live Protocol Check</div>
-        <h2>Paste-a-Link Dual-Sight Validator</h2>
+      <!-- Find a World’s endpoints -->
+      <aside class="panel" id="discovery" aria-label="World endpoint discovery">
+        <div class="eyebrow">Endpoint discovery</div>
+        <h2>Find a World’s endpoints</h2>
         <p class="desc" style="flex:none;">
-          Paste any public World URL to verify both halves of Dual Sight: <code>/llms.txt</code> and
-          <code>/api/room-view/*.json</code>.
+          Enter a public URL to find a nonempty guide at <code>/llms.txt</code> and a room response that parses as a JSON object.
+          This does not test the room schema, content or visitor page.
         </p>
         <form id="probe-form" class="input-row">
-          <input id="probe-url" type="url" required placeholder="https://world.example" value="${esc(defaultProbeUrl)}" />
-          <button id="probe-btn" class="btn primary" type="submit">Validate</button>
+          <input id="probe-url" type="url" aria-label="Public World URL" required placeholder="https://world.example" value="${esc(defaultProbeUrl)}" />
+          <button id="probe-btn" class="btn primary" type="submit">Find endpoints</button>
         </form>
-        <div class="tag-row">
-          ${retroUrl ? `<button type="button" class="btn" data-probe-url="${esc(retroUrl)}">Try Retrospective</button>` : ''}
-          <button type="button" class="btn" data-probe-self="1">Try This Showcase</button>
-          <p>Local demo buttons require the preview server flag <code>--allow-loopback-probe</code>.</p>
-        </div>
-        <div id="probe-out" class="probe-out">Enter a World URL and click Validate — or run from any terminal:
-node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
+        <div id="probe-out" role="status" class="probe-out">Example from the included venue (no network request)
+Guide   /llms.txt
+Room    /api/room-view/live-venue.json
+Title   ${esc(SYNTHETIC_VENUE_ROOM_VIEW.room.title)}</div>
+        <div class="actions"><a class="btn" href="./llms.txt">Read guide</a><a class="btn" href="./api/room-view/live-venue.json">Read sample JSON</a></div>
+        <p>To check a public URL in your browser, run <code>npm run export:showcase -- --serve</code> and open <code>http://127.0.0.1:4842</code>.</p>
       </aside>
     </div>
 
     <!-- Plain 30-Second Front Door -->
     <section class="section" aria-label="Thirty-second overview by audience">
-      <div class="eyebrow" style="margin-bottom:8px;">Thirty-Second Front Door (Draft Copy for Review)</div>
+      <div class="eyebrow" style="margin-bottom:8px;">Where to start</div>
       <div class="tabs" role="tablist">
         <button type="button" class="active" data-door="artist">For an Artist</button>
         <button type="button" data-door="dev">For a Developer</button>
@@ -385,7 +382,7 @@ node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
         <ul>
           <li><strong>A walkable 3D exhibition</strong> with automatic room splitting for large periods (50+ works) and calm eye-level wall labels.</li>
           <li><strong>A printable 2D Catalogue Raisonné</strong> with SHA-256 media integrity and append-only errata.</li>
-          <li><strong>A citable agent-readable archive</strong> with a strict public/private fence that never leaks studio notes.</li>
+          <li><strong>A citable agent-readable archive</strong> with public content selected from your record.</li>
         </ul>
       </div>
 
@@ -399,8 +396,8 @@ node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
       </div>
 
       <div id="door-partner" class="door-panel">
-        <p>One open MIT protocol runs completely different kinds of Worlds side by side: quiet cultural retrospectives, live hosted venues, and multi-being Nurseries with auditable counts-only scoreboards.</p>
-        <p>The protocol defines the Record, the World, and the verifiable log. Each studio keeps full ownership of its files, model choices, and selection rules.</p>
+        <p>Compare a retrospective, a simulated venue and a Nursery. The example counts illustrate the format. No purchases are processed here.</p>
+        <p>The examples show how a studio can keep its files in Git, choose a model and decide which records to share.</p>
       </div>
 
       <div id="door-agent" class="door-panel">
@@ -418,6 +415,11 @@ node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
       if (el) el.classList.add('active');
     }
 
+    if (location.protocol === 'file:') {
+      document.getElementById('probe-form').hidden = true;
+      document.querySelectorAll('[data-probe-url]').forEach(button => { button.hidden = true; });
+    }
+
     function probePreset(u) {
       if (!/^https?:\\/\\//i.test(String(u || ''))) return;
       document.getElementById('probe-url').value = u;
@@ -432,9 +434,9 @@ node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
         showDoor(doorBtn.getAttribute('data-door'), doorBtn);
         return;
       }
-      const probeBtn = target.closest('[data-probe-url],[data-probe-self]');
+      const probeBtn = target.closest('[data-probe-url]');
       if (!probeBtn) return;
-      const u = probeBtn.hasAttribute('data-probe-self') ? location.origin : probeBtn.getAttribute('data-probe-url');
+      const u = probeBtn.getAttribute('data-probe-url');
       if (u) probePreset(u);
     });
 
@@ -452,7 +454,7 @@ node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
       try {
         const res = await fetch('/api/probe?url=' + encodeURIComponent(url));
         if (!res.ok && res.status === 404) {
-          out.textContent = 'Static preview mode (no local /api/probe server running).\\nRun from your terminal:\\n\\n  node tools/probe-world.mjs ' + url;
+          out.textContent = 'Browser checks require the local showcase server. Run npm run export:showcase -- --serve.';
           return;
         }
         const data = await res.json();
@@ -462,7 +464,7 @@ node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
         }
         const p = data.probe || data;
         const lines = [
-          (p.dualSightCompliant ? 'PASS · DUAL-SIGHT COMPLIANT' : 'PARTIAL / OFFLINE') + (p.latencyMs != null ? ' (' + p.latencyMs + 'ms)' : ''),
+          (p.endpointsFound ? 'Guide and room JSON found' : 'One or both endpoints missing') + ' (' + p.elapsedMs + ' ms elapsed)',
           'Origin:      ' + p.origin,
           '/llms.txt:   ' + (p.checks.llmsTxt.ok ? 'OK' : 'FAIL') + ' (HTTP ' + p.checks.llmsTxt.status + ', ' + p.checks.llmsTxt.bytes + ' B)',
           'room-view:   ' + (p.checks.roomView.ok ? 'OK' : 'FAIL') + ' (' + p.checks.roomView.url + ')',
@@ -474,7 +476,7 @@ node tools/probe-world.mjs ${esc(defaultProbeUrl)}</div>
         }
         out.textContent = lines.join('\\n');
       } catch (err) {
-        out.textContent = 'Static file mode (start with --serve for live browser probing).\\nCLI command:\\n\\n  node tools/probe-world.mjs ' + url;
+        out.textContent = 'Could not reach the discovery service. Start the local showcase with npm run export:showcase -- --serve.';
       } finally {
         btn.disabled = false;
       }
@@ -505,7 +507,7 @@ export async function exportShowcase({
     roomViewPath: /^\/(?!\/)/.test(String(retrospectiveRoomViewPath || '').trim())
       ? String(retrospectiveRoomViewPath).trim()
       : '/api/room-view/index.json',
-    badge: safeRetroUrl ? 'Live Public' : 'Reference Record',
+    badge: safeRetroUrl ? 'Configured URL' : 'Reference Record',
   }
 
   const absOut = resolve(outDir)
@@ -555,7 +557,7 @@ export async function exportShowcase({
   const showcaseLlmsTxt = [
     '# sol27 · Dual-Sight World Protocol Showcase',
     '',
-    '> Three Worlds on one plain-Git protocol + live Dual-Sight validator.',
+    '> Three examples for visitors and agents. The URL check finds a guide and a room JSON object.',
     '',
     '## Endpoints',
     '- Showcase Index: /',
@@ -566,7 +568,10 @@ export async function exportShowcase({
     ...(retrospective.url ? [`- Configured Retrospective World: ${retrospective.url}/llms.txt`] : []),
     '',
     '## Quickstart',
-    `node tools/probe-world.mjs ${retrospective.url || 'https://world.example'}`,
+    'npm run dev -- --record-dir ./example-record --port 4838',
+    'npm run export:showcase -- --serve --port 4842',
+    'Run these in separate terminals. Open the museum on 4838 and the showcase on 4842.',
+    'Read the sample guide and room JSON directly. Local URL checks are off by default.',
     '',
   ].join('\n')
 
@@ -592,7 +597,11 @@ export async function exportShowcase({
         id: 'retrospective',
         kind: 'retrospective-museum',
         name: retrospective.name,
-        ...(retrospective.url ? { url: retrospective.url } : { recordDir: './example-record' }),
+        ...(retrospective.url ? { url: retrospective.url } : {
+          recordDir: './example-record',
+          requiresSeparateServer: true,
+          exampleOrigin: 'http://127.0.0.1:4838',
+        }),
         llmsPath: '/llms.txt',
         roomViewPath: retrospective.roomViewPath,
       },

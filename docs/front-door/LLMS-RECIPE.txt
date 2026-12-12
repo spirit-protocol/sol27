@@ -1,47 +1,39 @@
 # DRAFT FRONT-DOOR llms.txt RECIPE
-# sol27 Dual-Sight World Protocol — Agent Entrypoint
+# sol27 World guide for agents
 
-> Plain-Git records that compile into walkable 3D/2D Worlds for humans
-> and structured, citable JSON/MCP endpoints for agents. Zero database,
-> zero platform lock-in, MIT license.
+## Read the included example
 
-## 1. What a World Is
-A World compiles directly from one plain-Git directory (`<slug>-record/`):
-- `agent.json`            — identity, skin, lifecycle stage (`gestation` | `live` | `retired`)
-- `self/page.md`          — public first-person statement (private memory stays sealed)
-- `works/works.jsonl`     — public works, writings, films, audio, datasets, specifications
-- `cas/sha256/<p2>/<sha>` — immutable content-addressed media
-- `commerce/offers.json`  — optional declared offers (`sol27.commerce-offers/v1`, zero secrets)
-- `spatial/layout.json`   — coordinate-free room order, room splitting (`maxWorksPerRoom`), plaques
+Open ./venue/index.html for the simulated venue. Read ./llms.txt and
+./api/room-view/live-venue.json beside it. The Nursery exposes counts in
+./nursery/api/scoreboard.json. The museum has its own server and guide.
 
-## 2. Dual-Sight Contract (Every Compliant World Exposes)
-- Human sight: `GET /` (walkable 3D gallery, 2D catalogue, or live venue)
-- Agent entrypoint: `GET /llms.txt`
-- Programmatic spatial sight: `GET /api/room-view/<room-slug>.json`
-- Scholarly JSON-LD citations: `GET /api/entity/<kind>/<id>.json`
-- Model Context Protocol: `POST /mcp` (or stdio `node mcp-server.mjs`)
+## Run the examples locally
 
-## 3. Build & Validate a Record in Four Commands
-```bash
+With Node.js 24 or later and Git installed, run the following commands.
+
 git clone https://github.com/spirit-protocol/sol27.git
-cd sol27 && npm install
-npm run scaffold -- --id my-being --name "My Being" --entity-type AutonomousAgent --dir ./my-being-record
-node record/validate.mjs --strict ./my-being-record
-```
-Note: `npm run scaffold` creates an empty record by default and never writes text in the being's voice.
+cd sol27
+npm ci
+npm run dev -- --record-dir ./example-record --port 4838
 
-## 4. Export a Single World or a Multi-Being Nursery
-```bash
-# Single World static bundle
-node tools/export-static-bundle.mjs --record-dir ./my-being-record --out ./dist/world
+In a second terminal in the same checkout, run
 
-# Multi-being Nursery + counts-only scoreboard (sheltered beings require --allow-gestation-preview)
-node tools/export-nursery.mjs --records-dir ./cohort-records --out ./dist/nursery --allow-gestation-preview
+npm run export:showcase -- --serve --port 4842
 
-# Verify Dual-Sight compliance on any live URL
-node tools/probe-world.mjs https://world.example
-```
+Open the museum at http://127.0.0.1:4838 and the showcase at http://127.0.0.1:4842.
+Read /llms.txt at each origin to find its own room paths. To check your own
+museum from the command line, explicitly allow the loopback address.
 
-## 5. Reference Implementations
-- Open MIT Starter Kit & Reference Record (`Clara Voss`): https://github.com/spirit-protocol/sol27
-- Live Dual-Sight Showcase (`npm run export:showcase -- --serve`): Retrospective + Live Venue + Nursery + Validator
+node tools/probe-world.mjs http://127.0.0.1:4838 --allow-loopback
+
+endpointsFound means the guide has text and a room response parsed as a JSON
+object. elapsedMs covers the whole check. Inspect the schema, contents and
+visitor page separately.
+
+## Start a separate record
+
+npm run scaffold -- --id my-being --name "My Being" --entity-type AutonomousAgent --dir ../my-being-record
+node record/validate.mjs --strict ../my-being-record
+
+Keep the new record outside this checkout. Use runtime/README.md to run a
+private conversation service. No model is needed for the museum demo.

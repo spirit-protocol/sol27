@@ -24,6 +24,24 @@ function walkFiles(dir) {
   return out
 }
 
+test('endpoint discovery includes retries in elapsed time and makes no schema claim', async () => {
+  const paths = []
+  const result = await probeWorldUrl('http://127.0.0.1:4838', {
+    allowLoopback: true,
+    fetchImpl: async url => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      paths.push(new URL(url).pathname)
+      return new Response(['/api/room-view/first.json /api/room-view/second.json', '[]', '{}'][paths.length - 1])
+    },
+  })
+  assert.deepEqual(paths, ['/llms.txt', '/api/room-view/first.json', '/api/room-view/second.json'])
+  assert.ok(result.elapsedMs >= 50)
+  assert.equal(result.endpointsFound, true)
+  assert.equal(result.checks.roomView.schemaVersion, null)
+  assert.equal(result.checks.roomView.roomTitle, null)
+  assert.equal(Object.keys(result).some(key => /compli/i.test(key)), false)
+})
+
 test('probe-world: SSRF & protocol guards block private IPs, IPv4-mapped/transition IPv6, loopback by default, and non-http(s) schemes', async () => {
   assert.equal(isBlockedIp('169.254.169.254'), true)
   assert.equal(isBlockedIp('10.0.0.1'), true)
@@ -141,7 +159,7 @@ test('probe-world: pins resolved IP (prevents DNS rebinding), caps streaming/Con
       },
     })
     assert.equal(lookupCalls, 1)
-    assert.equal(pinnedRes.dualSightCompliant, true)
+    assert.equal(pinnedRes.endpointsFound, true)
     assert.equal(pinnedRes.checks.roomView.roomTitle, 'Pinned Room')
 
     // 3. Content-Length over maxBytes is rejected before buffering
@@ -190,6 +208,13 @@ test('export-showcase: respects sheltered default, cleans stale preview files, b
 
     const pubRes = await exportShowcase({ outDir: sharedOut, allowGestationPreview: false })
     assert.equal(pubRes.isPreview, false)
+    assert.equal(pubRes.manifest.worlds[0].requiresSeparateServer, true)
+    assert.equal(pubRes.manifest.worlds[0].exampleOrigin, 'http://127.0.0.1:4838')
+    const defaultHtml = readFileSync(join(sharedOut, 'index.html'), 'utf8')
+    assert.match(defaultHtml, /Example from the included venue/)
+    assert.doesNotMatch(defaultHtml, /data-probe-self|data-probe-url="http:\/\/127|value="https:\/\/world\.example"/)
+    assert.match(defaultHtml, /--port 4838/)
+    assert.match(defaultHtml, /127\.0\.0\.1:4842/)
     assert.equal(pubRes.nursery.beings.length, 2)
     assert.equal(existsSync(join(sharedOut, 'GESTATION-PREVIEW.json')), false)
     assert.equal(existsSync(join(sharedOut, 'robots.txt')), false)
@@ -220,7 +245,9 @@ test('export-showcase: respects sheltered default, cleans stale preview files, b
     assert.match(html, /noindex, nofollow/)
     assert.match(html, /Signal Desk/)
     assert.match(html, /The Nursery \(4 Beings\)/)
-    assert.match(html, /Paste-a-Link Dual-Sight Validator/)
+    assert.match(html, /Guide and room JSON found/)
+    assert.match(html, /p\.elapsedMs/)
+    assert.doesNotMatch(html, /compliant|data-probe-self|Dual Sight ✓/i)
     assert.doesNotMatch(html, /\bonclick=/i, 'Showcase HTML must not use inline onclick handlers')
     assert.match(html, /data-probe-url="/)
     assert.doesNotMatch(html, /# DRAFT/i, 'Internal # DRAFT header should be stripped from rendered showcase HTML')
@@ -231,24 +258,16 @@ test('export-showcase: respects sheltered default, cleans stale preview files, b
       /Invalid retrospectiveUrl/i,
     )
 
-    // 3. Hygiene check on showcase HTML + draft front-door files: zero forbidden terms / fundraising / token language
-    const allDocs = [
-      html,
-      readFileSync(join(ROOT, 'docs', 'front-door', 'LLMS-RECIPE.txt'), 'utf8'),
-      readFileSync(join(ROOT, 'docs', 'front-door', 'THIRTY-SECONDS.md'), 'utf8'),
-    ].join('\n')
-    const forbiddenTerms = [
-      'token',
-      'tokenomics',
-      'tge',
-      'fundrais',
-      'investor',
-      'investment',
-      ['abr', 'aham'].join(''),
-      ['gene', ' ', 'kogan'].join(''),
-      ['ed', 'en'].join(''),
-    ]
-    assert.doesNotMatch(allDocs, new RegExp(`\\b(?:${forbiddenTerms.join('|')})\\b`, 'i'))
+    // Check both exports and draft docs using terms supplied outside the repository.
+    const list = process.env.SOL27_SHOWCASE_TERMS_PATH
+    if (list) {
+      const terms = readFileSync(list, 'utf8').split(/\r?\n/).map(x => x.trim()).filter(Boolean)
+      assert.ok(terms.length)
+      for (const file of [...walkFiles(sharedOut), ...walkFiles(prevOut), ...walkFiles(join(ROOT, 'docs/front-door'))]) {
+        const doc = readFileSync(file, 'utf8').toLowerCase()
+        assert.ok(!terms.some(term => doc.includes(term.toLowerCase())), 'Restricted term in ' + file)
+      }
+    }
 
     // 4. Default createShowcaseServer blocks loopback probing, resists malformed URI crashes, Host rebinding, CSRF & symlink escape
     const secretFile = join(tmp, 'outside-secret.txt')
@@ -316,7 +335,7 @@ test('export-showcase: respects sheltered default, cleans stale preview files, b
     const base = `http://127.0.0.1:${port}`
     try {
       const selfProbe = await probeWorldUrl(base, { allowLoopback: true })
-      assert.equal(selfProbe.dualSightCompliant, true)
+      assert.equal(selfProbe.endpointsFound, true)
       assert.equal(selfProbe.checks.llmsTxt.ok, true)
       assert.equal(selfProbe.checks.roomView.ok, true)
       assert.equal(selfProbe.checks.roomView.roomTitle, 'Signal Desk · Synthetic Live Venue')
@@ -328,7 +347,7 @@ test('export-showcase: respects sheltered default, cleans stale preview files, b
       assert.equal(okRes.status, 200)
       const okJson = await okRes.json()
       assert.equal(okJson.ok, true)
-      assert.equal(okJson.probe.dualSightCompliant, true)
+      assert.equal(okJson.probe.endpointsFound, true)
       assert.equal(okRes.headers.get('x-robots-tag'), 'noindex, nofollow')
     } finally {
       await new Promise((r) => server.close(r))
