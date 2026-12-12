@@ -16,9 +16,11 @@ import {
 } from '../runtime/src/kernel/cohort-fitness.ts'
 import {
   completeFulfillmentJob,
+  enqueueFulfillmentJob,
   summarizeFulfillmentQueue,
   validateIntakePayload,
 } from '../runtime/src/kernel/cohort-fulfillment.ts'
+import { runCohortFulfillment } from '../runtime/src/kernel/cohort-fulfillment-runner.ts'
 import { startCohortCommerceServer } from '../runtime/src/doors/cohort-commerce-router.ts'
 import { MAX_CONCURRENT_GESTATION } from '../runtime/scripts/conceive-being.ts'
 
@@ -469,6 +471,61 @@ test('multi-being cohort commerce router: shadow checkout -> SSRF-safe intake ->
     assert.equal(retiredStatus.retired, true)
   } finally {
     if (srv) await new Promise((resolve) => srv.close(resolve))
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('pluggable fulfillment runner generates escaped Markdown + HTML deliverables with disclosure and is idempotent', async () => {
+  const tmp = makeTempDir('sol27-cohort-fulfill-')
+  try {
+    const base = JSON.parse(fs.readFileSync(COHORT_01_PATH, 'utf8'))
+    base.siblings = [base.siblings[0]] // odds-line-scout (regulated with complianceDisclosure)
+    const cohortDir = path.join(tmp, 'work')
+    breedCohort({ manifest: base, outDir: cohortDir, openDoors: true, noGit: true, starterRoot: REPO_ROOT })
+
+    const recDir = path.join(cohortDir, 'odds-line-scout-record')
+    enqueueFulfillmentJob({
+      recordDir: recDir,
+      orderId: 'ord_test_001',
+      offerId: 'pre-event-edge-dossier',
+      intake: {
+        summary: 'Check <script>alert(1)</script> matchup line',
+        targetUrl: 'https://example.org/market/123',
+      },
+    })
+    enqueueFulfillmentJob({
+      recordDir: recDir,
+      orderId: 'ord_awaiting_002',
+      offerId: 'pre-event-edge-dossier',
+      intake: null,
+    })
+
+    // First run processes queued order and skips awaiting_intake
+    const run1 = await runCohortFulfillment({ cohortDir })
+    assert.equal(run1.processed.length, 1)
+    assert.equal(run1.skippedAwaitingIntake, 1)
+    const receipt = run1.processed[0]
+    assert.equal(receipt.orderId, 'ord_test_001')
+    assert.equal(receipt.withinSla, true)
+    assert.ok(fs.existsSync(receipt.markdownPath))
+    assert.ok(fs.existsSync(receipt.htmlPath))
+
+    const html = fs.readFileSync(receipt.htmlPath, 'utf8')
+    assert.ok(!html.includes('<script>alert(1)</script>'))
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
+    assert.ok(html.includes('Not a licensed sportsbook'))
+
+    // Idempotent second run via CLI produces 0 duplicate deliveries
+    const cliOut = execFileSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'runtime', 'scripts', 'fulfill-cohort.ts'), '--cohort-dir', cohortDir, '--json'],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+    )
+    const run2 = JSON.parse(cliOut)
+    assert.equal(run2.processed.length, 0)
+    assert.equal(run2.skippedAlreadyDelivered, 1)
+    assert.equal(run2.skippedAwaitingIntake, 1)
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })

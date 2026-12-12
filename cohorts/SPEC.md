@@ -79,6 +79,9 @@ npm run cohort:distribute -- --cohort-dir ./work/cohort-01 --out ./dist/cohort-0
 # Serve local multi-being shadow storefront (checkout, SSRF-safe intake, fulfillment queue, live scoreboard)
 npm run cohort:serve -- --cohort-dir ./work/cohort-01 --port 2790
 
+# Process queued fulfillment jobs into Markdown + HTML deliverables & order_delivered episodes
+npm run cohort:fulfill -- --cohort-dir ./work/cohort-01
+
 # Evaluate stranger revenue, retire zero-stranger siblings (archiving intact), and propose Gen 2
 npm run cohort:eval -- --cohort-dir ./work/cohort-01 --apply-retirements --propose-next ./work/cohort-02.json
 ```
