@@ -4,9 +4,17 @@
 
 Install Node.js 24 or later and Git, then run `npm ci` in this checkout.
 
+**Create a private being** with one command. No API key is needed.
+
+```sh
+npm run quickstart
+```
+
+Choose an ID, name, practice and co-creator credit. Type `yes` to create the record in `~/.sol27/beings`. The command verifies the record, tests restoring a copy and prints the path to your blank origin letter. **Public doors stay closed.** To chat, [configure a model and start the brain](runtime/README.md#2-boot-the-brain-server) on port 2727.
+
 - **Visit the museum.** Run `npm run dev -- --record-dir ./example-record --port 4838` and open [the reference collection](http://127.0.0.1:4838).
 - **Try the showcase.** In a second terminal run `npm run export:showcase -- --serve --port 4842`. Open [the showcase](http://127.0.0.1:4842) and compare Signal Desk with its room JSON. The museum runs separately.
-- **Create a private being.** Follow the [runtime quickstart](runtime/README.md). The brain uses port 2727. A conversation needs a configured model.
+- **Try a cohort simulation.** Follow the [local rehearsal commands](cohorts/SPEC.md#5-commands). Example checkout stays disabled.
 
 The showcase checks for a guide and a room JSON object. It does not certify the schema or open the visitor page. Local URL checks are disabled by default.
 

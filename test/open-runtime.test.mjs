@@ -755,3 +755,25 @@ test('brain recall tool, co-creator room capability check, and MCP stdio JSON-RP
     fs.rmSync(tmpOut, { recursive: true, force: true })
   }
 })
+
+test('quickstart requires consent and verifies one sheltered record outside the checkout', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-start-'))
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const run = (id, consent) => execFileSync(process.execPath, [path.join(RUNTIME_DIR, 'scripts/quickstart.ts')], {
+    cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe',
+    env: { ...cleanEnv(), HOME: home, USERPROFILE: home },
+    input: [id, 'Sound Journal', 'Record the sounds of city parks.', 'Test Steward', consent, ''].join('\n'),
+  })
+  const root = path.join(home, '.sol27', 'beings')
+  assert.match(run('sound-journal', 'no'), /Nothing created/)
+  assert.equal(fs.existsSync(root), false)
+  const output = run('sound-journal', 'yes')
+  const record = path.join(root, 'sound-journal-record')
+  const agent = JSON.parse(fs.readFileSync(path.join(record, 'agent.json')))
+  assert.equal(agent.publicDoorsEnabled, false)
+  assert.equal(agent.lifecycle.stage, 'gestation')
+  assert.match(output, /Public doors are closed/)
+  assert.ok(output.includes(path.join(record, 'self', 'chapter-1-origin-letter.md')))
+  assert.throws(() => run('second', 'yes'), /gestation/i)
+  assert.equal(fs.existsSync(path.join(root, 'second-record')), false)
+})
