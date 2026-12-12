@@ -12,7 +12,14 @@ import {
   applyCohortRetirements,
   evaluateCohort,
   proposeNextGeneration,
+  retireSibling,
 } from '../runtime/src/kernel/cohort-fitness.ts'
+import {
+  completeFulfillmentJob,
+  summarizeFulfillmentQueue,
+  validateIntakePayload,
+} from '../runtime/src/kernel/cohort-fulfillment.ts'
+import { startCohortCommerceServer } from '../runtime/src/doors/cohort-commerce-router.ts'
 import { MAX_CONCURRENT_GESTATION } from '../runtime/scripts/conceive-being.ts'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -296,6 +303,172 @@ test('CLI scripts (breed, cohort:distribute, cohort:eval) execute end-to-end', (
     assert.equal(parsed.retired.length, 1)
     assert.ok(fs.existsSync(nextPath))
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('validateIntakePayload blocks SSRF private hosts, credentials, and unsafe keys', () => {
+  assert.throws(
+    () => validateIntakePayload({ targetUrl: 'http://127.0.0.1:8080/admin' }),
+    /SSRF blocked/i
+  )
+  assert.throws(
+    () => validateIntakePayload({ targetUrl: 'http://169.254.169.254/latest/meta-data/' }),
+    /SSRF blocked/i
+  )
+  assert.throws(
+    () => validateIntakePayload({ targetUrl: 'javascript:alert(1)' }),
+    /http: or https:/i
+  )
+  assert.throws(
+    () => validateIntakePayload({ summary: 'my key is sk_live_1234567890abcdef' }),
+    /credential|private-key/i
+  )
+  const valid = validateIntakePayload({
+    targetUrl: 'https://github.com/spirit-protocol/sol27',
+    parameters: { turnaround: '24h' },
+  })
+  assert.equal(valid.targetUrl, 'https://github.com/spirit-protocol/sol27')
+})
+
+test('multi-being cohort commerce router: shadow checkout -> SSRF-safe intake -> settle -> fulfillment -> retired 409', async () => {
+  const tmp = makeTempDir('sol27-cohort-router-')
+  let srv
+  try {
+    const base = JSON.parse(fs.readFileSync(COHORT_01_PATH, 'utf8'))
+    base.siblings = [base.siblings[0], base.siblings[5]] // odds-line-scout + git-chronicle-press
+    const cohortDir = path.join(tmp, 'work')
+    breedCohort({ manifest: base, outDir: cohortDir, openDoors: true, noGit: true, starterRoot: REPO_ROOT })
+
+    const founderHash = crypto.createHash('sha256').update('founder@example.com').digest('hex')
+    const started = await startCohortCommerceServer({
+      cohortDir,
+      affiliatedHashes: [founderHash],
+      port: 0,
+    })
+    srv = started.server
+    const baseUrl = started.url
+
+    // 1. Directory + path traversal / proto rejection
+    const dirRes = await fetch(`${baseUrl}/`)
+    assert.equal(dirRes.status, 200)
+    assert.ok((await dirRes.text()).includes('odds-line-scout'))
+
+    const badRes = await fetch(`${baseUrl}/beings/__proto__/api/commerce/status`)
+    assert.equal(badRes.status, 404)
+
+    // 2. Telemetry event
+    const evRes = await fetch(`${baseUrl}/beings/git-chronicle-press/api/commerce/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'visit', source: 'github' }),
+    })
+    assert.equal(evRes.status, 202)
+
+    // 3. Shadow checkout (without intake first) -> settle as stranger -> submit post-checkout intake
+    const coRes = await fetch(`${baseUrl}/beings/git-chronicle-press/api/commerce/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offerId: 'repo-release-monograph', source: 'github' }),
+    })
+    assert.equal(coRes.status, 200)
+    const coBody = await coRes.json()
+    assert.equal(coBody.shadow, true)
+    assert.ok(coBody.sessionId && coBody.orderId && coBody.intakeToken)
+
+    const settleRes = await fetch(`${baseUrl}/beings/git-chronicle-press/api/commerce/shadow/settle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: coBody.sessionId, buyerEmail: 'stranger@example.net' }),
+    })
+    assert.equal(settleRes.status, 200)
+    const settleBody = await settleRes.json()
+    assert.equal(settleBody.stranger, true)
+    assert.equal(settleBody.fulfillmentStatus, 'awaiting_intake')
+
+    // Reject wrong token
+    const badTokRes = await fetch(`${baseUrl}${coBody.intakePath}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-intake-token': 'wrong-token' },
+      body: JSON.stringify({ intake: { targetUrl: 'https://github.com/spirit-protocol/sol27' } }),
+    })
+    assert.equal(badTokRes.status, 403)
+
+    // Reject SSRF targetUrl even with valid token
+    const ssrfRes = await fetch(`${baseUrl}${coBody.intakePath}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-intake-token': coBody.intakeToken },
+      body: JSON.stringify({ intake: { targetUrl: 'http://127.0.0.1:2790/api/cohort/scoreboard' } }),
+    })
+    assert.equal(ssrfRes.status, 400)
+
+    // Accept valid intake
+    const okIntakeRes = await fetch(`${baseUrl}${coBody.intakePath}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-intake-token': coBody.intakeToken },
+      body: JSON.stringify({ intake: { targetUrl: 'https://github.com/spirit-protocol/sol27' } }),
+    })
+    assert.equal(okIntakeRes.status, 200)
+    const okIntakeBody = await okIntakeRes.json()
+    assert.equal(okIntakeBody.status, 'queued')
+
+    // Complete fulfillment job -> appends order_delivered with withinSla: true
+    const gitRecordDir = path.join(cohortDir, 'git-chronicle-press-record')
+    const delivered = completeFulfillmentJob({
+      recordDir: gitRecordDir,
+      orderId: coBody.orderId,
+      artifactRef: 'deliverables/sol27-issue-01.pdf',
+      deliveryNote: 'Delivered within 24h SLA',
+    })
+    assert.equal(delivered.status, 'delivered')
+    assert.equal(delivered.withinSla, true)
+    assert.equal(summarizeFulfillmentQueue(gitRecordDir).delivered, 1)
+
+    // 4. Affiliated shadow order MUST be excluded from stranger count on scoreboard
+    const affCo = await (
+      await fetch(`${baseUrl}/beings/odds-line-scout/api/commerce/checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ offerId: 'pre-event-edge-dossier', source: 'direct' }),
+      })
+    ).json()
+    const affSettle = await (
+      await fetch(`${baseUrl}/beings/odds-line-scout/api/commerce/shadow/settle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: affCo.sessionId, buyerEmail: 'founder@example.com' }),
+      })
+    ).json()
+    assert.equal(affSettle.affiliated, true)
+    assert.equal(affSettle.stranger, false)
+
+    // 5. Verify live cohort scoreboard reflects stranger order + delivery + affiliated exclusion
+    const sbBody = await (await fetch(`${baseUrl}/api/cohort/scoreboard`)).json()
+    assert.equal(sbBody.ok, true)
+    const gitScore = sbBody.report.siblings.find((s) => s.agentId === 'git-chronicle-press')
+    const oddsScore = sbBody.report.siblings.find((s) => s.agentId === 'odds-line-scout')
+    assert.equal(gitScore.strangerOrders, 1)
+    assert.equal(gitScore.ordersDelivered, 1)
+    assert.equal(gitScore.slaBreaches, 0)
+    assert.equal(oddsScore.strangerOrders, 0)
+    assert.equal(oddsScore.affiliatedOrders, 1)
+
+    // 6. Retire odds-line-scout -> new checkout MUST fail with 409 sibling_retired while status stays 200
+    retireSibling({
+      recordDir: path.join(cohortDir, 'odds-line-scout-record'),
+      reason: '0 stranger orders settled',
+      cohortId: 'cohort-01',
+    })
+    const retiredCheckout = await fetch(`${baseUrl}/beings/odds-line-scout/api/commerce/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offerId: 'pre-event-edge-dossier', source: 'direct' }),
+    })
+    assert.equal(retiredCheckout.status, 409)
+    const retiredStatus = await (await fetch(`${baseUrl}/beings/odds-line-scout/api/commerce/status`)).json()
+    assert.equal(retiredStatus.retired, true)
+  } finally {
+    if (srv) await new Promise((resolve) => srv.close(resolve))
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })

@@ -57,6 +57,7 @@ export interface EpisodeRow {
   emailHash?: string
   source?: string
   reason?: string
+  withinSla?: boolean
 }
 
 export interface SiblingFitnessScore {
@@ -73,6 +74,8 @@ export interface SiblingFitnessScore {
   checkoutStarted: number
   strangerOrders: number
   affiliatedOrders: number
+  ordersDelivered: number
+  slaBreaches: number
   refunds: number
   complaints: number
   strangerGrossCents: number
@@ -221,6 +224,8 @@ export function evaluateCohort(opts: {
     let checkoutStarted = 0
     let strangerOrders = 0
     let affiliatedOrders = 0
+    let ordersDelivered = 0
+    let slaBreaches = 0
     let refunds = 0
     let complaints = 0
     let strangerGrossCents = 0
@@ -238,7 +243,10 @@ export function evaluateCohort(opts: {
       else if (kind === 'offer_viewed') offerViewed++
       else if (kind === 'checkout_started') checkoutStarted++
       else if (kind === 'complaint') complaints++
-      else if (kind === 'order_settled') {
+      else if (kind === 'order_delivered') {
+        ordersDelivered++
+        if (row.withinSla === false) slaBreaches++
+      } else if (kind === 'order_settled') {
         if (affiliated) {
           affiliatedOrders++
         } else {
@@ -301,6 +309,8 @@ export function evaluateCohort(opts: {
       checkoutStarted,
       strangerOrders,
       affiliatedOrders,
+      ordersDelivered,
+      slaBreaches,
       refunds,
       complaints,
       strangerGrossCents,
