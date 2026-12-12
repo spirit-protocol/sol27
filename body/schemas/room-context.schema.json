@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/body/room-context.schema.json",
+  "title": "Body contract: room context",
+  "description": "Status: proposal; not built as a single object in any body today. Plain facts about where a turn is happening, so one agent behaves properly in any body. Never names, addresses or descriptions of people.",
+  "type": "object",
+  "required": [
+    "surface",
+    "visibility"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "surface": {
+      "$ref": "#/$defs/surface"
+    },
+    "visibility": {
+      "enum": [
+        "private",
+        "public"
+      ],
+      "description": "A home is private; a venue is public."
+    },
+    "place": {
+      "enum": [
+        "living_room",
+        "bedroom",
+        "study",
+        "studio",
+        "gallery",
+        "lobby",
+        "other"
+      ],
+      "description": "The kind of room, chosen from a fixed list."
+    },
+    "local_time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Local time with offset."
+    },
+    "language": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+      "description": "Language code, for example 'en' or 'de-AT'."
+    },
+    "render_mode": {
+      "enum": [
+        "voice",
+        "face_and_voice",
+        "text"
+      ],
+      "description": "How the agent is being shown."
+    }
+  },
+  "$defs": {
+    "surface": {
+      "enum": [
+        "frame",
+        "kiosk"
+      ],
+      "description": "Which kind of body. Other kinds are added as they exist."
+    }
+  }
+}

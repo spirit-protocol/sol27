@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/body/heartbeat.schema.json",
+  "title": "Body contract: heartbeat (privacy-safe room signals)",
+  "description": "Status: a similar set of signals is built for venue kiosks in a private reference runtime, not published here; not yet built for frames. Behaviour built; field names are the contract's, not the private runtime's. A device's regular health report for one period. Counts and timings only: closed to any other field, so it can never carry audio, transcripts or anything that identifies a visitor.",
+  "type": "object",
+  "required": [
+    "surface",
+    "since_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "surface": {
+      "$ref": "room-context.schema.json#/$defs/surface"
+    },
+    "build_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "build_commit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{7,40}$"
+    },
+    "page_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8,64}$",
+      "description": "Hash of the page the device is running."
+    },
+    "since_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Start of the period this report covers."
+    },
+    "visits": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "first_words_ms": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Typical time to first words in the period, in milliseconds."
+    },
+    "stall_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "restart_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "fallback_voice_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "language": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+      "description": "Language code, for example 'en' or 'de-AT'."
+    },
+    "trial": {
+      "type": "boolean",
+      "description": "Test traffic; not counted."
+    },
+    "addressed_turns": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Turns spoken to the agent."
+    },
+    "ignored_speech": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Speech heard but judged not addressed to the agent, so it stayed silent (a false-wake guard)."
+    }
+  }
+}
