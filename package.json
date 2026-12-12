@@ -29,6 +29,7 @@
     "cohort:eval": "node runtime/scripts/evaluate-cohort.ts",
     "cohort:distribute": "node runtime/scripts/emit-distribution.ts",
     "cohort:serve": "node runtime/scripts/serve-cohort.ts",
+    "cohort:fulfill": "node runtime/scripts/fulfill-cohort.ts",
     "conceive": "node runtime/scripts/conceive-being.ts",
     "init-agent": "node runtime/scripts/init-agent.ts",
     "spirit-record": "node runtime/scripts/spirit-record.ts",
