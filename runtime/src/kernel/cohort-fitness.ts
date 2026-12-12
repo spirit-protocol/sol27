@@ -239,6 +239,9 @@ export function loadCohortState(cohortDir: string): CohortState {
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.siblings)) {
     throw new Error(`Invalid cohort-state.json at ${statePath}`)
   }
+  if (typeof parsed.spawnedAt !== 'string' || !Number.isFinite(Date.parse(parsed.spawnedAt))) {
+    throw new Error(`Invalid or missing spawnedAt timestamp in ${statePath}`)
+  }
 
   for (const s of parsed.siblings) {
     if (!s || typeof s.agentId !== 'string' || !STRICT_AGENT_ID_RE.test(s.agentId) || UNSAFE_KEYS.has(s.agentId)) {
@@ -266,7 +269,7 @@ function classifyOrderSettlement(
     return 'unverified'
   }
 
-  if (row.affiliated === true || row.stranger === false) return 'affiliated'
+  if (row.affiliated === true) return 'affiliated'
 
   const candidateHash = (row.buyerHash ?? row.emailHash ?? '').trim().toLowerCase()
   if (candidateHash) {
@@ -274,7 +277,8 @@ function classifyOrderSettlement(
     return 'stranger'
   }
 
-  // No hash provided: only count if the verified webhook/rail explicitly asserted `stranger: true`
+  // No hash provided: only count as stranger when explicitly verified as stranger: true;
+  // stranger: false without affiliated: true is unverified (never mislabelled as affiliated).
   if (row.stranger === true) return 'stranger'
   return 'unverified'
 }
@@ -321,19 +325,23 @@ export function evaluateCohort(opts: {
     let ordersDelivered = 0
     let slaBreaches = 0
     let refunds = 0
-    const complainedOrders = new Set<string>()
+    const countedStrangerOrderIds = new Set<string>()
+    const rawComplainedOrderIds = new Set<string>()
     let strangerGrossCents = 0
     let strangerRefundedCents = 0
 
     for (const row of rows) {
-      if (row.ts && Number.isFinite(spawnedMs)) {
-        const rowMs = Date.parse(row.ts)
-        if (Number.isFinite(rowMs) && (rowMs < spawnedMs - 60_000 || rowMs > windowEndsMs)) {
+      const kind = String(row.event ?? row.type ?? '').trim()
+      const rowMs = typeof row.ts === 'string' ? Date.parse(row.ts) : Number.NaN
+      if (kind === 'order_settled' || kind === 'refund') {
+        // Fail-closed: undated settlement/refund rows cannot bypass the observation window
+        if (!Number.isFinite(rowMs) || rowMs < spawnedMs - 60_000 || rowMs > windowEndsMs) {
           continue
         }
+      } else if (Number.isFinite(rowMs) && (rowMs < spawnedMs - 60_000 || rowMs > windowEndsMs)) {
+        continue
       }
 
-      const kind = String(row.event ?? row.type ?? '').trim()
       const amount =
         typeof row.amountCents === 'number' && Number.isFinite(row.amountCents) && row.amountCents >= 0
           ? Math.round(row.amountCents)
@@ -344,9 +352,8 @@ export function evaluateCohort(opts: {
       else if (kind === 'checkout_started') checkoutStarted++
       else if (kind === 'complaint') {
         if (row.shadow === true && !includeShadow) continue
-        // Only count order-linked complaints (deduplicated 1 per order) so anonymous spam cannot force retirement
         if (typeof row.orderId === 'string' && row.orderId.trim()) {
-          complainedOrders.add(row.orderId.trim())
+          rawComplainedOrderIds.add(row.orderId.trim())
         }
       } else if (kind === 'order_delivered') {
         if (row.shadow === true && !includeShadow) continue
@@ -360,6 +367,9 @@ export function evaluateCohort(opts: {
         else {
           strangerOrders++
           strangerGrossCents += amount
+          if (typeof row.orderId === 'string' && row.orderId.trim()) {
+            countedStrangerOrderIds.add(row.orderId.trim())
+          }
         }
       } else if (kind === 'refund') {
         if (row.shadow === true && !includeShadow) continue
@@ -373,7 +383,11 @@ export function evaluateCohort(opts: {
       }
     }
 
-    const complaints = complainedOrders.size
+    // Only count complaints that belong to a counted verified stranger order (never shadow/affiliated/unverified orders)
+    let complaints = 0
+    for (const cid of rawComplainedOrderIds) {
+      if (countedStrangerOrderIds.has(cid)) complaints++
+    }
     const netStrangerCents = Math.max(0, strangerGrossCents - strangerRefundedCents)
     const netMarginCents = netStrangerCents - burnCents
     const conversionRate = visits > 0 ? Number((strangerOrders / visits).toFixed(4)) : 0

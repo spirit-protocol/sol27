@@ -317,6 +317,7 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
 
         let reason: string | undefined
         let orderId: string | undefined
+        let complaintShadow = !liveMode
         if (event === 'complaint') {
           reason = String(parsed.body.reason ?? '').trim()
           if (!COMPLAINT_REASONS.has(reason)) {
@@ -345,6 +346,8 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
             sendJson(res, 403, { error: 'invalid_order_or_token' })
             return
           }
+          // Preserve the order's shadow flag so a shadow-era order can never pollute live scoring
+          complaintShadow = Boolean(verifiedJob.shadow) || !liveMode
           const dedupKey = `${member.agentId}:${orderId}`
           if (complainedOrders.has(dedupKey)) {
             sendJson(res, 200, { ok: true, idempotent: true, recorded: event })
@@ -355,7 +358,7 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
 
         appendEpisode(member.recordDir, {
           agentId: member.agentId,
-          shadow: !liveMode,
+          shadow: complaintShadow,
           event,
           ts: new Date().toISOString(),
           offerId: member.offerId,
@@ -512,6 +515,7 @@ export function createCohortCommerceHandler(opts: CohortRouterOptions): http.Req
           agentId: member.agentId,
           orderId: session.orderId,
           offerId: session.offerId,
+          shadow: true,
           intakeToken: session.intakeToken,
           intake: session.intake,
         })

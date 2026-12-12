@@ -62,7 +62,9 @@ BLOCKED_NETS.addSubnet('::ffff:0:0', 96, 'ipv6') // IPv4-mapped IPv6
 BLOCKED_NETS.addSubnet('64:ff9b::', 96, 'ipv6') // NAT64 well-known prefix
 BLOCKED_NETS.addSubnet('64:ff9b:1::', 48, 'ipv6') // NAT64 local-use prefix
 BLOCKED_NETS.addSubnet('100::', 64, 'ipv6') // Discard prefix
+BLOCKED_NETS.addSubnet('2001::', 32, 'ipv6') // Teredo tunneling (embeds IPv4)
 BLOCKED_NETS.addSubnet('2001:db8::', 32, 'ipv6') // Documentation
+BLOCKED_NETS.addSubnet('2002::', 16, 'ipv6') // 6to4 tunneling (embeds IPv4)
 BLOCKED_NETS.addSubnet('fc00::', 7, 'ipv6') // Unique local (fc00::/7, includes fd00::/8)
 BLOCKED_NETS.addSubnet('fe80::', 10, 'ipv6') // Link-local
 BLOCKED_NETS.addSubnet('fec0::', 10, 'ipv6') // Deprecated site-local
@@ -81,6 +83,7 @@ export interface FulfillmentJobRow {
   agentId: string
   orderId: string
   offerId: string
+  shadow: boolean
   status: 'awaiting_intake' | 'queued' | 'delivered' | 'failed'
   slaHours: number
   createdAt: string
@@ -289,6 +292,7 @@ export function enqueueFulfillmentJob(opts: {
   agentId?: string
   orderId: string
   offerId: string
+  shadow?: boolean
   intakeToken?: string
   intake?: BuyerIntakePayload | null
   slaHours?: number
@@ -321,6 +325,7 @@ export function enqueueFulfillmentJob(opts: {
     agentId: opts.agentId ?? readAgentIdFromRecord(opts.recordDir),
     orderId: opts.orderId,
     offerId: opts.offerId,
+    shadow: Boolean(opts.shadow),
     status: validatedIntake ? 'queued' : 'awaiting_intake',
     slaHours,
     createdAt: isoNow,
@@ -418,6 +423,7 @@ export function completeFulfillmentJob(opts: {
     schema: EPISODE_SCHEMA,
     telling: 'stewards',
     agentId: latest.agentId,
+    shadow: Boolean(latest.shadow),
     event: 'order_delivered',
     ts: isoNow,
     offerId: latest.offerId,
