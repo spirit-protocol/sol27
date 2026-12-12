@@ -24,6 +24,7 @@
     "export:nursery": "node tools/export-nursery.mjs",
     "walk-packet": "node tools/export-agent-walk-packet.mjs",
     "mcp": "node mcp-server.mjs",
+    "quickstart": "node runtime/scripts/quickstart.ts",
     "birth": "node runtime/scripts/birth-being.ts",
     "breed": "node runtime/scripts/breed-cohort.ts",
     "cohort:eval": "node runtime/scripts/evaluate-cohort.ts",
