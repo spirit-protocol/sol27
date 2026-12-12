@@ -26,10 +26,12 @@ cohorts/cohort-01.json (sol27.cohort/v1)
    • Optional --open-doors writes a superseding launch ruling + sets operatingState: "live"
    • Re-seals MANIFEST.json, verifies spirit-record/1.0 (10/10), runs record/validate.mjs --strict
    • Writes cohort-state.json + optional Nursery export (tools/export-nursery.mjs)
+   • Sheltered Nursery previews require explicit --allow-gestation-preview and stay private
         │
         ▼  npm run cohort:distribute -- --cohort-dir ./work/cohort-01 --out ./dist/cohort-01
 2. DISTRIBUTION PACKS (runtime/src/kernel/cohort-distribution.ts)
-   • Emits static HTML landing card per sibling (promise, price, complianceDisclosure, checkout CTA)
+   • Skips sheltered siblings and removes their old landing pages and MCP configs on re-export
+   • Emits a preview without an order form when checkout uses a reserved example domain
    • Emits per-sibling MCP client config snippet (mcp-config.json)
    • Emits machine-readable catalog (catalog.json), RSS 2.0 feed (feed.xml), and cohort index.html
    • Strict HTML/XML escaping + URL scheme validation (http/https only)
@@ -71,18 +73,19 @@ cohorts/cohort-01.json (sol27.cohort/v1)
 # Spawn Cohort #1 in sheltered gestation (safe default; public doors closed)
 npm run breed -- --manifest cohorts/cohort-01.json --out ./work/cohort-01
 
-# Spawn with doors open + Nursery preview export
-npm run breed -- --manifest cohorts/cohort-01.json --out ./work/cohort-01 --open-doors --export-nursery ./dist/nursery
-
-# Emit static landing pages, MCP configs, catalog JSON, and RSS feed
+# Expect an empty catalog and no individual pages while the doors are closed
 npm run cohort:distribute -- --cohort-dir ./work/cohort-01 --out ./dist/cohort-01
 
+# Separate local example with open doors. Example checkout remains preview-only.
+npm run breed -- --manifest cohorts/cohort-01.json --out ./work/rehearsal --open-doors --export-nursery ./dist/nursery
+npm run cohort:distribute -- --cohort-dir ./work/rehearsal --out ./dist/rehearsal
+
 # Serve local multi-being shadow storefront (checkout, SSRF-safe intake, fulfillment queue, live scoreboard)
-npm run cohort:serve -- --cohort-dir ./work/cohort-01 --port 2790
+npm run cohort:serve -- --cohort-dir ./work/rehearsal --port 2790
 
 # Process queued fulfillment jobs into Markdown + HTML deliverables & order_delivered episodes
-npm run cohort:fulfill -- --cohort-dir ./work/cohort-01
+npm run cohort:fulfill -- --cohort-dir ./work/rehearsal
 
 # Evaluate stranger revenue, retire zero-stranger siblings (archiving intact), and propose Gen 2
-npm run cohort:eval -- --cohort-dir ./work/cohort-01 --apply-retirements --propose-next ./work/cohort-02.json
+npm run cohort:eval -- --cohort-dir ./work/rehearsal --apply-retirements --propose-next ./work/cohort-02.json
 ```

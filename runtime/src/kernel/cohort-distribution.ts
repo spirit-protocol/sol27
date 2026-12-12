@@ -1,7 +1,7 @@
 /**
  * Cohort Distribution Pack & Feed Emitter (`runtime/src/kernel/cohort-distribution.ts`).
  *
- * Emits zero-dependency static distribution artifacts for every sibling in a cohort:
+ * Emits zero-dependency static distribution artifacts for public siblings in a cohort:
  *   - `<out>/index.html`                         (cohort directory index)
  *   - `<out>/siblings/<agentId>/index.html`      (standalone landing card with promise, price,
  *                                                 complianceDisclosure banner, and checkout CTA)
@@ -16,7 +16,8 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { isSiblingRetired, loadCohortState, type CohortMemberState } from './cohort-fitness.ts'
+import { isExampleCheckout } from './cohort.ts'
+import { siblingDoorState, loadCohortState, type CohortMemberState } from './cohort-fitness.ts'
 
 export interface EmitDistributionOptions {
   cohortDir: string
@@ -122,7 +123,7 @@ function renderSiblingHtml(opts: {
   generation: number
   member: CohortMemberState
   offer: DeclaredOfferView
-  checkoutUrl: string
+  checkoutUrl: string | null
 }): string {
   const { member, offer, checkoutUrl } = opts
   const priceLabel = formatPrice(offer.priceCents, offer.currency)
@@ -132,7 +133,9 @@ function renderSiblingHtml(opts: {
   const ctaBlock =
     member.status === 'retired' || !offer.active
       ? `<p class="retired">This being is currently retired or not accepting new orders. Its archive remains readable.</p>`
-      : `<form method="post" action="${escapeHtml(checkoutUrl)}">
+      : !checkoutUrl
+        ? '<p class="retired">Preview only. Checkout is disabled for this example.</p>'
+        : `<form method="post" action="${escapeHtml(checkoutUrl)}">
           <input type="hidden" name="offerId" value="${escapeHtml(offer.offerId)}" />
           <input type="hidden" name="source" value="${escapeHtml(member.distributionChannel)}" />
           <button type="submit">Order &mdash; ${escapeHtml(priceLabel)}</button>
@@ -178,6 +181,7 @@ export function emitCohortDistribution(opts: EmitDistributionOptions): EmitDistr
   const state = loadCohortState(opts.cohortDir)
   const outDir = path.resolve(opts.outDir)
   const checkoutOrigin = safeHttpOrigin(state.fixed.checkoutBaseUrl)
+  const preview = isExampleCheckout(checkoutOrigin)
   const publicBase = safeHttpOrigin(opts.publicBaseUrl ?? state.fixed.checkoutBaseUrl)
   const defaultCheckoutPath = state.fixed.checkoutPath ?? '/api/commerce/checkout'
 
@@ -189,15 +193,28 @@ export function emitCohortDistribution(opts: EmitDistributionOptions): EmitDistr
   const indexCards: string[] = []
 
   for (const member of state.siblings) {
-    const retired = isSiblingRetired(member)
-    if (!opts.includeRetired && retired) continue
-    const offer = readOfferFromRecord(member, defaultCheckoutPath)
+    const doors = siblingDoorState(member)
+    const retired = doors === 'retired'
     const siblingOut = path.join(outDir, 'siblings', member.agentId)
+    if (doors !== 'open' && !(retired && opts.includeRetired)) {
+      // Remove only the emitter's two known outputs when reusing a distribution directory.
+      if (fs.existsSync(siblingOut)) {
+        if (fs.realpathSync(siblingOut) !== path.join(fs.realpathSync(outDir), 'siblings', member.agentId)) {
+          throw new Error('Refusing linked distribution directory')
+        }
+        for (const file of ['index.html', 'mcp-config.json']) {
+          fs.rmSync(path.join(siblingOut, file), { force: true })
+        }
+      }
+      continue
+    }
+    const offer = readOfferFromRecord(member, defaultCheckoutPath)
     fs.mkdirSync(siblingOut, { recursive: true })
 
-    const checkoutUrl = offer.checkoutPath.startsWith('/beings/')
-      ? `${checkoutOrigin}${offer.checkoutPath}`
-      : `${checkoutOrigin}/beings/${member.agentId}${offer.checkoutPath}`
+    const checkoutPath = offer.checkoutPath.startsWith('/beings/')
+      ? offer.checkoutPath
+      : `/beings/${member.agentId}${offer.checkoutPath}`
+    const checkoutUrl = preview || retired || !offer.active ? null : checkoutOrigin + checkoutPath
     const landingUrl = `${publicBase}/siblings/${member.agentId}/index.html`
 
     const html = renderSiblingHtml({
@@ -232,12 +249,12 @@ export function emitCohortDistribution(opts: EmitDistributionOptions): EmitDistr
       displayName: member.displayName,
       domain: member.domain,
       regulatedNotice: member.regulatedNotice,
-      status: member.status,
+      status: retired ? 'retired' : member.status,
       distributionChannel: member.distributionChannel,
       landingPath: `siblings/${member.agentId}/index.html`,
       mcpConfigPath: `siblings/${member.agentId}/mcp-config.json`,
       checkoutUrl,
-      offer,
+      offer: { ...offer, active: checkoutUrl !== null },
     })
 
     rssItems.push(
@@ -253,7 +270,7 @@ export function emitCohortDistribution(opts: EmitDistributionOptions): EmitDistr
       `    <li>
       <a href="./siblings/${escapeHtml(member.agentId)}/index.html"><strong>${escapeHtml(member.displayName)}</strong></a>
       &mdash; ${escapeHtml(offer.title)} (${escapeHtml(formatPrice(offer.priceCents, offer.currency))})
-      <br /><small>${escapeHtml(member.domain)} &middot; status: ${escapeHtml(member.status)} &middot; ${escapeHtml(offer.oneLinePromise)}</small>
+      <br /><small>${escapeHtml(member.domain)} &middot; status: ${escapeHtml(retired ? 'retired' : member.status)} &middot; ${escapeHtml(offer.oneLinePromise)}</small>
     </li>`
     )
 
@@ -266,7 +283,7 @@ export function emitCohortDistribution(opts: EmitDistributionOptions): EmitDistr
     generation: state.generation,
     title: state.title,
     generatedAt: new Date().toISOString(),
-    checkoutBaseUrl: checkoutOrigin,
+    checkoutBaseUrl: preview ? null : checkoutOrigin,
     siblings: catalogItems,
   }
   const catalogPath = path.join(outDir, 'catalog.json')
@@ -302,6 +319,7 @@ ${rssItems.join('\n')}
 <body>
   <h1>${escapeHtml(state.title)}</h1>
   <p>Cohort <code>${escapeHtml(state.cohortId)}</code> &middot; Generation ${state.generation} &middot; <a href="./catalog.json">catalog.json</a> &middot; <a href="./feed.xml">feed.xml</a></p>
+  ${preview ? '<p>Preview only. Checkout is disabled for this example.</p>' : ''}
   <ul>
 ${indexCards.join('\n')}
   </ul>
