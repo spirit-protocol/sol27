@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/cohort.schema.json",
+  "title": "sol27 Cohort Manifest (sol27.cohort/v1)",
+  "description": "Declarative manifest for spawning, evaluating, retiring, and evolving a batch of sovereign cultural/economic beings. Domain and fulfilment types are intentionally open-ended; the protocol never censors advice categories, carrying transparent complianceDisclosure strings in offer metadata instead.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "cohortId",
+    "generation",
+    "createdAt",
+    "consent",
+    "fixed",
+    "evaluation",
+    "siblings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "sol27.cohort/v1"
+    },
+    "cohortId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000
+    },
+    "parentCohortId": {
+      "type": ["string", "null"],
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "createdAt": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "policyNote": {
+      "type": "string",
+      "maxLength": 600
+    },
+    "consent": {
+      "type": "object",
+      "required": ["date", "statement", "stewardName"],
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 400
+        },
+        "stewardName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "coCreatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      }
+    },
+    "fixed": {
+      "type": "object",
+      "required": [
+        "windowDays",
+        "spendCapUsdPerSibling",
+        "currency",
+        "defaultModel",
+        "checkoutBaseUrl"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "windowDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90
+        },
+        "spendCapUsdPerSibling": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "monthlyBurnUsdDefault": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[a-z]{3}$"
+        },
+        "defaultModel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "checkoutBaseUrl": {
+          "type": "string",
+          "pattern": "^https?://"
+        },
+        "checkoutPath": {
+          "type": "string",
+          "pattern": "^/(?!/)",
+          "maxLength": 120
+        }
+      }
+    },
+    "evaluation": {
+      "type": "object",
+      "required": [
+        "minStrangerOrdersToSurvive",
+        "minNetStrangerCentsToPromote",
+        "maxComplaintRate",
+        "retireOnZeroStrangerOrders",
+        "nextGenChildrenPerWinner"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "minStrangerOrdersToSurvive": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "minNetStrangerCentsToPromote": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "maxComplaintRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "retireOnZeroStrangerOrders": {
+          "type": "boolean"
+        },
+        "nextGenChildrenPerWinner": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "maxWinnersToMutate": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      }
+    },
+    "siblings": {
+      "type": "array",
+      "minLength": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": [
+          "agentId",
+          "displayName",
+          "roleLabel",
+          "domain",
+          "hypothesis",
+          "targetAudience",
+          "distributionChannel",
+          "voiceStyle",
+          "practiceSummary",
+          "offer"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "roleLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Open-ended domain label (regulated or unregulated; zero hardcoded category bans)."
+          },
+          "regulatedNotice": {
+            "type": "boolean",
+            "description": "Marks whether the sibling operates in a domain where operators attach a complianceDisclosure."
+          },
+          "hypothesis": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 360
+          },
+          "targetAudience": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 200
+          },
+          "distributionChannel": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+          },
+          "voiceStyle": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 160
+          },
+          "practiceSummary": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 280
+          },
+          "spendCapUsd": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "parentAgentId": {
+            "type": ["string", "null"],
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$"
+          },
+          "mutationKind": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "offer": {
+            "type": "object",
+            "required": [
+              "offerId",
+              "title",
+              "oneLinePromise",
+              "priceCents",
+              "currency",
+              "fulfilmentType",
+              "deliveryPromise",
+              "refundTerms"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "offerId": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "oneLinePromise": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "priceCents": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000000000
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[a-z]{3}$"
+              },
+              "fulfilmentType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "deliveryPromise": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "refundTerms": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "checkoutPath": {
+                "type": "string",
+                "pattern": "^/(?!/)",
+                "maxLength": 120
+              },
+              "complianceDisclosure": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 360,
+                "description": "Plain-language disclosure copied into commerce/offers.json offer.metadata.complianceDisclosure."
+              },
+              "metadata": {
+                "type": "object",
+                "additionalProperties": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

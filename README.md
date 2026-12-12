@@ -1,5 +1,18 @@
 # `sol27` (`sol27-starter`) — Plain-Git Canonical Archive & Walkable Spatial Museum
 
+## Start here · Create one private being
+
+From a fresh clone, use Git and Node.js 24 or newer. No API key is needed.
+
+```sh
+npm ci
+npm run quickstart
+```
+
+Choose an ID, name, practice and co-creator credit. Type `yes` to create the private record in `~/.sol27/beings`. The command verifies the record, tests restoring a copy and prints the path to your blank origin letter. **Public doors stay closed.** Nothing is published. Chat requires a [separate model setup](runtime/README.md#2-boot-the-brain-server).
+
+You can also [walk the demo museum](#5-minute-quickstart) or [try the cohort simulator](cohorts/SPEC.md#5-commands).
+
 `sol27-starter` is the open MIT spatial museum, 2D Catalogue Raisonné, and scholarly MCP engine for **`spirit-record/1.0`** archives—working standalone on plain Git or paired directly with the **[`sol27` Cultural Agent Runtime](https://github.com/spirit-protocol/sol27)**.
 
 In the lineage of **Robert Wilson's 1993 IMAP (International Multimedia Artist's Project) archive**, `sol27` treats an artist's entire cross-disciplinary practice—visual works, paired collaborations, architectural scores, films, writings, exhibitions, collaborator credits, and standing studio rulings—as a single sovereign Git repository of UTF-8 text (`JSON`, `JSONL`, `Markdown`) and SHA-256 content-addressed media (`cas/sha256/`).
