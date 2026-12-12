@@ -14,7 +14,7 @@ import {
 } from './record-store.js'
 
 function isEarlyArchiveItem(item) {
-  return item?.era === 'early' || item?.era === 'eden' || /^early/i.test(String(item?.rawClass ?? ''))
+  return item?.era === 'early' || /^early/i.test(String(item?.rawClass ?? ''))
 }
 
 function eraLabel(era) {
@@ -25,7 +25,6 @@ function eraLabel(era) {
     studio: 'Studio',
     chat: 'Studio Chat',
     early: 'Early Archive',
-    eden: 'Early Archive',
     x: 'X Dispatch',
     instagram: 'Instagram',
   }
@@ -379,7 +378,7 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
         ['studio-chat', `Studio & Chat (${((sum.eraCounts?.studio ?? 0) + (sum.eraCounts?.chat ?? 0)).toLocaleString()})`],
         ['studio', `Studio (${(sum.eraCounts?.studio ?? 0).toLocaleString()})`],
         ['chat', `Chat (${(sum.eraCounts?.chat ?? 0).toLocaleString()})`],
-        ['eden', `Early Archive (${(sum.eraCounts?.eden ?? sum.eraCounts?.early ?? 0).toLocaleString()})`],
+        ['early', `Early Archive (${(sum.eraCounts?.early ?? 0).toLocaleString()})`],
       ]
       subEl.innerHTML = eras.map(([k, lbl]) => `<button class="${state.era === k ? 'on' : ''}" data-era="${k}">${esc(lbl)}</button>`).join('')
     } else if (state.modality === 'motion') {

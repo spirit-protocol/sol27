@@ -15,6 +15,7 @@
 // Usage:
 //   node tools/export-cloud-snapshot.mjs [--record-dir ...] [--pack-dir ...] [--spatial-layout ...] [--out ...] [--clean]
 //     [--allow-gestation-preview]   (required to snapshot a record in sheltered gestation; marks it a preview)
+import { publicArchiveClass } from './generations-index.mjs'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -705,7 +706,7 @@ export async function exportCloudSnapshot({
           id: r.id,
           kind: 'image',
           access: 'hosted',
-          class: r.class,
+          class: publicArchiveClass(r.class),
           date: isoDate,
           ...(r.created_at ? { created_at: r.created_at } : {}),
           canonical_url: url,
@@ -815,7 +816,7 @@ export async function exportCloudSnapshot({
         const cleanVideo = {
           id: r.id,
           ...(r.kind ? { kind: r.kind } : {}),
-          ...(r.class ? { class: r.class } : {}),
+          ...(r.class ? { class: publicArchiveClass(r.class) } : {}),
           ...(r.access ? { access: r.access } : {}),
           date: isoDate,
           ...(r.created_at ? { created_at: r.created_at } : {}),

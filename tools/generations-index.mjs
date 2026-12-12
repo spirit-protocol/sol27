@@ -11,6 +11,7 @@
 //   - Exposes allowlisted HTTPS image relay by indexed id (zero arbitrary SSRF)
 //
 // Zero module-level singletons: call createGenerationsIndex(opts) per runtime.
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -78,11 +79,22 @@ function normalizeFilmKeys(rawId) {
   return [...keys]
 }
 
+// Older packs used a provider name as the early-period class. Match its
+// lowercase SHA-256 on input only, so old packs need no rewrite and that
+// provider label never ships in public source, query results or new packs.
+const legacyEarlyClassDigest = 'e24ef8f938288781086e27a9433a4d0472a1dbaac31cfe54be2c3525fa30cb2e'
+export function publicArchiveClass(value) {
+  const key = String(value ?? '').trim().toLowerCase()
+  if (key.startsWith('early') || (key.length === 4 &&
+      createHash('sha256').update(key).digest('hex') === legacyEarlyClassDigest)) return 'early'
+  return value
+}
+
 function normalizeEra(rawClass) {
   const c = String(rawClass ?? '').toLowerCase()
   if (c.startsWith('studio')) return 'studio'
   if (c.startsWith('chat') || c.includes('room')) return 'chat'
-  if (c === 'eden') return 'eden'
+  if (c === 'early') return 'early'
   if (c === 'manifesto') return 'manifesto'
   if (c === 'ig' || c === 'instagram') return 'social'
   if (c && c !== 'rg' && !c.includes('photograph')) return 'chat'
@@ -231,7 +243,8 @@ export function createGenerationsIndex({
           ?? parseCasSha256(url)
         if (!casSha256 && !isHostAllowed(url)) continue
 
-        const era = normalizeEra(r.class)
+        const archiveClass = publicArchiveClass(r.class)
+        const era = normalizeEra(archiveClass)
         if (era === 'other' || era === 'social') continue
 
         const id = String(r.id ?? '')
@@ -250,7 +263,7 @@ export function createGenerationsIndex({
         const entry = {
           id,
           era,
-          rawClass: r.class ?? era,
+          rawClass: archiveClass ?? era,
           date,
           month,
           room: sanitizeRoomField(r.room),
@@ -515,8 +528,8 @@ export function createGenerationsIndex({
     if (summaryCache) return summaryCache
     if (!indexPath) return { available: false, total: 0 }
 
-    const eraCounts = { studio: 0, chat: 0, eden: 0, manifesto: 0 }
-    const promptCounts = { studio: 0, chat: 0, eden: 0, manifesto: 0 }
+    const eraCounts = { studio: 0, chat: 0, early: 0, manifesto: 0 }
+    const promptCounts = { studio: 0, chat: 0, early: 0, manifesto: 0 }
     const monthMap = new Map()
     const engineCounts = new Map()
     const styleBuckets = new Map()
@@ -542,7 +555,7 @@ export function createGenerationsIndex({
           withPrompt: 0,
           studio: 0,
           chat: 0,
-          eden: 0,
+          early: 0,
           manifesto: 0,
           samples: [],
           promptedSamples: [],
@@ -618,7 +631,7 @@ export function createGenerationsIndex({
     ensureLoaded()
     const cleanMod = String(modality ?? 'images').toLowerCase()
     const cleanQ = String(q ?? '').trim().toLowerCase()
-    const cleanEra = String(era ?? 'all').toLowerCase()
+    const cleanEra = String(publicArchiveClass(era) ?? 'all').toLowerCase()
     const cleanMonth = String(month ?? '').trim()
     const safeLimit = Math.max(1, Math.min(24, Number(limit) || 24))
     const safePage = Math.max(1, Number(page) || 1)
@@ -736,14 +749,14 @@ export function createGenerationsIndex({
     ensureLoaded()
     const entry = byId.get(String(id ?? ''))
     if (!entry) return false
-    return entry.era === 'chat' || entry.era === 'studio' || entry.era === 'eden'
+    return entry.era === 'chat' || entry.era === 'studio' || entry.era === 'early'
   }
 
   async function fetchImageById(id, { width = null } = {}) {
     ensureLoaded()
     const entry = byId.get(String(id ?? ''))
     if (!entry) return { ok: false, status: 404, error: 'generation image not found' }
-    const isBulkArchive = entry.era === 'chat' || entry.era === 'studio' || entry.era === 'eden'
+    const isBulkArchive = entry.era === 'chat' || entry.era === 'studio' || entry.era === 'early'
     const reqWidth = Number.isFinite(Number(width)) && Number(width) > 0 ? Number(width) : null
     const effectiveWidth = isBulkArchive ? (reqWidth ? Math.min(reqWidth, 512) : 512) : reqWidth
     const cacheKey = effectiveWidth ? `${entry.id}:w${effectiveWidth}` : entry.id
