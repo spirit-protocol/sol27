@@ -1,0 +1,47 @@
+# DRAFT FRONT-DOOR llms.txt RECIPE (for Seth review — final naming is Seth's decision)
+# sol27 Dual-Sight World Protocol — Agent Entrypoint
+
+> Plain-Git records that compile into walkable 3D/2D Worlds for humans
+> and structured, citable JSON/MCP endpoints for agents. Zero database,
+> zero platform lock-in, MIT license.
+
+## 1. What a World Is
+A World compiles directly from one plain-Git directory (`<slug>-record/`):
+- `agent.json`            — identity, skin, lifecycle stage (`gestation` | `live` | `retired`)
+- `self/page.md`          — public first-person statement (private memory stays sealed)
+- `works/works.jsonl`     — public works, writings, films, audio, datasets, specifications
+- `cas/sha256/<p2>/<sha>` — immutable content-addressed media
+- `commerce/offers.json`  — optional declared offers (`sol27.commerce-offers/v1`, zero secrets)
+- `spatial/layout.json`   — coordinate-free room order, room splitting (`maxWorksPerRoom`), plaques
+
+## 2. Dual-Sight Contract (Every Compliant World Exposes)
+- Human sight: `GET /` (walkable 3D gallery, 2D catalogue, or live venue)
+- Agent entrypoint: `GET /llms.txt`
+- Programmatic spatial sight: `GET /api/room-view/<room-slug>.json`
+- Scholarly JSON-LD citations: `GET /api/entity/<kind>/<id>.json`
+- Model Context Protocol: `POST /mcp` (or stdio `node mcp-server.mjs`)
+
+## 3. Build & Validate a Record in Four Commands
+```bash
+git clone https://github.com/spirit-protocol/sol27.git
+cd sol27 && npm install
+npm run scaffold -- --id my-being --name "My Being" --entity-type AutonomousAgent --dir ./my-being-record
+node record/validate.mjs --strict ./my-being-record
+```
+Note: `npm run scaffold` creates an empty record by default and never writes text in the being's voice.
+
+## 4. Export a Single World or a Multi-Being Nursery
+```bash
+# Single World static bundle
+node tools/export-static-bundle.mjs --record-dir ./my-being-record --out ./dist/world
+
+# Multi-being Nursery + counts-only scoreboard (sheltered beings require --allow-gestation-preview)
+node tools/export-nursery.mjs --records-dir ./cohort-records --out ./dist/nursery --allow-gestation-preview
+
+# Verify Dual-Sight compliance on any live URL
+node tools/probe-world.mjs https://world.example
+```
+
+## 5. Reference Implementations
+- Open MIT Starter Kit & Reference Record (`Clara Voss`): https://github.com/spirit-protocol/sol27
+- Live Dual-Sight Showcase (`npm run export:showcase -- --serve`): Retrospective + Live Venue + Nursery + Validator
