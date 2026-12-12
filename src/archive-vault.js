@@ -1,5 +1,5 @@
 // ARCHIVE HALL (Walkable 3D Index Into All Generated Outputs & Prompts).
-// Spatially situates the agent's broader generated archive (Studio, Chat, Eden, Manifestos)
+// Spatially situates the agent's broader generated archive (Studio, Chat, Early Archive, Manifestos)
 // in strict chronological order (oldest near entrance → newest at the far end):
 //   - Left Wall: Prompted generations by month (Studio/Chat in Studio Preview; Illustrated
 //     Manifestos & Prompts when only manifesto prompts are in the public archive)
@@ -88,7 +88,7 @@ function makeMonthPlaque(m, skin, accent, scope) {
     ctx.fillStyle = '#b4b8c0'
     ctx.font = `17px ${skin.fontMono}`
     const breakdown = [
-      m.eden ? `Eden ${m.eden.toLocaleString()}` : '',
+      m.early ? `Early Archive ${m.early.toLocaleString()}` : '',
       m.studio ? `Studio ${m.studio.toLocaleString()}` : '',
       m.chat ? `Chat ${m.chat.toLocaleString()}` : '',
       m.manifesto ? `Manifesto ${m.manifesto}` : '',
@@ -99,8 +99,8 @@ function makeMonthPlaque(m, skin, accent, scope) {
     ctx.font = `16px ${skin.fontMono}`
     const promptNote = m.withPrompt
       ? `${m.withPrompt.toLocaleString()} with preserved prompts`
-      : (m.eden && !m.studio && !m.chat
-        ? 'Early Eden Period · Studio outputs'
+      : (m.early && !m.studio && !m.chat
+        ? 'Early Archive · Studio outputs'
         : 'Studio output — prompt not in public archive.')
     ctx.fillText(fitCanvasLine(ctx, promptNote, maxW), 26, 204)
 
@@ -298,7 +298,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
     ctx.fillText(
       fitCanvasLine(
         ctx,
-        `Studio ${(eras.studio ?? 0).toLocaleString()} · Chat ${(eras.chat ?? 0).toLocaleString()} · Eden ${(eras.eden ?? 0).toLocaleString()} · Manifesto ${eras.manifesto ?? 0}`,
+        `Studio ${(eras.studio ?? 0).toLocaleString()} · Chat ${(eras.chat ?? 0).toLocaleString()} · Early Archive ${(eras.early ?? 0).toLocaleString()} · Manifesto ${eras.manifesto ?? 0}`,
         maxW,
       ),
       w / 2,
@@ -416,7 +416,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
     })
   }
 
-  // Right Wall: Chronological Monthly Archive Monoliths across all eras (Eden + Studio + Chat + Manifesto)
+  // Right Wall: Chronological Monthly Archive Monoliths across all eras (Early Archive + Studio + Chat + Manifesto)
   rightBays.forEach((m, idx) => {
     const z = -2.4 - idx * ((D - 4.4) / Math.max(rightBays.length, 1))
     const x = W / 2 - 0.06

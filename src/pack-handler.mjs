@@ -1063,7 +1063,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
       return true
     }
 
-    // ── Generated Outputs & Prompts Archive API (Studio, Chat, Eden, Manifestos) ──
+    // ── Generated Outputs & Prompts Archive API (Studio, Chat, Early Archive, Manifestos) ──
     if (pathname === '/api/generations/summary.json') {
       sendJson(
         req,

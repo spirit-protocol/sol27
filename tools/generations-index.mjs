@@ -82,7 +82,7 @@ function normalizeEra(rawClass) {
   const c = String(rawClass ?? '').toLowerCase()
   if (c.startsWith('studio')) return 'studio'
   if (c.startsWith('chat') || c.includes('room')) return 'chat'
-  if (c === 'eden') return 'eden'
+  if (c === 'early') return 'early'
   if (c === 'manifesto') return 'manifesto'
   if (c === 'ig' || c === 'instagram') return 'social'
   if (c && c !== 'rg' && !c.includes('photograph')) return 'chat'
@@ -515,8 +515,8 @@ export function createGenerationsIndex({
     if (summaryCache) return summaryCache
     if (!indexPath) return { available: false, total: 0 }
 
-    const eraCounts = { studio: 0, chat: 0, eden: 0, manifesto: 0 }
-    const promptCounts = { studio: 0, chat: 0, eden: 0, manifesto: 0 }
+    const eraCounts = { studio: 0, chat: 0, early: 0, manifesto: 0 }
+    const promptCounts = { studio: 0, chat: 0, early: 0, manifesto: 0 }
     const monthMap = new Map()
     const engineCounts = new Map()
     const styleBuckets = new Map()
@@ -542,7 +542,7 @@ export function createGenerationsIndex({
           withPrompt: 0,
           studio: 0,
           chat: 0,
-          eden: 0,
+          early: 0,
           manifesto: 0,
           samples: [],
           promptedSamples: [],
@@ -736,14 +736,14 @@ export function createGenerationsIndex({
     ensureLoaded()
     const entry = byId.get(String(id ?? ''))
     if (!entry) return false
-    return entry.era === 'chat' || entry.era === 'studio' || entry.era === 'eden'
+    return entry.era === 'chat' || entry.era === 'studio' || entry.era === 'early'
   }
 
   async function fetchImageById(id, { width = null } = {}) {
     ensureLoaded()
     const entry = byId.get(String(id ?? ''))
     if (!entry) return { ok: false, status: 404, error: 'generation image not found' }
-    const isBulkArchive = entry.era === 'chat' || entry.era === 'studio' || entry.era === 'eden'
+    const isBulkArchive = entry.era === 'chat' || entry.era === 'studio' || entry.era === 'early'
     const reqWidth = Number.isFinite(Number(width)) && Number(width) > 0 ? Number(width) : null
     const effectiveWidth = isBulkArchive ? (reqWidth ? Math.min(reqWidth, 512) : 512) : reqWidth
     const cacheKey = effectiveWidth ? `${entry.id}:w${effectiveWidth}` : entry.id
