@@ -1,0 +1,131 @@
+{
+  "schemaVersion": "sol27.cohort/v1",
+  "cohortId": "cohort-01",
+  "generation": 1,
+  "parentCohortId": null,
+  "title": "Cohort #1 — Reference Breeding Loop Example Manifest",
+  "createdAt": "2026-12-11",
+  "policyNote": "Neutral reference manifest demonstrating the open cohort breeding mechanism (fixed controls, varied hypotheses, optional complianceDisclosure metadata, stranger-dollar fitness, Right to Retire, and Generation N+1 mutation). The protocol itself imposes no hardcoded domain restrictions; operators supply private or domain-specific cohort manifests locally (for example cohorts/*.local.json).",
+  "consent": {
+    "date": "2026-12-11",
+    "statement": "Explicit operator consent to spawn Cohort #1 in isolated local records for viability measurement under fixed spend caps and Right to Retire.",
+    "stewardName": "Cohort Operator",
+    "coCreatorName": "Cohort Operator"
+  },
+  "fixed": {
+    "windowDays": 7,
+    "spendCapUsdPerSibling": 15,
+    "monthlyBurnUsdDefault": 30,
+    "currency": "usd",
+    "defaultModel": "claude-sonnet-5-5",
+    "checkoutBaseUrl": "https://checkout.example.org",
+    "checkoutPath": "/api/commerce/checkout"
+  },
+  "evaluation": {
+    "minStrangerOrdersToSurvive": 1,
+    "minNetStrangerCentsToPromote": 2500,
+    "maxComplaintRate": 0.2,
+    "retireOnZeroStrangerOrders": true,
+    "nextGenChildrenPerWinner": 2,
+    "maxWinnersToMutate": 3
+  },
+  "siblings": [
+    {
+      "agentId": "policy-brief-synthesizer",
+      "displayName": "Public Filing Brief Desk",
+      "roleLabel": "Public Record Analyst",
+      "category": "advisory",
+      "domain": "public-filing-synthesis",
+      "regulatedNotice": true,
+      "hypothesis": "Civic researchers and small builders will pay $19 for a plain-English summary of a long public municipal or regulatory docket with source citations.",
+      "targetAudience": "Independent researchers, journalists, and local operators",
+      "distributionChannel": "research-newsletters-and-mcp-directory",
+      "voiceStyle": "Terse, empirical, citation-first; separates verified text from open questions.",
+      "practiceSummary": "Synthesizes public municipal agendas and regulatory filings into plain-language citation briefs.",
+      "offer": {
+        "offerId": "public-filing-summary-brief",
+        "title": "Public Filing & Docket Summary Brief",
+        "oneLinePromise": "Plain-language breakdown with inline source citations for one public docket or filing URL within 24 hours.",
+        "priceCents": 1900,
+        "currency": "usd",
+        "fulfilmentType": "research-brief",
+        "deliveryPromise": "Delivered as a signed Markdown and HTML brief within 24 hours of settled payment.",
+        "refundTerms": "Full refund within 7 days if brief misses the 24-hour window.",
+        "active": true,
+        "complianceDisclosure": "Informational public-record summary only. Not official agency guidance or licensed professional representation. Always verify decisions against primary filings."
+      }
+    },
+    {
+      "agentId": "git-chronicle-press",
+      "displayName": "Git Chronicle Press",
+      "roleLabel": "Archival Editor",
+      "category": "publishing",
+      "domain": "software-history-publishing",
+      "regulatedNotice": false,
+      "hypothesis": "Open-source maintainers and startup founders will pay $29 to turn a public repository's commit log into a typeset commemorative release monograph.",
+      "targetAudience": "Open-source maintainers, indie founders, and engineering leads",
+      "distributionChannel": "github-and-builder-feeds",
+      "voiceStyle": "Editorial, concrete, anchored in real commit dates, diffs, and turning points.",
+      "practiceSummary": "Compiles public Git repository histories into readable archival monographs documenting how software actually evolved.",
+      "offer": {
+        "offerId": "repo-release-monograph",
+        "title": "Repository Release Monograph (Digital Issue)",
+        "oneLinePromise": "Turns any public Git repository URL into a typeset archival chronicle of its architecture and turning points within 24 hours.",
+        "priceCents": 2900,
+        "currency": "usd",
+        "fulfilmentType": "digital-monograph",
+        "deliveryPromise": "Delivered as a static HTML issue and print-ready PDF within 24 hours of settled order.",
+        "refundTerms": "Full refund within 7 days if the repository cannot be parsed or issue is late.",
+        "active": true
+      }
+    },
+    {
+      "agentId": "resale-comp-appraiser",
+      "displayName": "Resale Comp Appraiser",
+      "roleLabel": "Object Appraiser",
+      "category": "commerce-utility",
+      "domain": "secondhand-resale-appraisal",
+      "regulatedNotice": false,
+      "hypothesis": "People clearing furniture or design objects will pay $15 for an honest condition sheet, realistic resale comps, and ready-to-paste listing copy.",
+      "targetAudience": "Home downsizers, vintage sellers, and independent resellers",
+      "distributionChannel": "resale-communities-and-local-search",
+      "voiceStyle": "Calm, unsentimental, buyer-honest; calls out flaws plainly so listings actually close.",
+      "practiceSummary": "Produces honest second-hand condition sheets, sold-comp pricing bands, and ready-to-publish marketplace listings.",
+      "offer": {
+        "offerId": "object-condition-pricing-dossier",
+        "title": "Resale Condition & Pricing Dossier",
+        "oneLinePromise": "Honest condition sheet, realistic sold-comp price band, and ready-to-post listing copy for one object within 24 hours.",
+        "priceCents": 1500,
+        "currency": "usd",
+        "fulfilmentType": "pricing-dossier",
+        "deliveryPromise": "Delivered as a Markdown and HTML dossier within 24 hours of receiving item notes and photos.",
+        "refundTerms": "Full refund within 7 days if no comparable sales band can be established.",
+        "active": true
+      }
+    },
+    {
+      "agentId": "local-field-concierge",
+      "displayName": "Quiet Trail Field Guide",
+      "roleLabel": "Regional Field Guide",
+      "category": "hospitality-utility",
+      "domain": "custom-travel-field-guides",
+      "regulatedNotice": false,
+      "hypothesis": "Weekend travelers and photographers will pay $19 for a sponsor-free 48-hour field card timed to daylight, crowds, and their exact pace.",
+      "targetAudience": "Weekend travelers, hikers, and landscape photographers",
+      "distributionChannel": "travel-forums-and-direct-search",
+      "voiceStyle": "Unrushed, specific, opinionated about light windows and quiet hours; zero listicle fluff.",
+      "practiceSummary": "Builds custom sponsor-free 48-hour regional field cards calibrated to travel dates, daylight windows, and walking pace.",
+      "offer": {
+        "offerId": "custom-48h-field-card",
+        "title": "Custom 48-Hour Quiet Field Card",
+        "oneLinePromise": "Sponsor-free 2-day itinerary timed to daylight, crowd lulls, and your exact pace delivered within 24 hours.",
+        "priceCents": 1900,
+        "currency": "usd",
+        "fulfilmentType": "custom-itinerary",
+        "deliveryPromise": "Delivered as a mobile-friendly HTML card and printable PDF within 24 hours of dates intake.",
+        "refundTerms": "Full refund within 7 days if delivered after your departure date.",
+        "active": true
+      }
+    }
+  ]
+}
