@@ -150,6 +150,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
           schema: 'sol27.episode/1',
           agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
+          orderId: 'ord_fixture_1',
           verifiedBy: 'stripe-webhook',
           amountCents: 1900,
           buyerHash: strangerHash1,
@@ -159,6 +160,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
           schema: 'sol27.episode/1',
           agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
+          orderId: 'ord_fixture_2',
           verifiedBy: 'stripe-webhook',
           amountCents: 1900,
           buyerHash: strangerHash2,
@@ -168,6 +170,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
           schema: 'sol27.episode/1',
           agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
+          orderId: 'ord_fixture_3',
           verifiedBy: 'stripe-webhook',
           amountCents: 1900,
           buyerHash: founderHash,
@@ -177,6 +180,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
           schema: 'sol27.episode/1',
           agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
+          orderId: 'ord_fixture_4',
           shadow: true,
           verifiedBy: 'shadow-simulator',
           stranger: true,
@@ -187,6 +191,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
           schema: 'sol27.episode/1',
           agentId: 'policy-brief-synthesizer',
           event: 'order_settled',
+          orderId: 'ord_fixture_5',
           amountCents: 1900,
           ts: nowIso,
         },
@@ -208,6 +213,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
         schema: 'sol27.episode/1',
         agentId: 'git-chronicle-press',
         event: 'order_settled',
+        orderId: 'ord_fixture_6',
         verifiedBy: 'stripe-webhook',
         amountCents: 2900,
         buyerHash: strangerHash1,
@@ -229,6 +235,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
           schema: 'sol27.episode/1',
           agentId: 'resale-comp-appraiser',
           event: 'order_settled',
+          orderId: 'ord_fixture_7',
           verifiedBy: 'stripe-webhook',
           amountCents: 1500,
           buyerHash: founderHash,
@@ -238,6 +245,7 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
           schema: 'sol27.episode/1',
           agentId: 'resale-comp-appraiser',
           event: 'order_settled',
+          orderId: 'ord_fixture_8',
           shadow: true,
           verifiedBy: 'shadow-simulator',
           stranger: true,
@@ -341,6 +349,43 @@ test('full Cohort #1 lifecycle: spawn -> strict validate -> Nursery -> distribut
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+test('one verified order stays at $19 and survives any number of settlement retries', t => {
+  const cohortDir = makeTempDir('sol27-replay-')
+  t.after(() => fs.rmSync(cohortDir, { recursive: true, force: true }))
+  const manifest = JSON.parse(fs.readFileSync(COHORT_01_PATH))
+  manifest.siblings = [manifest.siblings[0]]
+  const { state } = breedCohort({ manifest, outDir: cohortDir, noGit: true, openDoors: true })
+  const [member] = state.siblings
+  const file = path.join(member.recordDir, 'commerce', 'episodes.jsonl')
+  const order = { event: 'order_settled', verifiedBy: 'stripe-webhook', agentId: member.agentId,
+    orderId: 'ord_one', stranger: true, amountCents: 1900, ts: state.spawnedAt }
+  const append = row => fs.appendFileSync(file, JSON.stringify(row) + '\n')
+  const score = () => evaluateCohort({ cohortDir }).siblings[0]
+  append(order)
+  const single = score()
+  assert.equal(single.verdict, 'survive')
+  for (let retry = 0; retry < 8; retry++) append(order)
+  append({ ...order, orderId: ' ord_one ', eventId: 'another-event' })
+  assert.deepEqual(score(), single)
+  assert.equal(evaluateCohort({ cohortDir }).totals.netStrangerCents, 1900)
+
+  // Invalid, simulated and out-of-window rows cannot claim a later verified ID.
+  const second = { ...order, orderId: 'ord_two' }
+  append({ ...second, verifiedBy: undefined })
+  append({ ...second, shadow: true })
+  append({ ...second, ts: '2000-01-01T00:00:00Z' })
+  for (const orderId of [undefined, '  ', 123]) append({ ...order, orderId })
+  assert.equal(score().unverifiedOrdersIgnored, 4)
+  assert.equal(score().strangerOrders, 1)
+  append(second)
+  assert.equal(score().strangerOrders, 2)
+  assert.equal(score().verdict, 'promote')
+  const affiliated = { ...order, orderId: 'ord_friend', affiliated: true, stranger: false }
+  append(affiliated)
+  append(affiliated)
+  assert.equal(score().affiliatedOrders, 1)
 })
 
 test('default breed and distribute leave sheltered records out of every public listing', async t => {
@@ -726,6 +771,7 @@ test('CLI scripts (breed, cohort:distribute, cohort:eval --force) execute end-to
         schema: 'sol27.episode/1',
         agentId: 'policy-brief-synthesizer',
         event: 'order_settled',
+        orderId: 'ord_fixture_9',
         verifiedBy: 'stripe-webhook',
         stranger: true,
         amountCents: 3000,

@@ -9,6 +9,7 @@
  *     `stripe-webhook` | `x402-facilitator`, or `shadow-simulator` when `includeShadow: true`)
  *     AND explicit buyer attribution count as stranger orders; missing identity is unverified,
  *     never assumed stranger.
+ *   - Count the first eligible settlement per sibling and nonblank orderId.
  *   - Complaints are deduplicated by `orderId` (unauthenticated/orderless complaints never force
  *     retirement).
  *   - Observation window (`fixed.windowDays`) is enforced before irreversible retirement unless
@@ -344,6 +345,7 @@ export function evaluateCohort(opts: {
     let ordersDelivered = 0
     let slaBreaches = 0
     let refunds = 0
+    const settledOrderIds = new Set<string>()
     const countedStrangerOrderIds = new Set<string>()
     const rawComplainedOrderIds = new Set<string>()
     let strangerGrossCents = 0
@@ -380,15 +382,23 @@ export function evaluateCohort(opts: {
         if (row.withinSla === false) slaBreaches++
       } else if (kind === 'order_settled') {
         const cls = classifyOrderSettlement(row, affiliatedSet, includeShadow)
-        if (cls === 'shadow_ignored') shadowOrdersIgnored++
-        else if (cls === 'unverified') unverifiedOrdersIgnored++
-        else if (cls === 'affiliated') affiliatedOrders++
+        if (cls === 'shadow_ignored') {
+          shadowOrdersIgnored++
+          continue
+        }
+        const id = typeof row.orderId === 'string' ? row.orderId.trim() : ''
+        if (cls === 'unverified' || !id) {
+          unverifiedOrdersIgnored++
+          continue
+        }
+        // Reserve an ID only after window, provenance and attribution checks.
+        if (settledOrderIds.has(id)) continue
+        settledOrderIds.add(id)
+        if (cls === 'affiliated') affiliatedOrders++
         else {
           strangerOrders++
           strangerGrossCents += amount
-          if (typeof row.orderId === 'string' && row.orderId.trim()) {
-            countedStrangerOrderIds.add(row.orderId.trim())
-          }
+          countedStrangerOrderIds.add(id)
         }
       } else if (kind === 'refund') {
         if (row.shadow === true && !includeShadow) continue
