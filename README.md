@@ -222,6 +222,7 @@ Every `sol27` museum is natively legible to AI researchers, curatorial agents, a
 | `cite` | `target?`, `kind?`, `id?`, `chapter?`, `timeRange?`, `includeTranscript?` | `GET /api/entity/<kind>/<id>.json` | Mint an immutable `@commit` + `sha256:` Schema.org JSON-LD citation (`VisualArtwork`, `Article`, `Claim`, `DigitalDocument`, etc.). |
 | `lineage` | `id`, `target?` | `GET /api/lineage/<id>.json` | Trace exhibitions, collaborator credits, consent & override rulings, SHA-256 media pointers, and `supersedes` errata chains. |
 | `diff` | `from?`, `to?` | `GET /api/diff.json?from=HEAD~1&to=HEAD` | Inspect privacy-fenced archival changes between two Git commits (listed when the record has a committed `.git` repo). |
+| `walk_room` | `room?`, `x?`, `z?`, `yaw_deg?`, `face?`, `approach?`, `enter_exit?` | `GET /api/room-view/<slug>.json` | Walk inside a museum room without a browser: move, turn toward a wall, approach a work or plaque, or step through a doorway, and get back the pose and what is in view. |
 | `propose_layout` | `proposal` | *(MCP / query-engine dry-run)* | Validate a coordinate-free `cultural-agent.spatial/v1` layout proposal without mutating disk. |
 
 ---

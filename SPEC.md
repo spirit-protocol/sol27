@@ -246,7 +246,7 @@ Every running `sol27` server exposes identical data to browsers, scholarly harve
 | `GET /record/<agentId>.json` | Full compiled `solworld.record/v1` spatial & archival scene (`ETag` pinned to `gitHead`) |
 | `GET /api/entity/<kind>/<id>.json` | JSON-LD (`schema.org`) entity document (`work`, `text`, `exhibition`, `person`, `ruling`, `body`, `claim`) pinned with `@commit` |
 | `GET /api/walk-manifest.json` | Ordered list of rooms, item counts, curatorial plaques, guided walks, and `#/...` deep links |
-| `GET /api/search.json?q=<query>&kinds=work,text` | Ranked cross-modal full-text search across works, essays, exhibitions, people, and rulings |
+| `GET /api/search.json?q=<query>&kinds=work,text,claim` | Ranked cross-modal full-text search across works, essays, exhibitions, people, rulings, and claims |
 | `GET /api/lineage/<id>.json` | Provenance graph tracing a work or claim across bodies, exhibitions, collaborators, and `supersedes` errata |
 | `GET /api/diff.json?from=HEAD~1&to=HEAD` | Privacy-fenced archival diff between two Git revisions |
 | `GET /media/sha256/<64-hex>[?w=512]` | Streaming content-addressed media endpoint with HTTP `206 Partial Content` Range support and WebP wall-thumbnail resizing |
@@ -256,8 +256,8 @@ Every running `sol27` server exposes identical data to browsers, scholarly harve
 `sol27` mounts a stateless JSON-RPC 2.0 MCP endpoint at `POST /mcp` (and via stdio through `node mcp-server.mjs`) exposing **7 read-only tools** (`diff` is listed whenever the active record is a committed Git repository):
 
 1. **`look`** (`room?`, `walk?`, `exhibition?`, `target?`) — List all rooms or inspect a specific room, curated walk, exhibition overlay, or `#/<kind>/<id>` entity target.
-2. **`search`** (`q`, `kinds?`, `month?`, `limit?`) — Cross-modal search across works, writings, exhibitions, collaborators, and standing rulings.
-3. **`cite`** (`kind`, `id`, `chapter?`, `timeRange?`, `includeTranscript?`) — Generate a Schema.org JSON-LD scholarly citation with immutable `@commit` permalink and `sha256:<digest>` media verification.
+2. **`search`** (`q`, `kinds?`, `month?`, `limit?`) — Cross-modal search across works, writings, exhibitions, collaborators, standing rulings, and settled public claims.
+3. **`cite`** (`target?`, `kind?`, `id?`, `chapter?`, `timeRange?`, `includeTranscript?`) — Generate a Schema.org JSON-LD scholarly citation with immutable `@commit` permalink and `sha256:<digest>` media verification.
 4. **`lineage`** (`id`) — Trace provenance, exhibition showings, collaborator credits, consent rulings, SHA-256 media pointers, and `supersedes` errata chains for an entity.
 5. **`diff`** (`from?`, `to?`) — Compare public archival changes between two Git commits through the active privacy fence.
 6. **`walk_room`** (`room?`, `x?`, `z?`, `yaw_deg?`, `face?`, `approach?`, `enter_exit?`) — Walk inside a museum room without a browser: move, turn toward a wall, approach a work or plaque, or step through a doorway, and get back the pose and what is in view.
