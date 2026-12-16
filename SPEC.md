@@ -260,7 +260,7 @@ Every running `sol27` server exposes identical data to browsers, scholarly harve
 3. **`cite`** (`kind`, `id`, `chapter?`, `timeRange?`, `includeTranscript?`) — Generate a Schema.org JSON-LD scholarly citation with immutable `@commit` permalink and `sha256:<digest>` media verification.
 4. **`lineage`** (`id`) — Trace provenance, exhibition showings, collaborator credits, consent rulings, SHA-256 media pointers, and `supersedes` errata chains for an entity.
 5. **`diff`** (`from?`, `to?`) — Compare public archival changes between two Git commits through the active privacy fence.
-6. **`walk_room`** (`room?`, `x?`, `z?`, `face?`, `approach?`, `enter_exit?`) — Walk inside a museum room without a browser: move, turn toward a wall, approach a work or plaque, or step through a doorway, and get back the pose and what is in view.
+6. **`walk_room`** (`room?`, `x?`, `z?`, `yaw_deg?`, `face?`, `approach?`, `enter_exit?`) — Walk inside a museum room without a browser: move, turn toward a wall, approach a work or plaque, or step through a doorway, and get back the pose and what is in view.
 7. **`propose_layout`** (`proposal`) — Dry-run validate a coordinate-free `cultural-agent.spatial/v1` curatorial layout proposal (`skin`, `roomOrder`/`wingOrder`, `roomTitles`, `wallPlaques`, `guideNotes`) without modifying files on disk.
 
 ---
