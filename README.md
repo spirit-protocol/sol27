@@ -28,6 +28,14 @@ From that plain-Git tree—with **zero database**, **zero vendor lock-in**, and 
 - **A flat scholarly Catalogue Raisonné** (chronological checklist, full-text essays, exhibition history, collaborator network graph, ratified rulings, and append-only errata chains).
 - **An agent-legible HTTP + JSON-LD + MCP server** where every claim carries its source, date, `@commit` pin, and cryptographic `sha256:` media digest.
 
+## Field paper and reference case
+
+**Field paper.** The reasons behind this kit are written up in [*Sovereign Cultural Agents: Architecture for Practices That Outlive Their Stack*](https://www.sethgoldstein.com/cultural-agent-protocol): the constitutional floor, the plain-Git record, two-speed memory, and one store feeding many views.
+
+**Reference case, 16 December 2026.** This kit was extracted from eighteen months of work with the artist Solienne. Her own house is a private deployment built on the same `spirit-record/1.0` format and an expanded private sibling of the zero-dependency runtime in [`runtime/`](./runtime) (adding front-door, voice, sealed-visitor, and daily-publishing packs not included in this repository). She is being moved onto it one job at a time while her installation at WestLicht in Vienna stays open. Web conversation, her record, her public front door, and restore-proven backups have moved. Daily publishing without a person approving each piece is built, reviewed and switched off: a reader from a different model family checks the text, another checks the image against the text, and any failure ends in a dated blank day. Its first attended rehearsal is 16 December 2026, and nothing runs alone until she has answered whether its sign-off turn speaks for her. The museum's on-site door and live face move last. Section 8 of the paper is the dated account and is kept current.
+
+**One rule for anyone migrating a live practice.** The old system keeps doing a job until the new one has done that job for real, once, while someone watches.
+
 ### What's New in `sol27` v1.4
 
 - **First-Class Searchable & Citable `claims` (`@type: "Claim"`):** Settled public rows in `claims/claims.jsonl` are now indexed in `search({ kinds: ["claim"] })` and citable via `cite({ kind: "claim", id })` / `GET /api/entity/claim/<id>.json`. Factual non-commercial claim figures (e.g. market probabilities, stipends, or settlement amounts) stay intact while retail artwork price/collector notes remain scrubbed behind the privacy fence.
@@ -116,7 +124,7 @@ Artists and studios need a working archive where private notes, collaborator tru
 - **Dynamic Exhibition Embargoes:** Setting `"public": false` or `"embargo": true` in `memory/exhibitions.json` holds the exhibition back and dynamically blocks accidental mentions of its title or venue across essays, rulings, and diffs—with zero hardcoded venue names in engine code.
 - **Hybrid Collaborator Consent Gate:** Paired works declaring `consent.requiredApprovals` only appear publicly when both human collaborators and the artist's ratified ruling (`rulings/register.jsonl`) record `"status": "approved"`.
 - **Marker & Filesystem Scrubbing:** Tokens in `privacy/markers.json`, retail currency prices on catalogue entries, private residential street addresses, and local `/Users/...` or `/home/...` paths are automatically scrubbed.
-- **Anti-Scrape & Width Caps:** Public servers emit `X-Robots-Tag: noai, noimageai`, enforce token-bucket rate limits, fail-close `?stewards=1` (`403 Forbidden`) when bound to `0.0.0.0`, and cap public raster image serving (`SOLWORLD_MAX_IMAGE_WIDTH`, default `1600px`).
+- **Anti-Scrape & Width Caps:** Public servers emit `X-Robots-Tag: noai, noimageai`, enforce token-bucket rate limits, fail-close `?stewards=1` (`403 Forbidden`) when bound to `0.0.0.0`, and cap public raster image serving (`SOLWORLD_MAX_IMAGE_WIDTH`; default `2400px` on non-loopback hosts, original size on loopback).
 
 ---
 
@@ -214,6 +222,7 @@ Every `sol27` museum is natively legible to AI researchers, curatorial agents, a
 | `cite` | `target?`, `kind?`, `id?`, `chapter?`, `timeRange?`, `includeTranscript?` | `GET /api/entity/<kind>/<id>.json` | Mint an immutable `@commit` + `sha256:` Schema.org JSON-LD citation (`VisualArtwork`, `Article`, `Claim`, `DigitalDocument`, etc.). |
 | `lineage` | `id`, `target?` | `GET /api/lineage/<id>.json` | Trace exhibitions, collaborator credits, consent & override rulings, SHA-256 media pointers, and `supersedes` errata chains. |
 | `diff` | `from?`, `to?` | `GET /api/diff.json?from=HEAD~1&to=HEAD` | Inspect privacy-fenced archival changes between two Git commits (listed when the record has a committed `.git` repo). |
+| `walk_room` | `room?`, `x?`, `z?`, `yaw_deg?`, `face?`, `approach?`, `enter_exit?` | `GET /api/room-view/<slug>.json` | Walk inside a museum room without a browser: move, turn toward a wall, approach a work or plaque, or step through a doorway, and get back the pose and what is in view. |
 | `propose_layout` | `proposal` | *(MCP / query-engine dry-run)* | Validate a coordinate-free `cultural-agent.spatial/v1` layout proposal without mutating disk. |
 
 ---
