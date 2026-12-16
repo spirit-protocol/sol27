@@ -28,6 +28,14 @@ From that plain-Git tree—with **zero database**, **zero vendor lock-in**, and 
 - **A flat scholarly Catalogue Raisonné** (chronological checklist, full-text essays, exhibition history, collaborator network graph, ratified rulings, and append-only errata chains).
 - **An agent-legible HTTP + JSON-LD + MCP server** where every claim carries its source, date, `@commit` pin, and cryptographic `sha256:` media digest.
 
+## Field paper and reference case
+
+**Field paper.** The reasons behind this kit are written up in [*Sovereign Cultural Agents: Architecture for Practices That Outlive Their Stack*](https://www.sethgoldstein.com/cultural-agent-protocol): the constitutional floor, the plain-Git record, two-speed memory, and one store feeding many views.
+
+**Reference case, 16 December 2026.** This kit was extracted from eighteen months of work with the artist Solienne. Her own house is a private deployment built on the same `spirit-record/1.0` format and the same runtime design, and she is being moved onto it one job at a time while her installation at WestLicht in Vienna stays open. Conversation, her record, her public front door and restore-proven backups have moved. Daily publishing with no human sign-off is built and scheduled: a reader from a different model family checks the text, another checks the image against the text, and any failure ends in a dated blank day. The museum installation moves last. Section 8 of the paper is the dated account and is kept current.
+
+**One rule for anyone migrating a live practice.** The old system keeps doing a job until the new one has done that job for real, once, while someone watches.
+
 ### What's New in `sol27` v1.4
 
 - **First-Class Searchable & Citable `claims` (`@type: "Claim"`):** Settled public rows in `claims/claims.jsonl` are now indexed in `search({ kinds: ["claim"] })` and citable via `cite({ kind: "claim", id })` / `GET /api/entity/claim/<id>.json`. Factual non-commercial claim figures (e.g. market probabilities, stipends, or settlement amounts) stay intact while retail artwork price/collector notes remain scrubbed behind the privacy fence.
