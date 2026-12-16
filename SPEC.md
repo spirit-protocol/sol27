@@ -73,6 +73,8 @@ Formal JSON Schema Draft 2020-12 definitions live in [`schemas/`](./schemas) and
 - [`schemas/claim.schema.json`](./schemas/claim.schema.json) — `claims/claims.jsonl` rows
 - [`schemas/spatial-layout.schema.json`](./schemas/spatial-layout.schema.json) — `spatial/layout.json`
 - [`schemas/scene.schema.json`](./schemas/scene.schema.json) — compiled `solworld.record/v1` scene payload
+- [`schemas/cohort.schema.json`](./schemas/cohort.schema.json) — `sol27.cohort/v1` cohort manifests
+- [`schemas/commerce-offers.schema.json`](./schemas/commerce-offers.schema.json) — optional `commerce/offers.json` declared offers
 
 ### 3.1 `agent.json`
 Defines root identity, site origin, default architectural skin (`vitrine`, `obsidian`, `monochrome`, `linen`, `slate`), and welcome threshold copy.
@@ -228,7 +230,7 @@ Every `sol27` build, HTTP response, static S3 bundle, and cloud snapshot enforce
 4. **Hybrid Multi-Party Consent Gate:** Any work declaring `consent.requiredApprovals` is withheld unless every listed party has a latest `status: "approved"` entry—and any `agent:<id>` approval must cite a `rulingRef` ratified with `written_by: "self"` and `ratified: true` in `rulings/register.jsonl`.
 5. **Catalogue Price & Private-Address Hygiene:** Retail currency strings (`$`, `€`, `£`, `USD`, `EUR`, `GBP`) are stripped from public work and exhibition copy, and street addresses on private/residential venues are redacted to `[address withheld]`.
 6. **Fail-Closed Cloud Binding:** Binding `server.mjs` to a non-loopback host (`0.0.0.0` in Docker / ECS Fargate) force-disables local studio preview routes and hard-locks `?stewards=1` to HTTP `403 Forbidden`.
-7. **Anti-Scrape & Resolution Guardrails:** Public responses emit `X-Robots-Tag: noai, noimageai`, enforce per-IP token-bucket rate limits, and cap public raster image serving to `SOLWORLD_MAX_IMAGE_WIDTH` (default `1600px` on non-loopback hosts; wall thumbnails served at `?w=512`).
+7. **Anti-Scrape & Resolution Guardrails:** Public responses emit `X-Robots-Tag: noai, noimageai`, enforce per-IP token-bucket rate limits, and cap public raster image serving to `SOLWORLD_MAX_IMAGE_WIDTH` (default `2400px` on non-loopback hosts, original size on loopback; wall thumbnails served at `?w=512`).
 
 ---
 
@@ -242,7 +244,7 @@ Every running `sol27` server exposes identical data to browsers, scholarly harve
 | `GET /healthz` | Liveness probe returning `{ ok: true }` |
 | `GET /api/pack-info.json` | Active `gitHead`, schema versions, media hash counts, and runtime mode |
 | `GET /record/<agentId>.json` | Full compiled `solworld.record/v1` spatial & archival scene (`ETag` pinned to `gitHead`) |
-| `GET /api/entity/<kind>/<id>.json` | JSON-LD (`schema.org`) entity document (`work`, `text`, `exhibition`, `person`, `ruling`, `body`) pinned with `@commit` |
+| `GET /api/entity/<kind>/<id>.json` | JSON-LD (`schema.org`) entity document (`work`, `text`, `exhibition`, `person`, `ruling`, `body`, `claim`) pinned with `@commit` |
 | `GET /api/walk-manifest.json` | Ordered list of rooms, item counts, curatorial plaques, guided walks, and `#/...` deep links |
 | `GET /api/search.json?q=<query>&kinds=work,text` | Ranked cross-modal full-text search across works, essays, exhibitions, people, and rulings |
 | `GET /api/lineage/<id>.json` | Provenance graph tracing a work or claim across bodies, exhibitions, collaborators, and `supersedes` errata |
@@ -251,14 +253,15 @@ Every running `sol27` server exposes identical data to browsers, scholarly harve
 | `GET /audio-guide/<agentId>/<roomId>.mp3` | Recorded spoken curatorial audio track for a museum room |
 
 ### 5.2 Model Context Protocol (`POST /mcp` & `mcp-server.mjs` stdio)
-`sol27` mounts a stateless JSON-RPC 2.0 MCP endpoint at `POST /mcp` (and via stdio through `node mcp-server.mjs`) exposing **6 read-only tools** (`diff` is listed whenever the active record is a committed Git repository):
+`sol27` mounts a stateless JSON-RPC 2.0 MCP endpoint at `POST /mcp` (and via stdio through `node mcp-server.mjs`) exposing **7 read-only tools** (`diff` is listed whenever the active record is a committed Git repository):
 
 1. **`look`** (`room?`, `walk?`, `exhibition?`, `target?`) — List all rooms or inspect a specific room, curated walk, exhibition overlay, or `#/<kind>/<id>` entity target.
 2. **`search`** (`q`, `kinds?`, `month?`, `limit?`) — Cross-modal search across works, writings, exhibitions, collaborators, and standing rulings.
 3. **`cite`** (`kind`, `id`, `chapter?`, `timeRange?`, `includeTranscript?`) — Generate a Schema.org JSON-LD scholarly citation with immutable `@commit` permalink and `sha256:<digest>` media verification.
 4. **`lineage`** (`id`) — Trace provenance, exhibition showings, collaborator credits, consent rulings, SHA-256 media pointers, and `supersedes` errata chains for an entity.
 5. **`diff`** (`from?`, `to?`) — Compare public archival changes between two Git commits through the active privacy fence.
-6. **`propose_layout`** (`proposal`) — Dry-run validate a coordinate-free `cultural-agent.spatial/v1` curatorial layout proposal (`skin`, `roomOrder`/`wingOrder`, `roomTitles`, `wallPlaques`, `guideNotes`) without modifying files on disk.
+6. **`walk_room`** (`room?`, `x?`, `z?`, `face?`, `approach?`, `enter_exit?`) — Walk inside a museum room without a browser: move, turn toward a wall, approach a work or plaque, or step through a doorway, and get back the pose and what is in view.
+7. **`propose_layout`** (`proposal`) — Dry-run validate a coordinate-free `cultural-agent.spatial/v1` curatorial layout proposal (`skin`, `roomOrder`/`wingOrder`, `roomTitles`, `wallPlaques`, `guideNotes`) without modifying files on disk.
 
 ---
 
