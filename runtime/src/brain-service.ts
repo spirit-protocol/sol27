@@ -5,7 +5,8 @@
  * Zero external dependencies, manifest-driven, fail-closed:
  *   - Sticky sheltered-gestation gate (`403 sheltered_gestation` on public doors while gestating)
  *   - Liveness: `GET /health`, `GET /healthz`; with the admin bearer, `/health` adds the record's state
- *     (`kernel/record-health.ts`: counts, times, true/false; it reports and never gates)
+ *     (`kernel/record-health.ts`: counts, times, true/false; it reports and never gates) and, in a
+ *     house, `release`: the `releases/<commit>/` folder this code runs from (else null)
  *   - Identity proofs (gated during gestation): `GET /.well-known/spirit-mind.json`, `GET /api/spirit-index/passport.json`
  *   - Public doors (rate-limited, gated during gestation): `GET /api/public/opener`, `POST /api/public/chat`
  *   - Private doors (steward room-key or admin bearer auth): `POST /api/owner/chat`, `GET /api/manifest`
@@ -24,7 +25,7 @@ import {
   isShelteredGestation,
   SHELTERED_GESTATION_ERROR,
 } from './kernel/gestation.ts'
-import { HouseError, startSettings } from './kernel/house.ts'
+import { HouseError, releaseOfCode, startSettings, type StartSettings } from './kernel/house.ts'
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
@@ -65,6 +66,11 @@ export interface BrainServiceOptions {
   breaker?: ProviderCircuitBreaker
   /** Freshness and check of the record state that an authenticated `/health` reports. */
   recordHealth?: RecordHealthOptions
+  /**
+   * The house release this code runs from (`releases/<commit>/` folder name), reported by an
+   * authenticated `/health` so an install can tell the new code is the code answering. Default null.
+   */
+  release?: string | null
 }
 
 /** Default grace period for a stop: long enough for a chat turn with several tool rounds. */
@@ -133,6 +139,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   const speakImpl = opts.speakImpl ?? speak
   const breaker = opts.breaker ?? new ProviderCircuitBreaker()
   const startedAt = Date.now()
+  const release = opts.release ?? null
 
   const perIpLimit = Math.max(1, opts.publicRateLimit ?? (Number(process.env.SOL27_PUBLIC_RATE_LIMIT) || 20))
   const globalLimit = Math.max(
@@ -232,7 +239,10 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             stopping: true,
             uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
           }
-          if (verifyAdminAuth(req)) body.record = recordHealth.report()
+          if (verifyAdminAuth(req)) {
+            body.release = release
+            body.record = recordHealth.report()
+          }
           sendJson(res, 503, body, stoppingHeaders)
           return
         }
@@ -253,7 +263,10 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         }
         // Admin only, and a mirror: the record's state never changes the status. A wrong or missing
         // token gets the plain answer above, so existing probes keep working.
-        if (verifyAdminAuth(req)) body.record = recordHealth.report()
+        if (verifyAdminAuth(req)) {
+          body.release = release
+          body.record = recordHealth.report()
+        }
         sendJson(res, 200, body, cors)
         return
       }
@@ -536,8 +549,9 @@ export function stopGraceSecFromEnv(raw: string | undefined): number {
 // import.meta.url is the real file. `isMainModule` uses import.meta.main, or real paths before Node 24.2.
 if (isMainModule(import.meta)) {
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from house.json and secrets.env only.
+  let settings: StartSettings
   try {
-    startSettings(process.argv.slice(2))
+    settings = startSettings(process.argv.slice(2))
   } catch (err) {
     if (!(err instanceof HouseError)) throw err
     console.error(`[sol27-open-runtime] ${err.message}`)
@@ -548,7 +562,9 @@ if (isMainModule(import.meta)) {
   const recordDir = path.resolve(process.env.SOL27_RECORD_DIR || RECORD_DIR)
   const graceSec = stopGraceSecFromEnv(process.env.SOL27_STOP_GRACE_SEC)
   const trial = process.argv.includes('--trial')
-  const server = createBrainServer({ recordDir, defaultTrial: trial })
+  // In a house, which `releases/<commit>/` this code runs from (this file is runtime/src/brain-service.ts).
+  const release = settings.mode === 'house' ? releaseOfCode(path.resolve(import.meta.dirname, '..', '..'), settings.house.dir) : null
+  const server = createBrainServer({ recordDir, defaultTrial: trial, release })
   // Commit what an earlier process wrote and noted but never committed (a trial brain writes nothing).
   if (!trial) void commitLeftoverRoomMemory(recordDir)
   // The practice rhythm: a once-a-minute clock that does nothing unless the record turns it on.

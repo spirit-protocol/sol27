@@ -4,14 +4,33 @@
  *
  *   init    [--record=<path>]           lay out a new house (never creates a record)
  *   set     <field> <value> --by=<name>  change one host fact in house.json (--unset removes one)
- *   status                              layout, code links, host facts, secret NAMES, missing secrets
+ *   status                              layout, code links, host facts, secret NAMES, missing secrets,
+ *                                       the last install-log event
  *   unit                                print a systemd service file; installs nothing
+ *   install <source> --commit=<ref> --by=<name> [--unit=<name> | --no-restart] [--wait=<sec>]
+ *                                       install a release from a local Git checkout; rolls back by itself
+ *   rollback --by=<name> [--unit=<name> | --no-restart] [--wait=<sec>]
+ *                                       swap current and previous, restart, walk
+ *   check [--wait=<sec>]                the walk alone, against whatever current is
  *
- * Secrets are never printed. `secrets.env` is written by the keeper by hand.
+ * Secrets are never printed. `secrets.env` is written by the keeper by hand. An install, rollback or
+ * check talks to nothing but the house's own brain on 127.0.0.1 (`house-loopback.ts`).
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { isMainModule } from '../src/kernel/config.ts'
+import {
+  checkRelease,
+  DEFAULT_WAIT_MS,
+  defaultProcessStarter,
+  installRelease,
+  installStatus,
+  rollbackRelease,
+  unitNameProblem,
+  unitRestarter,
+  type HouseToolDeps,
+} from '../src/kernel/house-install.ts'
+import { loopbackGet } from '../src/kernel/house-loopback.ts'
 import {
   CURRENT_LINK,
   HOST_FACTS,
@@ -42,12 +61,17 @@ const defaultIo: Out = {
   err: (s) => process.stderr.write(`${s}\n`),
 }
 
+const COMMANDS = ['init', 'set', 'status', 'unit', 'install', 'rollback', 'check']
+
 const USAGE =
-  'Usage: npm run house -- <init|set|status|unit> --house=<dir>\n' +
-  '  init    [--record=<path>]\n' +
-  '  set     <field> <value> --by=<name>    (or: set <field> --unset --by=<name>)\n' +
+  'Usage: npm run house -- <init|set|status|unit|install|rollback|check> --house=<dir>\n' +
+  '  init     [--record=<path>]\n' +
+  '  set      <field> <value> --by=<name>    (or: set <field> --unset --by=<name>)\n' +
   '  status\n' +
   '  unit\n' +
+  '  install  <source> --commit=<ref> --by=<name> [--unit=<name> | --no-restart] [--wait=<sec>]\n' +
+  '  rollback --by=<name> [--unit=<name> | --no-restart] [--wait=<sec>]\n' +
+  '  check    [--wait=<sec>]\n' +
   `Fields: ${HOST_FACTS.map((f) => f.field).join(', ')}`
 
 function getOpt(argv: readonly string[], flag: string): string | undefined {
@@ -62,7 +86,7 @@ function getOpt(argv: readonly string[], flag: string): string | undefined {
 
 /** Positional words, skipping `--flag=value` and `--flag value` pairs for the flags this CLI takes. */
 function positionals(argv: readonly string[]): string[] {
-  const valued = new Set(['--record', '--by'])
+  const valued = new Set(['--record', '--by', '--commit', '--unit', '--wait'])
   const out: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -104,13 +128,34 @@ function status(dir: string, io: Out): number {
   }
   let releases: string[] = []
   try {
-    releases = fs.readdirSync(path.join(house.dir, RELEASES_DIR)).sort()
+    // A name starting with a dot is a half-made folder of an install, never a release.
+    releases = fs.readdirSync(path.join(house.dir, RELEASES_DIR)).filter((n) => !n.startsWith('.')).sort()
   } catch {
     // reported above as missing
   }
   io.out(`  releases installed: ${releases.length === 0 ? 'none' : releases.join(', ')}`)
   io.out(`  ${CURRENT_LINK}  -> ${house.current ?? '(none)'}`)
   io.out(`  ${PREVIOUS_LINK} -> ${house.previous ?? '(none)'}`)
+  const inst = installStatus(house.dir)
+  io.out(`  current release:  ${inst.current ?? '(none)'}`)
+  io.out(`  previous release: ${inst.previous ?? '(none)'}`)
+  if (inst.last) {
+    const e = inst.last
+    const bits = ['from', 'to', 'release', 'current', 'reason', 'field', 'by']
+      .filter((k) => e[k] !== undefined && e[k] !== null)
+      .map((k) => `${k} ${String(e[k])}`)
+    io.out(`  last install-log event: ${e.event} at ${e.at}${bits.length ? ` (${bits.join(', ')})` : ''}`)
+  } else {
+    io.out('  last install-log event: none')
+  }
+  if (inst.cutShort) {
+    io.out(
+      `  WARNING: the last event is install_started with nothing after it: an install was cut short. ` +
+        `${CURRENT_LINK} -> ${inst.current ?? '(none)'}. Run: npm run house -- check --house=${house.dir}`
+    )
+  } else if (inst.busy) {
+    io.out(`  note: .house.lock is held by a running install, rollback, check or set`)
+  }
 
   io.out(`Host facts (${HOUSE_FILE}):`)
   for (const fact of HOST_FACTS) {
@@ -157,6 +202,58 @@ function status(dir: string, io: Out): number {
   return 0
 }
 
+/** install, rollback and check: the restart and wait flags, then the kernel. */
+async function releaseCommand(
+  cmd: 'install' | 'rollback' | 'check',
+  dir: string,
+  rest: readonly string[],
+  words: readonly string[],
+  io: Out
+): Promise<number> {
+  const waitRaw = getOpt(rest, '--wait')
+  let waitMs = DEFAULT_WAIT_MS
+  if (waitRaw !== undefined) {
+    if (!/^\d{1,4}$/.test(waitRaw.trim()) || Number(waitRaw) < 1 || Number(waitRaw) > 3600) {
+      io.err('--wait must be a whole number of seconds from 1 to 3600')
+      return 2
+    }
+    waitMs = Number(waitRaw) * 1000
+  }
+  const deps: HouseToolDeps = { run: defaultProcessStarter, get: loopbackGet, restart: null, out: io.out, waitMs }
+  if (cmd !== 'check') {
+    const unit = getOpt(rest, '--unit')
+    const noRestart = rest.includes('--no-restart')
+    if ((unit === undefined) === !noRestart) {
+      io.err(`${cmd} needs exactly one of --unit=<name> (systemctl restart <name>) or --no-restart`)
+      return 2
+    }
+    if (unit !== undefined) {
+      const problem = unitNameProblem(unit)
+      if (problem) {
+        io.err(problem)
+        return 2
+      }
+      deps.restart = unitRestarter(unit, defaultProcessStarter)
+    }
+    const by = getOpt(rest, '--by')
+    if (!by || !by.trim()) {
+      io.err(`${cmd} refused: say who is making the change with --by=<name>`)
+      return 2
+    }
+    if (cmd === 'install') {
+      const source = words[1]
+      const commit = getOpt(rest, '--commit')
+      if (!source || !commit || words.length > 2) {
+        io.err('install needs <source> (a local Git checkout of the kit) and --commit=<ref>')
+        return 2
+      }
+      return (await installRelease(dir, { source, commit, by }, deps)).code
+    }
+    return (await rollbackRelease(dir, { by }, deps)).code
+  }
+  return (await checkRelease(dir, deps)).code
+}
+
 export async function runHouseCli(argv: readonly string[], io: Out = defaultIo): Promise<number> {
   let dir: string | null
   try {
@@ -168,7 +265,7 @@ export async function runHouseCli(argv: readonly string[], io: Out = defaultIo):
   const rest = withoutHouseArgs(argv)
   const words = positionals(rest)
   const cmd = words[0]
-  if (!cmd || !['init', 'set', 'status', 'unit'].includes(cmd)) {
+  if (!cmd || !COMMANDS.includes(cmd)) {
     io.err(USAGE)
     return 2
   }
@@ -209,6 +306,7 @@ export async function runHouseCli(argv: readonly string[], io: Out = defaultIo):
       return 0
     }
     if (cmd === 'status') return status(dir, io)
+    if (cmd === 'install' || cmd === 'rollback' || cmd === 'check') return await releaseCommand(cmd, dir, rest, words, io)
     // unit
     io.out(systemdUnit(dir).trimEnd())
     return 0

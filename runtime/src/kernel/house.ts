@@ -157,6 +157,8 @@ export const NOT_FOR_A_HOUSE: readonly NotForAHouse[] = Object.freeze([
     reason: "names the code's build; in a house the release says its own build, so the environment may not",
     refusedInHouse: true,
   },
+  { env: 'PATH', reason: "the operating system's own: where git, tar and systemctl are found by the house tools" },
+  { env: 'HOME', reason: "the operating system's own: passed to the programs the house tools start" },
   { env: 'GIT_AUTHOR_NAME', reason: "git's own identity, read by the cohort scripts only" },
   { env: 'GIT_AUTHOR_EMAIL', reason: "git's own identity, read by the cohort scripts only" },
   { env: 'GIT_COMMITTER_NAME', reason: "git's own identity, read by the cohort scripts only" },
@@ -691,7 +693,7 @@ function setHouseFactLocked(dir: string, fact: HostFact, field: string, value: F
 }
 
 /** True when `value` contains any secret value (8 characters or more) present in secrets.env. */
-function holdsASecretValue(houseDir: string, value: FactValue): boolean {
+export function holdsASecretValue(houseDir: string, value: FactValue): boolean {
   let secrets: Map<string, string>
   try {
     secrets = readSecrets(houseDir)
@@ -700,7 +702,10 @@ function holdsASecretValue(houseDir: string, value: FactValue): boolean {
     throw new HouseError(`${SECRETS_FILE} cannot be read, so the value cannot be checked against it; nothing was changed. Mend ${SECRETS_FILE} first`)
   }
   const text = Array.isArray(value) ? value.join('\n') : String(value)
-  for (const v of secrets.values()) if (v.length >= 8 && text.includes(v)) return true
+  for (const raw of secrets.values()) {
+    // The value as written and as a reader would use it (trimmed): either one in the text is a leak.
+    for (const v of new Set([raw, raw.trim()])) if (v.length >= 8 && text.includes(v)) return true
+  }
   return false
 }
 
@@ -997,11 +1002,29 @@ function gitIn(dir: string, args: string[]): string | null {
     return execFileSync('git', ['-C', dir, ...args], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+      env: houseChildEnv(),
     })
   } catch {
     return null
   }
+}
+
+/**
+ * The environment every program the house tools start gets: where programs are found, the home
+ * folder, and nothing else from the caller's shell (no settings, no secrets, no Git pointers). Git
+ * is told never to fetch: a checkout with objects missing is refused, not filled in from a network.
+ */
+export function houseChildEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH || '/usr/bin:/bin',
+    LANG: 'C',
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_ALLOW_PROTOCOL: 'file',
+    GIT_TERMINAL_PROMPT: '0',
+  }
+  if (process.env.HOME) env.HOME = process.env.HOME
+  return env
 }
 
 /**
@@ -1030,6 +1053,24 @@ export function houseFingerprint(houseDir: string): HouseFingerprint {
     recordHead: head ? head.trim() : null,
     recordUncommitted: uncommitted,
   }
+}
+
+// ── Releases ────────────────────────────────────────────────────────────────
+
+/**
+ * The release folder name the code at `codeRoot` sits in, when that folder is directly inside
+ * `<houseDir>/releases/` (compared on real paths, so a run through `current` counts); else null.
+ */
+export function releaseOfCode(codeRoot: string, houseDir: string): string | null {
+  let real: string
+  let releases: string
+  try {
+    real = fs.realpathSync(codeRoot)
+    releases = fs.realpathSync(path.join(houseDir, RELEASES_DIR))
+  } catch {
+    return null
+  }
+  return path.dirname(real) === releases ? path.basename(real) : null
 }
 
 // ── Service file ────────────────────────────────────────────────────────────
