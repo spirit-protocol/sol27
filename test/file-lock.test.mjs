@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileLockTestHooks, inspectFileLock, tryAcquireFileLock } from '../runtime/src/kernel/file-lock.ts'
+import { PROCESS_STARTED_AT, fileLockTestHooks, inspectFileLock, tryAcquireFileLock } from '../runtime/src/kernel/file-lock.ts'
 import { stayOffline } from './helpers/offline.mjs'
 
 // No test in this file may reach a real model provider.
@@ -90,4 +90,63 @@ test('a live holder\'s lock, or one held on another host, is never taken over', 
   plantHolder(lockPath, { pid: 999_999, host: 'another-host.invalid' })
   assert.equal(tryAcquireFileLock(lockPath), null)
   assert.equal(holderOf(lockPath).token, 'planted')
+})
+
+const deadPid = () => Number(spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout)
+
+test('the takeover guard is created whole with its holder, and is reclaimed only when that holder is dead, never by age', async (t) => {
+  const lockPath = lockDir(t)
+  const guardPath = `${lockPath}.takeover`
+  // While a taker holds the guard, the guard on disk names it.
+  let guardSeen = null
+  fileLockTestHooks.beforeTombstone = () => {
+    guardSeen = holderOf(guardPath)
+  }
+  t.after(() => delete fileLockTestHooks.beforeTombstone)
+  plantHolder(lockPath, { pid: deadPid() })
+  const held = tryAcquireFileLock(lockPath)
+  assert.ok(held)
+  assert.equal(guardSeen.pid, process.pid)
+  assert.equal(typeof guardSeen.token, 'string')
+  assert.equal(fs.existsSync(guardPath), false, 'the guard is released after the takeover')
+  held.release()
+  delete fileLockTestHooks.beforeTombstone
+
+  // A guard held by a live process, however old, is respected: the dead lock is not taken over.
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
+  t.after(() => sleeper.kill('SIGKILL'))
+  await new Promise((r) => sleeper.once('spawn', r))
+  plantHolder(lockPath, { pid: deadPid(), token: 'dead-lock' })
+  plantHolder(guardPath, { pid: sleeper.pid, token: 'live-guard' })
+  const hourAgo = new Date(Date.now() - 3_600_000)
+  fs.utimesSync(guardPath, hourAgo, hourAgo)
+  assert.equal(tryAcquireFileLock(lockPath), null)
+  assert.equal(holderOf(guardPath).token, 'live-guard')
+  assert.equal(holderOf(lockPath).token, 'dead-lock')
+
+  // A guard left by a dead process is reclaimed, and the next attempt takes the dead lock over.
+  plantHolder(guardPath, { pid: deadPid(), token: 'dead-guard' })
+  assert.equal(tryAcquireFileLock(lockPath), null, 'this attempt only reclaims the guard')
+  assert.equal(fs.existsSync(guardPath), false)
+  const after = tryAcquireFileLock(lockPath)
+  assert.ok(after)
+  after.release()
+  assert.deepEqual(fs.readdirSync(path.dirname(lockPath)), [])
+})
+
+test('a takeover that finds a new holder\'s lock where the dead one was puts it back and gives up', (t) => {
+  const lockPath = lockDir(t)
+  plantHolder(lockPath, { pid: deadPid(), token: 'dead-lock' })
+  // Between the taker's read of the dead lock and its move, the lock is replaced by a live holder's.
+  fileLockTestHooks.beforeTombstone = (p) => {
+    if (p !== lockPath) return
+    delete fileLockTestHooks.beforeTombstone
+    fs.rmSync(p)
+    plantHolder(p, { pid: process.pid, processStartedAt: PROCESS_STARTED_AT, token: 'new-holder' })
+  }
+  t.after(() => delete fileLockTestHooks.beforeTombstone)
+  assert.equal(tryAcquireFileLock(lockPath), null, 'the taker does not win')
+  assert.equal(holderOf(lockPath).token, 'new-holder', 'the new holder\'s lock is back in place')
+  // No tombstone, guard or temporary file is left.
+  assert.deepEqual(fs.readdirSync(path.dirname(lockPath)), ['test.lock'])
 })

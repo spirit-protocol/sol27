@@ -89,6 +89,19 @@ async function discardBody(res: Response): Promise<void> {
   }
 }
 
+/**
+ * Read a 200 answer's JSON. A body that is not JSON is never quoted: the parser's message carries a
+ * piece of it, so the thrown error names the provider and status only. An abort stays an abort.
+ */
+async function readAnswer<T>(res: Response, label: string, signal?: AbortSignal): Promise<T> {
+  try {
+    return (await res.json()) as T
+  } catch (err) {
+    if (signal?.aborted || (err as { name?: string })?.name === 'AbortError') throw err
+    throw new Error(`${label} API error (${res.status}): unreadable answer`)
+  }
+}
+
 function toolsForRoom(room: RoomId, recordDir: string): Array<Record<string, unknown>> {
   return (TOOL_DEFINITIONS as Array<Record<string, unknown>>).filter((def) => {
     const name = String(def.name ?? '')
@@ -137,11 +150,11 @@ async function runAnthropic(
       await discardBody(res)
       throw new Error(`Anthropic API error (${res.status})`)
     }
-    const data = (await res.json()) as {
+    const data = await readAnswer<{
       content?: Array<Record<string, unknown>>
       stop_reason?: string
       usage?: Record<string, number>
-    }
+    }>(res, 'Anthropic', signal)
     usage.calls++
     usage.inputTokens += Number(data.usage?.input_tokens ?? 0)
     usage.outputTokens += Number(data.usage?.output_tokens ?? 0)
@@ -211,10 +224,10 @@ async function runGemini(
     await discardBody(res)
     throw new Error(`Gemini API error (${res.status})`)
   }
-  const data = (await res.json()) as {
+  const data = await readAnswer<{
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
     usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number }
-  }
+  }>(res, 'Gemini', signal)
   const reply = (data.candidates?.[0]?.content?.parts ?? [])
     .map((p) => p.text ?? '')
     .join('\n')
@@ -263,10 +276,10 @@ async function runOpenAiCompat(
     await discardBody(res)
     throw new Error(`OpenAI-compat API error (${res.status})`)
   }
-  const data = (await res.json()) as {
+  const data = await readAnswer<{
     choices?: Array<{ message?: { content?: string } }>
     usage?: { prompt_tokens?: number; completion_tokens?: number }
-  }
+  }>(res, 'OpenAI-compat', signal)
   return {
     reply: String(data.choices?.[0]?.message?.content ?? '').trim(),
     tools: [],

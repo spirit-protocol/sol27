@@ -12,7 +12,7 @@ import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { runRestoreDrill } from '../runtime/src/kernel/passport.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { buildRecordManifest, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
-import { memoryCommitTestHooks, noteRoomWrite, runTool, simulateProcessRestartForTests } from '../runtime/src/kernel/tools.ts'
+import { commitLeftoverRoomMemory, memoryCommitTestHooks, memoryJournalTestHooks, MEMORY_JOURNAL_DIR, noteRoomWrite, runTool, simulateProcessRestartForTests } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
@@ -297,6 +297,40 @@ test('(c) a failed commit does not fail the turn, is visible, leaves no stale ma
   assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
 })
 
+test('a process that died after HEAD moved but before the working manifest was set: the next start sets it, and the tree verifies', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-torn-', 'tornmemo')
+  memoryCommitTestHooks.afterUpdateRef = () => {
+    throw new Error('stand-in for a crash just after HEAD moved')
+  }
+  t.after(() => delete memoryCommitTestHooks.afterUpdateRef)
+  const quiet = process.stderr.write.bind(process.stderr)
+  process.stderr.write = () => true
+  t.after(() => (process.stderr.write = quiet))
+  await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  await waitForGitQueue(recordDir)
+  process.stderr.write = quiet
+  delete memoryCommitTestHooks.afterUpdateRef
+
+  const landed = head(recordDir)
+  assert.notEqual(landed, base, 'the commit landed')
+  const committedManifest = git(recordDir, ['show', 'HEAD:MANIFEST.json'])
+  assert.notEqual(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), committedManifest, 'the working manifest is the old one')
+  assert.equal(verifySpiritRecord({ recordDir, sealedDir, keysDir }).ok, false, 'the working tree does not verify in this state')
+
+  // A new process starts on the same record and sweeps what the dead one left pending.
+  simulateProcessRestartForTests()
+  const results = await commitLeftoverRoomMemory(recordDir)
+  await waitForGitQueue(recordDir)
+  assert.ok(results.every((r) => r === null), 'nothing new to commit')
+  assert.equal(head(recordDir), landed, 'no second commit')
+  assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), committedManifest)
+  const res = verifySpiritRecord({ recordDir, sealedDir, keysDir })
+  assert.deepEqual(checkSummary(res), checkSummary(baseline), JSON.stringify(res.checks))
+  assert.deepEqual(dirtyPaths(recordDir), [])
+  // No temporary manifest is left behind.
+  assert.deepEqual(fs.readdirSync(path.join(recordDir, '.cache')).filter((f) => f.startsWith('MANIFEST.json.tmp-')), [])
+})
+
 test('a committed manifest that cannot be read fails the commit instead of landing without it', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-manifest-read-', 'mreadmemo')
   const manifestBefore = fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8')
@@ -384,6 +418,9 @@ test('make_work refuses a work the record\'s own check would refuse, and writes 
   for (const input of [
     { title: 'Notes on what the author believes', kind: 'writing', text: 'Plain words.' },
     { title: 'Harbor', kind: 'writing', text: 'The author argues for the tide.' },
+    // A line break in the title: the file holds "\\n" (no match as written), but the index row's title
+    // is read decoded, where it is a break before "the author".
+    { title: 'First\nthe author', kind: 'writing', text: 'Plain words.' },
   ]) {
     const out = await runTool('make_work', input, ctx)
     assert.equal(out.ok, false)
@@ -399,6 +436,31 @@ test('make_work refuses a work the record\'s own check would refuse, and writes 
   assert.deepEqual(checkSummary(v), checkSummary(baseline))
 })
 
+test('make_work on an index whose last line has no newline keeps both rows whole', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-nonl-', 'nonlmemo')
+  const practicePath = path.join(recordDir, 'practice.json')
+  const practice = JSON.parse(fs.readFileSync(practicePath, 'utf8'))
+  practice.capabilities.push('make_work')
+  practice.roomCapabilities.studio.push('make_work')
+  fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
+  // A keeper's hand edit left the index without its final newline.
+  const indexPath = path.join(recordDir, 'works', 'works.jsonl')
+  const handRow = JSON.stringify({ id: 'hand-row', title: 'Kept by hand', kind: 'writing', telling: 'private_self', written_by: 'self', ratified: true })
+  fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8') + handRow, 'utf8')
+  buildRecordManifest({ recordDir, sealedDir })
+  git(recordDir, ['commit', '--quiet', '-m', 'test setup: make_work, hand row', '--', 'practice.json', 'MANIFEST.json', 'works/works.jsonl'])
+  const base = head(recordDir)
+
+  const out = await runTool('make_work', { title: 'Tide table', kind: 'writing', text: 'Low water at six.' }, toolCtx({ recordDir, room: 'studio' }))
+  assert.equal(out.ok, true, out.summary)
+  const rows = fs.readFileSync(indexPath, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l))
+  assert.deepEqual(rows.slice(-2).map((r) => r.id), ['hand-row', out.data.workId])
+  const { commitRoomMemory } = await import('../runtime/src/kernel/tools.ts')
+  await commitRoomMemory(recordDir, 'studio')
+  await waitForGitQueue(recordDir)
+  verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+})
+
 test('propose_page_edit refuses a proposal the record\'s own check would refuse, and writes nothing', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-proposal-', 'propmemo')
   const ctx = toolCtx({ recordDir, room: 'studio' })
@@ -410,6 +472,7 @@ test('propose_page_edit refuses a proposal the record\'s own check would refuse,
     { proposal: 'Add a line on what the author believes about tides.' },
     { proposal: 'Plain first-person words.', summary: 'The author argues for change' },
     { proposal: 'Plain first-person words.', rationale: 'because the author said so' },
+    { proposal: 'Plain first-person words.', summary: 'First\nthe author' },
   ]) {
     const out = await runTool('propose_page_edit', input, ctx)
     assert.equal(out.ok, false)
@@ -481,6 +544,72 @@ test('leftovers an earlier life noted are committed at the next private turn, on
   assert.ok(dirtyPaths(recordDir).includes('?? rooms/studio/letter-by-hand.md'))
   // Every journal entry is committed: no journal file is left.
   assert.deepEqual(fs.readdirSync(path.join(recordDir, '.cache', 'pending-memory-writes')), [])
+})
+
+/** Plant a journal file as a dead (or unreadable) owner left it, with entries for files already written. */
+function plantJournal(recordDir, name, ownerLine, entries) {
+  const dir = path.join(recordDir, MEMORY_JOURNAL_DIR)
+  fs.mkdirSync(dir, { recursive: true })
+  for (const { rel, line } of entries) {
+    fs.mkdirSync(path.dirname(path.join(recordDir, rel)), { recursive: true })
+    fs.appendFileSync(path.join(recordDir, rel), `${line}\n`, 'utf8')
+  }
+  const file = path.join(dir, name)
+  fs.writeFileSync(file, ownerLine + entries.map(({ room, rel }) => `${JSON.stringify({ room, rel })}\n`).join(''), 'utf8')
+  return file
+}
+
+test('a journal whose owner line cannot be read is left alone for a minute, then swept', async (t) => {
+  const { recordDir, base } = setupBeing(t, 'sol27-memory-journal-torn-', 'jtornmemo')
+  const file = plantJournal(recordDir, '424242-torn.jsonl', '{"owner":{"pid":42\n', [
+    { room: 'studio', rel: 'rooms/studio/notes.jsonl', line: '{"id":"note-torn","written_by":"self","text":"left by a torn journal"}' },
+  ])
+  simulateProcessRestartForTests()
+  await commitLeftoverRoomMemory(recordDir)
+  await waitForGitQueue(recordDir)
+  assert.equal(head(recordDir), base, 'a fresh journal with an unreadable owner is not taken')
+  assert.ok(fs.existsSync(file))
+
+  const twoMinutesAgo = new Date(Date.now() - 120_000)
+  fs.utimesSync(file, twoMinutesAgo, twoMinutesAgo)
+  simulateProcessRestartForTests()
+  await commitLeftoverRoomMemory(recordDir)
+  await waitForGitQueue(recordDir)
+  assert.equal(git(recordDir, ['log', '-1', '--format=%s']).trim(), 'memory(studio): leftovers from an unclean stop')
+  assert.equal(fs.existsSync(file), false)
+  assert.deepEqual(dirtyPaths(recordDir), [])
+})
+
+test('a sweep that cannot write its own journal keeps the dead process\'s journal for the next start', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-journal-fail-', 'jfailmemo')
+  const deadOwner = `${JSON.stringify({ owner: { pid: 999_999_999, host: os.hostname(), token: 'dead' } })}\n`
+  const file = plantJournal(recordDir, '999999999-dead.jsonl', deadOwner, [
+    { room: 'studio', rel: 'rooms/studio/notes.jsonl', line: '{"id":"note-dead","written_by":"self","text":"left by a dead process"}' },
+  ])
+  simulateProcessRestartForTests()
+  memoryJournalTestHooks.beforeWrite = () => {
+    throw new Error('stand-in for an unwritable journal folder')
+  }
+  t.after(() => delete memoryJournalTestHooks.beforeWrite)
+  const quiet = process.stderr.write.bind(process.stderr)
+  const warned = []
+  process.stderr.write = (chunk) => (warned.push(String(chunk)), true)
+  t.after(() => (process.stderr.write = quiet))
+  await commitLeftoverRoomMemory(recordDir)
+  // The process "exits" before its commit settles: the dead journal must still be there.
+  assert.ok(fs.existsSync(file), 'the original journal is kept when an entry could not be persisted')
+  await waitForGitQueue(recordDir)
+  process.stderr.write = quiet
+  delete memoryJournalTestHooks.beforeWrite
+  assert.ok(warned.some((l) => l.includes('pending-write journal not updated')), warned.join(''))
+
+  // Even if that commit landed, the next start finds the journal and leaves the record clean.
+  simulateProcessRestartForTests()
+  await commitLeftoverRoomMemory(recordDir)
+  await waitForGitQueue(recordDir)
+  assert.equal(fs.existsSync(file), false)
+  verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.deepEqual(dirtyPaths(recordDir), [])
 })
 
 /** A child that runs one private turn making a work (stand-in model), then dies before any commit. */
