@@ -385,6 +385,57 @@ function walkRecordFiles(dir: string, base = dir): string[] {
   return out
 }
 
+/**
+ * True when the record-relative path `rel` is one the format hashes into MANIFEST.json, i.e. part
+ * of the record kept in Git. False for the excluded paths above (drafts, uploads, public rolling
+ * transcripts, telemetry receipts, `.cache/`, `MANIFEST.json` itself) and for unsafe paths.
+ */
+export function isManifestTrackedPath(rel: string): boolean {
+  if (!rel || rel.startsWith('/') || rel.includes('\\')) return false
+  const parts = rel.split('/')
+  if (parts.some((p) => p === '' || p === '.' || p === '..' || IGNORED_TOP_NAMES.has(p) || p.startsWith('._'))) {
+    return false
+  }
+  return !IGNORED_REL_RE.test(rel)
+}
+
+/**
+ * Refresh the MANIFEST.json hashes of only the given record-relative paths, leaving every other
+ * entry (and `built_at` / `git_head`) as sealed. Used after a turn appends to a few record files so
+ * the committed manifest still matches the committed files, without listing other rooms' writes
+ * that are not part of the same commit. Returns false (and writes nothing) when the record has no
+ * readable MANIFEST.json.
+ */
+export function refreshManifestEntries(recordDir: string, rels: string[]): boolean {
+  const manifestPath = path.join(recordDir, 'MANIFEST.json')
+  if (!fs.existsSync(manifestPath)) return false
+  let manifest: Record<string, unknown>
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
+  } catch {
+    return false
+  }
+  if (!manifest.files || typeof manifest.files !== 'object') return false
+  const files = manifest.files as Record<string, string>
+  let changed = false
+  for (const rel of rels) {
+    if (!isManifestTrackedPath(rel)) continue
+    const abs = path.join(recordDir, rel)
+    if (fs.existsSync(abs) && fs.lstatSync(abs).isFile()) {
+      const hash = sha256Hex(fs.readFileSync(abs))
+      if (files[rel] !== hash) {
+        files[rel] = hash
+        changed = true
+      }
+    } else if (Object.hasOwn(files, rel)) {
+      delete files[rel]
+      changed = true
+    }
+  }
+  if (changed) fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+  return true
+}
+
 export function hashRecordFiles(recordDir: string): Record<string, string> {
   const files: Record<string, string> = Object.create(null)
   for (const rel of walkRecordFiles(recordDir)) {
