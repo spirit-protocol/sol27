@@ -13,6 +13,10 @@ import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/prot
 import { buildRecordManifest, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { memoryCommitTestHooks, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
+import { stayOffline } from './helpers/offline.mjs'
+
+// No test in this file may reach a real model provider.
+stayOffline()
 
 const USER_WORDS = 'Listen closely: marigold lanterns drift across quiet harbor water.'
 const REPLY_WORDS = 'Understood, the marigold lanterns stay with me tonight.'

@@ -13,6 +13,10 @@ import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { DAYS_FILE, LOCK_FILE, RHYTHM_FILE } from '../runtime/src/kernel/practice-rhythm.ts'
 import { checkRecordInChild, RECORD_CHECK_MAX_AGE_MS } from '../runtime/src/kernel/record-health.ts'
 import { commitRoomMemory, noteRoomWrite } from '../runtime/src/kernel/tools.ts'
+import { stayOffline } from './helpers/offline.mjs'
+
+// No test in this file may reach a real model provider.
+stayOffline()
 
 const ADMIN = 'health-record-whole-admin-token'
 const ROOM_KEY = 'health-record-whole-room-key'

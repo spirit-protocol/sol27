@@ -22,6 +22,10 @@ import {
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
+import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+
+// No test in this file may reach a real model provider.
+stayOffline()
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const RHYTHM_MODULE = pathToFileURL(path.join(REPO_ROOT, 'runtime/src/kernel/practice-rhythm.ts')).href
@@ -295,7 +299,7 @@ test('two processes ticking the same instant on one record: exactly one run', as
   `
   const run = () =>
     new Promise((resolve, reject) => {
-      const p = spawn(process.execPath, ['--input-type=module', '-e', child, recordDir], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const p = spawn(process.execPath, ['--input-type=module', '-e', child, recordDir], { stdio: ['ignore', 'pipe', 'pipe'], env: offlineEnv() })
       let stdout = ''
       let stderr = ''
       p.stdout.on('data', (d) => (stdout += d))
@@ -626,7 +630,7 @@ test('the command: on commits who and when, off reverses it, status tells the tr
   const onOut = execFileSync(
     process.execPath,
     [CLI, 'on', `--record=${recordDir}`, '--at=09:00', '--timezone=UTC', '--by=Jordan Rivera'],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: offlineEnv() }
   )
   assert.match(onOut, /model call that the keeper pays for/)
   assert.match(onOut, /does not have the make_work capability/)
@@ -648,12 +652,15 @@ test('the command: on commits who and when, off reverses it, status tells the tr
   assert.equal(status.today.outcome, null)
   assert.deepEqual(status.lock, { held: false })
 
-  // run-now refuses a day that already has an outcome (today, in the rhythm's zone).
-  const today = localMoment(new Date(), 'UTC').date
-  fs.appendFileSync(
-    path.join(recordDir, DAYS_FILE),
-    `${JSON.stringify({ schema: 'practice-day/1', date: today, attempt: 1, trigger: 'clock', room: 'studio', outcome: 'blank', model: 'stand-in', startedAt: new Date().toISOString(), endedAt: new Date().toISOString() })}\n`
-  )
+  // run-now refuses a day that already has an outcome (today, in the rhythm's zone). The outcome is
+  // written for today and tomorrow, so a UTC midnight between here and the command changes nothing.
+  const nowMs = Date.now()
+  for (const date of [localMoment(new Date(nowMs), 'UTC').date, localMoment(new Date(nowMs + 86_400_000), 'UTC').date]) {
+    fs.appendFileSync(
+      path.join(recordDir, DAYS_FILE),
+      `${JSON.stringify({ schema: 'practice-day/1', date, attempt: 1, trigger: 'clock', room: 'studio', outcome: 'blank', model: 'stand-in', startedAt: new Date().toISOString(), endedAt: new Date().toISOString() })}\n`
+    )
+  }
   const refused = await cli(['run-now', `--record=${recordDir}`])
   assert.equal(refused.code, 1)
   assert.match(refused.err, /today already has an outcome/)

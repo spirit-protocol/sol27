@@ -17,6 +17,10 @@ import {
 import { SHELTERED_ALLOWED_EXACT } from '../runtime/src/kernel/gestation.ts'
 import { enqueueGitOp, gitCommitRecordAsync, gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
+import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+
+// No test in this file may reach a real model provider.
+stayOffline()
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BRAIN_ENTRY = path.join(REPO_ROOT, 'runtime/src/brain-service.ts')
@@ -421,15 +425,18 @@ async function spawnBrain(t, recordDir, extraEnv = {}) {
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }))
   const child = spawn(process.execPath, [BRAIN_ENTRY], {
     cwd,
-    env: {
-      PATH: process.env.PATH || '/usr/bin:/bin',
-      HOME: cwd,
-      SOL27_RECORD_DIR: recordDir,
-      SOL27_BRAIN_HOST: '127.0.0.1',
-      SOL27_BRAIN_PORT: '0',
-      SOL27_ROOM_KEY_STUDIO: STUDIO_KEY,
-      ...extraEnv,
-    },
+    env: offlineEnv(
+      {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: cwd,
+        SOL27_RECORD_DIR: recordDir,
+        SOL27_BRAIN_HOST: '127.0.0.1',
+        SOL27_BRAIN_PORT: '0',
+        SOL27_ROOM_KEY_STUDIO: STUDIO_KEY,
+        ...extraEnv,
+      },
+      {}
+    ),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   t.after(() => {

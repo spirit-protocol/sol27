@@ -17,6 +17,10 @@ import { loadAgentManifest, matchRecordPrivacyMarkers, scopeForAgentRoom } from 
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
+import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+
+// No test in this file may reach a real model provider.
+stayOffline()
 
 // The person's words and the agent's words in these tests.
 const USER_WORDS = 'Tell me about the heron that waits by the culvert every evening.'
@@ -582,19 +586,18 @@ test('the brain logs a provider failure by name and status only: the error body 
   const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'runtime', 'src', 'brain-service.ts')
   const child = spawn(process.execPath, [entry], {
     cwd,
-    env: {
-      PATH: process.env.PATH || '/usr/bin:/bin',
-      HOME: cwd,
-      ANTHROPIC_API_KEY: '',
-      GOOGLE_AI_API_KEY: '',
-      SOL27_LOCAL_MODEL: '',
-      SOL27_LOCAL_API_KEY: '',
-      SOL27_LOCAL_URL: modelUrl,
-      SOL27_RECORD_DIR: recordDir,
-      SOL27_BRAIN_HOST: '127.0.0.1',
-      SOL27_BRAIN_PORT: '0',
-      SOL27_ROOM_KEY_STUDIO: STUDIO_KEY,
-    },
+    env: offlineEnv(
+      {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: cwd,
+        SOL27_LOCAL_URL: modelUrl,
+        SOL27_RECORD_DIR: recordDir,
+        SOL27_BRAIN_HOST: '127.0.0.1',
+        SOL27_BRAIN_PORT: '0',
+        SOL27_ROOM_KEY_STUDIO: STUDIO_KEY,
+      },
+      {}
+    ),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   t.after(() => {
