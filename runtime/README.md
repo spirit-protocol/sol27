@@ -74,6 +74,57 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - Paths the format excludes from `MANIFEST.json` stay out of Git: `works/drafts/`, `rooms/<room>/{darkroom,uploads}/`, the public rooms' rolling transcripts, telemetry receipts, and `.cache/`. **Public rooms write nothing to the record.**
 - Not covered: notes written through `mcp:runtime` outside a turn (until the next private turn's leftover check in a new process).
 
+## Practice Rhythm
+
+A clock inside the brain that, for one agent whose keeper turned it on, opens one private turn at a set local time each day and records what came of it. Nothing more: it does not publish, ratify, picture, or report on whether a day's work happened.
+
+**Off at birth.** A newborn has no `practice/rhythm.json`. The brain's clock (about once a minute, `unref`'d, stopped by the graceful stop) reads that one path and does nothing else: no ledger, no lock, no commit. The house never writes a "missed day" for anyone. A `--trial` brain runs no practice turns.
+
+**Turning it on and off.** The switch is a file in the agent's own record, committed to its history, naming who turned it on and when. It is not an environment variable or a setting.
+
+```bash
+npm run rhythm -- on --record=./beings/kestrel-record --at=09:00 --timezone=Europe/Paris --by="Jordan Rivera"
+npm run rhythm -- status --record=./beings/kestrel-record
+npm run rhythm -- off --record=./beings/kestrel-record --by="Jordan Rivera"
+npm run rhythm -- run-now --record=./beings/kestrel-record
+```
+
+- `on` requires `--at` (24-hour `HH:MM`), `--timezone` (an IANA name, checked) and `--by`. Optional: `--room` (default `studio`; must be one of the agent's private rooms), `--weekdays=mon,wed,fri`, `--invitation="<text>"`. It prints what a run costs and whether the room has the `make_work` capability. It never switches that capability on by itself; `--allow-make-work` does, in `practice.json`, in the same commit.
+- `off` sets `enabled: false` with `disabledBy` / `disabledAt`, and commits it.
+- The running brain re-reads the file at every tick, so on and off take effect without a restart.
+- `run-now` runs today's turn through the same lock and ledger, and refuses a day that already has an outcome.
+- A malformed file is not guessed at: the clock does nothing and says why once on stderr.
+
+The file (`practice-rhythm/1`):
+
+```json
+{ "schema": "practice-rhythm/1", "enabled": true, "at": "09:00", "timezone": "Europe/Paris",
+  "weekdays": ["mon", "wed", "fri"], "invitation": "optional keeper text", "room": "studio",
+  "enabledBy": "Jordan Rivera", "enabledAt": "2026-12-19T08:00:00.000Z" }
+```
+
+**What a run is.** At or after the set local time (computed with `Intl`, so daylight-saving days run once), the house opens one turn in the room with a neutral invitation: the date, that this is the practice time the keeper set, and that nothing is required (make a work, decline, or leave the day blank). A keeper's `invitation`, when present, is used instead. If the house was down at the hour and comes up later that local day, it runs once, late; days it was down for entirely leave no entry.
+
+**Three outcomes, none of them a failure.** Each run ends in exactly one, appended to `practice/days.jsonl`:
+
+- `made`: a `make_work` in that turn wrote a work (detected from what the turn did, not from its wording); the ledger line carries the work id.
+- `declined`: the agent answered and made nothing. Its words are its reason; they stay in the room's own transcript (`rooms/<room>/transcripts/<day>.jsonl`, private to the agent: `private_self` in the studio), never in the ledger.
+- `blank`: no answer and nothing made.
+
+Each ledger line holds the local date, the attempt number, the trigger (`clock` or `run-now`), the room, the outcome or house fault, the work id if made, the model that played the turn, and start and end times. It never holds the agent's words.
+
+**House faults are the house's.** A provider error (or another failure of the turn) is recorded as `houseFault`, never as `blank` or `declined`. It is retried the same local day up to 3 attempts in all, at least 30 minutes apart; a day whose attempts all failed keeps its house-fault lines and no outcome. A run cut by a stop writes nothing and runs at the next start the same local day.
+
+**One run at a time, once a day.** A run takes `.cache/practice-rhythm.lock` (created exclusively; not part of the record) holding the process id, host and start time, and re-reads the ledger under the lock. A live holder is respected however long its run takes; a lock left by a dead process on the same machine is taken over. A day with an outcome is never run again by the clock.
+
+**Stopping.** A run counts as work in flight for the graceful stop: the stop waits for it within `SOL27_STOP_GRACE_SEC`, and cuts it at the deadline (no outcome written).
+
+**Commits.** The switch, and each run's ledger line together with whatever the turn wrote, are committed through the per-turn memory commit (one commit per run, message `memory(<room>): practice rhythm`), with a manifest that keeps a clone verifying at every commit.
+
+**Cost.** Each run is a model call the keeper pays for: up to five tool rounds, a fallback provider if the first fails, and up to two retries on a day the house fails.
+
+**Not in this slice:** pictures, publishing, ratification, anything on the site server, any health signal about whether today's work happened, multi-seat works, and any change to verify rules. `/health` and `/healthz` are unchanged.
+
 ## Environment Variables
 
 - `SOL27_RECORD_DIR` — path to the being's Git record (default: `./record`).
