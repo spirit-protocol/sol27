@@ -429,7 +429,7 @@ The restored house has the being's memory (its record and its sealed folder) and
 
 1. Write its `secrets.env` as in step 2 (a backup never holds secrets).
 2. Copy your `keys/` folder into it if the being has sealed people (a backup never holds keys).
-3. **If the old house still runs on the same machine, give the new one another port now, before installing.** A restored house keeps the old one's port, and an install asks whatever answers on that port, sending this house's admin token: `npm run house -- set port 2728 --by="keeper" --house=/srv/agent-new`.
+3. **Make sure nothing else answers on its port, before installing.** A restored house keeps the old one's port, and an install (with `--no-restart` too) asks whatever answers on that port, sending this house's admin token. If the old house still runs on this machine, or any other program listens there, give the new house a free port first: `npm run house -- set port 2728 --by="keeper" --house=/srv/agent-new`.
 4. Install the code and start the brain as in steps 3 and 4.
 
 #### Choosing the model

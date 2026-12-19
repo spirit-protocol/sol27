@@ -941,18 +941,27 @@ export function houseDirFromArgs(argv: readonly string[], env: NodeJS.ProcessEnv
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a.startsWith('--house=')) {
-      const v = a.slice('--house='.length).trim()
-      if (!v) throw new HouseError('--house needs a folder')
-      return path.resolve(v)
+      const v = a.slice('--house='.length)
+      if (!v.trim()) throw new HouseError('--house needs a folder')
+      return path.resolve(exactHousePath(v, '--house'))
     }
     if (a === '--house') {
-      const v = (argv[i + 1] ?? '').trim()
-      if (!v || v.startsWith('--')) throw new HouseError('--house needs a folder')
-      return path.resolve(v)
+      const v = argv[i + 1] ?? ''
+      if (!v.trim() || v.startsWith('--')) throw new HouseError('--house needs a folder')
+      return path.resolve(exactHousePath(v, '--house'))
     }
   }
-  const fromEnv = (env[HOUSE_ENV] ?? '').trim()
-  return fromEnv ? path.resolve(fromEnv) : null
+  const fromEnv = env[HOUSE_ENV] ?? ''
+  return fromEnv.trim() ? path.resolve(exactHousePath(fromEnv, HOUSE_ENV)) : null
+}
+
+/**
+ * A house path is used exactly as given. One with a space at its start or end is refused rather than
+ * trimmed: trimming would quietly name a different folder, and that folder may be another house.
+ */
+function exactHousePath(v: string, from: string): string {
+  if (v !== v.trim()) throw new HouseError(`${from} has a space at its start or end; name the house folder exactly`)
+  return v
 }
 
 /** `argv` without `--house=<dir>` / `--house <dir>`, for a command that reads positional words. */

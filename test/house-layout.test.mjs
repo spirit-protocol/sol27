@@ -923,6 +923,20 @@ test('spirit-record verify takes --house and refuses a path flag beside it', (t)
   assert.match(byEnv.stderr, /Refusing --out in the house at/)
   assert.equal(fs.existsSync(ledger) ? fs.readFileSync(ledger, 'utf8') : null, before)
 
+  // A house path is taken exactly: a space at its end is refused, not trimmed onto another folder.
+  for (const args of [['verify', `--house=${dir} `], ['verify', '--house', `${dir} `]]) {
+    const spaced = run(args)
+    assert.notEqual(spaced.status, 0)
+    assert.match(spaced.stderr, /space at its start or end/)
+  }
+  const spacedEnv = spawnSync(process.execPath, [cli, 'verify'], {
+    encoding: 'utf8',
+    env: { ...cleanEnv(path.dirname(dir)), SOL27_HOUSE: `${dir} ` },
+    cwd: path.dirname(dir),
+  })
+  assert.notEqual(spacedEnv.status, 0)
+  assert.match(spacedEnv.stderr, /space at its start or end/)
+
   const two = run(['verify', `--house=${dir}`, '--house=/somewhere/else'])
   assert.notEqual(two.status, 0)
   assert.match(two.stderr, /more than one --house/)

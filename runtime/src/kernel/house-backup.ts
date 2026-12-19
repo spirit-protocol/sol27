@@ -1269,7 +1269,7 @@ async function restoreInner(
   for (const name of missingNames) out(`       ${name}`)
   out(`  2. keys/ (mode 0700) at ${path.join(newDir, 'keys')} (never stored in backups)`)
   out(
-    `  3. another port, if the old house still runs on this machine. This house keeps the old one's port (${String(readHouse(newDir).facts.port)}), and an install asks whatever answers there, with this house's admin token. Before installing: npm run house -- set port <n> --by=<name> --house=${shellWord(newDir)}`
+    `  3. a port nothing else answers on. This house keeps the old one's port (${String(readHouse(newDir).facts.port)}), and an install asks whatever answers there (the old house, or any other program), with this house's admin token. If anything does, before installing: npm run house -- set port <n> --by=<name> --house=${shellWord(newDir)}`
   )
   out(
     `  4. install the code: npm run house -- install <checkout> --commit=<ref> --by=<name> --house=${shellWord(newDir)} (--unit=<name> | --no-restart)`
