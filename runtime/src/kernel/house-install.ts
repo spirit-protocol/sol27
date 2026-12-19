@@ -19,7 +19,6 @@
  * release names, the name given with `--by`, check names and reasons from closed lists, never the
  * text of an error.
  */
-import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -27,9 +26,10 @@ import { tryAcquireFileLock, inspectFileLock, type HeldLock } from './file-lock.
 import {
   appendHouseLog,
   CURRENT_LINK,
+  defaultProcessStarter,
   holdsASecretValue,
-  houseChildEnv,
   HOUSE_LOCK_FILE,
+  HOUSE_PROGRAMS,
   HouseError,
   houseFingerprint,
   INSTALL_LOG_FILE,
@@ -42,60 +42,15 @@ import {
   secretUsable,
   type HouseFingerprint,
   type HouseLogEntry,
+  type HouseProgram,
+  type ProcessResult,
+  type ProcessStarter,
 } from './house.ts'
 import type { LoopbackAnswer, LoopbackGet } from './house-loopback.ts'
 
 // ── What it may start, and how it asks the brain ───────────────────────────────────────────────
 
-/** The only programs the house tools start. */
-export const HOUSE_PROGRAMS = Object.freeze(['git', 'tar', 'node', 'systemctl'] as const)
-export type HouseProgram = (typeof HOUSE_PROGRAMS)[number]
-
-export interface ProcessResult {
-  /** Exit code; null when the program could not be started or was killed. */
-  code: number | null
-  stdout: string
-  stderr: string
-}
-
-/** Starts one of `HOUSE_PROGRAMS` with an argument list (never a shell). */
-export type ProcessStarter = (
-  program: HouseProgram,
-  args: readonly string[],
-  opts?: { cwd?: string; timeoutMs?: number }
-) => Promise<ProcessResult>
-
-/**
- * The environment every program the house tools start gets (`houseChildEnv` in `house.ts`): no
- * settings, no secrets, no Git pointers from the caller's shell, and Git told never to fetch. `node` (the new release's `status`) runs in the house with
- * `--house`, so it needs nothing else.
- */
-function childEnv(): NodeJS.ProcessEnv {
-  return houseChildEnv()
-}
-
-/** The real process starter: `execFile`, no shell, programs from `HOUSE_PROGRAMS` only. */
-export const defaultProcessStarter: ProcessStarter = (program, args, opts = {}) => {
-  if (!(HOUSE_PROGRAMS as readonly string[]).includes(program)) {
-    return Promise.reject(new Error(`the house tools do not start ${String(program)}`))
-  }
-  const file = program === 'node' ? process.execPath : program
-  return new Promise((resolve) => {
-    execFile(
-      file,
-      [...args],
-      { cwd: opts.cwd, env: childEnv(), timeout: opts.timeoutMs ?? 120_000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
-      (err, stdout, stderr) => {
-        let code: number | null = 0
-        if (err) {
-          const c = (err as NodeJS.ErrnoException & { code?: unknown }).code
-          code = typeof c === 'number' ? c : null
-        }
-        resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
-      }
-    )
-  })
-}
+export { defaultProcessStarter, HOUSE_PROGRAMS, type HouseProgram, type ProcessResult, type ProcessStarter }
 
 /** A systemd unit name the house tools will restart: letters, digits and `@ . _ -` only. */
 export function unitNameProblem(unit: string): string | null {

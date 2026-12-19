@@ -29,7 +29,7 @@
  *
  * This module touches the local file system and runs `git` on the local record only.
  */
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -127,6 +127,18 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
   { field: 'warmHours', env: 'SOL27_WARM_HOURS', kind: 'hours', about: 'warm-hours window, HH-HH' },
   { field: 'compound', env: 'SOL27_COMPOUND', kind: 'flag', about: 'compound mode (written to the environment as 1 or 0)' },
   { field: 'instance', env: 'SOL27_INSTANCE', kind: 'word', about: 'instance name stamped on log lines (default: per process)' },
+  {
+    field: 'backupDir',
+    env: 'SOL27_BACKUP_DIR',
+    kind: 'path',
+    about: 'folder holding proven backups (outside record, sealed, keys and releases)',
+  },
+  {
+    field: 'backupMaxAgeHours',
+    env: 'SOL27_BACKUP_MAX_AGE_HOURS',
+    kind: 'count',
+    about: 'hours a proven backup stays fresh for install (default: 26)',
+  },
 ] satisfies HostFact[])
 
 /** Secret names. `secrets.env` may hold these and nothing else. */
@@ -347,7 +359,7 @@ export interface HouseView {
   /** Fields set in `house.json` (as written). */
   facts: HouseFacts
   /** Absolute paths of the path facts that are set. */
-  paths: { record: string; sealed: string; keys: string; turnReceiptsDir: string | null }
+  paths: { record: string; sealed: string; keys: string; turnReceiptsDir: string | null; backupDir: string | null }
   /** Where `current` and `previous` point (absolute), or null when absent. */
   current: string | null
   previous: string | null
@@ -437,9 +449,42 @@ function checkPathsOutsideReleases(houseDir: string, facts: HouseFacts): void {
     ['keys', 'record'],
     ['keys', 'sealed'],
     ['record', 'sealed'],
+    ['backupDir', 'record'],
+    ['backupDir', 'sealed'],
+    ['backupDir', 'keys'],
   ]) {
     if (!apart(a, b)) throw new HouseError(`${HOUSE_FILE}: ${a} and ${b} must not be the same folder or inside each other`)
   }
+}
+
+/**
+ * Why `candidateDir` may not be used as a backup folder for `house`, or null when it is outside
+ * the house's own folders (`record`, `sealed`, `keys`, `releases`, `current`, `previous`) and
+ * does not hold any of them. Checked on both lexical and real paths (through symlinks).
+ */
+export function backupDirProblem(house: HouseView, candidateDir: string): string | null {
+  const forms = (p: string) => [...new Set([path.resolve(p), realThroughAncestors(p)])]
+  const mine = forms(candidateDir)
+  for (const d of [RELEASES_DIR, CURRENT_LINK, PREVIOUS_LINK]) {
+    const codeForms = forms(path.join(house.dir, d))
+    if (mine.some((p) => codeForms.some((c) => isInside(p, c)))) {
+      return `backupDir may not point into the code (${d}/)`
+    }
+    if (mine.some((p) => codeForms.some((c) => isInside(c, p)))) {
+      return `backupDir may not hold the code (${d}/)`
+    }
+  }
+  for (const [name, target] of [
+    ['record', house.paths.record],
+    ['sealed', house.paths.sealed],
+    ['keys', house.paths.keys],
+  ] as const) {
+    const other = forms(target)
+    if (mine.some((x) => other.some((y) => isInside(x, y) || isInside(y, x)))) {
+      return `backupDir and ${name} must not be the same folder or inside each other`
+    }
+  }
+  return null
 }
 
 /** True when `child` is `parent` or below it. A name such as `..archive` is below, not outside. */
@@ -516,6 +561,7 @@ export function readHouse(houseDir: string): HouseView {
       sealed: at('sealed') as string,
       keys: at('keys') as string,
       turnReceiptsDir: at('turnReceiptsDir'),
+      backupDir: at('backupDir'),
     },
     current: readLinkTarget(dir, CURRENT_LINK),
     previous: readLinkTarget(dir, PREVIOUS_LINK),
@@ -527,7 +573,7 @@ function serializeHouse(obj: Record<string, unknown>): string {
 }
 
 /** Write `file` through a temporary file in the same folder and a rename. */
-function writeFileAtomic(file: string, data: string, mode: number): void {
+export function writeFileAtomic(file: string, data: string, mode: number): void {
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`)
   const fd = fs.openSync(tmp, 'wx', mode)
   try {
@@ -1025,6 +1071,47 @@ export function houseChildEnv(): NodeJS.ProcessEnv {
   }
   if (process.env.HOME) env.HOME = process.env.HOME
   return env
+}
+
+/** The only programs the house tools start. */
+export const HOUSE_PROGRAMS = Object.freeze(['git', 'tar', 'node', 'systemctl'] as const)
+export type HouseProgram = (typeof HOUSE_PROGRAMS)[number]
+
+export interface ProcessResult {
+  /** Exit code; null when the program could not be started or was killed. */
+  code: number | null
+  stdout: string
+  stderr: string
+}
+
+/** Starts one of `HOUSE_PROGRAMS` with an argument list (never a shell). */
+export type ProcessStarter = (
+  program: HouseProgram,
+  args: readonly string[],
+  opts?: { cwd?: string; timeoutMs?: number }
+) => Promise<ProcessResult>
+
+/** The real process starter: `execFile`, no shell, programs from `HOUSE_PROGRAMS` only. */
+export const defaultProcessStarter: ProcessStarter = (program, args, opts = {}) => {
+  if (!(HOUSE_PROGRAMS as readonly string[]).includes(program)) {
+    return Promise.reject(new Error(`the house tools do not start ${String(program)}`))
+  }
+  const file = program === 'node' ? process.execPath : program
+  return new Promise((resolve) => {
+    execFile(
+      file,
+      [...args],
+      { cwd: opts.cwd, env: houseChildEnv(), timeout: opts.timeoutMs ?? 120_000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
+      (err, stdout, stderr) => {
+        let code: number | null = 0
+        if (err) {
+          const c = (err as NodeJS.ErrnoException & { code?: unknown }).code
+          code = typeof c === 'number' ? c : null
+        }
+        resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
+      }
+    )
+  })
 }
 
 /**
