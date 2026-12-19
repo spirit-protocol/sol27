@@ -31,7 +31,7 @@ import {
   type Weekday,
 } from '../src/kernel/practice-rhythm.ts'
 import { loadAgentManifest, loadPracticeManifest, roomHasCapability } from '../src/kernel/protocol.ts'
-import { tripsParaphraseCheck } from '../src/kernel/spirit-record.ts'
+import { jsonTripsParaphraseCheck } from '../src/kernel/spirit-record.ts'
 import { commitLeftoverRoomMemory, commitRoomMemory, noteRoomWrite } from '../src/kernel/tools.ts'
 
 function getOpt(argv: string[], flag: string): string | undefined {
@@ -140,7 +140,7 @@ export async function runPracticeRhythmCli(
       io.err(`Refused: ${problem}${weekdaysRaw ? ` (weekdays are ${WEEKDAYS.join(',')})` : ''}`)
       return 2
     }
-    if (tripsParaphraseCheck(jsonText(next))) {
+    if (jsonTripsParaphraseCheck(jsonText(next), next)) {
       io.err(PARAPHRASE_REFUSAL)
       return 2
     }
@@ -206,7 +206,7 @@ export async function runPracticeRhythmCli(
     }
     const next: PracticeRhythmFile = { ...st.rhythm, enabled: false, disabledBy: by, disabledAt: new Date().toISOString() }
     // Only the name is new here; a switch that is already off-limits must still be turnable off.
-    if (tripsParaphraseCheck(by)) {
+    if (jsonTripsParaphraseCheck(JSON.stringify(by), by)) {
       io.err(PARAPHRASE_REFUSAL)
       return 2
     }

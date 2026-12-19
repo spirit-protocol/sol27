@@ -552,3 +552,25 @@ test('a ratification that stopped after the file and before the index is complet
   await drainGitQueues(recordDir)
   verifyClone(t, being)
 })
+
+test('ratification refuses a work whose index title the record\'s own check would refuse once decoded', async (t) => {
+  const being = setup(t, 'ratifybroken')
+  const { recordDir } = being
+  const workId = await makePublicWork(recordDir)
+  await commitStudio(recordDir)
+  // Both copies hand-edited to a title with a line break before the phrase (as an older kit could write).
+  const workFile = path.join(recordDir, 'works', 'new', `${workId}.json`)
+  const indexFile = path.join(recordDir, 'works', 'works.jsonl')
+  const title = 'First\nthe author'
+  fs.writeFileSync(workFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(workFile, 'utf8')), title }, null, 2) + '\n')
+  fs.writeFileSync(
+    indexFile,
+    fs.readFileSync(indexFile, 'utf8').split('\n').map((l) => (l.includes(workId) ? JSON.stringify({ ...JSON.parse(l), title }) : l)).join('\n')
+  )
+  const fileBefore = fs.readFileSync(workFile, 'utf8')
+  const indexBefore = fs.readFileSync(indexFile, 'utf8')
+  const res = ratifyWork(recordDir, workId, 'keeper', { event: 'work_ratified', by: 'keeper' }, workDigest(readMadeWork(recordDir, workId)))
+  assert.deepEqual(res, { ok: false, reason: 'refused_words' })
+  assert.equal(fs.readFileSync(workFile, 'utf8'), fileBefore)
+  assert.equal(fs.readFileSync(indexFile, 'utf8'), indexBefore)
+})

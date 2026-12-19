@@ -29,7 +29,7 @@ import {
   gitCommitRecord as gitCommitRecordIo,
 } from './record-io.ts'
 import { normalizeWorkModality } from './relations.ts'
-import { isManifestTrackedPath, sha256Hex, tripsParaphraseCheck } from './spirit-record.ts'
+import { isManifestTrackedPath, jsonTripsParaphraseCheck, sha256Hex, tripsParaphraseCheck, worksRowTripsParaphraseCheck } from './spirit-record.ts'
 import { logStamp } from './stamp.ts'
 import { TOOL_DEFINITIONS } from './tool-schemas.ts'
 import { afterWorkMade } from './work-ratification.ts'
@@ -737,9 +737,10 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
   const workFile = path.join(newDir, `${workId}.json`)
   const worksIndex = path.join(ctx.recordDir, 'works', 'works.jsonl')
   const stored = `${JSON.stringify(workRecord, null, 2)}\n`
-  // The record's own check refuses third-person summaries in a work file; such a work would make
-  // every clone fail to verify, so it is refused before anything is written.
-  if (tripsParaphraseCheck(stored)) {
+  // The record's own check refuses third-person summaries in a work file (scanned as written) and in
+  // the index row's title (read decoded); such a work would make every clone fail to verify, so it
+  // is refused before anything is written.
+  if (tripsParaphraseCheck(stored) || worksRowTripsParaphraseCheck(workRecord)) {
     return {
       ok: false,
       summary: 'make_work refused: the title or text uses a third-person phrase the record does not accept (such as "the author"). Reword it and try again.',
@@ -790,8 +791,9 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
   const id = `prop-${todayIso()}-${crypto.randomUUID().slice(0, 8)}`
   const line = `${JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })}\n`
   // `self/` is scanned by the record's own check, which refuses third-person summaries; such a line
-  // would make every clone fail to verify, so it is refused before anything is written.
-  if (tripsParaphraseCheck(line)) {
+  // would make every clone fail to verify, so it is refused before anything is written (its decoded
+  // fields too, as a reader of the proposal sees them).
+  if (jsonTripsParaphraseCheck(line, { summary, rationale, proposal })) {
     return {
       ok: false,
       summary: 'propose_page_edit refused: the proposal uses a third-person phrase the record does not accept (such as "the author"). Reword it and try again.',

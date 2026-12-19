@@ -418,6 +418,9 @@ test('make_work refuses a work the record\'s own check would refuse, and writes 
   for (const input of [
     { title: 'Notes on what the author believes', kind: 'writing', text: 'Plain words.' },
     { title: 'Harbor', kind: 'writing', text: 'The author argues for the tide.' },
+    // A line break in the title: the file holds "\\n" (no match as written), but the index row's title
+    // is read decoded, where it is a break before "the author".
+    { title: 'First\nthe author', kind: 'writing', text: 'Plain words.' },
   ]) {
     const out = await runTool('make_work', input, ctx)
     assert.equal(out.ok, false)
@@ -444,6 +447,7 @@ test('propose_page_edit refuses a proposal the record\'s own check would refuse,
     { proposal: 'Add a line on what the author believes about tides.' },
     { proposal: 'Plain first-person words.', summary: 'The author argues for change' },
     { proposal: 'Plain first-person words.', rationale: 'because the author said so' },
+    { proposal: 'Plain first-person words.', summary: 'First\nthe author' },
   ]) {
     const out = await runTool('propose_page_edit', input, ctx)
     assert.equal(out.ok, false)

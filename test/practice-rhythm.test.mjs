@@ -827,6 +827,9 @@ test('on refuses an invitation (or a name) the record\'s own check would refuse;
   assert.equal(res.err.includes('Write a letter'), false, 'the refusal does not echo the text')
   const byRes = await cli(['on', `--record=${recordDir}`, '--at=09:00', '--timezone=UTC', '--by=the author'])
   assert.equal(byRes.code, 2)
+  // A line break before the phrase: no match in the file as written ("\\n"), a match once decoded.
+  const brokenRes = await cli(['on', `--record=${recordDir}`, '--at=09:00', '--timezone=UTC', '--by=Jordan Rivera', '--invitation=First\nthe author'])
+  assert.equal(brokenRes.code, 2)
   assert.equal(fs.existsSync(path.join(recordDir, RHYTHM_FILE)), false)
   assert.equal(head(recordDir), base)
   assert.equal(git(recordDir, ['status', '--porcelain', '--', 'practice', 'practice.json']), '')
@@ -836,6 +839,7 @@ test('on refuses an invitation (or a name) the record\'s own check would refuse;
   const onHead = head(recordDir)
   const off = await cli(['off', `--record=${recordDir}`, '--by=the author'])
   assert.equal(off.code, 2)
+  assert.equal((await cli(['off', `--record=${recordDir}`, '--by=First\nthe author'])).code, 2)
   assert.equal(JSON.parse(fs.readFileSync(path.join(recordDir, RHYTHM_FILE), 'utf8')).enabled, true)
   assert.equal(head(recordDir), onHead)
   const v = verifySpiritRecord({ recordDir, sealedDir: being.sealedDir, keysDir: being.keysDir })

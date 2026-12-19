@@ -20,7 +20,7 @@ import path from 'node:path'
 import { utcNow } from './config.ts'
 import { reindex } from './index.ts'
 import { isUnratifiedWork } from './relations.ts'
-import { tripsParaphraseCheck } from './spirit-record.ts'
+import { tripsParaphraseCheck, worksRowTripsParaphraseCheck } from './spirit-record.ts'
 import { acquireWorksIndexLock, appendReceipt, commitRoomMemory, noteRoomWrite, worksIndexTestHooks } from './tools.ts'
 
 export { isUnratifiedWork }
@@ -168,14 +168,18 @@ export function ratifyWork(
       if (row.ratified === true) return { ok: false, reason: 'already_ratified' }
       // An earlier ratification wrote the file and stopped before the index: complete the index with
       // the file's own stamp, so the two agree.
-      lines[rowAt] = JSON.stringify({ ...row, ratified: true, ratifiedBy: work.ratifiedBy, ratifiedAt: work.ratifiedAt })
+      const done = { ...row, ratified: true, ratifiedBy: work.ratifiedBy, ratifiedAt: work.ratifiedAt }
+      if (worksRowTripsParaphraseCheck(done)) return { ok: false, reason: 'refused_words' }
+      lines[rowAt] = JSON.stringify(done)
     } else {
       const ratifiedAt = utcNow()
       const stamp = (r: Record<string, unknown>) => ({ ...r, ratified: true, ratifiedBy, ratifiedAt })
       fileText = `${JSON.stringify(stamp(work), null, 2)}\n`
-      // A name the record's own check would refuse is refused before anything is written.
-      if (tripsParaphraseCheck(fileText)) return { ok: false, reason: 'refused_words' }
-      lines[rowAt] = JSON.stringify(stamp(row))
+      const stampedRow = stamp(row)
+      // Words the record's own check would refuse (in the file as written, or in the row's title as
+      // read) are refused before anything is written.
+      if (tripsParaphraseCheck(fileText) || worksRowTripsParaphraseCheck(stampedRow)) return { ok: false, reason: 'refused_words' }
+      lines[rowAt] = JSON.stringify(stampedRow)
     }
 
     if (fileText !== null) noteRoomWrite(recordDir, RATIFICATION_ROOM, workFilePath(recordDir, workId))
