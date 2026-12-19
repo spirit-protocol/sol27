@@ -11,7 +11,7 @@
  *   - `.cache/practice-rhythm.lock`: exclusive lock (process id, start time), not part of the record.
  *
  * Outcomes: `made` (a `make_work` in that turn), `declined` (an answer, nothing made), `blank` (no
- * answer, nothing made). A provider error or other turn failure is a house fault, never an outcome;
+ * answer, nothing made: the turn's silence, kept in the room's transcript as a silence row). A provider error or other turn failure is a house fault, never an outcome;
  * but a work written before the house failed or a stop cut the run still makes the day `made`
  * (with `houseFaultAfterWork`), and the day is not run again.
  */
@@ -676,7 +676,7 @@ export class PracticeRhythm {
     } else if (fault) {
       entry.houseFault = fault
     } else {
-      entry.outcome = result!.reply.trim() ? 'declined' : 'blank'
+      entry.outcome = result!.silent ? 'blank' : 'declined'
     }
     // Keep the ledger's key order stable for readers.
     const line = JSON.stringify(entry)

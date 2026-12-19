@@ -798,6 +798,8 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
             if (!fname.endsWith('.jsonl')) continue
             const rows = readJsonl<Record<string, unknown>>(path.join(tdir, fname))
             for (const row of rows) {
+              // A silence row (a turn that ended with nothing sent) holds no words to recall.
+              if (row.silent === true) continue
               const tid = String(row.id ?? `${fname}:${Math.random()}`)
               const ex = clipLargeFileExcerpt(String(row.text ?? ''))
               upsertItem(db, {

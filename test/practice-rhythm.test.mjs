@@ -358,6 +358,16 @@ test('made, declined and blank are each recorded and committed; a clone verifies
   const declinedLine = transcriptText.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((r) => r.text === DECLINE_WORDS)
   assert.ok(declinedLine, 'declined words are in the studio transcript')
   assert.equal(declinedLine.telling, 'private_self')
+  // The blank day is the turn's silence: its invitation, then a silence row naming the model, no text.
+  const rows = transcriptText.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const silences = rows.filter((r) => r.silent === true)
+  assert.equal(silences.length, 1, 'only the blank day is a silence')
+  const silenceAt = rows.indexOf(silences[0])
+  assert.equal(silences[0].role, 'assistant')
+  assert.equal(silences[0].text, null)
+  assert.equal(silences[0].modelId, 'stand-in-model')
+  assert.equal(rows[silenceAt - 1].role, 'user')
+  assert.equal(rows[silenceAt - 1].text, calls[2].invitation)
   // The house's default invitation was the user line, and stated what is possible.
   assert.equal(calls[0].invitation, defaultInvitation(new Date('2026-12-14T08:00:00Z'), 'Europe/Paris', true))
   assert.match(calls[0].invitation, /^Today is Monday, December 14, 2026, and this is the practice time your keeper set\. Nothing is required/)

@@ -288,6 +288,11 @@ export function appendTranscriptTurn(opts: {
   scope: ScopeToken
   role: 'user' | 'assistant'
   text: string
+  /**
+   * The turn ended with nothing sent: the row is a silence (`silent: true`, `text: null`), `text` is
+   * ignored, and nothing is indexed for recall.
+   */
+  silent?: boolean
   speaker?: string | null
   modelId?: string
 }): { file: string } {
@@ -302,10 +307,12 @@ export function appendTranscriptTurn(opts: {
     room: opts.room,
     telling: opts.scope.defaultWriteTelling,
     modelId: opts.modelId ?? null,
-    text: opts.text,
+    ...(opts.silent ? { silent: true, text: null } : { text: opts.text }),
   }
   fs.appendFileSync(file, `${JSON.stringify(row)}\n`, 'utf8')
   noteRoomWrite(opts.recordDir, opts.room, file)
+  // A silence holds no words, so there is nothing to recall.
+  if (opts.silent) return { file }
   try {
     indexItemIncremental(
       {

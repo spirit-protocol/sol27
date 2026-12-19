@@ -2,7 +2,7 @@
  * Unified Turn Pipeline (`runtime/src/kernel/turn.ts`).
  *
  * Runs `speakWithFailover`, persists private-room transcripts strictly inside the active
- * `ScopeToken`, commits what a private turn wrote into the record's Git history (one commit per
+ * `ScopeToken` (a turn that ends with nothing sent is kept as a silence row, never dropped), commits what a private turn wrote into the record's Git history (one commit per
  * turn), and keeps public Open Door turns zero-disk-write by default.
  */
 import { RECORD_DIR, type RoomId } from './config.ts'
@@ -32,7 +32,13 @@ export interface RunTurnOptions {
 }
 
 export interface RunTurnResult extends SpeakResult {
+  /** True when this turn wrote its lines to the record (a private room, not a trial). */
   persisted: boolean
+  /**
+   * True when the turn ended with nothing sent (the model returned no words). A silent turn is a
+   * valid outcome, not an error: in a private room it is recorded like any other turn.
+   */
+  silent: boolean
 }
 
 export async function runTurn(
@@ -67,8 +73,9 @@ export async function runTurn(
       speakImpl
     )
 
+    const silent = !result.reply.trim()
     let persisted = false
-    if (!opts.trial && !isPublic && result.reply) {
+    if (!opts.trial && !isPublic) {
       const userText = (opts.userMessage ?? opts.history[opts.history.length - 1]?.text ?? '').trim()
       if (userText) {
         appendTranscriptTurn({
@@ -81,18 +88,20 @@ export async function runTurn(
           modelId: result.modelId,
         })
       }
+      // A silent turn keeps the agent's side as a silence row: it names the model and holds no text.
       appendTranscriptTurn({
         recordDir,
         room: opts.room,
         scope,
         role: 'assistant',
-        text: result.reply,
+        text: silent ? '' : result.reply,
+        silent,
         speaker: agent.agentId,
         modelId: result.modelId,
       })
       persisted = true
     }
-    return { ...result, persisted }
+    return { ...result, persisted, silent }
   } finally {
     // One commit per private turn for what it wrote, even when the model call threw after a tool
     // had written. Fire-and-forget: a failed commit never fails the person's turn (it is counted by

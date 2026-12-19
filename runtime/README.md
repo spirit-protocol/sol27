@@ -74,6 +74,14 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - Paths the format excludes from `MANIFEST.json` stay out of Git: `works/drafts/`, `rooms/<room>/{darkroom,uploads}/`, the public rooms' rolling transcripts, telemetry receipts, and `.cache/`. **Public rooms write nothing to the record.**
 - Not covered: notes written through `mcp:runtime` outside a turn (until the next private turn's leftover check in a new process).
 
+### Silent Turns
+
+A turn that ends with nothing sent (the model returned no words) is a valid outcome, not an error.
+
+- In a private room the person's words are kept exactly as for an answered turn, and the agent's side is a **silence row**: `"role": "assistant"`, `"silent": true`, `"text": null`, with the `modelId` that played the turn. It is committed with the turn like any other. A silence row is never indexed, so `recall` never returns it as speech. Answered rows carry no `silent` field.
+- The doors answer `200` with `"silent": true` (`false` for an answered turn); the private door's `persisted` says whether the turn was written. Public rooms write nothing, as for any turn, and still mark the turn silent.
+- A turn whose provider threw is not a silent turn: it fails as before and nothing of it is written to the transcript.
+
 ## Practice Rhythm
 
 A clock inside the brain that, for one agent whose keeper turned it on, opens one private turn at a set local time each day and records what came of it. Nothing more: it does not publish, ratify, picture, or report on whether a day's work happened.
@@ -111,7 +119,7 @@ The file (`practice-rhythm/1`):
 
 - `made`: a `make_work` in that turn wrote a work (detected from what the turn did, not from its wording); the ledger line carries the work id.
 - `declined`: the agent answered and made nothing. Its words are its reason; they stay in the room's own transcript (`rooms/<room>/transcripts/<day>.jsonl`, private to the agent: `private_self` in the studio), never in the ledger.
-- `blank`: no answer and nothing made.
+- `blank`: no answer and nothing made. This is the turn's silence: the room's transcript holds the invitation and a silence row (see Silent Turns).
 
 Each ledger line holds the local date, the attempt number, the trigger (`clock` or `run-now`), the room, the outcome or house fault, the work id if made, the model that played the turn, and start and end times. It never holds the agent's words.
 
