@@ -326,7 +326,8 @@ Reasons: `restart_failed`, `no_answer`, `not_authenticated`, `stopping`, `wrong_
 - An install requires the record check after only when a brain answered before it with the record check ok. On a first install, or with the brain down, it is not required.
 - A failing install can take up to three `--wait` periods before it rolls back, and the rollback's walk as long again.
 - The restart is `systemctl` or nothing; no other service manager. If the rollback's own walk fails, nothing tries a third time.
-- The programs it starts get only `PATH`, `HOME` and `LANG`, so Git's own settings in the keeper's home folder (such as `safe.directory`) still apply. The fingerprint's `git` calls on the record run directly, not through the given process starter.
+- The programs it starts get only `PATH`, `HOME`, `LANG` and four Git settings that stop Git from fetching or asking (`GIT_NO_LAZY_FETCH`, `GIT_ALLOW_PROTOCOL=file`, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`); nothing else from the caller's shell reaches them. Git's own settings in the keeper's home folder (such as `safe.directory`, or a filter program named there) still apply. A checkout with objects missing is refused, not filled in. The fingerprint's `git` calls on the record get the same environment but are not routed through a test's stand-in process starter.
+- **The walk sends the admin token to whatever answers on `127.0.0.1` at the house's port.** If the brain is down and another program on the same machine has taken that port, that program receives the token. Keep the port the house's own, and change the token if it ever happens. A walk that proves the brain without sending the token is not built.
 - A `set` that arrives during an install waits a few seconds for the lock, then refuses and changes nothing.
 
 ## Known Limits

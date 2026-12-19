@@ -28,6 +28,7 @@ import {
   appendHouseLog,
   CURRENT_LINK,
   holdsASecretValue,
+  houseChildEnv,
   HOUSE_LOCK_FILE,
   HouseError,
   houseFingerprint,
@@ -65,14 +66,12 @@ export type ProcessStarter = (
 ) => Promise<ProcessResult>
 
 /**
- * The environment every program the house tools start gets: no settings, no secrets, no Git
- * pointers from the caller's shell. `node` (the new release's `status`) runs in the house with
+ * The environment every program the house tools start gets (`houseChildEnv` in `house.ts`): no
+ * settings, no secrets, no Git pointers from the caller's shell, and Git told never to fetch. `node` (the new release's `status`) runs in the house with
  * `--house`, so it needs nothing else.
  */
 function childEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH || '/usr/bin:/bin', LANG: 'C', GIT_OPTIONAL_LOCKS: '0' }
-  if (process.env.HOME) env.HOME = process.env.HOME
-  return env
+  return houseChildEnv()
 }
 
 /** The real process starter: `execFile`, no shell, programs from `HOUSE_PROGRAMS` only. */
@@ -405,6 +404,11 @@ async function walkInner(ctx: Ctx, target: string, before: Before | null): Promi
       if (ok === false || Date.now() >= deadline) return { ok: false, reason: 'record_not_ok' }
       await sleep(ctx.pollMs)
       const h = await ask(ctx, '/health', true)
+      // Every answer counted must still come from the release being walked, and not be stopping.
+      if (h && hasAgentAuth(h.body)) {
+        if ((h.body as { stopping?: unknown }).stopping === true) return { ok: false, reason: 'stopping' }
+        if (h.body.release !== target) return { ok: false, reason: 'wrong_release' }
+      }
       ok = h ? verifyOk(h.body) : null
     }
     checks.push({ name: 'record_check', result: 'ok' })
@@ -461,8 +465,10 @@ function say(out: (l: string) => void, result: CheckResult | 'refused', text: st
  * Only the error's code is shown, never its text.
  */
 function stopped(out: (l: string) => void, what: string, dir: string, err: unknown): HouseToolResult {
-  const code = (err as { code?: unknown } | null)?.code
-  say(out, 'refused', `${what} stopped on an error it did not expect${typeof code === 'string' ? ` (${code})` : ''}`)
+  const raw = (err as { code?: unknown } | null)?.code
+  // A system error code (ENOSPC, EACCES) and nothing else: never free text.
+  const code = typeof raw === 'string' && /^E[A-Z0-9_]{1,30}$/.test(raw) ? raw : null
+  say(out, 'refused', `${what} stopped on an error it did not expect${code ? ` (${code})` : ''}`)
   let current: string | null = null
   try {
     current = releaseName(dir, readHouse(dir).current, CURRENT_LINK)

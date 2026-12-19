@@ -702,7 +702,10 @@ export function holdsASecretValue(houseDir: string, value: FactValue): boolean {
     throw new HouseError(`${SECRETS_FILE} cannot be read, so the value cannot be checked against it; nothing was changed. Mend ${SECRETS_FILE} first`)
   }
   const text = Array.isArray(value) ? value.join('\n') : String(value)
-  for (const v of secrets.values()) if (v.length >= 8 && text.includes(v)) return true
+  for (const raw of secrets.values()) {
+    // The value as written and as a reader would use it (trimmed): either one in the text is a leak.
+    for (const v of new Set([raw, raw.trim()])) if (v.length >= 8 && text.includes(v)) return true
+  }
   return false
 }
 
@@ -999,11 +1002,29 @@ function gitIn(dir: string, args: string[]): string | null {
     return execFileSync('git', ['-C', dir, ...args], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+      env: houseChildEnv(),
     })
   } catch {
     return null
   }
+}
+
+/**
+ * The environment every program the house tools start gets: where programs are found, the home
+ * folder, and nothing else from the caller's shell (no settings, no secrets, no Git pointers). Git
+ * is told never to fetch: a checkout with objects missing is refused, not filled in from a network.
+ */
+export function houseChildEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH || '/usr/bin:/bin',
+    LANG: 'C',
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_ALLOW_PROTOCOL: 'file',
+    GIT_TERMINAL_PROMPT: '0',
+  }
+  if (process.env.HOME) env.HOME = process.env.HOME
+  return env
 }
 
 /**

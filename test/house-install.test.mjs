@@ -6,7 +6,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { initHouse, setHouseFact } from '../runtime/src/kernel/house.ts'
+import { holdsASecretValue, houseChildEnv, initHouse, setHouseFact } from '../runtime/src/kernel/house.ts'
 import {
   checkRelease,
   defaultProcessStarter,
@@ -675,4 +675,30 @@ test('an error nothing expected is said plainly and is never reported as a rollb
   const again = deps(null)
   assert.equal((await installRelease(dir, { source: k.dir, commit: k.good2, by: 'keeper' }, again.deps)).code, 0, again.lines.join('\n'))
   assert.equal(linkOf(dir, 'current'), path.join('releases', k.good2))
+})
+
+// ── 13 ──
+test('programs the house tools start get no caller secrets and Git may not fetch; a padded token is still a secret', async (t) => {
+  const planted = 'planted-shell-secret-medlar-5512'
+  process.env.SOME_SHELL_CREDENTIAL = planted
+  t.after(() => delete process.env.SOME_SHELL_CREDENTIAL)
+  const env = houseChildEnv()
+  assert.deepEqual(
+    Object.keys(env).filter((k) => k !== 'HOME').sort(),
+    ['GIT_ALLOW_PROTOCOL', 'GIT_NO_LAZY_FETCH', 'GIT_OPTIONAL_LOCKS', 'GIT_TERMINAL_PROMPT', 'LANG', 'PATH']
+  )
+  assert.equal(env.GIT_NO_LAZY_FETCH, '1')
+  assert.equal(env.GIT_ALLOW_PROTOCOL, 'file')
+  assert.ok(!JSON.stringify(env).includes(planted), 'a credential in the caller\'s shell reached a child')
+
+  // A token written with spaces inside its quotes: the brain uses it trimmed, so trimmed it is a secret too.
+  const { dir } = await newHouse(t)
+  const file = path.join(dir, 'secrets.env')
+  const padded = fs.readFileSync(file, 'utf8').replace(PLANT_ADMIN, `"  ${PLANT_ADMIN}  "`)
+  assert.ok(padded.includes(`"  ${PLANT_ADMIN}  "`))
+  fs.writeFileSync(file, padded, { mode: 0o600 })
+  assert.equal(holdsASecretValue(dir, PLANT_ADMIN), true)
+  const res = await installRelease(dir, { source: kitSource().dir, commit: 'good-tag', by: PLANT_ADMIN }, deps(null).deps)
+  assert.equal(res.code, 2)
+  assert.ok(!fs.readFileSync(path.join(dir, 'install-log.jsonl'), 'utf8').includes(PLANT_ADMIN))
 })
