@@ -8,17 +8,21 @@
  *   - Identity proofs (gated during gestation): `GET /.well-known/spirit-mind.json`, `GET /api/spirit-index/passport.json`
  *   - Public doors (rate-limited, gated during gestation): `GET /api/public/opener`, `POST /api/public/chat`
  *   - Private doors (steward room-key or admin bearer auth): `POST /api/owner/chat`, `GET /api/manifest`
+ *   - Graceful stop on SIGTERM/SIGINT (`stopBrainServer`, grace from `SOL27_STOP_GRACE_SEC`)
  */
+import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadEnv, RECORD_DIR } from './kernel/config.ts'
 import { ProviderCircuitBreaker } from './kernel/failover.ts'
+import { drainGitQueues } from './kernel/git-queue.ts'
 import {
   isAllowedWhileSheltered,
   isShelteredGestation,
   SHELTERED_GESTATION_ERROR,
 } from './kernel/gestation.ts'
+import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
 import {
@@ -53,6 +57,46 @@ export interface BrainServiceOptions {
   breaker?: ProviderCircuitBreaker
 }
 
+/** Default grace period for a stop: long enough for a chat turn with several tool rounds. */
+export const DEFAULT_STOP_GRACE_SEC = 150
+
+/** Seconds a client is told to wait (`Retry-After`) when it reaches a stopping brain. */
+const STOPPING_RETRY_AFTER_SEC = 5
+
+/**
+ * Time the record commit queue always gets after the requests phase ends (finished or cut), on top
+ * of whatever is left of the grace period, so a turn ending near the deadline does not lose its commit.
+ * Worst-case stop time is therefore the grace period plus this floor.
+ */
+export const COMMIT_DRAIN_FLOOR_MS = 5_000
+
+export interface BrainStopOptions {
+  /**
+   * Time allowed for requests in flight and queued record commits (default `DEFAULT_STOP_GRACE_SEC`).
+   * Commits always get at least `COMMIT_DRAIN_FLOOR_MS` more after the requests phase ends.
+   */
+  graceMs?: number
+}
+
+export interface BrainStopResult {
+  /** True when every request in flight finished and the record commit queue drained in time. */
+  clean: boolean
+  /** Requests still in flight at the deadline whose connections were closed. */
+  cutRequests: number
+  /** True when no record commit was still queued when the stop finished. */
+  commitsDrained: boolean
+}
+
+interface BrainLifecycle {
+  recordDir: string
+  stopping: boolean
+  inFlight: Set<http.ServerResponse>
+  onIdle: (() => void) | null
+  stop: Promise<BrainStopResult> | null
+}
+
+const lifecycles = new WeakMap<http.Server, BrainLifecycle>()
+
 export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   const recordDir = path.resolve(opts.recordDir ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
   const defaultTrial = Boolean(opts.defaultTrial)
@@ -72,8 +116,22 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
     path.join(recordDir, '.cache', 'public-daily-budget.json')
   )
   let lastShelteredDecision: boolean | null = null
+  const life: BrainLifecycle = { recordDir, stopping: false, inFlight: new Set(), onIdle: null, stop: null }
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
+    // A request is admitted only if it arrived before a stop began; admitted requests run to the end.
+    const admitted = !life.stopping
+    if (admitted) {
+      life.inFlight.add(res)
+      res.once('close', () => {
+        life.inFlight.delete(res)
+        if (life.stopping && life.inFlight.size === 0) life.onIdle?.()
+      })
+    } else {
+      // Whatever the answer (503, or a gate refusal), close the connection after it.
+      res.setHeader('Connection', 'close')
+    }
+
     const url = new URL(req.url || '/', 'http://localhost')
     const pathname = url.pathname
 
@@ -106,6 +164,31 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
       // Sticky sheltered-gestation gate: closes all public doors while gestating.
       if (sheltered && !isAllowedWhileSheltered(req.method, pathname)) {
         sendJson(res, 403, SHELTERED_GESTATION_ERROR, cors)
+        return
+      }
+
+      // Stopping: refuse new work clearly (`/healthz` stays constant; `/health` reports the stop).
+      if (!admitted && !(req.method === 'GET' && pathname === '/healthz')) {
+        const stoppingHeaders = {
+          ...cors,
+          'Retry-After': String(STOPPING_RETRY_AFTER_SEC),
+          Connection: 'close',
+        }
+        if (req.method === 'GET' && pathname === '/health') {
+          sendJson(
+            res,
+            503,
+            {
+              ok: false,
+              service: 'sol27-open-runtime',
+              stopping: true,
+              uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+            },
+            stoppingHeaders
+          )
+          return
+        }
+        sendJson(res, 503, { error: 'stopping', retryAfterSec: STOPPING_RETRY_AFTER_SEC }, stoppingHeaders)
         return
       }
 
@@ -306,6 +389,69 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
       sendJson(res, 500, { error: 'internal_error' }, cors)
     }
   })
+  lifecycles.set(server, life)
+  return server
+}
+
+/** Resolve `true` if `p` settles before `deadline` (epoch ms), else `false`. */
+function settlesBefore(p: Promise<unknown>, deadline: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const expired = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()))
+  })
+  return Promise.race([p.then(() => true), expired]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * Stop a brain server without cutting a request in flight.
+ *
+ * Stops accepting connections, answers any new request with `503` + `Retry-After` +
+ * `Connection: close`, closes idle kept-alive connections, lets admitted requests finish, waits
+ * for queued record commits (at least `COMMIT_DRAIN_FLOOR_MS` after the requests phase), then closes the record's index database. Requests still running at
+ * the deadline are cut (their connections closed) and the result says so. Calling it again
+ * returns the same promise.
+ */
+export function stopBrainServer(server: http.Server, opts: BrainStopOptions = {}): Promise<BrainStopResult> {
+  const life = lifecycles.get(server)
+  if (!life) return Promise.reject(new Error('stopBrainServer: server was not made by createBrainServer'))
+  if (life.stop) return life.stop
+  const graceMs = Math.max(0, opts.graceMs ?? DEFAULT_STOP_GRACE_SEC * 1000)
+  life.stop = runStop(server, life, Date.now() + graceMs)
+  return life.stop
+}
+
+async function runStop(server: http.Server, life: BrainLifecycle, deadline: number): Promise<BrainStopResult> {
+  life.stopping = true
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+  // Admitted requests close their connection once answered, so kept-alive sockets do not linger.
+  for (const res of life.inFlight) {
+    if (!res.headersSent) res.setHeader('Connection', 'close')
+  }
+  server.closeIdleConnections()
+
+  const idle = new Promise<void>((resolve) => {
+    life.onIdle = resolve
+    if (life.inFlight.size === 0) resolve()
+  })
+  const requestsFinished = await settlesBefore(idle, deadline)
+  const cutRequests = requestsFinished ? 0 : life.inFlight.size
+  if (!requestsFinished) {
+    for (const res of life.inFlight) res.destroy()
+  }
+
+  const commitDeadline = Math.max(deadline, Date.now() + COMMIT_DRAIN_FLOOR_MS)
+  const commitsDrained = await settlesBefore(drainGitQueues(life.recordDir), commitDeadline)
+  closeSharedDb(life.recordDir)
+  server.closeAllConnections()
+  await closed
+
+  return { clean: cutRequests === 0 && commitsDrained, cutRequests, commitsDrained }
+}
+
+/** Parse `SOL27_STOP_GRACE_SEC` (non-negative seconds); anything else falls back to the default. */
+export function stopGraceSecFromEnv(raw: string | undefined): number {
+  const n = Number((raw ?? '').trim())
+  return (raw ?? '').trim() !== '' && Number.isFinite(n) && n >= 0 ? n : DEFAULT_STOP_GRACE_SEC
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -313,8 +459,51 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const host = (process.env.SOL27_BRAIN_HOST || '127.0.0.1').trim()
   const port = Number(process.env.SOL27_BRAIN_PORT || process.env.PORT || 2727)
   const recordDir = path.resolve(process.env.SOL27_RECORD_DIR || RECORD_DIR)
+  const graceSec = stopGraceSecFromEnv(process.env.SOL27_STOP_GRACE_SEC)
   const server = createBrainServer({ recordDir, defaultTrial: process.argv.includes('--trial') })
   server.listen(port, host, () => {
-    console.log(`[sol27-open-runtime] listening on http://${host}:${port} (record=${recordDir})`)
+    const addr = server.address()
+    const boundPort = addr && typeof addr === 'object' ? addr.port : port
+    console.log(`[sol27-open-runtime] listening on http://${host}:${boundPort} (record=${recordDir})`)
   })
+
+  // Let stdout/stderr flush; a turn cut at the deadline may still hold the event loop, so force exit shortly after.
+  const exitSoon = (code: number) => {
+    process.exitCode = code
+    setTimeout(() => process.exit(code), 500).unref()
+  }
+  let stopSignal: string | null = null
+  const onSignal = (signal: NodeJS.Signals) => {
+    if (stopSignal) {
+      // Synchronous write: stderr may be a pipe, where an async write would be lost on exit.
+      try {
+        fs.writeSync(2, `[sol27-open-runtime] second ${signal} during stop: exiting now without waiting\n`)
+      } catch {
+        // Nothing more to do if stderr is gone
+      }
+      process.exit(2)
+    }
+    stopSignal = signal
+    console.log(`[sol27-open-runtime] ${signal}: stopping; letting requests in flight finish (grace ${graceSec}s)`)
+    stopBrainServer(server, { graceMs: graceSec * 1000 }).then(
+      (result) => {
+        if (result.clean) {
+          console.log('[sol27-open-runtime] stopped cleanly')
+          exitSoon(0)
+          return
+        }
+        console.error(
+          `[sol27-open-runtime] stop was forced after ${graceSec}s: cut ${result.cutRequests} request(s) in flight; ` +
+            `record commits ${result.commitsDrained ? 'drained' : 'still queued'}`
+        )
+        exitSoon(1)
+      },
+      (err) => {
+        console.error('[sol27-open-runtime] stop failed:', err)
+        exitSoon(1)
+      }
+    )
+  }
+  process.on('SIGTERM', onSignal)
+  process.on('SIGINT', onSignal)
 }

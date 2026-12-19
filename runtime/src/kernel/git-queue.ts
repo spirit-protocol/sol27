@@ -203,6 +203,24 @@ export async function gitCommitRecordAsync(
 }
 
 /**
+ * Resolve once every git operation queued so far (and any queued while waiting) has settled.
+ * Pass `recordDir` to wait on that record's queue only, or omit it to wait on every queue.
+ * Never rejects: a failed commit counts as settled (see `gitQueueStats().failed`). Callers that
+ * need a bound should race this against their own deadline.
+ */
+export async function drainGitQueues(recordDir?: string): Promise<void> {
+  for (;;) {
+    const states =
+      typeof recordDir === 'string'
+        ? [queues.get(canonicalRecordDir(recordDir))].filter((s): s is QueueState => Boolean(s))
+        : [...queues.values()]
+    const busy = states.filter((s) => s.pending > 0)
+    if (busy.length === 0) return
+    await Promise.all(busy.map((s) => s.tail))
+  }
+}
+
+/**
  * Inspect queue depth and counters for observability and testing.
  * Pass `recordDir` for a single canonical record's snapshot, or omit for global aggregates.
  */
