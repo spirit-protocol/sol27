@@ -157,6 +157,8 @@ export const NOT_FOR_A_HOUSE: readonly NotForAHouse[] = Object.freeze([
     reason: "names the code's build; in a house the release says its own build, so the environment may not",
     refusedInHouse: true,
   },
+  { env: 'PATH', reason: "the operating system's own: where git, tar and systemctl are found by the house tools" },
+  { env: 'HOME', reason: "the operating system's own: passed to the programs the house tools start" },
   { env: 'GIT_AUTHOR_NAME', reason: "git's own identity, read by the cohort scripts only" },
   { env: 'GIT_AUTHOR_EMAIL', reason: "git's own identity, read by the cohort scripts only" },
   { env: 'GIT_COMMITTER_NAME', reason: "git's own identity, read by the cohort scripts only" },
@@ -691,7 +693,7 @@ function setHouseFactLocked(dir: string, fact: HostFact, field: string, value: F
 }
 
 /** True when `value` contains any secret value (8 characters or more) present in secrets.env. */
-function holdsASecretValue(houseDir: string, value: FactValue): boolean {
+export function holdsASecretValue(houseDir: string, value: FactValue): boolean {
   let secrets: Map<string, string>
   try {
     secrets = readSecrets(houseDir)
@@ -1030,6 +1032,24 @@ export function houseFingerprint(houseDir: string): HouseFingerprint {
     recordHead: head ? head.trim() : null,
     recordUncommitted: uncommitted,
   }
+}
+
+// ── Releases ────────────────────────────────────────────────────────────────
+
+/**
+ * The release folder name the code at `codeRoot` sits in, when that folder is directly inside
+ * `<houseDir>/releases/` (compared on real paths, so a run through `current` counts); else null.
+ */
+export function releaseOfCode(codeRoot: string, houseDir: string): string | null {
+  let real: string
+  let releases: string
+  try {
+    real = fs.realpathSync(codeRoot)
+    releases = fs.realpathSync(path.join(houseDir, RELEASES_DIR))
+  } catch {
+    return null
+  }
+  return path.dirname(real) === releases ? path.basename(real) : null
 }
 
 // ── Service file ────────────────────────────────────────────────────────────
