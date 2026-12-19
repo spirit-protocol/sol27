@@ -52,6 +52,8 @@ import {
   houseDirFromArgs,
   initHouse,
   INSTALL_LOG_FILE,
+  ADMIN_TOKEN_NEED,
+  adminTokenMissing,
   missingSecrets,
   PREVIOUS_LINK,
   readHouse,
@@ -207,6 +209,8 @@ function status(dir: string, io: Out): number {
         const alt = need.anyOf.filter((n) => n !== need.name)
         io.out(`  missing: ${need.name}${alt.length ? ` (or ${alt.join(' or ')})` : ''}, for ${need.why}`)
       }
+      // A room key can stand in for the admin token at a door, so the lines above may not name it.
+      if (adminTokenMissing(house.dir)) io.out(`  missing for install and check: ${ADMIN_TOKEN_NEED}`)
     } catch (err) {
       io.out(`  needed secrets: could not be worked out (${err instanceof HouseError ? err.message : 'the record could not be read'})`)
     }
@@ -336,7 +340,12 @@ export async function runHouseCli(argv: readonly string[], io: Out = defaultIo):
           `The service file's stop timeout must now be at least ${res.new + 5} seconds (TimeoutStopSec=${res.new + 5}); print a new one with: npm run house -- unit --house=${path.resolve(dir)}`
         )
       }
-      io.out('A running brain reads host facts at start; restart it for the change to take effect.')
+      // The backup facts are read by the backup and install commands, never by the brain.
+      if (res.field === 'backupDir' || res.field === 'backupMaxAgeHours') {
+        io.out('No restart is needed: backup and install read this themselves.')
+      } else {
+        io.out('A running brain reads host facts at start; restart it for the change to take effect.')
+      }
       return 0
     }
     if (cmd === 'status') return status(dir, io)

@@ -3,6 +3,7 @@
  * Unified `spirit-record/1.0` CLI (`manifest`, `verify`, `drill`, `seal`, `withdraw`, `well-known`, `passport`).
  *
  * Examples:
+ *   node runtime/scripts/spirit-record.ts verify   --house=/path/to/house   (record, sealed and keys come from its house.json)
  *   node runtime/scripts/spirit-record.ts manifest --record=/path/to/agent-record --sealed=/path/to/agent-sealed
  *   node runtime/scripts/spirit-record.ts verify   --record=/path/to/agent-record --sealed=/path/to/agent-sealed --keys=/path/to/agent-keys
  *   node runtime/scripts/spirit-record.ts drill    --record=/path/to/agent-record --sealed=/path/to/agent-sealed --keys=/path/to/agent-keys
@@ -13,6 +14,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { RECORD_DIR } from '../src/kernel/config.ts'
+import { HOUSE_PATH_FLAGS, HouseError, houseDirFromArgs, readHouse, withoutHouseArgs } from '../src/kernel/house.ts'
 import {
   buildRecordManifest,
   sealPersonRecord,
@@ -38,11 +40,32 @@ function getOpt(argv: string[], flag: string): string | undefined {
 }
 
 export async function runSpiritRecordCli(argv: string[]): Promise<number> {
+  // In a house (`--house=<dir>` or `SOL27_HOUSE`) the three folders come from house.json and from
+  // nowhere else. Only the paths are read: no secret is loaded for these commands.
+  const houseFlags = argv.filter((x) => x === '--house' || x.startsWith('--house='))
+  if (houseFlags.length > 1) throw new HouseError('Refusing more than one --house: name one house')
+  const houseDir = houseDirFromArgs(argv)
+  if (houseDir) {
+    // `--out` is this command's older name for `--record`; it is refused beside a house as well, so a
+    // writing command (seal, withdraw, manifest --commit) can never land on a folder the caller did not mean.
+    const pathFlags = [...HOUSE_PATH_FLAGS, '--out']
+    const flags = argv.filter((x) => pathFlags.some((f) => x === f || x.startsWith(`${f}=`)))
+    if (flags.length > 0) {
+      const names = [...new Set(flags.map((x) => x.split('=')[0]))].join(', ')
+      throw new HouseError(
+        `Refusing ${names} in the house at ${houseDir} (--house or SOL27_HOUSE): its record, sealed and keys folders are in its house.json`
+      )
+    }
+  }
+  const housePaths = houseDir ? readHouse(houseDir).paths : null
+  argv = withoutHouseArgs(argv)
   const cmd = argv[0]
   const rest = argv.slice(1)
-  const recordDir = path.resolve(getOpt(rest, '--record') ?? getOpt(rest, '--out') ?? RECORD_DIR)
-  const sealedRaw = getOpt(rest, '--sealed') ?? process.env.SOL27_SEALED_DIR
-  const keysRaw = getOpt(rest, '--keys') ?? process.env.SOL27_KEYS_DIR
+  const recordDir = housePaths
+    ? housePaths.record
+    : path.resolve(getOpt(rest, '--record') ?? getOpt(rest, '--out') ?? RECORD_DIR)
+  const sealedRaw = housePaths ? housePaths.sealed : (getOpt(rest, '--sealed') ?? process.env.SOL27_SEALED_DIR)
+  const keysRaw = housePaths ? housePaths.keys : (getOpt(rest, '--keys') ?? process.env.SOL27_KEYS_DIR)
   const sealedDir = sealedRaw ? path.resolve(sealedRaw) : undefined
   const keysDir = keysRaw ? path.resolve(keysRaw) : undefined
 
@@ -156,7 +179,8 @@ export async function runSpiritRecordCli(argv: string[]): Promise<number> {
   }
 
   throw new Error(
-    'Usage: spirit-record.ts <manifest|verify|drill|seal|withdraw|well-known|passport|verify-url> [--record=<dir>] [--sealed=<dir>] [--keys=<dir>]'
+    'Usage: spirit-record.ts <manifest|verify|drill|seal|withdraw|well-known|passport|verify-url> ' +
+      '(--house=<dir> | --record=<dir> [--sealed=<dir>] [--keys=<dir>])'
   )
 }
 

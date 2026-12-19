@@ -550,6 +550,12 @@ test('--no-restart then check: the keeper restarts, check walks and logs one lin
   const inst = cli(['install', k.dir, `--commit=${k.good2}`, '--by=keeper', '--no-restart'])
   assert.equal(inst.status, 0, inst.stdout + inst.stderr)
   assert.match(inst.stdout, /The keeper must restart the brain now/)
+  // A host with no service manager is told the one command that starts the installed code.
+  assert.ok(
+    inst.stdout.includes(`node ${path.join(fs.realpathSync(dir), 'current', 'runtime', 'src', 'brain-service.ts')} --house=${fs.realpathSync(dir)}`) ||
+      inst.stdout.includes(`node ${path.join(dir, 'current', 'runtime', 'src', 'brain-service.ts')} --house=${dir}`),
+    inst.stdout
+  )
   assert.match(inst.stdout, /house -- check/)
   assert.equal(readLog(dir).at(-1).event, 'installed_unchecked')
   assert.equal(linkOf(dir, 'current'), path.join('releases', k.good2))
