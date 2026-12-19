@@ -308,7 +308,8 @@ const RATIFYING_CHILD = `
   const { drainGitQueues } = await import(${moduleUrl('runtime/src/kernel/git-queue.ts')})
   const { closeSharedDb } = await import(${moduleUrl('runtime/src/kernel/index.ts')})
   const [recordDir, workId, marker] = process.argv.slice(1)
-  worksIndexTestHooks.insideLock = () => {
+  worksIndexTestHooks.insideLock = (who) => {
+    if (who !== 'ratify') return
     fs.writeFileSync(marker, String(Date.now()))
     sleepSync(800)
   }
@@ -507,4 +508,47 @@ test('a reader\'s yes is not written when the words changed while it read', asyn
   assert.equal(readMadeWork(recordDir, workId).ratified, false)
   const verdict = receipts(recordDir).find((r) => r.event === 'work_reader_verdict')
   assert.deepEqual({ verdict: verdict.verdict, refused: verdict.refused }, { verdict: 'approved_not_written', refused: 'changed_since_read' })
+})
+
+test('a ratification that stopped after the file and before the index is completed by a retry; a missing index refuses first', async (t) => {
+  const being = setup(t, 'ratifyrepair')
+  const { recordDir } = being
+  const workId = await makePublicWork(recordDir)
+  await commitStudio(recordDir)
+  const { worksIndexTestHooks } = await import('../runtime/src/kernel/tools.ts')
+  const workFile = path.join(recordDir, 'works', 'new', `${workId}.json`)
+  const indexFile = path.join(recordDir, 'works', 'works.jsonl')
+  const rowOf = () => fs.readFileSync(indexFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((r) => r.id === workId)
+  const digest = workDigest(readMadeWork(recordDir, workId))
+
+  // No index: refused, and the file is not touched.
+  const indexText = fs.readFileSync(indexFile, 'utf8')
+  const fileText = fs.readFileSync(workFile, 'utf8')
+  fs.rmSync(indexFile)
+  assert.deepEqual(ratifyWork(recordDir, workId, 'keeper', { event: 'work_ratified', by: 'keeper' }, digest), { ok: false, reason: 'index_unreadable' })
+  assert.equal(fs.readFileSync(workFile, 'utf8'), fileText)
+  fs.writeFileSync(indexFile, indexText)
+
+  // The process stops after writing the file, before the index.
+  worksIndexTestHooks.insideLock = (who) => {
+    if (who === 'ratify:file-written') throw new Error('stand-in for a stop between the two writes')
+  }
+  t.after(() => delete worksIndexTestHooks.insideLock)
+  assert.throws(() => ratifyWork(recordDir, workId, 'keeper', { event: 'work_ratified', by: 'keeper' }, digest), /stand-in/)
+  delete worksIndexTestHooks.insideLock
+  assert.equal(readMadeWork(recordDir, workId).ratified, true)
+  assert.equal(rowOf().ratified, false)
+  assert.deepEqual(publicSurfaces(recordDir), { context: false, recall: false, site: false }, 'half a ratification is not a ratification')
+  assert.deepEqual(fs.readdirSync(path.join(recordDir, 'works')).filter((n) => n.includes('.tmp')), [], 'no temporary file in works/')
+
+  // The keeper runs the command again: the index is completed with the file's own stamp.
+  const err = []
+  assert.equal(await runWorkCli(['ratify', workId, `--record=${recordDir}`, '--by=keeper'], { out: () => {}, err: (s) => err.push(s) }), 0, err.join('\n'))
+  const file = readMadeWork(recordDir, workId)
+  assert.deepEqual([rowOf().ratified, rowOf().ratifiedBy, rowOf().ratifiedAt], [true, file.ratifiedBy, file.ratifiedAt])
+  assert.deepEqual(publicSurfaces(recordDir), { context: true, recall: true, site: true })
+  // A third run finds both ratified.
+  assert.deepEqual(ratifyWork(recordDir, workId, 'keeper', { event: 'work_ratified', by: 'keeper' }, digest), { ok: false, reason: 'already_ratified' })
+  await drainGitQueues(recordDir)
+  verifyClone(t, being)
 })

@@ -75,7 +75,10 @@ export function isWorkReaderRegistered(id: string): boolean {
 
 export type RatifyResult =
   | { ok: true; workId: string; commit: Promise<string | null> }
-  | { ok: false; reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' | 'busy' | 'changed_since_read' }
+  | {
+      ok: false
+      reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' | 'busy' | 'changed_since_read' | 'index_unreadable'
+    }
 
 const WORK_ID_RE = /^[A-Za-z0-9._-]+$/
 
@@ -111,7 +114,9 @@ export function workDigest(work: Record<string, unknown>): string {
  *
  * The yes is bound to the words read: `expectedDigest` is `workDigest` of the copy the reader or
  * keeper was shown. Refused as `changed_since_read` unless the file matches it, exactly one index row
- * has the work's id, and that row matches it too.
+ * has the work's id, and that row matches it too. A missing or unreadable index refuses
+ * (`index_unreadable`) before anything is written. A work whose file is ratified but whose row is not
+ * (a ratification that stopped between the two writes) has its row completed, not refused.
  */
 export function ratifyWork(
   recordDir: string,
@@ -128,47 +133,65 @@ export function ratifyWork(
   try {
     const work = readMadeWork(recordDir, workId)
     if (!work) return { ok: false, reason: 'unknown_work' }
-    if (work.ratified === true) return { ok: false, reason: 'already_ratified' }
-    if (work.ratified !== false) return { ok: false, reason: 'not_a_made_work' }
+    if (work.ratified !== false && work.ratified !== true) return { ok: false, reason: 'not_a_made_work' }
     if (workDigest(work) !== expectedDigest) return { ok: false, reason: 'changed_since_read' }
-    const ratifiedAt = utcNow()
-    const stamp = (row: Record<string, unknown>) => ({ ...row, ratified: true, ratifiedBy, ratifiedAt })
-    const fileText = `${JSON.stringify(stamp(work), null, 2)}\n`
-    // A name the record's own check would refuse is refused before anything is written.
-    if (tripsParaphraseCheck(fileText)) return { ok: false, reason: 'refused_words' }
 
+    // Without the index nothing is written: a ratified file with no ratified row helps no one.
     const indexPath = path.join(recordDir, 'works', 'works.jsonl')
-    let indexText = ''
+    let indexText: string
     try {
       indexText = fs.readFileSync(indexPath, 'utf8')
     } catch {
-      indexText = ''
+      return { ok: false, reason: 'index_unreadable' }
     }
     worksIndexTestHooks.insideLock?.('ratify')
+    const lines = indexText.split('\n')
+    let rowAt = -1
     let rowsWithId = 0
-    let rowMatches = false
-    const nextLines = indexText.split('\n').map((line) => {
-      if (!line.trim()) return line
+    lines.forEach((line, i) => {
+      if (!line.trim()) return
       try {
         const row = JSON.parse(line) as Record<string, unknown>
         if (row && typeof row === 'object' && row.id === workId) {
           rowsWithId += 1
-          rowMatches = workDigest(row) === expectedDigest
-          return JSON.stringify(stamp(row))
+          rowAt = i
         }
       } catch {
-        // not ours
+        // not a row (a torn line is kept as it is)
       }
-      return line
     })
-    if (rowsWithId !== 1 || !rowMatches) return { ok: false, reason: 'changed_since_read' }
+    const row = rowsWithId === 1 ? (JSON.parse(lines[rowAt]) as Record<string, unknown>) : null
+    if (!row || workDigest(row) !== expectedDigest) return { ok: false, reason: 'changed_since_read' }
 
-    noteRoomWrite(recordDir, RATIFICATION_ROOM, workFilePath(recordDir, workId))
+    let fileText: string | null = null
+    if (work.ratified === true) {
+      if (row.ratified === true) return { ok: false, reason: 'already_ratified' }
+      // An earlier ratification wrote the file and stopped before the index: complete the index with
+      // the file's own stamp, so the two agree.
+      lines[rowAt] = JSON.stringify({ ...row, ratified: true, ratifiedBy: work.ratifiedBy, ratifiedAt: work.ratifiedAt })
+    } else {
+      const ratifiedAt = utcNow()
+      const stamp = (r: Record<string, unknown>) => ({ ...r, ratified: true, ratifiedBy, ratifiedAt })
+      fileText = `${JSON.stringify(stamp(work), null, 2)}\n`
+      // A name the record's own check would refuse is refused before anything is written.
+      if (tripsParaphraseCheck(fileText)) return { ok: false, reason: 'refused_words' }
+      lines[rowAt] = JSON.stringify(stamp(row))
+    }
+
+    if (fileText !== null) noteRoomWrite(recordDir, RATIFICATION_ROOM, workFilePath(recordDir, workId))
     noteRoomWrite(recordDir, RATIFICATION_ROOM, indexPath)
-    fs.writeFileSync(workFilePath(recordDir, workId), fileText, 'utf8')
-    const tmp = `${indexPath}.tmp-${process.pid}`
-    fs.writeFileSync(tmp, nextLines.join('\n'), 'utf8')
-    fs.renameSync(tmp, indexPath)
+    if (fileText !== null) fs.writeFileSync(workFilePath(recordDir, workId), fileText, 'utf8')
+    worksIndexTestHooks.insideLock?.('ratify:file-written')
+    // The temporary copy lives under `.cache/` (outside the record), then replaces the index whole.
+    const cacheDir = path.join(recordDir, '.cache')
+    fs.mkdirSync(cacheDir, { recursive: true })
+    const tmp = path.join(cacheDir, `works.jsonl.tmp-${process.pid}-${crypto.randomUUID().slice(0, 8)}`)
+    try {
+      fs.writeFileSync(tmp, lines.join('\n'), 'utf8')
+      fs.renameSync(tmp, indexPath)
+    } finally {
+      fs.rmSync(tmp, { force: true })
+    }
   } finally {
     lock.release()
   }

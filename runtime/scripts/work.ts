@@ -164,6 +164,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
       not_a_made_work: `"${workId}" was not made by the agent (it has no ratified field); it is public per its telling already`,
       refused_words: 'the record does not accept third-person phrases such as "the author"; use another name',
       busy: 'the works index is busy (another process is writing it); nothing was written, try again',
+      index_unreadable: 'works/works.jsonl is missing or cannot be read; nothing was written',
       changed_since_read: `the words of "${workId}" changed while they were shown, or its row in works/works.jsonl is missing, doubled or differs from its file; nothing was written`,
     }
     io.err(`Refused: ${why[res.reason]}.`)
