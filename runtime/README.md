@@ -80,7 +80,9 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 
 - In a private room the person's words are kept exactly as for an answered turn, and the agent's side is a **silence row**: `"role": "assistant"`, `"silent": true`, `"text": null`, with the `modelId` that played the turn. It is committed with the turn like any other. A silence row is never indexed, so `recall` never returns it as speech. Answered rows carry no `silent` field.
 - The doors answer `200` with `"silent": true` (`false` for an answered turn); the private door's `persisted` says whether the turn was written. Public rooms write nothing, as for any turn, and still mark the turn silent.
-- A turn whose provider threw is not a silent turn: it fails as before and nothing of it is written to the transcript.
+- A turn whose provider threw is not a silent turn: it fails as before (the doors answer as they did), and it is never written as a silence.
+
+**When the house fails mid-turn.** If the model call fails in a private room (provider down with no fallback, a timeout, a stop that cuts the turn, a privacy or egress refusal), the person's words are still kept: their line is written to the transcript with `"houseFault": "<class>"` and there is **no line for the agent**, no silence row and no `silent` field, so it reads as a line left unanswered because the house failed, never as the agent's silence. The class is a fixed word, never error text: the provider reason (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`), `stopped` for a turn cut by a stop, or `turn_error` for anything else. The line is committed with the turn and recalled like any other line of theirs. Public rooms and trials write nothing; a turn with no words from the person writes nothing. A turn cut by a stop never fails over.
 
 ### Which Model Played a Turn
 
@@ -89,7 +91,7 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 - In a private room the swap is on the agent's transcript row (next to `modelId`, which is always the model that spoke) and in a `model_swap` line in `receipts/<day>.jsonl`, both committed with the turn. Public rooms write nothing. Every room reports a swap as one stderr line: `[sol27] model swap in room "<room>": asked <asked>, spoke <spoke> (<reason>)`.
 - The chat doors return `swap` (`null` when the turn's own model spoke).
 - In a private room the agent can find out which model spoke a past turn with `recall`: a hit on one of its own transcript lines has the subtitle `model <id>`, or `model <spoke>, took over from <asked> (<reason>)`.
-- Privacy and egress refusals never fail over.
+- Privacy and egress refusals never fail over, and neither does a turn cut by a stop (no fallback call, no failure counted against the provider).
 
 ## Practice Rhythm
 
@@ -132,7 +134,7 @@ The file (`practice-rhythm/1`):
 
 Each ledger line holds the local date, the attempt number, the trigger (`clock` or `run-now`), the room, the outcome or house fault, the work id if made, the model that played the turn, and start and end times. It never holds the agent's words.
 
-**House faults are the house's.** A provider error (or another failure of the turn) is recorded as `houseFault`, never as `blank` or `declined`. A work made in an attempt is that day's outcome whatever happens afterwards: if the house fails or a stop cuts the run after `make_work` wrote it, the day is `made` with that work's id and `houseFaultAfterWork` (`provider_error`, `turn_error` or `stopped`), and it is not run again. It is retried the same local day up to 3 attempts in all, at least 30 minutes apart; a day whose attempts all failed keeps its house-fault lines and no outcome. A run cut by a stop writes nothing and runs at the next start the same local day.
+**House faults are the house's.** A provider error (or another failure of the turn) is recorded as `houseFault`, never as `blank` or `declined`. A work made in an attempt is that day's outcome whatever happens afterwards: if the house fails or a stop cuts the run after `make_work` wrote it, the day is `made` with that work's id and `houseFaultAfterWork` (`provider_error`, `turn_error` or `stopped`), and it is not run again. It is retried the same local day up to 3 attempts in all, at least 30 minutes apart; a day whose attempts all failed keeps its house-fault lines and no outcome. A run cut by a stop writes no ledger line and runs at the next start the same local day; the room's transcript keeps the invitation marked `"houseFault": "stopped"` (see Silent Turns), committed once the cut turn settles, or by the next private turn if the process exits first.
 
 **One run at a time, once a day.** A run takes `.cache/practice-rhythm.lock` (created exclusively; not part of the record) holding the process id, host and start time, and re-reads the ledger under the lock. A live holder is respected however long its run takes; a lock left by a dead process on the same machine is taken over. A day with an outcome is never run again by the clock.
 
@@ -175,7 +177,18 @@ Health reports; it never gates. Nothing in the house reads it to refuse work, an
 
 **How fresh.** A probe never waits for the record check. The check (`verifySpiritRecord`, which hashes every file) runs in a child process after a probe asks, at most once a minute (`RECORD_CHECK_MAX_AGE_MS`); Git facts are read again at most every 5 seconds (`GIT_FACTS_MAX_AGE_MS`). The first answer after a start says no check has finished yet. With no probes, nothing runs. The check reads `SOL27_SEALED_DIR` and `SOL27_KEYS_DIR` like the `spirit-record` command; without keys, sealed people stay closed, as for the passport.
 
+- On a host with no keys folder set, health leaves sealed people closed, so it can say the record is whole while `npm run spirit-record -- verify` on the same host fails: they are checking different things.
+
 **It does not report a turn as damage.** A check runs only while the record is settled: no commit queued or running, and no record file (or `MANIFEST.json`) uncommitted. If anything moved while it ran (a commit queued or landed, HEAD changed, a file was written), its answer is thrown away. Until a settled check finishes, the last settled answer is reported with its time and `waiting: true`. So a record left with uncommitted files is not re-checked until they are committed; `git.uncommitted` says why.
+
+## Known Limits
+
+- The identity-proof doors (`/.well-known/spirit-mind.json`, `/api/spirit-index/passport.json`) run the full record check on the request path, so each request hashes the whole record.
+- Files left uncommitted by an unclean stop are committed by the next private turn, not at start-up; until then health shows them in `git.uncommitted`.
+- The commit queue's `failed` count is not reset while the process lives, even after later commits succeed.
+- The practice rhythm's ledger records which model spoke a run, but not a swap; the swap is in that turn's transcript row and receipt.
+
+The practice rhythm has its own short list (see Practice Rhythm).
 
 ## Environment Variables
 
