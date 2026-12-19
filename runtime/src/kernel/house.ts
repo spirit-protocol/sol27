@@ -35,6 +35,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { getModelSpec, loadEnv } from './config.ts'
 import { getStudioRoomIds, loadAgentManifest } from './protocol.ts'
+import { isManifestTrackedPath } from './spirit-record.ts'
 
 export const HOUSE_SCHEMA = 'sol27-house/1'
 /** The one name the environment may carry in a house: where the house is. */
@@ -803,8 +804,12 @@ export interface HouseFingerprint {
   houseJson: string
   secrets: string | null
   recordHead: string | null
-  /** True when the record has uncommitted changes (untracked files count); null when not a Git repository. */
-  recordDirty: boolean | null
+  /**
+   * Uncommitted record files that the record format hashes (`isManifestTrackedPath`), plus a changed
+   * `MANIFEST.json`; untracked files count. Run-time files (`.cache/`, ...) do not. Null when the
+   * record is not a Git repository or git could not answer.
+   */
+  recordUncommitted: number | null
 }
 
 function sha256File(file: string): string | null {
@@ -836,12 +841,22 @@ export function houseFingerprint(houseDir: string): HouseFingerprint {
   const recordDir = house.paths.record
   const isRepo = fs.existsSync(path.join(recordDir, '.git'))
   const head = isRepo ? gitIn(recordDir, ['rev-parse', 'HEAD']) : null
-  const status = isRepo ? gitIn(recordDir, ['status', '--porcelain', '--untracked-files=all']) : null
+  // As the record health mirror counts them (record-health.ts readGitFacts): -z, no renames.
+  const status = isRepo ? gitIn(recordDir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']) : null
+  let uncommitted: number | null = null
+  if (status !== null) {
+    uncommitted = 0
+    for (const item of status.split('\0')) {
+      if (item.length < 4) continue
+      const rel = item.slice(3)
+      if (isManifestTrackedPath(rel) || rel === 'MANIFEST.json') uncommitted++
+    }
+  }
   return {
     houseJson: sha256File(houseJsonPath(house.dir)) as string,
     secrets: sha256File(secretsPath(house.dir)),
     recordHead: head ? head.trim() : null,
-    recordDirty: status === null ? null : status.trim() !== '',
+    recordUncommitted: uncommitted,
   }
 }
 

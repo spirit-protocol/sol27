@@ -443,7 +443,7 @@ test('the fingerprint follows the settings and the record, and not the code', (t
   const recordDir = path.join(dir, 'record')
   placeRecord(recordDir, true)
   const f0 = houseFingerprint(dir)
-  assert.equal(f0.recordDirty, false)
+  assert.equal(f0.recordUncommitted, 0)
   assert.match(f0.recordHead, /^[0-9a-f]{40}$/)
 
   // The code moves: releases added, current and previous set and swapped.
@@ -470,16 +470,31 @@ test('the fingerprint follows the settings and the record, and not the code', (t
   assert.notEqual(f2.secrets, f1.secrets)
   assert.equal(f2.houseJson, f1.houseJson)
 
-  fs.writeFileSync(path.join(recordDir, 'stray-note.md'), 'not yet committed\n')
+  // What a running brain writes under .cache/ (locks, journals) is not a change to the record.
+  fs.mkdirSync(path.join(recordDir, '.cache', 'practice'), { recursive: true })
+  fs.writeFileSync(path.join(recordDir, '.cache', 'practice', 'rhythm.lock'), '{"pid":1}\n')
+  fs.writeFileSync(path.join(recordDir, '.cache', 'journal.jsonl'), '{"event":"x"}\n')
+  assert.deepEqual(houseFingerprint(dir), f2)
+
+  // An uncommitted transcript line is.
+  const transcript = path.join(recordDir, 'rooms', 'studio', 'transcripts', '2026-12-19.jsonl')
+  fs.mkdirSync(path.dirname(transcript), { recursive: true })
+  fs.writeFileSync(transcript, '{"role":"user","text":"a line"}\n')
   const f3 = houseFingerprint(dir)
-  assert.equal(f3.recordDirty, true)
+  assert.equal(f3.recordUncommitted, 1)
   assert.equal(f3.recordHead, f2.recordHead)
 
-  git(recordDir, ['add', '-A'])
-  git(recordDir, ['commit', '--quiet', '-m', 'a note'])
+  git(recordDir, ['add', '-A', '--', '.', ':!.cache'])
+  git(recordDir, ['commit', '--quiet', '-m', 'a transcript line'])
   const f4 = houseFingerprint(dir)
-  assert.equal(f4.recordDirty, false)
+  assert.equal(f4.recordUncommitted, 0)
   assert.notEqual(f4.recordHead, f3.recordHead)
+
+  // So is a changed MANIFEST.json (the format does not hash it, but it is the record's own).
+  fs.writeFileSync(path.join(recordDir, 'MANIFEST.json'), `${fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8')}\n`)
+  const f5 = houseFingerprint(dir)
+  assert.equal(f5.recordUncommitted, 1)
+  assert.equal(f5.recordHead, f4.recordHead)
 })
 
 /** Relative, non-type imports of a TypeScript file. */
