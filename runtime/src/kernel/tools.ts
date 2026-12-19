@@ -18,7 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
-import { acquireFileLock, pidAlive } from './file-lock.ts'
+import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
 import { indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
 import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
@@ -342,6 +342,19 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
   return commit.slice(0, 7)
 }
 
+/** The works index lock (`works/works.jsonl` is appended to by `make_work` and rewritten by a ratification). */
+export const WORKS_INDEX_LOCK = '.cache/works-index.lock'
+/** How long a writer of the works index waits (synchronously) for another process's write. */
+const WORKS_INDEX_LOCK_WAIT_MS = 3_000
+
+/** TEST-ONLY: runs inside the works index lock, between the writer's read or first write and its last. */
+export const worksIndexTestHooks: { insideLock?: (who: string) => void; lockWaitMs?: number } = {}
+
+/** Take the works index lock with a short bounded synchronous wait, or null. */
+export function acquireWorksIndexLock(recordDir: string): HeldLock | null {
+  return acquireFileLockSync(path.join(recordDir, WORKS_INDEX_LOCK), worksIndexTestHooks.lockWaitMs ?? WORKS_INDEX_LOCK_WAIT_MS)
+}
+
 /** The cross-process memory commit lock, outside the manifest (`.cache/`). */
 export const MEMORY_COMMIT_LOCK = '.cache/memory-commit.lock'
 /** How long a memory commit waits for another process's commit to the same record. */
@@ -662,12 +675,23 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
       summary: 'make_work refused: the title or text uses a third-person phrase the record does not accept (such as "the author"). Reword it and try again.',
     }
   }
-  // Committed with the rest of the turn by `commitRoomMemory` (one commit per turn).
-  noteRoomWrite(ctx.recordDir, ctx.room, workFile)
-  noteRoomWrite(ctx.recordDir, ctx.room, worksIndex)
-  fs.mkdirSync(newDir, { recursive: true })
-  fs.writeFileSync(workFile, stored, 'utf8')
-  fs.appendFileSync(worksIndex, `${JSON.stringify(workRecord)}\n`, 'utf8')
+  // The works index is also rewritten whole by a ratification (another process, perhaps): append
+  // only under its lock, so neither write loses the other's row.
+  const indexLock = acquireWorksIndexLock(ctx.recordDir)
+  if (!indexLock) {
+    return { ok: false, summary: 'make_work could not write just now: the works index is busy. Nothing was written; try again.' }
+  }
+  try {
+    // Committed with the rest of the turn by `commitRoomMemory` (one commit per turn).
+    noteRoomWrite(ctx.recordDir, ctx.room, workFile)
+    noteRoomWrite(ctx.recordDir, ctx.room, worksIndex)
+    fs.mkdirSync(newDir, { recursive: true })
+    fs.writeFileSync(workFile, stored, 'utf8')
+    worksIndexTestHooks.insideLock?.('make_work')
+    fs.appendFileSync(worksIndex, `${JSON.stringify(workRecord)}\n`, 'utf8')
+  } finally {
+    indexLock.release()
+  }
   try {
     workWatch.getStore()?.(workId)
   } catch {

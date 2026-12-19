@@ -180,6 +180,27 @@ export async function acquireFileLock(lockPath: string, waitMs: number): Promise
   }
 }
 
+/** Block the thread for `ms` (a synchronous wait; used only for short, bounded lock waits). */
+export function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, ms))
+}
+
+/**
+ * Synchronous form of `acquireFileLock`, for a writer that is itself synchronous (a tool). Blocks the
+ * thread with short backoff, up to `waitMs`; returns null if the lock could not be had in time.
+ */
+export function acquireFileLockSync(lockPath: string, waitMs: number): HeldLock | null {
+  const deadline = Date.now() + Math.max(0, waitMs)
+  let delay = 5
+  for (;;) {
+    const held = tryAcquireFileLock(lockPath)
+    if (held) return held
+    if (Date.now() >= deadline) return null
+    sleepSync(Math.min(delay, Math.max(1, deadline - Date.now())))
+    delay = Math.min(delay * 2, 50)
+  }
+}
+
 /** Who holds the lock now, if anyone. */
 export function inspectFileLock(lockPath: string): { held: boolean; live: boolean; pid: number | null; startedAt: string | null } {
   const seen = readLockHolder(lockPath)

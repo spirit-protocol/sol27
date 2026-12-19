@@ -110,6 +110,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
       already_ratified: `"${workId}" is already ratified`,
       not_a_made_work: `"${workId}" was not made by the agent (it has no ratified field); it is public per its telling already`,
       refused_words: 'the record does not accept third-person phrases such as "the author"; use another name',
+      busy: 'the works index is busy (another process is writing it); nothing was written, try again',
     }
     io.err(`Refused: ${why[res.reason]}.`)
     return res.reason === 'unknown_work' ? 2 : 1

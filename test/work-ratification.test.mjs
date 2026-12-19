@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { runWorkCli } from '../runtime/scripts/work.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
@@ -21,7 +21,7 @@ import {
 } from '../runtime/src/kernel/work-ratification.ts'
 import { isExcludedWork } from '../tools/record/privacy-fence.mjs'
 import { loadGitAgentRecord } from '../tools/record/universal-compiler.mjs'
-import { stayOffline } from './helpers/offline.mjs'
+import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
 // No test in this file may reach a real model provider.
 stayOffline()
@@ -278,4 +278,126 @@ test('hand-curated works with no ratified field are public exactly as before; th
   }
   assert.equal(isExcludedWork({ id: 'c', telling: 'public' }), false)
   assert.equal(isExcludedWork({ id: 'b', telling: 'public', ratified: true }), false)
+})
+
+// ── A ratification and new works at the same time, in two processes ────────────────────────────
+
+const moduleUrl = (rel) => JSON.stringify(pathToFileURL(path.join(REPO_ROOT, rel)).href)
+
+function runChild(code, args) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', code, ...args], { stdio: ['ignore', 'pipe', 'pipe'], env: offlineEnv() })
+    let stdout = ''
+    let stderr = ''
+    p.stdout.on('data', (d) => (stdout += d))
+    p.stderr.on('data', (d) => (stderr += d))
+    p.on('error', reject)
+    p.on('close', (c) => (c === 0 ? resolve(JSON.parse(stdout)) : reject(new Error(`child exit ${c}: ${stderr}`))))
+  })
+}
+
+/** Ratifies one work, pausing inside the works index lock after reading the index. */
+const RATIFYING_CHILD = `
+  const fs = await import('node:fs')
+  const { ratifyWork } = await import(${moduleUrl('runtime/src/kernel/work-ratification.ts')})
+  const { worksIndexTestHooks } = await import(${moduleUrl('runtime/src/kernel/tools.ts')})
+  const { sleepSync } = await import(${moduleUrl('runtime/src/kernel/file-lock.ts')})
+  const { drainGitQueues } = await import(${moduleUrl('runtime/src/kernel/git-queue.ts')})
+  const { closeSharedDb } = await import(${moduleUrl('runtime/src/kernel/index.ts')})
+  const [recordDir, workId, marker] = process.argv.slice(1)
+  worksIndexTestHooks.insideLock = () => {
+    fs.writeFileSync(marker, String(Date.now()))
+    sleepSync(800)
+  }
+  const res = ratifyWork(recordDir, workId, 'Jordan Rivera', { event: 'work_ratified', by: 'keeper' })
+  const commit = res.ok ? await res.commit : null
+  await drainGitQueues(recordDir)
+  closeSharedDb(recordDir)
+  process.stdout.write(JSON.stringify({ ok: res.ok, reason: res.reason ?? null, commit, endedAt: Date.now() }))
+`
+
+/** Once the ratifier is inside its lock, makes three works in the studio and commits them. */
+const MAKING_CHILD = `
+  const fs = await import('node:fs')
+  const { runTool, commitRoomMemory } = await import(${moduleUrl('runtime/src/kernel/tools.ts')})
+  const { loadAgentManifest, scopeForAgentRoom } = await import(${moduleUrl('runtime/src/kernel/protocol.ts')})
+  const { drainGitQueues } = await import(${moduleUrl('runtime/src/kernel/git-queue.ts')})
+  const { closeSharedDb } = await import(${moduleUrl('runtime/src/kernel/index.ts')})
+  const [recordDir, marker] = process.argv.slice(1)
+  while (!fs.existsSync(marker)) await new Promise((r) => setTimeout(r, 2))
+  const startedAt = Date.now()
+  const scope = scopeForAgentRoom('studio', loadAgentManifest(recordDir))
+  const ids = []
+  for (const n of [1, 2, 3]) {
+    const out = await runTool('make_work', { title: 'Tide note ' + n, kind: 'writing', text: 'Low water, mark ' + n + '.' },
+      { room: 'studio', scope, modelId: 'stand-in', trial: false, recordDir })
+    if (!out.ok) throw new Error(out.summary)
+    ids.push(out.data.workId)
+  }
+  await commitRoomMemory(recordDir, 'studio')
+  await drainGitQueues(recordDir)
+  closeSharedDb(recordDir)
+  process.stdout.write(JSON.stringify({ ids, startedAt }))
+`
+
+test('a ratification and new works written at once by two processes: every row stays, the flag is set, a clone verifies', async (t) => {
+  const being = setup(t, 'ratifyrace')
+  const { recordDir } = being
+  const workId = await makePublicWork(recordDir)
+  await commitStudio(recordDir)
+  const marker = path.join(path.dirname(recordDir), 'ratifier-inside-lock')
+
+  const [ratified, made] = await Promise.all([
+    runChild(RATIFYING_CHILD, [recordDir, workId, marker]),
+    runChild(MAKING_CHILD, [recordDir, marker]),
+  ])
+  assert.equal(ratified.ok, true, ratified.reason)
+  assert.ok(ratified.commit)
+  assert.ok(made.startedAt < ratified.endedAt, 'the works were made while the ratification was in progress')
+
+  const rows = fs.readFileSync(path.join(recordDir, 'works', 'works.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  for (const id of [workId, ...made.ids]) assert.equal(rows.filter((r) => r.id === id).length, 1, `row ${id} present once`)
+  assert.equal(rows.find((r) => r.id === workId).ratified, true)
+  for (const id of made.ids) {
+    assert.equal(rows.find((r) => r.id === id).ratified, false)
+    assert.ok(fs.existsSync(path.join(recordDir, 'works', 'new', `${id}.json`)))
+  }
+  assert.equal(git(recordDir, ['status', '--porcelain', '--', 'works', 'receipts', 'MANIFEST.json']), '')
+  const cloneDir = verifyClone(t, being)
+  const cloned = fs.readFileSync(path.join(cloneDir, 'works', 'works.jsonl'), 'utf8')
+  for (const id of [workId, ...made.ids]) assert.ok(cloned.includes(id))
+})
+
+test('a writer that cannot get the works index lock in time writes nothing and says so', async (t) => {
+  const being = setup(t, 'ratifybusy')
+  const { recordDir } = being
+  const workId = await makePublicWork(recordDir)
+  await commitStudio(recordDir)
+  const { acquireWorksIndexLock, worksIndexTestHooks } = await import('../runtime/src/kernel/tools.ts')
+  const { tryAcquireFileLock } = await import('../runtime/src/kernel/file-lock.ts')
+  // A live holder in another process.
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
+  t.after(() => sleeper.kill('SIGKILL'))
+  await new Promise((r) => sleeper.once('spawn', r))
+  const lockPath = path.join(recordDir, '.cache', 'works-index.lock')
+  fs.writeFileSync(lockPath, JSON.stringify({ pid: sleeper.pid, host: os.hostname(), startedAt: '', processStartedAt: '', token: 'other' }))
+  worksIndexTestHooks.lockWaitMs = 100
+  t.after(() => delete worksIndexTestHooks.lockWaitMs)
+  assert.equal(acquireWorksIndexLock(recordDir), null)
+  assert.equal(tryAcquireFileLock(lockPath), null)
+
+  const indexBefore = fs.readFileSync(path.join(recordDir, 'works', 'works.jsonl'), 'utf8')
+  const newBefore = fs.readdirSync(path.join(recordDir, 'works', 'new')).sort()
+  const agent = loadAgentManifest(recordDir)
+  const out = await runTool('make_work', { title: 'Another', kind: 'writing', text: 'Plain words.' },
+    { room: 'studio', scope: scopeForAgentRoom('studio', agent), modelId: 'stand-in', trial: false, recordDir })
+  assert.equal(out.ok, false)
+  assert.match(out.summary, /works index is busy\. Nothing was written; try again\./)
+  const err = []
+  assert.equal(await runWorkCli(['ratify', workId, `--record=${recordDir}`, '--by=Jordan Rivera'], { out: () => {}, err: (s) => err.push(s) }), 1)
+  assert.match(err.join('\n'), /works index is busy .*try again/)
+  assert.equal(fs.readFileSync(path.join(recordDir, 'works', 'works.jsonl'), 'utf8'), indexBefore)
+  assert.deepEqual(fs.readdirSync(path.join(recordDir, 'works', 'new')).sort(), newBefore)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(recordDir, 'works', 'new', `${workId}.json`), 'utf8')).ratified, false)
+  fs.rmSync(lockPath)
 })

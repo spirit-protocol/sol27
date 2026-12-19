@@ -20,7 +20,7 @@ import { utcNow } from './config.ts'
 import { reindex } from './index.ts'
 import { isUnratifiedWork } from './relations.ts'
 import { tripsParaphraseCheck } from './spirit-record.ts'
-import { appendReceipt, commitRoomMemory, noteRoomWrite } from './tools.ts'
+import { acquireWorksIndexLock, appendReceipt, commitRoomMemory, noteRoomWrite, worksIndexTestHooks } from './tools.ts'
 
 export { isUnratifiedWork }
 
@@ -74,7 +74,7 @@ export function isWorkReaderRegistered(id: string): boolean {
 
 export type RatifyResult =
   | { ok: true; workId: string; commit: Promise<string | null> }
-  | { ok: false; reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' }
+  | { ok: false; reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' | 'busy' }
 
 const WORK_ID_RE = /^[A-Za-z0-9._-]+$/
 
@@ -99,46 +99,55 @@ export function readMadeWork(recordDir: string, workId: string): Record<string, 
  * commit through the memory commit. Refuses a work that does not exist or is already ratified.
  */
 export function ratifyWork(recordDir: string, workId: string, ratifiedBy: string, receipt: Record<string, unknown>): RatifyResult {
-  const work = readMadeWork(recordDir, workId)
-  if (!work) return { ok: false, reason: 'unknown_work' }
-  if (work.ratified === true) return { ok: false, reason: 'already_ratified' }
-  if (work.ratified !== false) return { ok: false, reason: 'not_a_made_work' }
-  const ratifiedAt = utcNow()
-  const stamp = (row: Record<string, unknown>) => ({ ...row, ratified: true, ratifiedBy, ratifiedAt })
-  const fileText = `${JSON.stringify(stamp(work), null, 2)}\n`
-  // A name the record's own check would refuse is refused before anything is written.
-  if (tripsParaphraseCheck(fileText)) return { ok: false, reason: 'refused_words' }
-
-  const indexPath = path.join(recordDir, 'works', 'works.jsonl')
-  let indexText = ''
+  if (!readMadeWork(recordDir, workId)) return { ok: false, reason: 'unknown_work' }
+  // `make_work` (perhaps in another process) appends to the index this rewrites: read, change and
+  // replace it only under the index lock, so its new row is never lost.
+  const lock = acquireWorksIndexLock(recordDir)
+  if (!lock) return { ok: false, reason: 'busy' }
   try {
-    indexText = fs.readFileSync(indexPath, 'utf8')
-  } catch {
-    indexText = ''
-  }
-  const lines = indexText.split('\n')
-  let rowFound = false
-  const nextLines = lines.map((line) => {
-    if (!line.trim()) return line
-    try {
-      const row = JSON.parse(line) as Record<string, unknown>
-      if (row && row.id === workId && row.ratified === false) {
-        rowFound = true
-        return JSON.stringify(stamp(row))
-      }
-    } catch {
-      // not ours
-    }
-    return line
-  })
+    const work = readMadeWork(recordDir, workId)
+    if (!work) return { ok: false, reason: 'unknown_work' }
+    if (work.ratified === true) return { ok: false, reason: 'already_ratified' }
+    if (work.ratified !== false) return { ok: false, reason: 'not_a_made_work' }
+    const ratifiedAt = utcNow()
+    const stamp = (row: Record<string, unknown>) => ({ ...row, ratified: true, ratifiedBy, ratifiedAt })
+    const fileText = `${JSON.stringify(stamp(work), null, 2)}\n`
+    // A name the record's own check would refuse is refused before anything is written.
+    if (tripsParaphraseCheck(fileText)) return { ok: false, reason: 'refused_words' }
 
-  noteRoomWrite(recordDir, RATIFICATION_ROOM, workFilePath(recordDir, workId))
-  if (rowFound) noteRoomWrite(recordDir, RATIFICATION_ROOM, indexPath)
-  fs.writeFileSync(workFilePath(recordDir, workId), fileText, 'utf8')
-  if (rowFound) {
-    const tmp = `${indexPath}.tmp-${process.pid}`
-    fs.writeFileSync(tmp, nextLines.join('\n'), 'utf8')
-    fs.renameSync(tmp, indexPath)
+    const indexPath = path.join(recordDir, 'works', 'works.jsonl')
+    let indexText = ''
+    try {
+      indexText = fs.readFileSync(indexPath, 'utf8')
+    } catch {
+      indexText = ''
+    }
+    worksIndexTestHooks.insideLock?.('ratify')
+    let rowFound = false
+    const nextLines = indexText.split('\n').map((line) => {
+      if (!line.trim()) return line
+      try {
+        const row = JSON.parse(line) as Record<string, unknown>
+        if (row && row.id === workId && row.ratified === false) {
+          rowFound = true
+          return JSON.stringify(stamp(row))
+        }
+      } catch {
+        // not ours
+      }
+      return line
+    })
+
+    noteRoomWrite(recordDir, RATIFICATION_ROOM, workFilePath(recordDir, workId))
+    if (rowFound) noteRoomWrite(recordDir, RATIFICATION_ROOM, indexPath)
+    fs.writeFileSync(workFilePath(recordDir, workId), fileText, 'utf8')
+    if (rowFound) {
+      const tmp = `${indexPath}.tmp-${process.pid}`
+      fs.writeFileSync(tmp, nextLines.join('\n'), 'utf8')
+      fs.renameSync(tmp, indexPath)
+    }
+  } finally {
+    lock.release()
   }
   appendReceipt(recordDir, { ...receipt, workId }, RATIFICATION_ROOM)
   refreshIndex(recordDir)
@@ -197,14 +206,17 @@ export function afterWorkMade(recordDir: string, workId: string): void {
     }
     const reason = typeof verdict?.reason === 'string' && /^[a-z_]{1,32}$/.test(verdict.reason) ? verdict.reason : undefined
     const base = { event: 'work_reader_verdict', reader: policy.reader, ...(reason ? { reason } : {}) }
+    let outcome = verdict ? 'not_ratified' : 'reader_failed'
     if (verdict?.ok === true) {
       const res = ratifyWork(recordDir, workId, `reader:${policy.reader}`, { ...base, verdict: 'ratified' })
       if (res.ok) {
         await res.commit
         return
       }
+      // The reader said yes but the house could not write it (index busy): the work stays unratified.
+      outcome = 'approved_not_written'
     }
-    appendReceipt(recordDir, { ...base, workId, verdict: verdict ? 'not_ratified' : 'reader_failed' }, RATIFICATION_ROOM)
+    appendReceipt(recordDir, { ...base, workId, verdict: outcome }, RATIFICATION_ROOM)
     await commitRoomMemory(recordDir, RATIFICATION_ROOM, 'work reader verdict')
   })().catch((err: unknown) => {
     const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
