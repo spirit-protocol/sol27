@@ -5,25 +5,28 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { birthBeing } from '../runtime/scripts/birth-being.ts'
-import { gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
+import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
+import { enqueueGitOp, gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { runRestoreDrill } from '../runtime/src/kernel/passport.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
-import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
-import { runTool } from '../runtime/src/kernel/tools.ts'
+import { buildRecordManifest, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
+import { memoryCommitTestHooks, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 
 const USER_WORDS = 'Listen closely: marigold lanterns drift across quiet harbor water.'
 const REPLY_WORDS = 'Understood, the marigold lanterns stay with me tonight.'
 const NOTE_WORDS = 'Lanterns across the harbor at dusk, remembered once.'
+const SPOKEN = `${USER_WORDS} ${REPLY_WORDS} ${NOTE_WORDS}`.toLowerCase().match(/[a-z]{4,}/g)
 
 function git(dir, args) {
   return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 }
 
-function commitCount(dir) {
-  return Number(git(dir, ['rev-list', '--count', 'HEAD']).trim())
-}
+const head = (dir) => git(dir, ['rev-parse', 'HEAD']).trim()
+const commitCount = (dir) => Number(git(dir, ['rev-list', '--count', 'HEAD']).trim())
+const filesIn = (dir, sha) => git(dir, ['show', '--name-only', '--format=', sha]).split('\n').filter(Boolean).sort()
+const today = () => new Date().toISOString().slice(0, 10)
 
 /** Porcelain status lines, minus the disposable `.cache/` index (never part of the record). */
 function dirtyPaths(dir) {
@@ -34,9 +37,12 @@ function dirtyPaths(dir) {
 }
 
 async function waitForGitQueue(dir) {
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < 1000; i++) {
     const s = gitQueueStats(dir)
-    if (s.pending === 0 && !s.running) return s
+    if (s.pending === 0 && !s.running) {
+      await new Promise((resolve) => setImmediate(resolve))
+      return s
+    }
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
   throw new Error('git queue did not go idle')
@@ -60,26 +66,34 @@ function birth(outDir, id, extra = {}) {
   }
 }
 
-/** Stand-in model: optionally calls a tool the way a model would, then replies. No network. */
-function standInSpeak({ remember = null, calls = [] } = {}) {
+function toolCtx(params) {
+  const agent = loadAgentManifest(params.recordDir)
+  return {
+    room: params.room,
+    scope: scopeForAgentRoom(params.room, agent),
+    modelId: 'stand-in',
+    trial: Boolean(params.trial),
+    recordDir: params.recordDir,
+  }
+}
+
+/**
+ * Stand-in model: optionally calls tools the way a model would, then replies (or throws).
+ * No network, no model call.
+ */
+function standInSpeak({ remember = null, makeWork = null, throwAfterTools = false, calls = [] } = {}) {
   return async (params) => {
     const tools = []
     if (remember) {
-      const agent = loadAgentManifest(params.recordDir)
-      const out = await runTool(
-        'remember',
-        { text: remember },
-        {
-          room: params.room,
-          scope: scopeForAgentRoom(params.room, agent),
-          modelId: 'stand-in',
-          trial: Boolean(params.trial),
-          recordDir: params.recordDir,
-        }
-      )
-      tools.push({ name: 'remember', input: { text: remember }, ok: out.ok, summary: out.summary })
+      const out = await runTool('remember', { text: remember }, toolCtx(params))
+      tools.push({ name: 'remember', ok: out.ok, summary: out.summary, data: out.data })
+    }
+    if (makeWork) {
+      const out = await runTool('make_work', makeWork, toolCtx(params))
+      tools.push({ name: 'make_work', ok: out.ok, summary: out.summary, data: out.data })
     }
     calls.push({ room: params.room, tools })
+    if (throwAfterTools) throw new Error('stand-in provider outage')
     return {
       reply: REPLY_WORDS,
       modelId: 'stand-in',
@@ -93,171 +107,290 @@ function standInSpeak({ remember = null, calls = [] } = {}) {
   }
 }
 
-function checkSummary(result) {
-  return result.checks.map((c) => `${c.name}:${c.ok}`)
+function turn(recordDir, room, speakOpts = {}) {
+  return runTurn(
+    { room, history: [{ role: 'user', text: USER_WORDS }], recordDir, breaker: new ProviderCircuitBreaker() },
+    standInSpeak(speakOpts)
+  )
 }
 
-test('a private-room turn commits what it wrote; a fresh clone holds it and still verifies', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-memory-commit-'))
-  try {
-    const { recordDir, sealedDir, keysDir } = birth(tmp, 'memo')
-    const before = verifySpiritRecord({ recordDir, sealedDir, keysDir })
-    assert.equal(before.ok, true, JSON.stringify(before.checks))
-    const commitsBefore = commitCount(recordDir)
-    const headBefore = git(recordDir, ['rev-parse', 'HEAD']).trim()
+const checkSummary = (result) => result.checks.map((c) => `${c.name}:${c.ok}`)
 
-    // An uncommitted file in another private room, made by hand.
-    const otherRoomFile = path.join(recordDir, 'rooms', 'jordan', 'loose-notes.md')
-    fs.mkdirSync(path.dirname(otherRoomFile), { recursive: true })
-    fs.writeFileSync(otherRoomFile, 'left here by hand, not committed\n', 'utf8')
-
-    const calls = []
-    const res = await runTurn(
-      { room: 'studio', history: [{ role: 'user', text: USER_WORDS }], recordDir },
-      standInSpeak({ remember: NOTE_WORDS, calls })
-    )
-    assert.equal(res.persisted, true)
-    assert.equal(calls[0].tools[0].ok, true, calls[0].tools[0].summary)
-
-    const stats = await waitForGitQueue(recordDir)
-    assert.equal(stats.failed, 0)
-
-    // Exactly one new commit for the turn.
-    assert.equal(commitCount(recordDir), commitsBefore + 1)
-    assert.equal(git(recordDir, ['rev-parse', 'HEAD~1']).trim(), headBefore)
-
-    // Nothing left uncommitted for studio's memory; the other room's hand-made file is untouched.
-    const dirty = dirtyPaths(recordDir)
-    assert.deepEqual(dirty, ['?? rooms/jordan/loose-notes.md'])
-
-    const committed = git(recordDir, ['show', '--name-only', '--format=', 'HEAD']).split('\n').filter(Boolean).sort()
-    assert.ok(committed.includes('rooms/studio/notes.jsonl'), committed.join(', '))
-    assert.ok(committed.some((f) => /^rooms\/studio\/transcripts\/\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)), committed.join(', '))
-    assert.ok(committed.includes('MANIFEST.json'), committed.join(', '))
-    assert.equal(committed.some((f) => f.startsWith('rooms/jordan/')), false, 'another room must not be committed')
-    for (const f of committed) {
-      assert.ok(
-        f === 'MANIFEST.json' || f.startsWith('rooms/studio/') || /^receipts\/\d{4}-\d{2}-\d{2}\.jsonl$/.test(f),
-        `unexpected path in turn commit: ${f}`
-      )
+/**
+ * Clone the record once and check out every commit after `baseSha` in turn: each one must verify at
+ * the same level as `baseline`. Returns the clone directory (left at HEAD).
+ */
+function verifyEveryCommitSince(t, recordDir, baseSha, { sealedDir, keysDir }, baseline) {
+  const shas = git(recordDir, ['rev-list', '--reverse', `${baseSha}..HEAD`]).split('\n').filter(Boolean)
+  assert.ok(shas.length > 0, 'expected new commits')
+  const cloneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-memory-clone-'))
+  t.after(() => fs.rmSync(cloneDir, { recursive: true, force: true }))
+  execFileSync('git', ['clone', '--quiet', recordDir, cloneDir], { stdio: 'pipe' })
+  for (const sha of shas) {
+    git(cloneDir, ['checkout', '--quiet', sha])
+    const res = verifySpiritRecord({ recordDir: cloneDir, sealedDir, keysDir })
+    assert.deepEqual(checkSummary(res), checkSummary(baseline), `commit ${sha}: ${JSON.stringify(res.checks)}`)
+    assert.equal(res.ok, true, `commit ${sha} must verify`)
+    const message = git(recordDir, ['log', '-1', '--format=%B', sha]).toLowerCase()
+    for (const word of SPOKEN) {
+      assert.equal(message.includes(word), false, `commit ${sha} message contains spoken word "${word}"`)
     }
-
-    // The commit message carries none of the words spoken or remembered.
-    const message = git(recordDir, ['log', '-1', '--format=%B']).toLowerCase()
-    const spokenWords = `${USER_WORDS} ${REPLY_WORDS} ${NOTE_WORDS}`
-      .toLowerCase()
-      .match(/[a-z]{4,}/g)
-    for (const word of spokenWords) {
-      assert.equal(message.includes(word), false, `commit message contains spoken word "${word}": ${message}`)
-    }
-
-    // A fresh clone has the conversation lines and the note, and verifies at the same level.
-    const cloneDir = path.join(tmp, 'clone')
-    execFileSync('git', ['clone', '--quiet', recordDir, cloneDir], { stdio: 'pipe' })
-    const transcriptDir = path.join(cloneDir, 'rooms', 'studio', 'transcripts')
-    const transcriptText = fs
-      .readdirSync(transcriptDir)
-      .map((f) => fs.readFileSync(path.join(transcriptDir, f), 'utf8'))
-      .join('')
-    assert.ok(transcriptText.includes(USER_WORDS), 'clone holds the user line')
-    assert.ok(transcriptText.includes(REPLY_WORDS), 'clone holds the reply line')
-    const notesText = fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8')
-    assert.ok(notesText.includes(NOTE_WORDS), 'clone holds the remembered note')
-    assert.equal(fs.existsSync(path.join(cloneDir, 'rooms', 'jordan', 'loose-notes.md')), false)
-
-    const after = verifySpiritRecord({ recordDir: cloneDir, sealedDir, keysDir })
-    assert.deepEqual(checkSummary(after), checkSummary(before), JSON.stringify(after.checks))
-    assert.equal(after.ok, true)
-
-    const drill = runRestoreDrill({ recordDir, sealedDir, keysDir })
-    assert.equal(drill.ok, true, JSON.stringify(drill.verifyResult.checks))
-    closeSharedDb(cloneDir)
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true })
   }
+  git(cloneDir, ['checkout', '--quiet', shas.at(-1)])
+  return { cloneDir, shas }
+}
+
+function setupBeing(t, prefix, id) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const dirs = birth(tmp, id)
+  const baseline = verifySpiritRecord({ recordDir: dirs.recordDir, sealedDir: dirs.sealedDir, keysDir: dirs.keysDir })
+  assert.equal(baseline.ok, true, JSON.stringify(baseline.checks))
+  return { tmp, ...dirs, baseline, base: head(dirs.recordDir) }
+}
+
+test('a private-room turn commits what it wrote; a fresh clone holds it and still verifies', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-commit-', 'memo')
+  const calls = []
+  const res = await turn(recordDir, 'studio', { remember: NOTE_WORDS, calls })
+  assert.equal(res.persisted, true)
+  assert.equal(calls[0].tools[0].ok, true, calls[0].tools[0].summary)
+  const stats = await waitForGitQueue(recordDir)
+  assert.equal(stats.failed, 0)
+
+  // Exactly one new commit for the turn, and nothing of studio's memory left uncommitted.
+  assert.equal(git(recordDir, ['rev-parse', 'HEAD~1']).trim(), base)
+  assert.deepEqual(dirtyPaths(recordDir), [])
+  const committed = filesIn(recordDir, 'HEAD')
+  assert.ok(committed.includes('rooms/studio/notes.jsonl'), committed.join(', '))
+  assert.ok(committed.includes(`rooms/studio/transcripts/${today()}.jsonl`), committed.join(', '))
+  assert.ok(committed.includes('MANIFEST.json'), committed.join(', '))
+  for (const f of committed) {
+    assert.ok(f === 'MANIFEST.json' || f.startsWith('rooms/studio/') || f === `receipts/${today()}.jsonl`, f)
+  }
+
+  const { cloneDir } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  const transcript = fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'transcripts', `${today()}.jsonl`), 'utf8')
+  assert.ok(transcript.includes(USER_WORDS) && transcript.includes(REPLY_WORDS), 'clone holds both conversation lines')
+  assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
+
+  const drill = runRestoreDrill({ recordDir, sealedDir, keysDir })
+  assert.equal(drill.ok, true, JSON.stringify(drill.verifyResult.checks))
 })
 
-test('a public-room turn creates no commit and writes nothing to the record', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-memory-public-'))
-  try {
-    const { recordDir } = birth(tmp, 'pubmemo')
-    const commitsBefore = commitCount(recordDir)
-    const dirtyBefore = dirtyPaths(recordDir)
-    const completedBefore = gitQueueStats(recordDir).completed
+test('a turn in one private room never commits another room\'s uncommitted file', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-rooms-', 'roommemo')
+  // First private turn of the process for this record runs the leftover check; do it before the hand file.
+  await turn(recordDir, 'studio')
+  await waitForGitQueue(recordDir)
+  const before = head(recordDir)
 
-    const calls = []
-    const res = await runTurn(
-      { room: 'stranger', history: [{ role: 'user', text: USER_WORDS }], recordDir },
-      standInSpeak({ remember: NOTE_WORDS, calls })
-    )
-    assert.equal(res.persisted, false)
-    assert.equal(calls[0].tools[0].ok, false, 'remember is refused in public rooms')
+  const otherRoomFile = path.join(recordDir, 'rooms', 'jordan', 'loose-notes.md')
+  fs.writeFileSync(otherRoomFile, 'left here by hand, not committed\n', 'utf8')
+  await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  await waitForGitQueue(recordDir)
 
-    const stats = await waitForGitQueue(recordDir)
-    assert.equal(stats.completed, completedBefore)
-    assert.equal(commitCount(recordDir), commitsBefore)
-    assert.deepEqual(dirtyPaths(recordDir), dirtyBefore)
-    assert.equal(fs.existsSync(path.join(recordDir, 'rooms', 'stranger')), false)
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true })
-  }
+  assert.equal(commitCount(recordDir), Number(git(recordDir, ['rev-list', '--count', before]).trim()) + 1)
+  assert.deepEqual(dirtyPaths(recordDir), ['?? rooms/jordan/loose-notes.md'])
+  assert.equal(filesIn(recordDir, 'HEAD').some((f) => f.startsWith('rooms/jordan/')), false)
+  const { cloneDir } = verifyEveryCommitSince(t, recordDir, before, { sealedDir, keysDir }, baseline)
+  assert.equal(fs.existsSync(path.join(cloneDir, 'rooms', 'jordan', 'loose-notes.md')), false)
 })
 
-test('a record directory that is not a Git repository still completes the turn', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-memory-nogit-'))
-  try {
-    const { recordDir } = birth(tmp, 'nogitmemo', { noGit: true })
-    assert.equal(fs.existsSync(path.join(recordDir, '.git')), false)
-    const manifestBefore = fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8')
+test('(a) turns in two rooms queued behind each other: every commit verifies on a clone', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-race-a-', 'racea')
+  // Hold the record's git queue so both turns finish writing before either commit runs.
+  let release
+  const gate = enqueueGitOp(recordDir, () => new Promise((resolve) => (release = resolve)))
+  await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  await turn(recordDir, 'jordan', { remember: 'A second note in the other room.' })
+  // Later writes land before the queued commits run: more lines in a shared file and a transcript.
+  fs.appendFileSync(path.join(recordDir, 'receipts', `${today()}.jsonl`), '{"kind":"late_line","status":"ran"}\n')
+  fs.appendFileSync(path.join(recordDir, 'rooms', 'studio', 'transcripts', `${today()}.jsonl`), '{"role":"user","text":"late"}\n')
+  assert.ok(gitQueueStats(recordDir).pending >= 3, 'both memory commits are waiting behind the gate')
+  release()
+  await gate
+  const stats = await waitForGitQueue(recordDir)
+  assert.equal(stats.failed, 0)
 
-    const res = await runTurn(
-      { room: 'studio', history: [{ role: 'user', text: USER_WORDS }], recordDir },
-      standInSpeak({ remember: NOTE_WORDS })
-    )
-    assert.equal(res.persisted, true)
-    const stats = await waitForGitQueue(recordDir)
-    assert.equal(stats.failed, 0)
-    assert.ok(fs.readFileSync(path.join(recordDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
-    assert.equal(fs.existsSync(path.join(recordDir, '.git')), false)
-    assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), manifestBefore, 'manifest left as today')
-    closeSharedDb(recordDir)
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true })
-  }
+  const { shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.equal(shas.length, 2, 'one commit per turn')
+  assert.equal(filesIn(recordDir, shas[0]).some((f) => f.startsWith('rooms/jordan/')), false)
+  assert.equal(filesIn(recordDir, shas[1]).some((f) => f.startsWith('rooms/studio/')), false)
+  assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), git(recordDir, ['show', 'HEAD:MANIFEST.json']))
 })
 
-test('a failed memory commit does not fail the turn and is visible to an operator', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-memory-fail-'))
+test('(b) a line appended between snapshot and commit is not claimed by the committed manifest', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-race-b-', 'raceb')
+  const receipts = path.join(recordDir, 'receipts', `${today()}.jsonl`)
+  const transcript = path.join(recordDir, 'rooms', 'studio', 'transcripts', `${today()}.jsonl`)
+  let fired = 0
+  memoryCommitTestHooks.afterSnapshot = () => {
+    fired++
+    fs.appendFileSync(receipts, '{"kind":"mid_commit_line","status":"ran"}\n')
+    fs.appendFileSync(transcript, '{"role":"user","text":"mid"}\n')
+  }
+  t.after(() => delete memoryCommitTestHooks.afterSnapshot)
+  await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  await waitForGitQueue(recordDir)
+  delete memoryCommitTestHooks.afterSnapshot
+  assert.equal(fired, 1)
+
+  const { cloneDir } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.equal(fs.readFileSync(path.join(cloneDir, 'receipts', `${today()}.jsonl`), 'utf8').includes('mid_commit_line'), false)
+  // The late lines stay as working-tree changes for a later commit; the manifest equals the committed one.
+  assert.ok(dirtyPaths(recordDir).includes(` M receipts/${today()}.jsonl`), dirtyPaths(recordDir).join(', '))
+  assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), git(recordDir, ['show', 'HEAD:MANIFEST.json']))
+
+  // The next turn in the room carries the transcript's late line, and that commit verifies too.
+  await turn(recordDir, 'studio')
+  await waitForGitQueue(recordDir)
+  verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+})
+
+test('(c) a failed commit does not fail the turn, is visible, leaves no stale manifest, and is retried', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-fail-', 'failmemo')
+  const manifestBefore = fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8')
+  const failedBefore = gitQueueStats(recordDir).failed
+  memoryCommitTestHooks.beforeUpdateRef = () => {
+    throw new Error('forced failure before HEAD moves')
+  }
+  t.after(() => delete memoryCommitTestHooks.beforeUpdateRef)
   const originalWrite = process.stderr.write.bind(process.stderr)
   const stderrLines = []
-  try {
-    const { recordDir } = birth(tmp, 'failmemo')
-    const failedBefore = gitQueueStats(recordDir).failed
-    const commitsBefore = commitCount(recordDir)
-    // Hold the index lock so every commit attempt fails after the bounded retries.
-    fs.writeFileSync(path.join(recordDir, '.git', 'index.lock'), '', 'utf8')
-
-    process.stderr.write = (chunk, ...rest) => {
-      stderrLines.push(String(chunk))
-      return originalWrite(chunk, ...rest)
-    }
-    const res = await runTurn(
-      { room: 'studio', history: [{ role: 'user', text: USER_WORDS }], recordDir },
-      standInSpeak()
-    )
-    assert.equal(res.persisted, true)
-    assert.equal(res.reply, REPLY_WORDS)
-
-    const stats = await waitForGitQueue(recordDir)
-    await new Promise((resolve) => setImmediate(resolve))
-    process.stderr.write = originalWrite
-    assert.equal(stats.failed, failedBefore + 1)
-    assert.equal(commitCount(recordDir), commitsBefore)
-    const line = stderrLines.find((l) => l.includes('memory commit failed'))
-    assert.ok(line, 'one stderr line reports the failed commit')
-    assert.equal(line.includes('marigold'), false)
-  } finally {
-    process.stderr.write = originalWrite
-    fs.rmSync(tmp, { recursive: true, force: true })
+  process.stderr.write = (chunk, ...rest) => {
+    stderrLines.push(String(chunk))
+    return originalWrite(chunk, ...rest)
   }
+  t.after(() => (process.stderr.write = originalWrite))
+
+  const res = await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  assert.equal(res.persisted, true)
+  assert.equal(res.reply, REPLY_WORDS)
+  const stats = await waitForGitQueue(recordDir)
+  process.stderr.write = originalWrite
+  delete memoryCommitTestHooks.beforeUpdateRef
+
+  assert.equal(stats.failed, failedBefore + 1)
+  assert.equal(head(recordDir), base, 'HEAD did not move')
+  assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), manifestBefore, 'working manifest untouched')
+  const line = stderrLines.find((l) => l.includes('memory commit failed for room "studio"'))
+  assert.ok(line, 'one stderr line reports the failed commit')
+  assert.equal(SPOKEN.some((w) => line.toLowerCase().includes(w)), false)
+
+  // The next turn's commit carries the note the failed commit could not land.
+  await turn(recordDir, 'studio')
+  assert.equal((await waitForGitQueue(recordDir)).failed, failedBefore + 1)
+  const { cloneDir, shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.equal(shas.length, 1)
+  assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
+})
+
+test('make_work is part of the turn\'s one commit, and the clone verifies with the work in it', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-work-', 'workmemo')
+  // Enable make_work in studio, then reseal and commit that setup change.
+  const practicePath = path.join(recordDir, 'practice.json')
+  const practice = JSON.parse(fs.readFileSync(practicePath, 'utf8'))
+  practice.capabilities.push('make_work')
+  practice.roomCapabilities.studio.push('make_work')
+  fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
+  buildRecordManifest({ recordDir, sealedDir })
+  git(recordDir, ['commit', '--quiet', '-m', 'test setup: enable make_work', '--', 'practice.json', 'MANIFEST.json'])
+  const base = head(recordDir)
+  const worksBefore = JSON.parse(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8')).counts.works
+
+  const calls = []
+  await turn(recordDir, 'studio', {
+    makeWork: { title: 'Field study at the pier', kind: 'writing', text: 'Gulls, rope, a long low tone.' },
+    calls,
+  })
+  await waitForGitQueue(recordDir)
+  const made = calls[0].tools[0]
+  assert.equal(made.ok, true, made.summary)
+  const workId = made.data.workId
+
+  const { cloneDir, shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.equal(shas.length, 1, 'the made work rides in the turn\'s one commit')
+  const files = filesIn(recordDir, shas[0])
+  for (const f of [`works/new/${workId}.json`, 'works/works.jsonl', `receipts/${today()}.jsonl`, 'MANIFEST.json']) {
+    assert.ok(files.includes(f), `${f} in ${files.join(', ')}`)
+  }
+  assert.ok(fs.existsSync(path.join(cloneDir, 'works', 'new', `${workId}.json`)))
+  const cloneManifest = JSON.parse(fs.readFileSync(path.join(cloneDir, 'MANIFEST.json'), 'utf8'))
+  const rows = fs.readFileSync(path.join(cloneDir, 'works', 'works.jsonl'), 'utf8').split('\n').filter((l) => l.trim()).length
+  assert.equal(cloneManifest.counts.works, rows)
+  assert.equal(cloneManifest.counts.works, worksBefore + 1)
+  assert.deepEqual(dirtyPaths(recordDir), [])
+})
+
+test('a provider error after a tool wrote still commits what was written', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-throw-', 'throwmemo')
+  await assert.rejects(turn(recordDir, 'studio', { remember: NOTE_WORDS, throwAfterTools: true }), /stand-in provider outage/)
+  assert.equal((await waitForGitQueue(recordDir)).failed, 0)
+  const { cloneDir, shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.equal(shas.length, 1)
+  assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
+  assert.deepEqual(dirtyPaths(recordDir), [])
+})
+
+test('leftovers from an unclean stop are committed at the next private turn, one commit per room', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-leftover-', 'leftmemo')
+  const leftover = (rel, line) => {
+    const abs = path.join(recordDir, rel)
+    fs.mkdirSync(path.dirname(abs), { recursive: true })
+    fs.appendFileSync(abs, `${line}\n`, 'utf8')
+  }
+  leftover('rooms/studio/notes.jsonl', '{"id":"note-left-1","written_by":"self","text":"studio leftover"}')
+  leftover('rooms/jordan/notes.jsonl', '{"id":"note-left-2","written_by":"self","text":"jordan leftover"}')
+  leftover(`rooms/jordan/transcripts/${today()}.jsonl`, '{"role":"user","text":"jordan leftover line"}')
+  // Public room and excluded path: never touched.
+  leftover('rooms/stranger/notes.jsonl', '{"text":"public leftover"}')
+  leftover(`rooms/stranger/transcripts/${today()}.jsonl`, '{"text":"public rolling line"}')
+  leftover('works/drafts/scratch.txt', 'draft')
+
+  await turn(recordDir, 'studio')
+  assert.equal((await waitForGitQueue(recordDir)).failed, 0)
+
+  const { cloneDir, shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  const subjects = shas.map((sha) => git(recordDir, ['log', '-1', '--format=%s', sha]).trim())
+  const jordanSha = shas[subjects.indexOf('memory(jordan): leftovers from an unclean stop')]
+  const studioSha = shas[subjects.indexOf('memory(studio): leftovers from an unclean stop')]
+  assert.ok(jordanSha && studioSha && jordanSha !== studioSha, subjects.join(' | '))
+  assert.deepEqual(filesIn(recordDir, jordanSha), ['MANIFEST.json', 'rooms/jordan/notes.jsonl', `rooms/jordan/transcripts/${today()}.jsonl`])
+  assert.deepEqual(filesIn(recordDir, studioSha), ['MANIFEST.json', 'rooms/studio/notes.jsonl'])
+  assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'jordan', 'notes.jsonl'), 'utf8').includes('jordan leftover'))
+  assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes('studio leftover'))
+  for (const rel of ['rooms/stranger/notes.jsonl', `rooms/stranger/transcripts/${today()}.jsonl`, 'works/drafts/scratch.txt']) {
+    assert.equal(fs.existsSync(path.join(cloneDir, rel)), false, `${rel} must not be committed`)
+  }
+})
+
+test('a public-room turn creates no commit and writes nothing to the record', async (t) => {
+  const { recordDir } = setupBeing(t, 'sol27-memory-public-', 'pubmemo')
+  const commitsBefore = commitCount(recordDir)
+  const dirtyBefore = dirtyPaths(recordDir)
+  const completedBefore = gitQueueStats(recordDir).completed
+  const calls = []
+  const res = await turn(recordDir, 'stranger', { remember: NOTE_WORDS, calls })
+  assert.equal(res.persisted, false)
+  assert.equal(calls[0].tools[0].ok, false, 'remember is refused in public rooms')
+  assert.equal((await waitForGitQueue(recordDir)).completed, completedBefore)
+  assert.equal(commitCount(recordDir), commitsBefore)
+  assert.deepEqual(dirtyPaths(recordDir), dirtyBefore)
+  assert.equal(fs.existsSync(path.join(recordDir, 'rooms', 'stranger')), false)
+})
+
+test('a record directory that is not a Git repository still completes the turn', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-memory-nogit-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { recordDir } = birth(tmp, 'nogitmemo', { noGit: true })
+  assert.equal(fs.existsSync(path.join(recordDir, '.git')), false)
+  const manifestBefore = fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8')
+  const res = await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  assert.equal(res.persisted, true)
+  assert.equal((await waitForGitQueue(recordDir)).failed, 0)
+  assert.ok(fs.readFileSync(path.join(recordDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
+  assert.equal(fs.existsSync(path.join(recordDir, '.git')), false)
+  assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), manifestBefore, 'manifest left as today')
+  closeSharedDb(recordDir)
 })
