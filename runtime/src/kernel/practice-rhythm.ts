@@ -525,7 +525,8 @@ export class PracticeRhythm {
     const workId = madeWorkId(recordDir, madeIds)
     if (stopped) {
       // A cut turn may still write after this point (its invitation line, marked as a house fault):
-      // commit that once the turn settles. A process that exits first leaves it to the next private turn.
+      // commit that once the turn settles. If the process exits before the cut turn has returned, that
+      // line was never written, and nothing of the attempt is kept (the next start runs the day).
       void turn.then(
         () => commitRoomMemory(recordDir, room, 'practice rhythm, cut by a stop'),
         () => commitRoomMemory(recordDir, room, 'practice rhythm, cut by a stop')

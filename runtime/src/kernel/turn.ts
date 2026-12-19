@@ -56,7 +56,10 @@ export async function runTurn(
   const isPublic = scope.visibility === 'public'
 
   const commitMemory = !opts.trial && !isPublic
-  const userText = (opts.userMessage ?? opts.history[opts.history.length - 1]?.text ?? '').trim()
+  // The person's words: the explicit message, else the last history entry only when it is theirs
+  // (an agent's line is never written back as if the person had said it).
+  const lastTurn = opts.history[opts.history.length - 1]
+  const userText = (opts.userMessage ?? (lastTurn?.role === 'user' ? lastTurn.text : '') ?? '').trim()
   // Leftovers from an unclean stop: committed once per record per process, before this turn writes.
   if (commitMemory) void commitLeftoverRoomMemory(recordDir)
   try {
