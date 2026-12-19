@@ -399,6 +399,34 @@ test('make_work refuses a work the record\'s own check would refuse, and writes 
   assert.deepEqual(checkSummary(v), checkSummary(baseline))
 })
 
+test('propose_page_edit refuses a proposal the record\'s own check would refuse, and writes nothing', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-proposal-', 'propmemo')
+  const ctx = toolCtx({ recordDir, room: 'studio' })
+  const proposals = path.join(recordDir, 'self', 'page-proposals.jsonl')
+  const receipts = path.join(recordDir, 'receipts', `${today()}.jsonl`)
+  const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null)
+  const before = { proposals: read(proposals), receipts: read(receipts) }
+  for (const input of [
+    { proposal: 'Add a line on what the author believes about tides.' },
+    { proposal: 'Plain first-person words.', summary: 'The author argues for change' },
+    { proposal: 'Plain first-person words.', rationale: 'because the author said so' },
+  ]) {
+    const out = await runTool('propose_page_edit', input, ctx)
+    assert.equal(out.ok, false)
+    assert.match(out.summary, /^propose_page_edit refused: .*Reword it and try again\.$/)
+    assert.equal(/tides|change|said so/.test(out.summary), false, 'the refusal does not echo the text')
+  }
+  assert.deepEqual({ proposals: read(proposals), receipts: read(receipts) }, before)
+  // A proposal in the agent's own words is still logged, and the record still verifies once committed.
+  const ok = await runTool('propose_page_edit', { proposal: 'I would add a line about the harbor at dusk.' }, ctx)
+  assert.equal(ok.ok, true, ok.summary)
+  const { commitRoomMemory } = await import('../runtime/src/kernel/tools.ts')
+  await commitRoomMemory(recordDir, 'studio')
+  await waitForGitQueue(recordDir)
+  const v = verifySpiritRecord({ recordDir, sealedDir, keysDir })
+  assert.deepEqual(checkSummary(v), checkSummary(baseline))
+})
+
 test('a provider error after a tool wrote still commits what was written', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-throw-', 'throwmemo')
   await assert.rejects(turn(recordDir, 'studio', { remember: NOTE_WORDS, throwAfterTools: true }), /stand-in provider outage/)

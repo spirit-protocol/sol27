@@ -716,15 +716,20 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
     return { ok: true, summary: '[trial] page edit proposal dry-run accepted', data: { trial: true } }
   }
   const dir = path.join(ctx.recordDir, 'self')
-  fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, 'page-proposals.jsonl')
   const id = `prop-${todayIso()}-${crypto.randomUUID().slice(0, 8)}`
+  const line = `${JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })}\n`
+  // `self/` is scanned by the record's own check, which refuses third-person summaries; such a line
+  // would make every clone fail to verify, so it is refused before anything is written.
+  if (tripsParaphraseCheck(line)) {
+    return {
+      ok: false,
+      summary: 'propose_page_edit refused: the proposal uses a third-person phrase the record does not accept (such as "the author"). Reword it and try again.',
+    }
+  }
+  fs.mkdirSync(dir, { recursive: true })
   noteRoomWrite(ctx.recordDir, ctx.room, file)
-  fs.appendFileSync(
-    file,
-    `${JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })}\n`,
-    'utf8'
-  )
+  fs.appendFileSync(file, line, 'utf8')
   appendReceipt(ctx.recordDir, { tool: 'propose_page_edit', room: ctx.room, id }, ctx.room)
   return { ok: true, summary: `Logged page edit proposal ${id} for steward ratification.`, data: { id } }
 }
