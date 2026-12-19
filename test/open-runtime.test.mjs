@@ -21,6 +21,10 @@ import {
   parseVerbatimWorkFile,
   verifySpiritRecord,
 } from '../runtime/src/kernel/spirit-record.ts'
+import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+
+// No test in this file may reach a real model provider.
+stayOffline()
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const RUNTIME_DIR = path.join(REPO_ROOT, 'runtime')
@@ -73,11 +77,14 @@ function extractDenylistTokens(content) {
 }
 
 function cleanEnv() {
-  return {
-    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
-    HOME: process.env.HOME || os.tmpdir(),
-    TMPDIR: process.env.TMPDIR || os.tmpdir(),
-  }
+  return offlineEnv(
+    {
+      PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+      HOME: process.env.HOME || os.tmpdir(),
+      TMPDIR: process.env.TMPDIR || os.tmpdir(),
+    },
+    {}
+  )
 }
 
 async function listenEphemeral(server) {

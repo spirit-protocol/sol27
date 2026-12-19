@@ -17,6 +17,10 @@ import {
 import { SHELTERED_ALLOWED_EXACT } from '../runtime/src/kernel/gestation.ts'
 import { enqueueGitOp, gitCommitRecordAsync, gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
+import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+
+// No test in this file may reach a real model provider.
+stayOffline()
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BRAIN_ENTRY = path.join(REPO_ROOT, 'runtime/src/brain-service.ts')
@@ -196,6 +200,64 @@ test('a turn in flight finishes with its full answer, new requests get 503, and 
   assert.equal(server.listening, false)
 })
 
+test('a client that disconnects mid-turn does not make a stop look clean before the turn is committed', async (t) => {
+  withStudioKey(t)
+  const { recordDir } = birthTempBeing(t, 'stop-disconnect')
+  const headBefore = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: recordDir, encoding: 'utf8' }).trim()
+
+  const turnStarted = deferred()
+  const releaseTurn = deferred()
+  const server = createBrainServer({
+    recordDir,
+    speakImpl: async (params) => {
+      turnStarted.resolve()
+      await releaseTurn.promise
+      return {
+        reply: 'an answer nobody is waiting for',
+        modelId: 'stand-in',
+        provider: 'openai-compat',
+        room: params.room,
+        trial: false,
+        composed: null,
+        tools: [],
+        usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 },
+      }
+    },
+  })
+  const port = await listen(server)
+
+  // A raw private request whose client goes away while the turn is still running.
+  const body = JSON.stringify({ room: 'studio', message: 'are you still there' })
+  const socket = net.connect(port, '127.0.0.1')
+  await new Promise((resolve, reject) => {
+    socket.once('connect', resolve)
+    socket.once('error', reject)
+  })
+  socket.on('error', () => {})
+  socket.write(
+    `POST /api/owner/chat HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${STUDIO_KEY}\r\n` +
+      `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`
+  )
+  await turnStarted.promise
+  socket.destroy()
+  await sleep(100) // the server has seen the socket close
+
+  let settled = null
+  const stopping = stopBrainServer(server, { graceMs: 10_000 }).then((r) => (settled = r))
+  await sleep(300)
+  assert.equal(settled, null, 'the stop waits for the turn whose client went away')
+
+  releaseTurn.resolve()
+  const result = await stopping
+  assert.deepEqual(result, { clean: true, cutRequests: 0, commitsDrained: true, cutRuns: 0 })
+  // Committed by the time the stop reports clean.
+  const log = execFileSync('git', ['log', '--format=%s', `${headBefore}..HEAD`], { cwd: recordDir, encoding: 'utf8' })
+  assert.match(log, /memory\(studio\): private-room turn/)
+  const day = new Date().toISOString().slice(0, 10)
+  const committed = execFileSync('git', ['show', `HEAD:rooms/studio/transcripts/${day}.jsonl`], { cwd: recordDir, encoding: 'utf8' })
+  assert.ok(committed.includes('an answer nobody is waiting for'))
+})
+
 test('a turn longer than the grace period is cut and reported as not clean', async (t) => {
   withStudioKey(t)
   const { recordDir } = birthTempBeing(t, 'stop-cut')
@@ -363,15 +425,18 @@ async function spawnBrain(t, recordDir, extraEnv = {}) {
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }))
   const child = spawn(process.execPath, [BRAIN_ENTRY], {
     cwd,
-    env: {
-      PATH: process.env.PATH || '/usr/bin:/bin',
-      HOME: cwd,
-      SOL27_RECORD_DIR: recordDir,
-      SOL27_BRAIN_HOST: '127.0.0.1',
-      SOL27_BRAIN_PORT: '0',
-      SOL27_ROOM_KEY_STUDIO: STUDIO_KEY,
-      ...extraEnv,
-    },
+    env: offlineEnv(
+      {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: cwd,
+        SOL27_RECORD_DIR: recordDir,
+        SOL27_BRAIN_HOST: '127.0.0.1',
+        SOL27_BRAIN_PORT: '0',
+        SOL27_ROOM_KEY_STUDIO: STUDIO_KEY,
+        ...extraEnv,
+      },
+      {}
+    ),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   t.after(() => {

@@ -1,8 +1,9 @@
 name: Sync World Snapshot
 
+# No schedule ships with the kit. This runs when a keeper starts it by hand or
+# when the record repository reports a change. A keeper who wants a timed run
+# adds one for their own agent (see README, "Hand-Run & Webhook Auto-Sync").
 on:
-  schedule:
-    - cron: '0 6 * * *'
   workflow_dispatch:
     inputs:
       record_ref:
@@ -25,7 +26,7 @@ jobs:
     name: Validate Plain-Git Record & Sync World
     runs-on: ubuntu-latest
     env:
-      NODE_VERSION: '22'
+      NODE_VERSION: '24'
       SNAPSHOT_DIR: './dist/cloud-snapshot'
       STATIC_DIR: './dist/static-bundle'
     steps:

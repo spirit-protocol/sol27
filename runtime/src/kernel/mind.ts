@@ -76,6 +76,19 @@ export interface SpeakResult {
   swap?: ModelSwap | null
 }
 
+/**
+ * A provider's error body can echo request text, an address or a key, so it is never read into a
+ * message or a log: the thrown error carries the provider label and the status code only (the
+ * `(<status>)` shape `swapReasonFor` reads). The body is drained and dropped.
+ */
+async function discardBody(res: Response): Promise<void> {
+  try {
+    await res.body?.cancel()
+  } catch {
+    // Nothing to drop
+  }
+}
+
 function toolsForRoom(room: RoomId, recordDir: string): Array<Record<string, unknown>> {
   return (TOOL_DEFINITIONS as Array<Record<string, unknown>>).filter((def) => {
     const name = String(def.name ?? '')
@@ -121,8 +134,8 @@ async function runAnthropic(
       signal,
     })
     if (!res.ok) {
-      const detail = await res.text().catch(() => '')
-      throw new Error(`Anthropic API error (${res.status}): ${detail.slice(0, 240)}`)
+      await discardBody(res)
+      throw new Error(`Anthropic API error (${res.status})`)
     }
     const data = (await res.json()) as {
       content?: Array<Record<string, unknown>>
@@ -195,8 +208,8 @@ async function runGemini(
     }
   )
   if (!res.ok) {
-    const detail = await res.text().catch(() => '')
-    throw new Error(`Gemini API error (${res.status}): ${detail.slice(0, 240)}`)
+    await discardBody(res)
+    throw new Error(`Gemini API error (${res.status})`)
   }
   const data = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
@@ -247,8 +260,8 @@ async function runOpenAiCompat(
     signal,
   })
   if (!res.ok) {
-    const detail = await res.text().catch(() => '')
-    throw new Error(`OpenAI-compat API error (${res.status}): ${detail.slice(0, 240)}`)
+    await discardBody(res)
+    throw new Error(`OpenAI-compat API error (${res.status})`)
   }
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>

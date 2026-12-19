@@ -21,7 +21,7 @@ import {
   resolveRoomSpecForAgent,
   scopeForAgentRoom,
 } from './protocol.ts'
-import { collectActiveRatifiedRulingRefs, evaluateWorkConsentGate } from './relations.ts'
+import { collectActiveRatifiedRulingRefs, evaluateWorkConsentGate, isUnratifiedWork } from './relations.ts'
 
 export interface ComposedManifestMeta {
   pageSource: string
@@ -94,13 +94,21 @@ export function scanPublicEgress(
  * that matches one of the record's privacy markers is not named (so neither the public context nor
  * the restore drill's scan of it carries a marker).
  */
+/**
+ * Whether a model name may be named in a room: always in a private room; in a public room only when
+ * it matches none of the record's privacy markers. Used by the house lines and the public door.
+ */
+export function mayNameModel(modelId: string, isPublic: boolean, recordDir = RECORD_DIR): boolean {
+  return !isPublic || privateMarkersIn(modelId, recordDir).length === 0
+}
+
 export function houseModelLines(
   modelId: string,
   takeover: { from: string; reason: string } | undefined,
   isPublic: boolean,
   recordDir = RECORD_DIR
 ): string[] {
-  const named = (id: string) => !isPublic || privateMarkersIn(id, recordDir).length === 0
+  const named = (id: string) => mayNameModel(id, isPublic, recordDir)
   const lines = [
     named(modelId)
       ? `House: this turn is played by model ${modelId}.`
@@ -220,13 +228,16 @@ export function composeContext(opts: {
         if (!allowedSet.has(telling)) return false
         if (isPublic && ratifiedRefs && !evaluateWorkConsentGate(w, ratifiedRefs).ok) return false
         if (isPublic && (w.public === false || (w.visibility && w.visibility !== 'public'))) return false
+        // A made work is not public until it is ratified, whatever its telling.
+        if (isPublic && isUnratifiedWork(w)) return false
         return w.written_by !== 'system'
       })
       .sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
       .slice(0, 3)
     if (recent.length > 0) {
       let wlines = recent.map(
-        (w) => `### ${w.title} (${w.date ?? 'undated'} · ${w.id})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
+        (w) =>
+          `### ${w.title} (${w.date ?? 'undated'} · ${w.id}${isUnratifiedWork(w) ? ' · not yet ratified' : ''})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
       )
       if (isPublic) {
         wlines = wlines.map((l) => dropPrivateLinesForPublic(l, recordDir)).filter((l) => l.trim().length > 0)
