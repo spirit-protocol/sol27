@@ -257,6 +257,11 @@ test('1. real round trip: commit private line, back up, restore into new house; 
   assert.match(rOut, /keys\//)
   assert.match(rOut, /house -- install/)
   assert.match(rOut, /No brain was started and no code was installed/)
+  // The admin token is named by itself (install cannot run without it), both ways to restart are
+  // offered, and the keeper is told this house kept the old one's port.
+  assert.match(rOut, /^\s+SOL27_ADMIN_TOKEN \(at least 16 characters\)/m)
+  assert.match(rOut, /\(--unit=<name> \| --no-restart\)/)
+  assert.match(rOut, /keeps the old one's port \(\d+\).*set port <n>/)
 
   // Backup log entry in original house.
   const bLog = readLog(dir).at(-1)

@@ -642,7 +642,13 @@ export function initHouse(houseDir: string, opts: InitHouseOptions = {}): InitHo
   // Check before anything is written.
   validateHouseJson(facts, dir)
 
-  fs.mkdirSync(dir, { recursive: true })
+  // A house folder this command makes is closed to other users of the host (house.json and the log
+  // name the keeper and the paths). A folder that was already there keeps the mode its owner gave it.
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(path.dirname(dir), { recursive: true })
+    fs.mkdirSync(dir, { mode: 0o700 })
+    fs.chmodSync(dir, 0o700)
+  }
   const created: string[] = []
   fs.mkdirSync(path.join(dir, RELEASES_DIR), { mode: 0o755 })
   created.push(`${RELEASES_DIR}/`)
@@ -858,6 +864,19 @@ export function missingSecrets(houseDir: string): SecretNeed[] {
   const usable = (name: string) => present.has(name) && secretUsable(name, present.get(name) as string)
   return requiredSecretNames(house.paths.record).filter((need) => !need.anyOf.some(usable))
 }
+
+/**
+ * True when `secrets.env` holds no usable `SOL27_ADMIN_TOKEN`. A room key can stand in for it at a
+ * room's door, but `install` and `check` always need the token itself to ask `/health`.
+ */
+export function adminTokenMissing(houseDir: string): boolean {
+  const v = readSecrets(readHouse(houseDir).dir).get('SOL27_ADMIN_TOKEN')
+  return v === undefined || !secretUsable('SOL27_ADMIN_TOKEN', v)
+}
+
+/** What `status` and `restore` say when the admin token is missing. Names only. */
+export const ADMIN_TOKEN_NEED =
+  `SOL27_ADMIN_TOKEN (at least ${ADMIN_TOKEN_MIN_LENGTH} characters). install and check cannot run without it; it also opens every private room`
 
 /** The shortest value the doors accept for `name` (1 for a provider key). */
 export function secretMinLength(name: string): number {
@@ -1166,6 +1185,16 @@ export function releaseOfCode(codeRoot: string, houseDir: string): string | null
  * A systemd unit for the brain of this house. It carries one fact, the house path; everything else
  * the brain reads from the house. Nothing is installed.
  */
+/**
+ * The command that starts the brain of the house at `houseDir` from its installed code, for a host
+ * with no service manager. The service file's `ExecStart` runs the same program with the same flag.
+ */
+export function brainStartCommand(houseDir: string): string {
+  const dir = path.resolve(houseDir)
+  const q = (p: string) => (/^[A-Za-z0-9._\/\-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`)
+  return `node ${q(path.join(dir, CURRENT_LINK, 'runtime', 'src', 'brain-service.ts'))} --house=${q(dir)}`
+}
+
 export function systemdUnit(houseDir: string): string {
   const house = readHouse(houseDir)
   if (!/^\/[A-Za-z0-9._\/\-]+$/.test(house.dir)) {

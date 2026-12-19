@@ -32,6 +32,7 @@ import {
   HouseError,
   initHouse,
   isInside,
+  ADMIN_TOKEN_NEED,
   missingSecrets,
   readHouse,
   realThroughAncestors,
@@ -1254,18 +1255,22 @@ async function restoreInner(
     const alt = m.anyOf.filter((n) => n !== m.name)
     return alt.length ? `${m.name} (or ${alt.join(' or ')})` : m.name
   })
-  if (!needs.some((m) => m.anyOf.includes('SOL27_ADMIN_TOKEN'))) {
-    missingNames.push('SOL27_ADMIN_TOKEN')
-  }
+  // The admin token is named first and by itself: a room key can stand in for it at a door, but the
+  // install below cannot run without it.
+  missingNames.unshift(ADMIN_TOKEN_NEED)
 
   say(out, 'ok', `restored record at HEAD ${manifest.recordHead}${manifest.recordBranch ? ` (branch ${manifest.recordBranch})` : ''}`)
   say(out, 'ok', `checks passed (HEAD, git fsck, verifySpiritRecord, ${unpackedSealed.size} sealed file${unpackedSealed.size === 1 ? '' : 's'})`)
   out('Restore complete. No brain was started and no code was installed.')
   out('The old backup folder was not carried over: set backupDir for this house before its first backup.')
   out('The keeper must still bring:')
-  out(`  1. ${SECRETS_FILE} (mode 0600) — missing secret names: ${missingNames.join(', ')}`)
+  out(`  1. ${SECRETS_FILE} (mode 0600), one NAME=value line each. Missing secret names:`)
+  for (const name of missingNames) out(`       ${name}`)
   out(`  2. keys/ (mode 0700) at ${path.join(newDir, 'keys')} (never stored in backups)`)
-  out(`  3. install the code: npm run house -- install <checkout> --commit=<ref> --by=<name> --house=${newDir} --unit=<name>`)
+  out(`  3. install the code: npm run house -- install <checkout> --commit=<ref> --by=<name> --house=${newDir} (--unit=<name> | --no-restart)`)
+  out(
+    `This house keeps the old one's port (${String(readHouse(newDir).facts.port)}). If the old house still runs on this machine, give this one another first: npm run house -- set port <n> --by=<name> --house=${newDir}`
+  )
 
   return {
     code: 0,

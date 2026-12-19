@@ -25,6 +25,7 @@ import path from 'node:path'
 import { tryAcquireFileLock, inspectFileLock, type HeldLock } from './file-lock.ts'
 import {
   appendHouseLog,
+  brainStartCommand,
   CURRENT_LINK,
   defaultProcessStarter,
   holdsASecretValue,
@@ -638,7 +639,9 @@ async function installLocked(
 
   if (deps.restart === null) {
     appendHouseLog(dir, { event: 'installed_unchecked', from, to: commit, by, checks })
-    out('Not restarted (--no-restart). The keeper must restart the brain now, then run:')
+    out('Not restarted (--no-restart). The keeper must restart the brain now. With no service manager, stop the old one and run:')
+    out(`  ${brainStartCommand(dir)}`)
+    out('Then, from a checkout of the kit:')
     out(`  npm run house -- check --house=${dir}`)
     return { code: 0, outcome: 'installed_unchecked', current: commit }
   }
@@ -786,7 +789,9 @@ export async function rollbackRelease(houseDir: string, opts: { by: string }, de
     pointLink(dir, CURRENT_LINK, prev)
     if (deps.restart === null) {
       appendHouseLog(dir, { event: 'rolled_back_unchecked', from: cur, to: prev, by })
-      out('Not restarted (--no-restart). The keeper must restart the brain now, then run:')
+      out('Not restarted (--no-restart). The keeper must restart the brain now. With no service manager, stop the old one and run:')
+      out(`  ${brainStartCommand(dir)}`)
+      out('Then, from a checkout of the kit:')
       out(`  npm run house -- check --house=${dir}`)
       return { code: 0, outcome: 'rolled_back_unchecked', current: prev }
     }

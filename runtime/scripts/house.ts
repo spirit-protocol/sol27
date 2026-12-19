@@ -52,6 +52,8 @@ import {
   houseDirFromArgs,
   initHouse,
   INSTALL_LOG_FILE,
+  ADMIN_TOKEN_NEED,
+  adminTokenMissing,
   missingSecrets,
   PREVIOUS_LINK,
   readHouse,
@@ -207,6 +209,8 @@ function status(dir: string, io: Out): number {
         const alt = need.anyOf.filter((n) => n !== need.name)
         io.out(`  missing: ${need.name}${alt.length ? ` (or ${alt.join(' or ')})` : ''}, for ${need.why}`)
       }
+      // A room key can stand in for the admin token at a door, so the lines above may not name it.
+      if (adminTokenMissing(house.dir)) io.out(`  missing for install and check: ${ADMIN_TOKEN_NEED}`)
     } catch (err) {
       io.out(`  needed secrets: could not be worked out (${err instanceof HouseError ? err.message : 'the record could not be read'})`)
     }

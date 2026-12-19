@@ -82,6 +82,13 @@ test('init lays out the house with the right modes, makes no record, and refuses
   assert.equal(res.status, 0, res.stderr)
 
   assert.ok(fs.statSync(path.join(dir, 'releases')).isDirectory())
+  // A house folder that init makes is closed to other users; one that was there keeps its mode.
+  assert.equal(modeOf(dir), 0o700)
+  const kept = path.join(root, 'kept')
+  fs.mkdirSync(kept, { mode: 0o755 })
+  fs.chmodSync(kept, 0o755)
+  assert.equal(runCli(['init', `--house=${kept}`], root).status, 0)
+  assert.equal(modeOf(kept), 0o755)
   assert.equal(modeOf(path.join(dir, 'sealed')), 0o700)
   assert.equal(modeOf(path.join(dir, 'keys')), 0o700)
   assert.equal(modeOf(path.join(dir, 'secrets.env')), 0o600)
@@ -242,6 +249,14 @@ test('status never prints a secret value', (t) => {
   assert.match(res.stdout, /present: ANTHROPIC_API_KEY, SOL27_ROOM_KEY_STUDIO/)
   assert.match(res.stdout, /needed secrets: all present/)
   assert.match(res.stdout, /Record: .*\(present/)
+  // A room key satisfies the room, but install and check need the admin token itself: said plainly.
+  assert.match(res.stdout, /missing for install and check: SOL27_ADMIN_TOKEN \(at least 16 characters\)/)
+  const adminToken = 'admin-token-planted-7788-long'
+  writeSecrets(dir, `ANTHROPIC_API_KEY=${planted}\nSOL27_ROOM_KEY_STUDIO=${roomKey}\nSOL27_ADMIN_TOKEN=${adminToken}\n`)
+  const withAdmin = runCli(['status', `--house=${dir}`], path.dirname(dir))
+  assert.doesNotMatch(withAdmin.stdout, /missing for install and check/)
+  assert.ok(!(withAdmin.stdout + withAdmin.stderr).includes(adminToken), 'status printed the admin token')
+  writeSecrets(dir, `ANTHROPIC_API_KEY=${planted}\nSOL27_ROOM_KEY_STUDIO=${roomKey}\n`)
 
   // Loose permissions: still no value, and it says why.
   fs.chmodSync(path.join(dir, 'secrets.env'), 0o640)
@@ -868,4 +883,23 @@ test('a path fact is not a URL, a --by name is not a secret, and a long path bel
   fs.symlinkSync(record, path.join(dir, 'side-door'))
   const deep = path.join('side-door', ...Array.from({ length: 70 }, (_, i) => `d${i}`))
   assert.throws(() => setHouseFact(dir, 'keys', deep, 'keeper'), /must not be the same folder or inside each other/)
+})
+
+// ── the record's own check, in a house ──
+test('spirit-record verify takes --house and refuses a path flag beside it', (t) => {
+  const dir = newHouse(t)
+  placeRecord(path.join(dir, 'record'))
+  const cli = path.join(path.dirname(HOUSE_CLI), 'spirit-record.ts')
+  const run = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env: cleanEnv(path.dirname(dir)), cwd: path.dirname(dir) })
+
+  // The house's record is the one checked: the same lines as naming the folders by hand.
+  const byHouse = run(['verify', `--house=${dir}`])
+  const byPath = run(['verify', `--record=${path.join(dir, 'record')}`, `--sealed=${path.join(dir, 'sealed')}`, `--keys=${path.join(dir, 'keys')}`])
+  assert.match(byHouse.stdout, /manifest/)
+  assert.equal(byHouse.stdout, byPath.stdout)
+  assert.equal(byHouse.status, byPath.status)
+
+  const both = run(['verify', `--house=${dir}`, '--record=/somewhere/else'])
+  assert.notEqual(both.status, 0)
+  assert.match(both.stderr, /Refusing --record with --house/)
 })
