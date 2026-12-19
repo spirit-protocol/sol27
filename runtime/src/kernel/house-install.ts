@@ -46,6 +46,7 @@ import {
   type ProcessResult,
   type ProcessStarter,
 } from './house.ts'
+import { verifyLatestBackupForInstall } from './house-backup.ts'
 import type { LoopbackAnswer, LoopbackGet } from './house-loopback.ts'
 
 // ── What it may start, and how it asks the brain ───────────────────────────────────────────────
@@ -587,8 +588,16 @@ async function installLocked(
   }
   pass('admin_token', 'secrets.env holds SOL27_ADMIN_TOKEN, which the walk uses to ask /health')
 
-  checks.push({ name: 'backup', result: 'not checked' })
-  say(out, 'not checked', 'backup (no backup command is built yet)')
+  if (house.paths.backupDir === null) {
+    checks.push({ name: 'backup', result: 'not checked' })
+    say(out, 'not checked', 'backup (backupDir is not set)')
+  } else {
+    const b = await verifyLatestBackupForInstall(house, run)
+    if (!b.ok) {
+      return refuse(`backup check failed: ${b.detail}; run: npm run house -- backup --house=${dir} --by=<name>`, from)
+    }
+    pass('backup', `latest proven backup ${b.set} is fresh (${b.ageHours.toFixed(1)}h old, HEAD ${b.recordHead.slice(0, 7)})`)
+  }
 
   // Lay the code out.
   const releasesDir = path.join(dir, RELEASES_DIR)

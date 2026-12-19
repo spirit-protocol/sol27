@@ -540,6 +540,7 @@ test('the house code edits no cloud resource: no network module, no fetch, excep
   const roots = [
     path.join(RUNTIME, 'src/kernel/house.ts'),
     path.join(RUNTIME, 'src/kernel/house-install.ts'),
+    path.join(RUNTIME, 'src/kernel/house-backup.ts'),
     path.join(RUNTIME, 'scripts/house.ts'),
   ]
   const seen = new Set()

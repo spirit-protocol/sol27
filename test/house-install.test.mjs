@@ -268,7 +268,7 @@ test('a good install: the walk passes, /health reports the new release, settings
   assert.equal(installed.by, 'keeper')
   assert.ok(installed.checks.some((c) => c.name === 'backup' && c.result === 'not checked'))
   assert.ok(installed.checks.every((c) => ['ok', 'not checked'].includes(c.result)))
-  assert.match(lines.join('\n'), /not checked\s+backup \(no backup command is built yet\)/)
+  assert.match(lines.join('\n'), /not checked\s+backup \(backupDir is not set\)/)
   assertNothingLeaked(dir, lines, keeper)
 })
 
