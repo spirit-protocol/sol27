@@ -4,7 +4,8 @@
  *
  * Zero external dependencies, manifest-driven, fail-closed:
  *   - Sticky sheltered-gestation gate (`403 sheltered_gestation` on public doors while gestating)
- *   - Liveness: `GET /health`, `GET /healthz`
+ *   - Liveness: `GET /health`, `GET /healthz`; with the admin bearer, `/health` adds the record's state
+ *     (`kernel/record-health.ts`: counts, times, true/false; it reports and never gates)
  *   - Identity proofs (gated during gestation): `GET /.well-known/spirit-mind.json`, `GET /api/spirit-index/passport.json`
  *   - Public doors (rate-limited, gated during gestation): `GET /api/public/opener`, `POST /api/public/chat`
  *   - Private doors (steward room-key or admin bearer auth): `POST /api/owner/chat`, `GET /api/manifest`
@@ -27,6 +28,7 @@ import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
 import { createPracticeRhythm } from './kernel/practice-rhythm.ts'
+import { createRecordHealth, type RecordHealthOptions } from './kernel/record-health.ts'
 import {
   getStudioRoomIds,
   loadAgentManifest,
@@ -57,6 +59,8 @@ export interface BrainServiceOptions {
   publicDailyMaxTokens?: number
   speakImpl?: typeof speak
   breaker?: ProviderCircuitBreaker
+  /** Freshness and check of the record state that an authenticated `/health` reports. */
+  recordHealth?: RecordHealthOptions
 }
 
 /** Default grace period for a stop: long enough for a chat turn with several tool rounds. */
@@ -140,6 +144,9 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
     stop: null,
     work: new Set(),
   }
+  // The record mirror for an authenticated `/health`. A stop halts it (killing a check in flight).
+  const recordHealth = createRecordHealth(recordDir, opts.recordHealth)
+  life.work.add(recordHealth)
 
   const server = http.createServer(async (req, res) => {
     // A request is admitted only if it arrived before a stop began; admitted requests run to the end.
@@ -198,17 +205,14 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           Connection: 'close',
         }
         if (req.method === 'GET' && pathname === '/health') {
-          sendJson(
-            res,
-            503,
-            {
-              ok: false,
-              service: 'sol27-open-runtime',
-              stopping: true,
-              uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
-            },
-            stoppingHeaders
-          )
+          const body: Record<string, unknown> = {
+            ok: false,
+            service: 'sol27-open-runtime',
+            stopping: true,
+            uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+          }
+          if (verifyAdminAuth(req)) body.record = recordHealth.report()
+          sendJson(res, 503, body, stoppingHeaders)
           return
         }
         sendJson(res, 503, { error: 'stopping', retryAfterSec: STOPPING_RETRY_AFTER_SEC }, stoppingHeaders)
@@ -221,16 +225,15 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         return
       }
       if (req.method === 'GET' && pathname === '/health') {
-        sendJson(
-          res,
-          200,
-          {
-            ok: true,
-            service: 'sol27-open-runtime',
-            uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
-          },
-          cors
-        )
+        const body: Record<string, unknown> = {
+          ok: true,
+          service: 'sol27-open-runtime',
+          uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+        }
+        // Admin only, and a mirror: the record's state never changes the status. A wrong or missing
+        // token gets the plain answer above, so existing probes keep working.
+        if (verifyAdminAuth(req)) body.record = recordHealth.report()
+        sendJson(res, 200, body, cors)
         return
       }
 

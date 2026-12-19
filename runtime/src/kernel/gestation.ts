@@ -36,7 +36,8 @@ export function isShelteredGestation(agent: GestationSignals | null | undefined)
 
 /** Exact paths a sheltered being still answers in the open runtime (method-specific). */
 export const SHELTERED_ALLOWED_EXACT: ReadonlyArray<{ method: string; path: string }> = [
-  // Liveness only: `/healthz` is constant; unauthenticated `/health` returns ok/service/uptime.
+  // Liveness only: `/healthz` is constant; unauthenticated `/health` returns ok/service/uptime
+  // (the admin bearer adds counts-only record state).
   { method: 'GET', path: '/health' },
   { method: 'GET', path: '/healthz' },
   // Owner room-key and admin-bearer surfaces exposed by runtime/src/brain-service.ts.
