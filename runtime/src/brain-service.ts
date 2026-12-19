@@ -15,8 +15,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { loadEnv, RECORD_DIR } from './kernel/config.ts'
+import { isMainModule, RECORD_DIR } from './kernel/config.ts'
 import { ProviderCircuitBreaker } from './kernel/failover.ts'
 import { drainGitQueues } from './kernel/git-queue.ts'
 import {
@@ -24,6 +23,7 @@ import {
   isShelteredGestation,
   SHELTERED_GESTATION_ERROR,
 } from './kernel/gestation.ts'
+import { HouseError, startSettings } from './kernel/house.ts'
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
@@ -530,8 +530,17 @@ export function stopGraceSecFromEnv(raw: string | undefined): number {
   return (raw ?? '').trim() !== '' && Number.isFinite(n) && n >= 0 ? n : DEFAULT_STOP_GRACE_SEC
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  loadEnv()
+// Not a plain path compare: run through a house's `current` symlink, argv[1] is the link while
+// import.meta.url is the real file. `isMainModule` uses import.meta.main, or real paths before Node 24.2.
+if (isMainModule(import.meta)) {
+  // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from house.json and secrets.env only.
+  try {
+    startSettings(process.argv.slice(2))
+  } catch (err) {
+    if (!(err instanceof HouseError)) throw err
+    console.error(`[sol27-open-runtime] ${err.message}`)
+    process.exit(2)
+  }
   const host = (process.env.SOL27_BRAIN_HOST || '127.0.0.1').trim()
   const port = Number(process.env.SOL27_BRAIN_PORT || process.env.PORT || 2727)
   const recordDir = path.resolve(process.env.SOL27_RECORD_DIR || RECORD_DIR)

@@ -1,0 +1,1064 @@
+/**
+ * A house on a host (`runtime/src/kernel/house.ts`).
+ *
+ * A long-running agent lives on one host for years while new versions of this code are installed
+ * many times. The rule: **an install replaces code and nothing else.** Settings live in three
+ * places, and no installed release folder is ever one of them:
+ *
+ *   - Secrets: `secrets.env` at the house root, mode 0600, written by the keeper by hand.
+ *   - The agent's own switches (rhythm, capabilities, rooms, models): the record, committed.
+ *   - Host facts (port, record path, stop grace, allowed origins, ...): `house.json` at the house
+ *     root, changed one field at a time by `setHouseFact` (`npm run house -- set`).
+ *
+ * Layout:
+ *
+ *   <house>/
+ *     releases/<commit>/   the kit's code, one folder per installed version
+ *     current, previous    symlinks into releases/
+ *     record/              the agent's record by default (house.json may point elsewhere)
+ *     sealed/  keys/       mode 0700
+ *     secrets.env          mode 0600
+ *     house.json
+ *     install-log.jsonl    one JSON line per event on this house
+ *
+ * In a house the process environment carries no settings: `enterHouse` refuses to start if the
+ * environment already holds any name the house owns, and never reads a `.env.local`.
+ *
+ * `ENV_TABLE` below is the one list of every environment name the runtime reads, with its place.
+ * A test reads the runtime sources and fails when a name has no place.
+ *
+ * This module touches the local file system and runs `git` on the local record only.
+ */
+import { execFileSync } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { ADMIN_TOKEN_MIN_LENGTH, getModelSpec, loadEnv, ROOM_KEY_MIN_LENGTH } from './config.ts'
+import { acquireFileLockSync } from './file-lock.ts'
+import { getStudioRoomIds, loadAgentManifest } from './protocol.ts'
+import { isManifestTrackedPath } from './spirit-record.ts'
+
+export const HOUSE_SCHEMA = 'sol27-house/1'
+/** The one name the environment may carry in a house: where the house is. */
+export const HOUSE_ENV = 'SOL27_HOUSE'
+export const HOUSE_FILE = 'house.json'
+export const SECRETS_FILE = 'secrets.env'
+export const INSTALL_LOG_FILE = 'install-log.jsonl'
+export const RELEASES_DIR = 'releases'
+export const CURRENT_LINK = 'current'
+export const PREVIOUS_LINK = 'previous'
+/** Held around every read-change-write of house.json. */
+export const HOUSE_LOCK_FILE = '.house.lock'
+/** How long `set` waits for another `set` to finish. */
+export const HOUSE_LOCK_WAIT_MS = 3_000
+
+/** A refusal about a house. Its message never carries a secret value. */
+export class HouseError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'HouseError'
+  }
+}
+
+// ── The table ────────────────────────────────────────────────────────────────
+
+export type FactKind =
+  | 'host'
+  | 'port'
+  | 'seconds'
+  | 'path'
+  | 'origins'
+  | 'url'
+  | 'word'
+  | 'count'
+  | 'timezone'
+  | 'hours'
+  | 'flag'
+
+export type FactValue = string | number | boolean | string[]
+
+export interface HostFact {
+  /** Field name in `house.json`. */
+  field: string
+  /** Environment name the runtime reads it from. */
+  env: string
+  /** Other environment names the runtime also reads for it (a house refuses these too). */
+  aliases?: readonly string[]
+  kind: FactKind
+  /** Written by `initHouse`; a field with a default may not be removed. */
+  default?: FactValue
+  about: string
+}
+
+export const HOST_FACTS: readonly HostFact[] = Object.freeze([
+  { field: 'host', env: 'SOL27_BRAIN_HOST', kind: 'host', default: '127.0.0.1', about: 'address the brain binds' },
+  {
+    field: 'port',
+    env: 'SOL27_BRAIN_PORT',
+    aliases: ['PORT'],
+    kind: 'port',
+    default: 2727,
+    about: 'port the brain binds',
+  },
+  {
+    field: 'stopGraceSec',
+    env: 'SOL27_STOP_GRACE_SEC',
+    kind: 'seconds',
+    default: 150,
+    about: 'seconds a stopping brain waits for requests in flight (the service stop timeout must be this + 5)',
+  },
+  { field: 'record', env: 'SOL27_RECORD_DIR', kind: 'path', default: 'record', about: "the agent's record" },
+  { field: 'sealed', env: 'SOL27_SEALED_DIR', kind: 'path', default: 'sealed', about: 'sealed people' },
+  { field: 'keys', env: 'SOL27_KEYS_DIR', kind: 'path', default: 'keys', about: 'keys for sealed people' },
+  { field: 'turnReceiptsDir', env: 'SOL27_TURN_RECEIPTS_DIR', kind: 'path', about: 'turn receipts (default: <record>/.cache/receipts)' },
+  { field: 'corsOrigins', env: 'SOL27_CORS_ORIGINS', kind: 'origins', about: "origins allowed by CORS, added to the record's own" },
+  { field: 'localModelUrl', env: 'SOL27_LOCAL_URL', kind: 'url', about: 'local OpenAI-compatible model server' },
+  { field: 'localModel', env: 'SOL27_LOCAL_MODEL', kind: 'word', about: 'model name sent to the local server' },
+  { field: 'publicRateLimit', env: 'SOL27_PUBLIC_RATE_LIMIT', kind: 'count', about: 'public chat calls per address per 10 minutes' },
+  {
+    field: 'publicGlobalRateLimit',
+    env: 'SOL27_PUBLIC_GLOBAL_RATE_LIMIT',
+    kind: 'count',
+    about: 'public chat calls in all per 10 minutes',
+  },
+  { field: 'publicDailyMaxCalls', env: 'SOL27_PUBLIC_DAILY_MAX_CALLS', kind: 'count', about: 'public chat calls per UTC day' },
+  { field: 'publicDailyMaxTokens', env: 'SOL27_PUBLIC_DAILY_MAX_TOKENS', kind: 'count', about: 'public chat tokens per UTC day' },
+  { field: 'timezone', env: 'SOL27_TIMEZONE', kind: 'timezone', about: 'time zone of the warm-hours window' },
+  { field: 'warmHours', env: 'SOL27_WARM_HOURS', kind: 'hours', about: 'warm-hours window, HH-HH' },
+  { field: 'compound', env: 'SOL27_COMPOUND', kind: 'flag', about: 'compound mode (written to the environment as 1 or 0)' },
+  { field: 'instance', env: 'SOL27_INSTANCE', kind: 'word', about: 'instance name stamped on log lines (default: per process)' },
+] satisfies HostFact[])
+
+/** Secret names. `secrets.env` may hold these and nothing else. */
+export const SECRET_NAMES: readonly string[] = Object.freeze([
+  'ANTHROPIC_API_KEY',
+  'GOOGLE_AI_API_KEY',
+  'SOL27_LOCAL_API_KEY',
+  'SOL27_ADMIN_TOKEN',
+  'SOL27_STUDIO_KEY',
+])
+/** Any name with this prefix is a room key, and a secret. */
+export const ROOM_KEY_PREFIX = 'SOL27_ROOM_KEY_'
+
+/** Names the runtime knows that a house does not take from `house.json` or `secrets.env`. */
+export interface NotForAHouse {
+  env: string
+  reason: string
+  /** True when a house refuses to start with this name in the environment. */
+  refusedInHouse?: boolean
+}
+
+export const NOT_FOR_A_HOUSE: readonly NotForAHouse[] = Object.freeze([
+  { env: 'SOL27_STARTER_ROOT', reason: 'birth script only: where the starter validator lives' },
+  { env: 'SOL27_AFFILIATED_HASHES_FILE', reason: 'cohort evaluate and serve scripts only' },
+  { env: 'SOL27_ROOM', reason: 'written into generated cohort MCP configs; no runtime code reads it' },
+  {
+    env: 'SOL27_BUILD',
+    reason: "names the code's build; in a house the release says its own build, so the environment may not",
+    refusedInHouse: true,
+  },
+  { env: 'GIT_AUTHOR_NAME', reason: "git's own identity, read by the cohort scripts only" },
+  { env: 'GIT_AUTHOR_EMAIL', reason: "git's own identity, read by the cohort scripts only" },
+  { env: 'GIT_COMMITTER_NAME', reason: "git's own identity, read by the cohort scripts only" },
+  { env: 'GIT_COMMITTER_EMAIL', reason: "git's own identity, read by the cohort scripts only" },
+])
+
+export type EnvPlace =
+  | { place: 'host-fact'; fact: HostFact }
+  | { place: 'secret' }
+  | { place: 'house-pointer' }
+  | { place: 'not-for-a-house'; reason: string }
+  | { place: null }
+
+/** Where an environment name belongs. `place: null` means nowhere: a name nobody has placed. */
+export function placeOfEnv(name: string): EnvPlace {
+  if (name === HOUSE_ENV) return { place: 'house-pointer' }
+  const fact = HOST_FACTS.find((f) => f.env === name || (f.aliases ?? []).includes(name))
+  if (fact) return { place: 'host-fact', fact }
+  if (isSecretName(name)) return { place: 'secret' }
+  const nfh = NOT_FOR_A_HOUSE.find((n) => n.env === name)
+  if (nfh) return { place: 'not-for-a-house', reason: nfh.reason }
+  return { place: null }
+}
+
+export function isSecretName(name: string): boolean {
+  return SECRET_NAMES.includes(name) || (name.startsWith(ROOM_KEY_PREFIX) && name.length > ROOM_KEY_PREFIX.length)
+}
+
+/** True when a house owns `name`, so the environment of a process in a house may not carry it. */
+export function isHouseOwnedEnv(name: string): boolean {
+  if (name === HOUSE_ENV) return false
+  const p = placeOfEnv(name)
+  if (p.place === 'host-fact' || p.place === 'secret') return true
+  return NOT_FOR_A_HOUSE.some((n) => n.env === name && n.refusedInHouse)
+}
+
+function factByField(field: string): HostFact | undefined {
+  return HOST_FACTS.find((f) => f.field === field)
+}
+
+function factForEnvName(name: string): HostFact | undefined {
+  return HOST_FACTS.find((f) => f.env === name || (f.aliases ?? []).includes(name))
+}
+
+// ── Validation ──────────────────────────────────────────────────────────────
+
+function isValidTimeZoneName(tz: string): boolean {
+  if (!/^[A-Za-z][A-Za-z0-9_+\-]*(?:\/[A-Za-z0-9_+\-]+)*$/.test(tz)) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function isSafeText(v: string): boolean {
+  // No control characters (newline would break the environment and log lines).
+  return !/[\u0000-\u001f\u007f]/.test(v)
+}
+
+/**
+ * A URL in house.json may carry no credentials: no user or password, no query string, no fragment.
+ * house.json is readable by others and each change is copied into install-log.jsonl.
+ */
+function urlProblem(name: string, value: unknown): string | null {
+  const plain = `${name} must be an http or https URL`
+  if (typeof value !== 'string' || !/^https?:\/\/[^\s,]+$/.test(value)) return plain
+  let u: URL
+  try {
+    u = new URL(value)
+  } catch {
+    return plain
+  }
+  if (u.username || u.password || value.includes('@') || value.includes('?') || value.includes('#')) {
+    return (
+      `${name} may not carry a user, password, query string or fragment; ` +
+      'a key for the local model belongs in secrets.env as SOL27_LOCAL_API_KEY'
+    )
+  }
+  return null
+}
+
+/** Why `value` is not a good value for `fact`, or null when it is. Never echoes the value. */
+export function factProblem(fact: HostFact, value: unknown): string | null {
+  const name = fact.field
+  switch (fact.kind) {
+    case 'host':
+      return typeof value === 'string' && /^[A-Za-z0-9.:\-\[\]]{1,253}$/.test(value)
+        ? null
+        : `${name} must be a host name or address`
+    case 'port':
+      return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65535
+        ? null
+        : `${name} must be a whole number from 1 to 65535`
+    case 'seconds':
+      return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 86_400
+        ? null
+        : `${name} must be a whole number of seconds from 0 to 86400`
+    case 'count':
+      return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 1_000_000_000
+        ? null
+        : `${name} must be a whole number of at least 1`
+    case 'path':
+      // A URL is not a path (and could carry a user and password into house.json).
+      return typeof value === 'string' && value.trim() !== '' && value === value.trim() && isSafeText(value) && !value.includes('://')
+        ? null
+        : `${name} must be a path (absolute, or relative to the house), not a URL`
+    case 'origins':
+      if (!Array.isArray(value) || value.length === 0) return `${name} must be a non-empty list of origins`
+      for (const o of value) {
+        if (typeof o !== 'string' || !(o === '*' || /^https?:\/\/[A-Za-z0-9.\-]+(?::\d{1,5})?$/.test(o))) {
+          return `${name} must hold origins such as https://example.org (scheme, host and optional port only), or *`
+        }
+      }
+      return null
+    case 'url':
+      return urlProblem(name, value)
+    case 'word':
+      // No @: a word may not take the user@host shape of a credential.
+      return typeof value === 'string' && /^[A-Za-z0-9._:\/+\-]{1,200}$/.test(value)
+        ? null
+        : `${name} must be one word (letters, digits and . _ : / + -)`
+    case 'timezone':
+      return typeof value === 'string' && isValidTimeZoneName(value)
+        ? null
+        : `${name} must be an IANA time zone name such as UTC or Europe/Paris`
+    case 'hours': {
+      const m = typeof value === 'string' ? value.match(/^(\d{1,2})-(\d{1,2})$/) : null
+      return m && Number(m[1]) <= 24 && Number(m[2]) <= 24 ? null : `${name} must be HH-HH, such as 09-20`
+    }
+    case 'flag':
+      return typeof value === 'boolean' ? null : `${name} must be true or false`
+  }
+}
+
+/** Parse a value typed on the command line for `fact`. Throws a HouseError that never echoes it. */
+export function parseFactValue(fact: HostFact, raw: string): FactValue {
+  let value: FactValue
+  switch (fact.kind) {
+    case 'port':
+    case 'seconds':
+    case 'count':
+      value = /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN
+      break
+    case 'flag':
+      if (/^(true|1|on|yes)$/i.test(raw.trim())) value = true
+      else if (/^(false|0|off|no)$/i.test(raw.trim())) value = false
+      else value = raw
+      break
+    case 'origins':
+      value = raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      break
+    default:
+      value = raw.trim()
+  }
+  const problem = factProblem(fact, value)
+  if (problem) throw new HouseError(problem)
+  return value
+}
+
+/** The environment string the runtime reads for `fact`. */
+function factToEnv(fact: HostFact, value: FactValue, houseDir: string): string {
+  switch (fact.kind) {
+    case 'path':
+      return path.resolve(houseDir, value as string)
+    case 'origins':
+      return (value as string[]).join(',')
+    case 'flag':
+      return value ? '1' : '0'
+    default:
+      return String(value)
+  }
+}
+
+// ── house.json ──────────────────────────────────────────────────────────────
+
+export type HouseFacts = Record<string, FactValue>
+
+export interface HouseView {
+  dir: string
+  schema: string
+  /** Fields set in `house.json` (as written). */
+  facts: HouseFacts
+  /** Absolute paths of the path facts that are set. */
+  paths: { record: string; sealed: string; keys: string; turnReceiptsDir: string | null }
+  /** Where `current` and `previous` point (absolute), or null when absent. */
+  current: string | null
+  previous: string | null
+}
+
+function houseJsonPath(houseDir: string): string {
+  return path.join(houseDir, HOUSE_FILE)
+}
+
+function secretsPath(houseDir: string): string {
+  return path.join(houseDir, SECRETS_FILE)
+}
+
+/** Check a parsed `house.json`; return the facts or throw a HouseError. Never echoes a value. */
+export function validateHouseJson(raw: unknown, houseDir: string): HouseFacts {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new HouseError(`${HOUSE_FILE} must hold a JSON object`)
+  const obj = raw as Record<string, unknown>
+  if (obj.schema !== HOUSE_SCHEMA) throw new HouseError(`${HOUSE_FILE} must say "schema": "${HOUSE_SCHEMA}"`)
+  const facts: HouseFacts = {}
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === 'schema') continue
+    const fact = factByField(key)
+    if (!fact) throw new HouseError(unknownFieldMessage(key))
+    const problem = factProblem(fact, value)
+    if (problem) throw new HouseError(`${HOUSE_FILE}: ${problem}`)
+    facts[key] = value as FactValue
+  }
+  for (const fact of HOST_FACTS) {
+    if (fact.default !== undefined && facts[fact.field] === undefined) {
+      throw new HouseError(`${HOUSE_FILE} is missing "${fact.field}"`)
+    }
+  }
+  checkPathsOutsideReleases(houseDir, facts)
+  return facts
+}
+
+/** True when `key` names a secret, as written or in camelCase (`adminToken`), or looks like one. */
+function looksLikeSecret(key: string): boolean {
+  const snake = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase()
+  return (
+    isSecretName(key) ||
+    isSecretName(snake) ||
+    isSecretName(`SOL27_${snake}`) ||
+    /(key|token|secret|password)/i.test(key)
+  )
+}
+
+function unknownFieldMessage(key: string): string {
+  if (looksLikeSecret(key)) {
+    return `"${key}" is a secret: it belongs in ${SECRETS_FILE} (mode 0600), never in ${HOUSE_FILE}`
+  }
+  const byEnv = factForEnvName(key)
+  if (byEnv) return `"${key}" is not a field of ${HOUSE_FILE}; the field for it is "${byEnv.field}"`
+  return `"${key}" is not a field of ${HOUSE_FILE} (fields: ${HOST_FACTS.map((f) => f.field).join(', ')})`
+}
+
+/**
+ * The separations a house promises, checked on lexical and real paths (through symlinks, including
+ * a path that does not exist yet below a symlink): no path fact inside `releases/`, `current` or
+ * `previous` (nor holding one of them); `keys` outside `record` and `sealed`; `record` and `sealed`
+ * not inside each other.
+ */
+function checkPathsOutsideReleases(houseDir: string, facts: HouseFacts): void {
+  const absHouse = path.resolve(houseDir)
+  const forms = (p: string) => [...new Set([p, realThroughAncestors(p)])]
+  const codeDirs = [RELEASES_DIR, CURRENT_LINK, PREVIOUS_LINK].map((d) => ({
+    name: d,
+    forms: forms(path.join(absHouse, d)),
+  }))
+  const at: Record<string, string[]> = {}
+  for (const fact of HOST_FACTS) {
+    if (fact.kind !== 'path' || facts[fact.field] === undefined) continue
+    const mine = forms(path.resolve(absHouse, facts[fact.field] as string))
+    at[fact.field] = mine
+    for (const code of codeDirs) {
+      if (mine.some((p) => code.forms.some((c) => isInside(p, c)))) {
+        throw new HouseError(`${HOUSE_FILE}: ${fact.field} may not point into the code (${code.name}/); code folders hold no settings`)
+      }
+      if (mine.some((p) => code.forms.some((c) => isInside(c, p)))) {
+        throw new HouseError(`${HOUSE_FILE}: ${fact.field} may not hold the code (${code.name}/)`)
+      }
+    }
+  }
+  const apart = (a: string, b: string) =>
+    !at[a] || !at[b] || !at[a].some((x) => at[b].some((y) => isInside(x, y) || isInside(y, x)))
+  for (const [a, b] of [
+    ['keys', 'record'],
+    ['keys', 'sealed'],
+    ['record', 'sealed'],
+  ]) {
+    if (!apart(a, b)) throw new HouseError(`${HOUSE_FILE}: ${a} and ${b} must not be the same folder or inside each other`)
+  }
+}
+
+/** True when `child` is `parent` or below it. A name such as `..archive` is below, not outside. */
+export function isInside(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child)
+  if (rel === '') return true
+  if (path.isAbsolute(rel)) return false
+  return !(rel === '..' || rel.startsWith(`..${path.sep}`))
+}
+
+/**
+ * The real path of `p`, resolved through the real path of its nearest existing ancestor, so a path
+ * that does not exist yet below a symlink still lands where the symlink points. A dangling symlink
+ * on the way is followed by its target.
+ */
+export function realThroughAncestors(p: string): string {
+  let cur = path.resolve(p)
+  const tail: string[] = []
+  // Only symlink hops are counted (a loop of links must end); climbing to a parent always ends at the root.
+  for (let links = 0; links < 64; ) {
+    try {
+      return path.join(fs.realpathSync(cur), ...tail)
+    } catch {
+      // not there (or a dangling link): look closer
+    }
+    try {
+      if (fs.lstatSync(cur).isSymbolicLink()) {
+        cur = path.resolve(path.dirname(cur), fs.readlinkSync(cur))
+        links += 1
+        continue
+      }
+    } catch {
+      // does not exist at all
+    }
+    const parent = path.dirname(cur)
+    if (parent === cur) break
+    tail.unshift(path.basename(cur))
+    cur = parent
+  }
+  return path.join(cur, ...tail)
+}
+
+function readLinkTarget(houseDir: string, name: string): string | null {
+  const p = path.join(houseDir, name)
+  let st: fs.Stats
+  try {
+    st = fs.lstatSync(p)
+  } catch {
+    return null
+  }
+  if (!st.isSymbolicLink()) throw new HouseError(`${name} must be a symlink into ${RELEASES_DIR}/`)
+  return path.resolve(houseDir, fs.readlinkSync(p))
+}
+
+/** Read and check `house.json`; resolve paths and the two code links. */
+export function readHouse(houseDir: string): HouseView {
+  const dir = path.resolve(houseDir)
+  const file = houseJsonPath(dir)
+  if (!fs.existsSync(file)) throw new HouseError(`No house at ${dir} (no ${HOUSE_FILE}); run: npm run house -- init --house=${dir}`)
+  let raw: unknown
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    throw new HouseError(`${HOUSE_FILE} is not valid JSON`)
+  }
+  const facts = validateHouseJson(raw, dir)
+  const at = (field: string) => (facts[field] === undefined ? null : path.resolve(dir, facts[field] as string))
+  return {
+    dir,
+    schema: HOUSE_SCHEMA,
+    facts,
+    paths: {
+      record: at('record') as string,
+      sealed: at('sealed') as string,
+      keys: at('keys') as string,
+      turnReceiptsDir: at('turnReceiptsDir'),
+    },
+    current: readLinkTarget(dir, CURRENT_LINK),
+    previous: readLinkTarget(dir, PREVIOUS_LINK),
+  }
+}
+
+function serializeHouse(obj: Record<string, unknown>): string {
+  return `${JSON.stringify(obj, null, 2)}\n`
+}
+
+/** Write `file` through a temporary file in the same folder and a rename. */
+function writeFileAtomic(file: string, data: string, mode: number): void {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`)
+  const fd = fs.openSync(tmp, 'wx', mode)
+  try {
+    fs.writeFileSync(fd, data) // writes it all (loops on short writes)
+    fs.fsyncSync(fd)
+  } finally {
+    fs.closeSync(fd)
+  }
+  try {
+    fs.renameSync(tmp, file)
+  } catch (err) {
+    fs.rmSync(tmp, { force: true })
+    throw err
+  }
+}
+
+export interface HouseLogEntry {
+  event: string
+  at: string
+  [k: string]: unknown
+}
+
+/** Append one event line to `install-log.jsonl` (stamped with `at` when not given). */
+export function appendHouseLog(houseDir: string, entry: { event: string; [k: string]: unknown }): HouseLogEntry {
+  const line: HouseLogEntry = { ...entry, at: typeof entry.at === 'string' ? entry.at : new Date().toISOString() }
+  fs.appendFileSync(path.join(houseDir, INSTALL_LOG_FILE), `${JSON.stringify(line)}\n`, { encoding: 'utf8', mode: 0o644 })
+  return line
+}
+
+export interface InitHouseOptions {
+  /** Record path written into house.json (absolute, or relative to the house). Default `record`. */
+  record?: string
+}
+
+export interface InitHouseResult {
+  dir: string
+  created: string[]
+}
+
+/**
+ * Lay out a new house. Refuses a folder that already holds a house (or any of its files).
+ * Never creates, moves or writes a record.
+ */
+export function initHouse(houseDir: string, opts: InitHouseOptions = {}): InitHouseResult {
+  const dir = path.resolve(houseDir)
+  const owned = [HOUSE_FILE, SECRETS_FILE, INSTALL_LOG_FILE, RELEASES_DIR, CURRENT_LINK, PREVIOUS_LINK, 'sealed', 'keys']
+  const found = owned.filter((name) => {
+    try {
+      fs.lstatSync(path.join(dir, name))
+      return true
+    } catch {
+      return false
+    }
+  })
+  if (found.length > 0) {
+    throw new HouseError(`${dir} already holds a house (found: ${found.join(', ')}); init refuses to run twice`)
+  }
+  const facts: Record<string, unknown> = { schema: HOUSE_SCHEMA }
+  for (const fact of HOST_FACTS) if (fact.default !== undefined) facts[fact.field] = fact.default
+  if (opts.record !== undefined) {
+    const recordFact = factByField('record') as HostFact
+    const problem = factProblem(recordFact, opts.record)
+    if (problem) throw new HouseError(problem)
+    facts.record = opts.record
+  }
+  // Check before anything is written.
+  validateHouseJson(facts, dir)
+
+  fs.mkdirSync(dir, { recursive: true })
+  const created: string[] = []
+  fs.mkdirSync(path.join(dir, RELEASES_DIR), { mode: 0o755 })
+  created.push(`${RELEASES_DIR}/`)
+  for (const sub of ['sealed', 'keys']) {
+    const p = path.join(dir, sub)
+    fs.mkdirSync(p, { mode: 0o700 })
+    fs.chmodSync(p, 0o700)
+    created.push(`${sub}/`)
+  }
+  const secretsFd = fs.openSync(secretsPath(dir), 'wx', 0o600)
+  fs.closeSync(secretsFd)
+  fs.chmodSync(secretsPath(dir), 0o600)
+  created.push(SECRETS_FILE)
+  writeFileAtomic(houseJsonPath(dir), serializeHouse(facts), 0o644)
+  created.push(HOUSE_FILE)
+  fs.closeSync(fs.openSync(path.join(dir, INSTALL_LOG_FILE), 'wx', 0o644))
+  created.push(INSTALL_LOG_FILE)
+  return { dir, created }
+}
+
+export interface SetHouseFactResult {
+  field: string
+  old: FactValue | null
+  new: FactValue | null
+  log: HouseLogEntry
+}
+
+/**
+ * Change one host fact: validate, write `house.json` through a temporary file and a rename, then
+ * append one `setting` line to `install-log.jsonl`. `value` null removes a field that has no default.
+ * `value` may be a string from a command line (parsed for the field) or an already typed value.
+ */
+export function setHouseFact(houseDir: string, field: string, value: FactValue | null, by: string): SetHouseFactResult {
+  const dir = path.resolve(houseDir)
+  const who = typeof by === 'string' ? by.trim() : ''
+  if (!who) throw new HouseError('set requires who is making the change (--by=<name>)')
+  if (!isSafeText(who) || who.length > 200) throw new HouseError('--by must be one line of at most 200 characters')
+  const fact = factByField(field)
+  if (!fact) throw new HouseError(unknownFieldMessage(field))
+  readHouse(dir) // a house must be there before its lock is taken
+  // The name is written to install-log.jsonl, which others can read.
+  if (holdsASecretValue(dir, who)) throw new HouseError(`--by holds a value from ${SECRETS_FILE}; give a name`)
+  const lock = acquireFileLockSync(path.join(dir, HOUSE_LOCK_FILE), HOUSE_LOCK_WAIT_MS)
+  if (!lock) {
+    throw new HouseError(`another change to ${HOUSE_FILE} is in progress (${HOUSE_LOCK_FILE} is held); nothing was changed, try again`)
+  }
+  try {
+    return setHouseFactLocked(dir, fact, field, value, who)
+  } finally {
+    lock.release()
+  }
+}
+
+function setHouseFactLocked(dir: string, fact: HostFact, field: string, value: FactValue | null, who: string): SetHouseFactResult {
+  const current = readHouse(dir)
+  const raw = JSON.parse(fs.readFileSync(houseJsonPath(dir), 'utf8')) as Record<string, unknown>
+  const old = (raw[field] as FactValue | undefined) ?? null
+  let next: FactValue | null
+  if (value === null) {
+    if (fact.default !== undefined) throw new HouseError(`${field} may not be removed; set another value instead`)
+    next = null
+  } else if (typeof value === 'string') {
+    next = parseFactValue(fact, value)
+  } else {
+    const problem = factProblem(fact, value)
+    if (problem) throw new HouseError(problem)
+    next = value
+  }
+  // Keep key order and every other value as it was; change exactly one field.
+  const out: Record<string, unknown> = {}
+  let placed = false
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === field) {
+      placed = true
+      if (next !== null) out[k] = next
+    } else {
+      out[k] = v
+    }
+  }
+  if (!placed && next !== null) out[field] = next
+  validateHouseJson(out, current.dir)
+  if (next !== null && holdsASecretValue(dir, next)) {
+    throw new HouseError(`the value for ${field} holds a value from ${SECRETS_FILE}; secrets never go in ${HOUSE_FILE}`)
+  }
+  writeFileAtomic(houseJsonPath(dir), serializeHouse(out), 0o644)
+  // The log line follows the change it records; if it cannot be written, say so plainly.
+  let log: HouseLogEntry
+  try {
+    log = appendHouseLog(dir, { event: 'setting', field, old, new: next, by: who })
+  } catch {
+    throw new HouseError(`${field} WAS changed in ${HOUSE_FILE}, but its line in ${INSTALL_LOG_FILE} could not be written; add it by hand`)
+  }
+  return { field, old, new: next, log }
+}
+
+/** True when `value` contains any secret value (8 characters or more) present in secrets.env. */
+function holdsASecretValue(houseDir: string, value: FactValue): boolean {
+  let secrets: Map<string, string>
+  try {
+    secrets = readSecrets(houseDir)
+  } catch {
+    // Unreadable: the value cannot be checked, so nothing is written.
+    throw new HouseError(`${SECRETS_FILE} cannot be read, so the value cannot be checked against it; nothing was changed. Mend ${SECRETS_FILE} first`)
+  }
+  const text = Array.isArray(value) ? value.join('\n') : String(value)
+  for (const v of secrets.values()) if (v.length >= 8 && text.includes(v)) return true
+  return false
+}
+
+// ── secrets.env ─────────────────────────────────────────────────────────────
+
+/**
+ * Parse `secrets.env`. Refuses a file group or others can read (`chmod 600`), a host-fact name,
+ * and any name that is not a secret. Errors name lines and names, never values.
+ */
+export function readSecrets(houseDir: string): Map<string, string> {
+  const file = secretsPath(path.resolve(houseDir))
+  let st: fs.Stats
+  try {
+    st = fs.statSync(file)
+  } catch {
+    throw new HouseError(`No ${SECRETS_FILE} in the house; create it empty with mode 0600`)
+  }
+  if (!st.isFile()) throw new HouseError(`${SECRETS_FILE} must be a file`)
+  if ((st.mode & 0o077) !== 0) {
+    throw new HouseError(
+      `${SECRETS_FILE} can be read or written by group or others (mode ${(st.mode & 0o777).toString(8)}); run: chmod 600 ${file}`
+    )
+  }
+  const out = new Map<string, string>()
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/)
+  lines.forEach((line, i) => {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) return
+    const where = `${SECRETS_FILE} line ${i + 1}`
+    const eq = trimmed.indexOf('=')
+    if (eq < 1) throw new HouseError(`${where}: expected NAME=value`)
+    const name = trimmed.slice(0, eq).trim()
+    if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw new HouseError(`${where}: a name is upper-case letters, digits and _`)
+    const fact = factForEnvName(name)
+    if (fact) throw new HouseError(`${where}: ${name} is a host fact: it belongs in ${HOUSE_FILE} as "${fact.field}"`)
+    if (!isSecretName(name)) {
+      throw new HouseError(
+        `${where}: ${name} is not a secret this runtime reads (secrets: ${SECRET_NAMES.join(', ')}, ${ROOM_KEY_PREFIX}<ROOM>)`
+      )
+    }
+    if (out.has(name)) throw new HouseError(`${where}: ${name} is given twice`)
+    let val = trimmed.slice(eq + 1).trim()
+    if (val.length >= 2 && ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))) {
+      val = val.slice(1, -1)
+    }
+    out.set(name, val)
+  })
+  return out
+}
+
+export interface SecretNeed {
+  /** The secret to set. */
+  name: string
+  /** Any one of these present satisfies the need. */
+  anyOf: string[]
+  why: string
+}
+
+/**
+ * The secrets this agent needs, from the record's chosen models and rooms: a provider key for each
+ * model a room uses, and a key for each private room (or the admin token, which opens every room).
+ */
+export function requiredSecretNames(recordDir: string): SecretNeed[] {
+  const agent = loadAgentManifest(recordDir)
+  const needs: SecretNeed[] = []
+  const seen = new Set<string>()
+  const providerKey: Record<string, string | null> = {
+    anthropic: 'ANTHROPIC_API_KEY',
+    google: 'GOOGLE_AI_API_KEY',
+    'openai-compat': null,
+  }
+  const models: Array<[string, string]> = [
+    ['defaultModel', agent.defaultModel],
+    ['chamberModel', agent.chamberModel],
+    ['publicChatModel', agent.publicChatModel],
+  ]
+  for (const [which, id] of models) {
+    if (!id) continue
+    let provider: string
+    try {
+      provider = getModelSpec(id).provider
+    } catch {
+      continue
+    }
+    const key = providerKey[provider]
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    needs.push({ name: key, anyOf: [key], why: `the record's ${which} (${id})` })
+  }
+  for (const room of getStudioRoomIds(agent)) {
+    const key = `${ROOM_KEY_PREFIX}${room.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const anyOf = room === 'studio' ? [key, 'SOL27_STUDIO_KEY', 'SOL27_ADMIN_TOKEN'] : [key, 'SOL27_ADMIN_TOKEN']
+    needs.push({ name: key, anyOf, why: `the private room "${room}"` })
+  }
+  return needs
+}
+
+/** Needs from `requiredSecretNames` that nothing in `secrets.env` satisfies. */
+export function missingSecrets(houseDir: string): SecretNeed[] {
+  const house = readHouse(houseDir)
+  const present = readSecrets(house.dir)
+  const usable = (name: string) => present.has(name) && secretUsable(name, present.get(name) as string)
+  return requiredSecretNames(house.paths.record).filter((need) => !need.anyOf.some(usable))
+}
+
+/** The shortest value the doors accept for `name` (1 for a provider key). */
+export function secretMinLength(name: string): number {
+  if (name === 'SOL27_ADMIN_TOKEN') return ADMIN_TOKEN_MIN_LENGTH
+  if (name === 'SOL27_STUDIO_KEY' || name.startsWith(ROOM_KEY_PREFIX)) return ROOM_KEY_MIN_LENGTH
+  return 1
+}
+
+/** Whether the doors would accept `value` for `name` (trimmed, as they read it). */
+export function secretUsable(name: string, value: string): boolean {
+  return value.trim().length >= secretMinLength(name)
+}
+
+// ── Entering a house ────────────────────────────────────────────────────────
+
+export interface EnteredHouse {
+  house: HouseView
+  /** Names set from house.json and secrets.env (names only). */
+  set: string[]
+}
+
+/**
+ * Run this process inside a house: refuse if the environment already carries any name the house
+ * owns (listing names, never values), then set `process.env` from `house.json` and `secrets.env`.
+ * No `.env.local` is read.
+ */
+export function enterHouse(houseDir: string, env: NodeJS.ProcessEnv = process.env): EnteredHouse {
+  const dir = path.resolve(houseDir)
+  const carried = Object.keys(env)
+    .filter((name) => isHouseOwnedEnv(name))
+    .sort()
+  if (carried.length > 0) {
+    throw new HouseError(
+      `Refusing to start in the house at ${dir}: the environment carries ${carried.join(', ')}. ` +
+        `In a house the environment carries no settings: host facts go in ${HOUSE_FILE}, secrets in ${SECRETS_FILE}. ` +
+        'Remove them from the service file or shell.'
+    )
+  }
+  const pointer = env[HOUSE_ENV]
+  if (pointer && path.resolve(pointer) !== dir) {
+    throw new HouseError(`${HOUSE_ENV} names another house than --house; give one`)
+  }
+  const house = readHouse(dir)
+  const secrets = readSecrets(dir)
+  const set: string[] = []
+  for (const fact of HOST_FACTS) {
+    const value = house.facts[fact.field]
+    if (value === undefined) continue
+    env[fact.env] = factToEnv(fact, value, dir)
+    set.push(fact.env)
+  }
+  for (const [name, value] of secrets) {
+    env[name] = value
+    set.push(name)
+  }
+  env[HOUSE_ENV] = dir
+  return { house, set }
+}
+
+/** The house this process was asked to run in: `--house=<dir>` (or `--house <dir>`), else `SOL27_HOUSE`. */
+export function houseDirFromArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): string | null {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a.startsWith('--house=')) {
+      const v = a.slice('--house='.length).trim()
+      if (!v) throw new HouseError('--house needs a folder')
+      return path.resolve(v)
+    }
+    if (a === '--house') {
+      const v = (argv[i + 1] ?? '').trim()
+      if (!v || v.startsWith('--')) throw new HouseError('--house needs a folder')
+      return path.resolve(v)
+    }
+  }
+  const fromEnv = (env[HOUSE_ENV] ?? '').trim()
+  return fromEnv ? path.resolve(fromEnv) : null
+}
+
+/** `argv` without `--house=<dir>` / `--house <dir>`, for a command that reads positional words. */
+export function withoutHouseArgs(argv: readonly string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith('--house=')) continue
+    if (argv[i] === '--house') {
+      i++
+      continue
+    }
+    out.push(argv[i])
+  }
+  return out
+}
+
+/**
+ * Why the record at `recordDir` cannot be run from, or null when it can: the folder must exist and
+ * hold a readable `agent.json`. Without this, a mistyped path or an unmounted volume would start a
+ * default agent and write a private turn into the wrong place.
+ */
+export function recordProblem(recordDir: string): string | null {
+  let st: fs.Stats
+  try {
+    st = fs.statSync(recordDir)
+  } catch {
+    return `no record at ${recordDir} (the folder is not there; is the path right and the volume mounted?)`
+  }
+  if (!st.isDirectory()) return `the record path ${recordDir} is not a folder`
+  const manifest = path.join(recordDir, 'agent.json')
+  let text: string
+  try {
+    text = fs.readFileSync(manifest, 'utf8')
+  } catch {
+    return `no readable agent.json in the record at ${recordDir}`
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
+  } catch {
+    return `agent.json in the record at ${recordDir} is not a JSON object`
+  }
+  return null
+}
+
+/** Command-line flags that would point a process in a house at another record. */
+export const HOUSE_PATH_FLAGS: readonly string[] = Object.freeze(['--record', '--sealed', '--keys'])
+
+export type StartSettings = { mode: 'house'; house: HouseView; set: string[] } | { mode: 'plain' }
+
+/**
+ * What every entry point calls once at start-up, in place of `loadEnv()`. In a house (`--house` or
+ * `SOL27_HOUSE`): enter it, read no `.env.local`, and refuse unless the record is there
+ * (`recordProblem`; `requireRecord: false` skips that, for a command that does not run the agent).
+ * Otherwise: `loadEnv()` as before, unless `dotenv: false` (for a script that never read `.env.local`).
+ */
+export function startSettings(
+  argv: readonly string[] = process.argv.slice(2),
+  opts: { dotenv?: boolean; requireRecord?: boolean } = {}
+): StartSettings {
+  const dir = houseDirFromArgs(argv)
+  if (dir) {
+    const flags = argv.filter((a) => HOUSE_PATH_FLAGS.some((f) => a === f || a.startsWith(`${f}=`)))
+    if (flags.length > 0) {
+      const names = [...new Set(flags.map((a) => a.split('=')[0]))].join(', ')
+      throw new HouseError(
+        `Refusing ${names} in a house: the house's record, sealed and keys folders are in ${HOUSE_FILE} ` +
+          '(change them with npm run house -- set); this house\'s keys are not used on another record'
+      )
+    }
+    const house = readHouse(dir)
+    if (opts.requireRecord !== false) {
+      const problem = recordProblem(house.paths.record)
+      if (problem) throw new HouseError(`Refusing to start in the house at ${house.dir}: ${problem}`)
+    }
+    const entered = enterHouse(dir)
+    // Checked again on the settings actually entered (a `set record` may have landed in between).
+    if (opts.requireRecord !== false) {
+      const problem = recordProblem(entered.house.paths.record)
+      if (problem) throw new HouseError(`Refusing to start in the house at ${entered.house.dir}: ${problem}`)
+    }
+    return { mode: 'house', house: entered.house, set: entered.set }
+  }
+  if (opts.dotenv !== false) loadEnv()
+  return { mode: 'plain' }
+}
+
+// ── Fingerprint ─────────────────────────────────────────────────────────────
+
+export interface HouseFingerprint {
+  houseJson: string
+  secrets: string | null
+  recordHead: string | null
+  /**
+   * Uncommitted record files that the record format hashes (`isManifestTrackedPath`), plus a changed
+   * `MANIFEST.json`; untracked files count. Run-time files (`.cache/`, ...) do not. Null when the
+   * record is not a Git repository or git could not answer.
+   */
+  recordUncommitted: number | null
+}
+
+function sha256File(file: string): string | null {
+  try {
+    return createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+  } catch {
+    return null
+  }
+}
+
+function gitIn(dir: string, args: string[]): string | null {
+  try {
+    return execFileSync('git', ['-C', dir, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    })
+  } catch {
+    return null
+  }
+}
+
+/**
+ * What an install must not change: the two settings files and the record. Independent of
+ * `releases/`, `current` and `previous`.
+ */
+export function houseFingerprint(houseDir: string): HouseFingerprint {
+  const house = readHouse(houseDir)
+  const recordDir = house.paths.record
+  const isRepo = fs.existsSync(path.join(recordDir, '.git'))
+  const head = isRepo ? gitIn(recordDir, ['rev-parse', 'HEAD']) : null
+  // As the record health mirror counts them (record-health.ts readGitFacts): -z, no renames.
+  const status = isRepo ? gitIn(recordDir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']) : null
+  let uncommitted: number | null = null
+  if (status !== null) {
+    uncommitted = 0
+    for (const item of status.split('\0')) {
+      if (item.length < 4) continue
+      const rel = item.slice(3)
+      if (isManifestTrackedPath(rel) || rel === 'MANIFEST.json') uncommitted++
+    }
+  }
+  return {
+    houseJson: sha256File(houseJsonPath(house.dir)) as string,
+    secrets: sha256File(secretsPath(house.dir)),
+    recordHead: head ? head.trim() : null,
+    recordUncommitted: uncommitted,
+  }
+}
+
+// ── Service file ────────────────────────────────────────────────────────────
+
+/**
+ * A systemd unit for the brain of this house. It carries one fact, the house path; everything else
+ * the brain reads from the house. Nothing is installed.
+ */
+export function systemdUnit(houseDir: string): string {
+  const house = readHouse(houseDir)
+  if (!/^\/[A-Za-z0-9._\/\-]+$/.test(house.dir)) {
+    throw new HouseError('the house path must be absolute and use only letters, digits and . _ / - for a service file')
+  }
+  const grace = Number(house.facts.stopGraceSec)
+  return [
+    '[Unit]',
+    `Description=sol27 brain for the house at ${house.dir}`,
+    'After=network.target',
+    '',
+    '[Service]',
+    'Type=simple',
+    `WorkingDirectory=${house.dir}`,
+    `ExecStart=/usr/bin/env node ${house.dir}/${CURRENT_LINK}/runtime/src/brain-service.ts --house=${house.dir}`,
+    'Restart=on-failure',
+    'KillSignal=SIGTERM',
+    `TimeoutStopSec=${grace + 5}`,
+    '',
+    '[Install]',
+    'WantedBy=multi-user.target',
+    '',
+  ].join('\n')
+}

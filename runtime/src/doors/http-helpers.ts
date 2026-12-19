@@ -10,6 +10,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import type http from 'node:http'
 import path from 'node:path'
+import { ADMIN_TOKEN_MIN_LENGTH, ROOM_KEY_MIN_LENGTH } from '../kernel/config.ts'
 import {
   getStudioRoomIds,
   isSafeSlug,
@@ -32,7 +33,7 @@ export function extractBearer(req: http.IncomingMessage): string {
 
 export function verifyAdminAuth(req: http.IncomingMessage): boolean {
   const adminTok = (process.env.SOL27_ADMIN_TOKEN || '').trim()
-  if (!adminTok || adminTok.length < 16) return false
+  if (!adminTok || adminTok.length < ADMIN_TOKEN_MIN_LENGTH) return false
   return timingSafeEq(extractBearer(req), adminTok)
 }
 
@@ -45,7 +46,7 @@ export function verifyRoomAuth(room: string, req: http.IncomingMessage, agent?: 
   const dynamicKeyName = `SOL27_ROOM_KEY_${cleanRoom.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`
   const dynamicExpected = (process.env[dynamicKeyName] || '').trim()
   const studioFallback = cleanRoom === 'studio' ? (process.env.SOL27_STUDIO_KEY || '').trim() : ''
-  const candidates = [dynamicExpected, studioFallback].filter((k) => k.length >= 8)
+  const candidates = [dynamicExpected, studioFallback].filter((k) => k.length >= ROOM_KEY_MIN_LENGTH)
   if (candidates.length === 0) return false
   const token = extractBearer(req)
   if (!token) return false

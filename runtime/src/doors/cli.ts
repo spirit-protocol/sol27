@@ -7,8 +7,8 @@
  */
 import path from 'node:path'
 import readline from 'node:readline'
-import { fileURLToPath } from 'node:url'
-import { loadEnv, RECORD_DIR } from '../kernel/config.ts'
+import { isMainModule, RECORD_DIR } from '../kernel/config.ts'
+import { HouseError, startSettings } from '../kernel/house.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent } from '../kernel/protocol.ts'
 import { runTurn } from '../kernel/turn.ts'
@@ -32,8 +32,9 @@ export function resolveCliRoom(argv: string[], recordDir = RECORD_DIR): string {
 }
 
 async function main() {
-  loadEnv()
   const argv = process.argv.slice(2)
+  // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from the house; no `.env.local`.
+  startSettings(argv)
   const recordDir = path.resolve(parseArg(argv, '--record', process.env.SOL27_RECORD_DIR || RECORD_DIR))
   const room = resolveCliRoom(argv, recordDir)
   const modelId = parseArg(argv, '--model', '').trim() || undefined
@@ -75,9 +76,9 @@ async function main() {
   promptNext()
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta)) {
   main().catch((err) => {
     console.error(err instanceof Error ? err.message : String(err))
-    process.exit(1)
+    process.exit(err instanceof HouseError ? 2 : 1)
   })
 }

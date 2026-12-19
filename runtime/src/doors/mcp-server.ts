@@ -10,9 +10,9 @@
  */
 import path from 'node:path'
 import readline from 'node:readline'
-import { fileURLToPath } from 'node:url'
-import { loadEnv, RECORD_DIR, type RoomId } from '../kernel/config.ts'
+import { isMainModule, RECORD_DIR, type RoomId } from '../kernel/config.ts'
 import { isShelteredGestation, SHELTERED_GESTATION_ERROR } from '../kernel/gestation.ts'
+import { HouseError, startSettings } from '../kernel/house.ts'
 import { scopedRecall, type Shelf } from '../kernel/index.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from '../kernel/passport.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../kernel/protocol.ts'
@@ -193,8 +193,15 @@ export async function handleMcpRequest(
   return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown method: ${req.method}` } }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  loadEnv()
+if (isMainModule(import.meta)) {
+  // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from the house; no `.env.local`.
+  try {
+    startSettings(process.argv.slice(2))
+  } catch (err) {
+    if (!(err instanceof HouseError)) throw err
+    process.stderr.write(`${err.message}\n`)
+    process.exit(2)
+  }
   const recordDir = path.resolve(process.env.SOL27_RECORD_DIR || RECORD_DIR)
   const rl = readline.createInterface({ input: process.stdin })
   rl.on('line', async (line) => {
