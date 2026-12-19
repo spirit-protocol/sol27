@@ -5,20 +5,32 @@
  *   init    [--record=<path>]           lay out a new house (never creates a record)
  *   set     <field> <value> --by=<name>  change one host fact in house.json (--unset removes one)
  *   status                              layout, code links, host facts, secret NAMES, missing secrets,
- *                                       the last install-log event
- *   unit                                print a systemd service file; installs nothing
+ *                                       the last install-log event, backup status
+ *   unit    [--backup]                  print a systemd service (or backup service + timer); installs nothing
  *   install <source> --commit=<ref> --by=<name> [--unit=<name> | --no-restart] [--wait=<sec>]
  *                                       install a release from a local Git checkout; rolls back by itself
  *   rollback --by=<name> [--unit=<name> | --no-restart] [--wait=<sec>]
  *                                       swap current and previous, restart, walk
  *   check [--wait=<sec>]                the walk alone, against whatever current is
+ *   backup [--to=<dir>] [--keep=<n>] --by=<name>
+ *                                       make a restore-proven backup of the record and sealed folder
+ *   restore --from=<set dir> --by=<name>
+ *                                       restore a proven backup set into a brand-new house folder
  *
  * Secrets are never printed. `secrets.env` is written by the keeper by hand. An install, rollback or
- * check talks to nothing but the house's own brain on 127.0.0.1 (`house-loopback.ts`).
+ * check talks to nothing but the house's own brain on 127.0.0.1 (`house-loopback.ts`). Backup and
+ * restore make no network call at all and start only `git` and `tar`.
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { isMainModule } from '../src/kernel/config.ts'
+import {
+  backupHouse,
+  backupStatus,
+  DEFAULT_BACKUP_KEEP,
+  restoreHouse,
+  systemdBackupUnit,
+} from '../src/kernel/house-backup.ts'
 import {
   checkRelease,
   DEFAULT_WAIT_MS,
@@ -61,17 +73,19 @@ const defaultIo: Out = {
   err: (s) => process.stderr.write(`${s}\n`),
 }
 
-const COMMANDS = ['init', 'set', 'status', 'unit', 'install', 'rollback', 'check']
+const COMMANDS = ['init', 'set', 'status', 'unit', 'install', 'rollback', 'check', 'backup', 'restore']
 
 const USAGE =
-  'Usage: npm run house -- <init|set|status|unit|install|rollback|check> --house=<dir>\n' +
+  'Usage: npm run house -- <init|set|status|unit|install|rollback|check|backup|restore> --house=<dir>\n' +
   '  init     [--record=<path>]\n' +
   '  set      <field> <value> --by=<name>    (or: set <field> --unset --by=<name>)\n' +
   '  status\n' +
-  '  unit\n' +
+  '  unit     [--backup]\n' +
   '  install  <source> --commit=<ref> --by=<name> [--unit=<name> | --no-restart] [--wait=<sec>]\n' +
   '  rollback --by=<name> [--unit=<name> | --no-restart] [--wait=<sec>]\n' +
   '  check    [--wait=<sec>]\n' +
+  `  backup   [--to=<dir>] [--keep=<n>] --by=<name>    (default keep: ${DEFAULT_BACKUP_KEEP})\n` +
+  '  restore  --from=<set dir> --by=<name>\n' +
   `Fields: ${HOST_FACTS.map((f) => f.field).join(', ')}`
 
 function getOpt(argv: readonly string[], flag: string): string | undefined {
@@ -86,7 +100,7 @@ function getOpt(argv: readonly string[], flag: string): string | undefined {
 
 /** Positional words, skipping `--flag=value` and `--flag value` pairs for the flags this CLI takes. */
 function positionals(argv: readonly string[]): string[] {
-  const valued = new Set(['--record', '--by', '--commit', '--unit', '--wait'])
+  const valued = new Set(['--record', '--by', '--commit', '--unit', '--wait', '--to', '--keep', '--from'])
   const out: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -141,7 +155,7 @@ function status(dir: string, io: Out): number {
   io.out(`  previous release: ${inst.previous ?? '(none)'}`)
   if (inst.last) {
     const e = inst.last
-    const bits = ['from', 'to', 'release', 'current', 'reason', 'field', 'by']
+    const bits = ['from', 'to', 'release', 'current', 'set', 'reason', 'field', 'by']
       .filter((k) => e[k] !== undefined && e[k] !== null)
       .map((k) => `${k} ${String(e[k])}`)
     io.out(`  last install-log event: ${e.event} at ${e.at}${bits.length ? ` (${bits.join(', ')})` : ''}`)
@@ -198,6 +212,26 @@ function status(dir: string, io: Out): number {
     }
   } else if (!hasRecord) {
     io.out('  needed secrets: unknown until the record is there')
+  }
+
+  const bstat = backupStatus(house.dir)
+  io.out('Backup:')
+  io.out(`  backup folder:    ${bstat.backupDir ?? '(not set)'}`)
+  if (bstat.backupDir !== null) {
+    const devLabel =
+      bstat.sameDevice === null
+        ? 'unknown (folder does not exist yet)'
+        : bstat.sameDevice
+          ? 'same device as house (does not survive the disk)'
+          : 'different device from house'
+    io.out(`  device:           ${devLabel}`)
+  }
+  if (bstat.latest) {
+    io.out(
+      `  newest proven:    ${bstat.latest.set} (age ${bstat.latest.ageHours.toFixed(1)} hours, HEAD ${bstat.latest.recordHead})`
+    )
+  } else {
+    io.out(`  newest proven:    no proven backup${bstat.problem ? ` (${bstat.problem})` : ''}`)
   }
   return 0
 }
@@ -307,7 +341,42 @@ export async function runHouseCli(argv: readonly string[], io: Out = defaultIo):
     }
     if (cmd === 'status') return status(dir, io)
     if (cmd === 'install' || cmd === 'rollback' || cmd === 'check') return await releaseCommand(cmd, dir, rest, words, io)
+    if (cmd === 'backup') {
+      const by = getOpt(rest, '--by')
+      if (!by || !by.trim()) {
+        io.err('backup refused: say who is running this command with --by=<name>')
+        return 2
+      }
+      const to = getOpt(rest, '--to')
+      const keepRaw = getOpt(rest, '--keep')
+      let keep: number | undefined
+      if (keepRaw !== undefined) {
+        if (!/^\d{1,5}$/.test(keepRaw.trim()) || Number(keepRaw) < 1) {
+          io.err('--keep must be a whole number of at least 1')
+          return 2
+        }
+        keep = Number(keepRaw)
+      }
+      return (await backupHouse(dir, { to, keep, by }, { run: defaultProcessStarter, out: io.out })).code
+    }
+    if (cmd === 'restore') {
+      const from = getOpt(rest, '--from')
+      const by = getOpt(rest, '--by')
+      if (!from || !from.trim()) {
+        io.err('restore refused: pass --from=<set dir>')
+        return 2
+      }
+      if (!by || !by.trim()) {
+        io.err('restore refused: say who is running this command with --by=<name>')
+        return 2
+      }
+      return (await restoreHouse(dir, { from, by }, { run: defaultProcessStarter, out: io.out })).code
+    }
     // unit
+    if (rest.includes('--backup')) {
+      io.out(systemdBackupUnit(dir).trimEnd())
+      return 0
+    }
     io.out(systemdUnit(dir).trimEnd())
     return 0
   } catch (err) {
