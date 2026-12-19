@@ -78,7 +78,9 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 
 A clock inside the brain that, for one agent whose keeper turned it on, opens one private turn at a set local time each day and records what came of it. Nothing more: it does not publish, ratify, picture, or report on whether a day's work happened.
 
-**Off at birth.** A newborn has no `practice/rhythm.json`. The brain's clock (about once a minute, `unref`'d, stopped by the graceful stop) reads that one path and does nothing else: no ledger, no lock, no commit. The house never writes a "missed day" for anyone. A `--trial` brain runs no practice turns.
+**Off at birth.** A newborn has no `practice/rhythm.json`. The house never writes a "missed day" for anyone. A `--trial` brain runs no practice turns.
+
+- The once-a-minute check runs for every agent (`unref`'d, stopped by the graceful stop); when the rhythm file is absent or off it only reads that file and does nothing else: no ledger, no lock, no commit.
 
 **Turning it on and off.** The switch is a file in the agent's own record, committed to its history, naming who turned it on and when. It is not an environment variable or a setting.
 
@@ -113,9 +115,11 @@ The file (`practice-rhythm/1`):
 
 Each ledger line holds the local date, the attempt number, the trigger (`clock` or `run-now`), the room, the outcome or house fault, the work id if made, the model that played the turn, and start and end times. It never holds the agent's words.
 
-**House faults are the house's.** A provider error (or another failure of the turn) is recorded as `houseFault`, never as `blank` or `declined`. It is retried the same local day up to 3 attempts in all, at least 30 minutes apart; a day whose attempts all failed keeps its house-fault lines and no outcome. A run cut by a stop writes nothing and runs at the next start the same local day.
+**House faults are the house's.** A provider error (or another failure of the turn) is recorded as `houseFault`, never as `blank` or `declined`. A work made in an attempt is that day's outcome whatever happens afterwards: if the house fails or a stop cuts the run after `make_work` wrote it, the day is `made` with that work's id and `houseFaultAfterWork` (`provider_error`, `turn_error` or `stopped`), and it is not run again. It is retried the same local day up to 3 attempts in all, at least 30 minutes apart; a day whose attempts all failed keeps its house-fault lines and no outcome. A run cut by a stop writes nothing and runs at the next start the same local day.
 
 **One run at a time, once a day.** A run takes `.cache/practice-rhythm.lock` (created exclusively; not part of the record) holding the process id, host and start time, and re-reads the ledger under the lock. A live holder is respected however long its run takes; a lock left by a dead process on the same machine is taken over. A day with an outcome is never run again by the clock.
+
+- A lock left by another machine is respected until removed by hand: delete `<record>/.cache/practice-rhythm.lock`.
 
 **Stopping.** A run counts as work in flight for the graceful stop: the stop waits for it within `SOL27_STOP_GRACE_SEC`, and cuts it at the deadline (no outcome written).
 
