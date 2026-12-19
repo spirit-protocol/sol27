@@ -881,16 +881,54 @@ export function withoutHouseArgs(argv: readonly string[]): string[] {
   return out
 }
 
+/**
+ * Why the record at `recordDir` cannot be run from, or null when it can: the folder must exist and
+ * hold a readable `agent.json`. Without this, a mistyped path or an unmounted volume would start a
+ * default agent and write a private turn into the wrong place.
+ */
+export function recordProblem(recordDir: string): string | null {
+  let st: fs.Stats
+  try {
+    st = fs.statSync(recordDir)
+  } catch {
+    return `no record at ${recordDir} (the folder is not there; is the path right and the volume mounted?)`
+  }
+  if (!st.isDirectory()) return `the record path ${recordDir} is not a folder`
+  const manifest = path.join(recordDir, 'agent.json')
+  let text: string
+  try {
+    text = fs.readFileSync(manifest, 'utf8')
+  } catch {
+    return `no readable agent.json in the record at ${recordDir}`
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
+  } catch {
+    return `agent.json in the record at ${recordDir} is not a JSON object`
+  }
+  return null
+}
+
 export type StartSettings = { mode: 'house'; house: HouseView; set: string[] } | { mode: 'plain' }
 
 /**
  * What every entry point calls once at start-up, in place of `loadEnv()`. In a house (`--house` or
- * `SOL27_HOUSE`): enter it and read no `.env.local`. Otherwise: `loadEnv()` as before, unless
- * `dotenv: false` (for a script that never read `.env.local`).
+ * `SOL27_HOUSE`): enter it, read no `.env.local`, and refuse unless the record is there
+ * (`recordProblem`; `requireRecord: false` skips that, for a command that does not run the agent).
+ * Otherwise: `loadEnv()` as before, unless `dotenv: false` (for a script that never read `.env.local`).
  */
-export function startSettings(argv: readonly string[] = process.argv.slice(2), opts: { dotenv?: boolean } = {}): StartSettings {
+export function startSettings(
+  argv: readonly string[] = process.argv.slice(2),
+  opts: { dotenv?: boolean; requireRecord?: boolean } = {}
+): StartSettings {
   const dir = houseDirFromArgs(argv)
   if (dir) {
+    const house = readHouse(dir)
+    if (opts.requireRecord !== false) {
+      const problem = recordProblem(house.paths.record)
+      if (problem) throw new HouseError(`Refusing to start in the house at ${house.dir}: ${problem}`)
+    }
     const entered = enterHouse(dir)
     return { mode: 'house', house: entered.house, set: entered.set }
   }

@@ -286,6 +286,7 @@ function probeSettings(houseModule, cwd, args, env) {
 test('nothing under a release folder is a setting', (t) => {
   const dir = newHouse(t)
   const poison = 'POISON-from-a-release-3141'
+  placeRecord(path.join(dir, 'record'))
   const rel = fakeRelease(dir, 'abc123', poison)
   fs.symlinkSync(path.join('releases', 'abc123'), path.join(dir, 'current'))
   writeSecrets(dir, 'ANTHROPIC_API_KEY=sk-the-real-one\n')
@@ -703,4 +704,54 @@ test('two sets at once both land and both log; a held lock makes set wait, then 
   assert.match(refused.stderr, /try again/)
   assert.equal(fs.readFileSync(path.join(dir, 'house.json'), 'utf8'), before)
   assert.equal(fs.readFileSync(log, 'utf8'), lines)
+})
+
+// ── H3 ──
+test('in a house, nothing starts unless the record is there with a readable agent.json; status says so', async (t) => {
+  const dir = newHouse(t)
+  const home = path.dirname(dir)
+  const recordDir = path.join(dir, 'record')
+  const entries = [
+    ['brain', [path.join(RUNTIME, 'src/brain-service.ts')]],
+    ['chat door', [path.join(RUNTIME, 'src/doors/cli.ts')]],
+    ['mcp door', [path.join(RUNTIME, 'src/doors/mcp-server.ts')]],
+    ['rhythm', [path.join(RUNTIME, 'scripts/practice-rhythm.ts'), 'status']],
+  ]
+  const tryAll = async (why) => {
+    for (const [label, argv] of entries) {
+      const child = startBrain(t, argv[0], [...argv.slice(1), `--house=${dir}`], cleanEnv(home), home)
+      const { code } = await child.exited
+      const { stdout, stderr } = child.output()
+      assert.equal(code, 2, `${label} (${why}): exit ${code}; ${stderr}`)
+      assert.ok(stderr.includes(recordDir), `${label} (${why}) did not name the record path: ${stderr}`)
+      assert.doesNotMatch(stdout, /listening|\[runtime-cli\]|Practice rhythm for/, `${label} (${why}) started anyway`)
+    }
+    assert.equal(fs.existsSync(path.join(recordDir, 'rooms')), false, 'something was written where the record should be')
+  }
+
+  await tryAll('missing folder')
+  let status = runCli(['status', `--house=${dir}`], home)
+  assert.match(status.stdout, /no record at .*Nothing in this house will start until it is there/)
+  assert.equal(fs.existsSync(recordDir), false)
+
+  fs.mkdirSync(recordDir)
+  await tryAll('no agent.json')
+  status = runCli(['status', `--house=${dir}`], home)
+  assert.match(status.stdout, /no readable agent\.json/)
+
+  fs.writeFileSync(path.join(recordDir, 'agent.json'), '{ not json')
+  await tryAll('broken agent.json')
+  status = runCli(['status', `--house=${dir}`], home)
+  assert.match(status.stdout, /is not a JSON object/)
+
+  // With the record there, the rhythm command runs.
+  fs.rmSync(recordDir, { recursive: true })
+  placeRecord(recordDir)
+  const ok = spawnSync(process.execPath, [path.join(RUNTIME, 'scripts/practice-rhythm.ts'), 'status', `--house=${dir}`], {
+    encoding: 'utf8',
+    env: cleanEnv(home),
+    cwd: home,
+  })
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present/)
 })

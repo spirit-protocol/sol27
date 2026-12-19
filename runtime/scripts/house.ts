@@ -25,6 +25,7 @@ import {
   PREVIOUS_LINK,
   readHouse,
   readSecrets,
+  recordProblem,
   RELEASES_DIR,
   SECRETS_FILE,
   setHouseFact,
@@ -126,11 +127,11 @@ function status(dir: string, io: Out): number {
   }
 
   const recordDir = house.paths.record
-  const hasRecord = fs.existsSync(path.join(recordDir, 'agent.json'))
+  const problem = recordProblem(recordDir)
+  const hasRecord = problem === null
   const isRepo = fs.existsSync(path.join(recordDir, '.git'))
-  io.out(
-    `Record: ${recordDir} ${hasRecord ? `(present${isRepo ? ', a Git repository' : ', not a Git repository'})` : '(none there yet)'}`
-  )
+  if (hasRecord) io.out(`Record: ${recordDir} (present${isRepo ? ', a Git repository' : ', not a Git repository'})`)
+  else io.out(`Record: ${problem}. Nothing in this house will start until it is there.`)
   if (hasRecord && secretsOk) {
     try {
       const missing = missingSecrets(house.dir)
@@ -143,7 +144,7 @@ function status(dir: string, io: Out): number {
       io.out(`  needed secrets: could not be worked out (${err instanceof HouseError ? err.message : 'the record could not be read'})`)
     }
   } else if (!hasRecord) {
-    io.out('  needed secrets: unknown until a record is there')
+    io.out('  needed secrets: unknown until the record is there')
   }
   return 0
 }
