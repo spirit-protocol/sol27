@@ -10,6 +10,7 @@ import { parseCollaboratorsFlag, runInitAgentCli } from '../runtime/scripts/init
 import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { DailyPublicBudget, PublicRateLimiter } from '../runtime/src/doors/http-helpers.ts'
 import { handleMcpRequest } from '../runtime/src/doors/mcp-server.ts'
+import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { speak } from '../runtime/src/kernel/mind.ts'
 import { isSafeSlug, loadAgentManifest, loadVenueConfig, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
@@ -505,6 +506,8 @@ test('clean-env birth creates a verified being (10/10 + strict starter validatio
       await closeServer(restartedSrv)
     }
   } finally {
+    // The studio turn's memory commit runs in the background; let it land before deleting the record.
+    await drainGitQueues(recordDir)
     closeSharedDb(recordDir)
     fs.rmSync(tmpOut, { recursive: true, force: true })
   }
