@@ -20,7 +20,7 @@ import {
   RHYTHM_FILE,
 } from '../runtime/src/kernel/practice-rhythm.ts'
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
-import { runTool } from '../runtime/src/kernel/tools.ts'
+import { memoryCommitTestHooks, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
@@ -85,10 +85,10 @@ function freshBeing(t) {
 }
 
 /** Run the command in-process; returns { code, out, err }. */
-async function cli(args) {
+async function cli(args, opts = {}) {
   const out = []
   const err = []
-  const code = await runPracticeRhythmCli(args, { out: (s) => out.push(s), err: (s) => err.push(s) })
+  const code = await runPracticeRhythmCli(args, { out: (s) => out.push(s), err: (s) => err.push(s) }, opts)
   return { code, out: out.join('\n'), err: err.join('\n') }
 }
 
@@ -840,4 +840,26 @@ test('on refuses an invitation (or a name) the record\'s own check would refuse;
   assert.equal(head(recordDir), onHead)
   const v = verifySpiritRecord({ recordDir, sealedDir: being.sealedDir, keysDir: being.keysDir })
   assert.equal(v.ok, true, JSON.stringify(v.checks))
+})
+
+test('run-now says plainly when the day is written but its commit did not land, and exits non-zero', async (t) => {
+  const { recordDir } = freshBeing(t)
+  await turnOn(recordDir, { timezone: 'UTC' })
+  const base = head(recordDir)
+  // Another live process holds the record's memory commit lock past the wait.
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
+  t.after(() => sleeper.kill('SIGKILL'))
+  await new Promise((r) => sleeper.once('spawn', r))
+  const lockPath = path.join(recordDir, '.cache', 'memory-commit.lock')
+  fs.writeFileSync(lockPath, JSON.stringify({ pid: sleeper.pid, host: os.hostname(), startedAt: '', processStartedAt: '', token: 'other' }))
+  memoryCommitTestHooks.lockWaitMs = 200
+  t.after(() => delete memoryCommitTestHooks.lockWaitMs)
+  const res = await cli(['run-now', `--record=${recordDir}`], { speakImpl: standIn('decline').speakImpl })
+  delete memoryCommitTestHooks.lockWaitMs
+  assert.equal(res.code, 1)
+  assert.match(res.out, /: declined\./)
+  assert.match(res.err, /The day is written to the record but not yet committed to its history/)
+  assert.equal(head(recordDir), base)
+  assert.equal(readLedger(recordDir).length, 1, 'the day is on disk')
+  fs.rmSync(lockPath)
 })

@@ -15,6 +15,7 @@ import path from 'node:path'
 import { RECORD_DIR } from '../src/kernel/config.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { closeSharedDb } from '../src/kernel/index.ts'
+import type { speak } from '../src/kernel/mind.ts'
 import {
   createPracticeRhythm,
   inspectRhythmLock,
@@ -86,7 +87,12 @@ async function commitSwitch(recordDir: string, room: string, label: string, io: 
   return false
 }
 
-export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo): Promise<number> {
+export async function runPracticeRhythmCli(
+  argv: string[],
+  io: Out = defaultIo,
+  /** For tests: a stand-in model for `run-now`. */
+  opts: { speakImpl?: typeof speak } = {}
+): Promise<number> {
   const cmd = argv[0]
   const rest = argv.slice(1)
   const recordDir = path.resolve(getOpt(rest, '--record') ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
@@ -265,7 +271,7 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
   }
 
   // run-now
-  const rhythm = createPracticeRhythm({ recordDir })
+  const rhythm = createPracticeRhythm({ recordDir, speakImpl: opts.speakImpl })
   const res = await rhythm.runNow()
   await drainGitQueues(recordDir)
   closeSharedDb(recordDir)
@@ -275,6 +281,10 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
       return 1
     }
     io.out(`${res.entry.date}: ${res.entry.outcome}${res.entry.workId ? ` (${res.entry.workId})` : ''}.`)
+    if (res.commit === null && fs.existsSync(path.join(recordDir, '.git'))) {
+      io.err('The day is written to the record but not yet committed to its history (see the line above, if any).')
+      return 1
+    }
     return 0
   }
   if (res.action === 'cut') {

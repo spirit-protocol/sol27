@@ -18,6 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
+import { acquireFileLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
 import { indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
 import { loadAgentManifest, roomHasCapability, scopeForAgentRoom, type PracticeCapability } from './protocol.ts'
@@ -141,6 +142,8 @@ export const memoryCommitTestHooks: {
   beforeUpdateRef?: (recordDir: string) => void | Promise<void>
   /** Output limit for reading HEAD's MANIFEST.json (to force a read failure). */
   manifestMaxBuffer?: number
+  /** How long to wait for the cross-process commit lock. */
+  lockWaitMs?: number
 } = {}
 
 /** Output limit for reading a committed MANIFEST.json: room for a very large record. */
@@ -209,7 +212,15 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
     if (tree === (await gitOut(recordDir, ['rev-parse', `${head}^{tree}`]))) return null
     commit = await gitOut(recordDir, ['commit-tree', tree, '-p', head, '-m', subject], authorEnv(recordDir))
     await memoryCommitTestHooks.beforeUpdateRef?.(recordDir)
-    await gitOut(recordDir, ['update-ref', '-m', `commit: ${subject}`, 'HEAD', commit, head])
+    try {
+      await gitOut(recordDir, ['update-ref', '-m', `commit: ${subject}`, 'HEAD', commit, head])
+    } catch (err) {
+      // The compare-and-swap lost: HEAD moved under us (a commit made by hand). Say so, so the caller
+      // can rebuild the snapshot on the new HEAD.
+      const now = await gitOut(recordDir, ['rev-parse', '--verify', 'HEAD^{commit}']).catch(() => head)
+      if (now !== head) throw Object.assign(new Error('HEAD moved during the memory commit'), { headMoved: true })
+      throw err
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
@@ -220,6 +231,39 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
     // Index refresh only; the commit itself has landed.
   }
   return commit.slice(0, 7)
+}
+
+/** The cross-process memory commit lock, outside the manifest (`.cache/`). */
+export const MEMORY_COMMIT_LOCK = '.cache/memory-commit.lock'
+/** How long a memory commit waits for another process's commit to the same record. */
+const MEMORY_COMMIT_LOCK_WAIT_MS = 10_000
+/** Snapshots rebuilt on a new HEAD after a lost compare-and-swap, before the commit fails. */
+const MEMORY_COMMIT_SWAP_RETRIES = 3
+
+/**
+ * `commitMemorySnapshot` under the record's cross-process commit lock, held from reading HEAD to the
+ * final index refresh, so two processes (brain, rhythm command, chat, MCP door) never interleave a
+ * memory commit. If the lock cannot be had in time the commit fails (its paths stay pending). A lost
+ * compare-and-swap (a hand-made commit) rebuilds the snapshot on the new HEAD a few times.
+ */
+async function commitMemorySnapshotLocked(recordDir: string, paths: string[], subject: string): Promise<string | null> {
+  const lock = await acquireFileLock(
+    path.join(recordDir, MEMORY_COMMIT_LOCK),
+    memoryCommitTestHooks.lockWaitMs ?? MEMORY_COMMIT_LOCK_WAIT_MS
+  )
+  if (!lock) throw new Error('another process held the record\'s memory commit lock for too long')
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await commitMemorySnapshot(recordDir, paths, subject)
+      } catch (err) {
+        if ((err as { headMoved?: boolean }).headMoved && attempt < MEMORY_COMMIT_SWAP_RETRIES) continue
+        throw err
+      }
+    }
+  } finally {
+    lock.release()
+  }
 }
 
 /**
@@ -241,7 +285,7 @@ export function commitRoomMemory(
   if (!written || written.size === 0) return Promise.resolve(null)
   if (!fs.existsSync(path.join(recordDir, '.git'))) return Promise.resolve(null)
   const paths = [...written].sort()
-  return enqueueGitOp(recordDir, () => commitMemorySnapshot(recordDir, paths, `memory(${room}): ${label}`)).catch(
+  return enqueueGitOp(recordDir, () => commitMemorySnapshotLocked(recordDir, paths, `memory(${room}): ${label}`)).catch(
     (err: unknown) => {
       for (const rel of paths) addPendingRoomWrite(recordDir, room, rel)
       const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)

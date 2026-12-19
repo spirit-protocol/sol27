@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
 import { enqueueGitOp, gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
@@ -13,10 +14,13 @@ import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/prot
 import { buildRecordManifest, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { memoryCommitTestHooks, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
-import { stayOffline } from './helpers/offline.mjs'
+import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
 // No test in this file may reach a real model provider.
 stayOffline()
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const moduleUrl = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href
 
 const USER_WORDS = 'Listen closely: marigold lanterns drift across quiet harbor water.'
 const REPLY_WORDS = 'Understood, the marigold lanterns stay with me tonight.'
@@ -465,4 +469,121 @@ test('a record directory that is not a Git repository still completes the turn',
   assert.equal(fs.existsSync(path.join(recordDir, '.git')), false)
   assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), manifestBefore, 'manifest left as today')
   closeSharedDb(recordDir)
+})
+
+// ── Two processes committing to one record ──────────────────────────────────────────────────────
+
+/** Run `code` (an ES module body) in a child process with `args`; resolves with its parsed stdout. */
+function runChild(code, args) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', code, ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: offlineEnv(),
+    })
+    let stdout = ''
+    let stderr = ''
+    p.stdout.on('data', (d) => (stdout += d))
+    p.stderr.on('data', (d) => (stderr += d))
+    p.on('error', reject)
+    p.on('close', (code) => (code === 0 ? resolve({ out: JSON.parse(stdout), stderr }) : reject(new Error(`child exit ${code}: ${stderr}`))))
+  })
+}
+
+/** A child that runs one private turn (stand-in model) and commits it, pausing inside the commit. */
+const COMMITTING_CHILD = `
+  const { execFileSync } = await import('node:child_process')
+  const { runTurn } = await import(${JSON.stringify(moduleUrl('runtime/src/kernel/turn.ts'))})
+  const { memoryCommitTestHooks } = await import(${JSON.stringify(moduleUrl('runtime/src/kernel/tools.ts'))})
+  const { drainGitQueues, gitQueueStats } = await import(${JSON.stringify(moduleUrl('runtime/src/kernel/git-queue.ts'))})
+  const { closeSharedDb } = await import(${JSON.stringify(moduleUrl('runtime/src/kernel/index.ts'))})
+  const [recordDir, room, goAt] = process.argv.slice(1)
+  const seen = []
+  memoryCommitTestHooks.afterSnapshot = async () => {
+    seen.push(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: recordDir, encoding: 'utf8' }).trim())
+    await new Promise((r) => setTimeout(r, 400))
+  }
+  const speakImpl = async (p) => ({ reply: 'a stand-in answer in ' + room, modelId: 'stand-in', provider: 'openai-compat',
+    room: p.room, trial: false, composed: null, tools: [], usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 } })
+  while (Date.now() < Number(goAt)) await new Promise((r) => setTimeout(r, 1))
+  await runTurn({ room, history: [{ role: 'user', text: 'hello from ' + room }], recordDir }, speakImpl)
+  await drainGitQueues(recordDir)
+  closeSharedDb(recordDir)
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: recordDir, encoding: 'utf8' }).trim()
+  process.stdout.write(JSON.stringify({ seen, failed: gitQueueStats(recordDir).failed, head }))
+`
+
+test('two processes committing to one record at once: both turns land, one after the other; tree and clone verify', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-two-procs-', 'twoprocs')
+  const goAt = String(Date.now() + 1500)
+  const [a, b] = await Promise.all([
+    runChild(COMMITTING_CHILD, [recordDir, 'studio', goAt]),
+    runChild(COMMITTING_CHILD, [recordDir, 'jordan', goAt]),
+  ])
+  assert.equal(a.out.failed, 0, a.stderr)
+  assert.equal(b.out.failed, 0, b.stderr)
+
+  const { shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  const subjects = shas.map((sha) => git(recordDir, ['log', '-1', '--format=%s', sha]).trim())
+  assert.deepEqual([...subjects].sort(), ['memory(jordan): private-room turn', 'memory(studio): private-room turn'])
+  // Serialized by the lock: the second snapshot was taken on the first commit, with no lost swap.
+  const [first, second] = a.out.seen[0] === base ? [a, b] : [b, a]
+  assert.deepEqual(first.out.seen, [base])
+  assert.deepEqual(second.out.seen, [shas[0]])
+  // The working record verifies too: its manifest is the committed one and nothing is left over.
+  assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), git(recordDir, ['show', 'HEAD:MANIFEST.json']))
+  assert.deepEqual(dirtyPaths(recordDir), [])
+  const working = verifySpiritRecord({ recordDir, sealedDir, keysDir })
+  assert.deepEqual(checkSummary(working), checkSummary(baseline))
+  assert.equal(fs.existsSync(path.join(recordDir, '.cache', 'memory-commit.lock')), false)
+})
+
+test('a commit made by hand during a memory commit: the snapshot is rebuilt on the new HEAD and lands', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-swap-retry-', 'swapretry')
+  let fired = 0
+  memoryCommitTestHooks.beforeUpdateRef = () => {
+    if (fired++ === 0) git(recordDir, ['commit', '--quiet', '--allow-empty', '-m', 'keeper: a commit by hand'])
+  }
+  t.after(() => delete memoryCommitTestHooks.beforeUpdateRef)
+  await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  assert.equal((await waitForGitQueue(recordDir)).failed, 0)
+  delete memoryCommitTestHooks.beforeUpdateRef
+  assert.equal(fired, 2, 'one lost swap, one rebuilt snapshot')
+  const { shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.deepEqual(
+    shas.map((sha) => git(recordDir, ['log', '-1', '--format=%s', sha]).trim()),
+    ['keeper: a commit by hand', 'memory(studio): private-room turn']
+  )
+  assert.deepEqual(dirtyPaths(recordDir), [])
+})
+
+test('a commit that cannot get the lock fails plainly; the paths stay pending', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-lock-busy-', 'lockbusy')
+  // A live process on this machine holds the commit lock.
+  const lockPath = path.join(recordDir, '.cache', 'memory-commit.lock')
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
+  t.after(() => sleeper.kill('SIGKILL'))
+  await new Promise((r) => sleeper.once('spawn', r))
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true })
+  fs.writeFileSync(lockPath, JSON.stringify({ pid: sleeper.pid, host: os.hostname(), startedAt: '', processStartedAt: '', token: 'other' }))
+  memoryCommitTestHooks.lockWaitMs = 200
+  t.after(() => delete memoryCommitTestHooks.lockWaitMs)
+  const originalWrite = process.stderr.write.bind(process.stderr)
+  const stderrLines = []
+  process.stderr.write = (chunk, ...rest) => {
+    stderrLines.push(String(chunk))
+    return originalWrite(chunk, ...rest)
+  }
+  t.after(() => (process.stderr.write = originalWrite))
+  await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  await waitForGitQueue(recordDir)
+  process.stderr.write = originalWrite
+  assert.equal(head(recordDir), base)
+  assert.equal(stderrLines.filter((l) => l.includes('memory commit failed for room "studio"') && l.includes('memory commit lock')).length, 1)
+
+  // Once the holder lets go, the next commit carries what was pending.
+  fs.rmSync(lockPath)
+  await turn(recordDir, 'studio')
+  await waitForGitQueue(recordDir)
+  const { cloneDir } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
 })
