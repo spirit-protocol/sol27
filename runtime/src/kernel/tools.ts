@@ -81,7 +81,11 @@ function addPendingRoomWrite(recordDir: string, room: string, rel: string): void
   set.add(rel)
 }
 
-function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
+/**
+ * Mark `absFile` (inside `recordDir`) as written for `room`, so the room's next `commitRoomMemory`
+ * carries it. Paths the format excludes from MANIFEST.json are ignored.
+ */
+export function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
   const rel = path.relative(path.resolve(recordDir), path.resolve(absFile)).split(path.sep).join('/')
   addPendingRoomWrite(recordDir, room, rel)
 }

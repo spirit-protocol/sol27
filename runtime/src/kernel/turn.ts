@@ -24,6 +24,11 @@ export interface RunTurnOptions {
   breaker?: ProviderCircuitBreaker
   signal?: AbortSignal
   fetchImpl?: typeof fetch
+  /**
+   * Leave this turn's memory commit to the caller, who must call `commitRoomMemory` for the room
+   * (used by the practice rhythm so its ledger line lands in the same commit as the turn).
+   */
+  deferMemoryCommit?: boolean
 }
 
 export interface RunTurnResult extends SpeakResult {
@@ -92,6 +97,6 @@ export async function runTurn(
     // One commit per private turn for what it wrote, even when the model call threw after a tool
     // had written. Fire-and-forget: a failed commit never fails the person's turn (it is counted by
     // the git queue, logged to stderr, and retried with the room's next commit).
-    if (commitMemory) void commitRoomMemory(recordDir, opts.room)
+    if (commitMemory && !opts.deferMemoryCommit) void commitRoomMemory(recordDir, opts.room)
   }
 }
