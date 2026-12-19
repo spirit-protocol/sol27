@@ -180,6 +180,7 @@ export interface HouseToolResult {
     | 'rolled_back_unchecked'
     | 'checked'
     | 'check_failed'
+    | 'stopped'
     | 'refused'
   /** Release `current` points to at the end (folder name), or null. */
   current: string | null
@@ -454,6 +455,25 @@ function say(out: (l: string) => void, result: CheckResult | 'refused', text: st
   out(`  ${result.padEnd(12)} ${text}`)
 }
 
+/**
+ * An error nothing expected (a full disk, a link that could not be moved, a log that could not be
+ * written). It is said plainly and is never reported as a rollback: exit 3, a person is needed.
+ * Only the error's code is shown, never its text.
+ */
+function stopped(out: (l: string) => void, what: string, dir: string, err: unknown): HouseToolResult {
+  const code = (err as { code?: unknown } | null)?.code
+  say(out, 'refused', `${what} stopped on an error it did not expect${typeof code === 'string' ? ` (${code})` : ''}`)
+  let current: string | null = null
+  try {
+    current = releaseName(dir, readHouse(dir).current, CURRENT_LINK)
+  } catch {
+    current = null
+  }
+  out(`A PERSON IS NEEDED: this is not a rollback. ${CURRENT_LINK} points to ${current ?? '(not known)'}.`)
+  out(`  See what happened: npm run house -- status --house=${dir}`)
+  return { code: 3, outcome: 'stopped', current }
+}
+
 async function restartBrain(restart: () => Promise<void>): Promise<boolean> {
   try {
     await restart()
@@ -500,6 +520,8 @@ export async function installRelease(houseDir: string, opts: InstallOptions, dep
   }
   try {
     return await installLocked(dir, opts, deps, out, refuse)
+  } catch (err) {
+    return stopped(out, 'Install', dir, err)
   } finally {
     lock.release()
   }
@@ -811,6 +833,8 @@ export async function rollbackRelease(houseDir: string, opts: { by: string }, de
     say(out, 'refused', `the walk failed: ${REASON_TEXT[result.reason]} (${result.reason})`)
     out(`A PERSON IS NEEDED: ${CURRENT_LINK} points to ${prev} and its brain is not answering as it should.`)
     return { code: 3, outcome: 'rollback_failed', current: prev, reason: result.reason }
+  } catch (err) {
+    return stopped(out, 'Rollback', dir, err)
   } finally {
     lock.release()
   }
@@ -862,6 +886,8 @@ export async function checkRelease(houseDir: string, deps: HouseToolDeps): Promi
     out(`A PERSON IS NEEDED: ${CURRENT_LINK} points to ${cur} and its brain is not answering as it should.`)
     out(`If the old release worked, the keeper can go back with: npm run house -- rollback --by=<name> --house=${dir}`)
     return { code: 3, outcome: 'check_failed', current: cur, reason: result.reason }
+  } catch (err) {
+    return stopped(out, 'Check', dir, err)
   } finally {
     lock.release()
   }

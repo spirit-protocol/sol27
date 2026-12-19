@@ -270,7 +270,7 @@ npm run house -- rollback --by="keeper" --house=/srv/agent --unit=sol27-brain.se
 npm run house -- check --house=/srv/agent
 ```
 
-`install` and `rollback` need exactly one of `--unit=<name>` (runs `systemctl restart <name>`; the name may hold letters, digits and `@ . _ -` only) or `--no-restart` (the keeper restarts the brain, then runs `check`). `--wait=<seconds>` (default 60) is how long each phase of the walk waits. Exit codes: `0` done, `1` rolled back (the old code answers again), `2` refused (nothing was changed), `3` a person is needed.
+`install` and `rollback` need exactly one of `--unit=<name>` (runs `systemctl restart <name>`; the name may hold letters, digits and `@ . _ -` only) or `--no-restart` (the keeper restarts the brain, then runs `check`). `--wait=<seconds>` (default 60) is how long each phase of the walk waits. Exit codes: `0` done, `1` rolled back (the old code answers again), `2` refused (nothing was changed), `3` a person is needed (a first install failed its walk, a rollback failed its own walk, or the command stopped on an error it did not expect; it says which and where `current` points). An unexpected error is never reported as a rollback.
 
 **Checks before** (any failure refuses, and nothing has changed, not even the log):
 

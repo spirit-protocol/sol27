@@ -643,3 +643,36 @@ test('a half-made release folder is removed and remade; a completed one is reuse
   assert.equal((await installRelease(dir, { source: k.dir, commit: k.good, by: 'keeper' }, deps(null).deps)).code, 0)
   assert.equal(fs.statSync(half).ino, ino)
 })
+
+// ── 12 ──
+test('an error nothing expected is said plainly and is never reported as a rollback', async (t) => {
+  const k = kitSource()
+  const { dir } = await newHouse(t)
+  const first = deps(null)
+  assert.equal((await installRelease(dir, { source: k.dir, commit: k.good, by: 'keeper' }, first.deps)).code, 0)
+
+  const broke = deps(null, {
+    hooks: {
+      betweenLinks: () => {
+        throw Object.assign(new Error(`no room left; ${PLANT_ADMIN}`), { code: 'ENOSPC' })
+      },
+    },
+  })
+  const res = await installRelease(dir, { source: k.dir, commit: k.good2, by: 'keeper' }, broke.deps)
+  assert.equal(res.code, 3, broke.lines.join('\n'))
+  assert.equal(res.outcome, 'stopped')
+  assert.equal(res.current, k.good)
+  const said = broke.lines.join('\n')
+  assert.match(said, /stopped on an error it did not expect \(ENOSPC\)/)
+  assert.match(said, /A PERSON IS NEEDED: this is not a rollback/)
+  assert.doesNotMatch(said, /Rolled back/)
+  // Only the error's code is shown, never its text.
+  assert.doesNotMatch(said, /no room left/)
+  assertNoSecrets(said, 'stopped install')
+  assert.equal(linkOf(dir, 'current'), path.join('releases', k.good))
+
+  // The lock was let go: the next install goes through.
+  const again = deps(null)
+  assert.equal((await installRelease(dir, { source: k.dir, commit: k.good2, by: 'keeper' }, again.deps)).code, 0, again.lines.join('\n'))
+  assert.equal(linkOf(dir, 'current'), path.join('releases', k.good2))
+})
