@@ -49,9 +49,12 @@ export async function runTurn(
   speakImpl: typeof speak = speak
 ): Promise<RunTurnResult> {
   const recordDir = opts.recordDir ?? RECORD_DIR
+  // Read once: a caller that changes its options object while the turn runs cannot move the turn's
+  // writes to another room.
+  const room = opts.room
   const agent = loadAgentManifest(recordDir)
-  const spec = resolveRoomSpecForAgent(opts.room, agent)
-  const scope = scopeForAgentRoom(opts.room, agent, { compound: opts.compound })
+  const spec = resolveRoomSpecForAgent(room, agent)
+  const scope = scopeForAgentRoom(room, agent, { compound: opts.compound })
   const modelId = opts.modelId || spec.defaultModel || agent.defaultModel || 'claude-opus-5-5'
   const isPublic = scope.visibility === 'public'
 
@@ -76,7 +79,7 @@ export async function runTurn(
     try {
       result = await speakWithFailover(
         {
-          room: opts.room,
+          room,
           history: opts.history,
           modelId,
           trial: opts.trial,
@@ -97,17 +100,17 @@ export async function runTurn(
         try {
           appendTranscriptTurn({
             recordDir,
-            room: opts.room,
+            room,
             scope,
             role: 'user',
             text: userText,
-            speaker: opts.speakerName ?? opts.room,
+            speaker: opts.speakerName ?? room,
             modelId,
             houseFault: houseFaultFor(err, opts.signal, modelThrew),
           })
         } catch (writeErr) {
           const detail = (writeErr instanceof Error ? writeErr.message : String(writeErr)).split('\n')[0].slice(0, 200)
-          process.stderr.write(`[sol27] could not keep the person's line after a house fault in room "${opts.room}": ${detail}\n`)
+          process.stderr.write(`[sol27] could not keep the person's line after a house fault in room "${room}": ${detail}\n`)
         }
       }
       throw err
@@ -120,18 +123,18 @@ export async function runTurn(
       if (userText) {
         appendTranscriptTurn({
           recordDir,
-          room: opts.room,
+          room,
           scope,
           role: 'user',
           text: userText,
-          speaker: opts.speakerName ?? opts.room,
+          speaker: opts.speakerName ?? room,
           modelId: result.modelId,
         })
       }
       // A silent turn keeps the agent's side as a silence row: it names the model and holds no text.
       appendTranscriptTurn({
         recordDir,
-        room: opts.room,
+        room,
         scope,
         role: 'assistant',
         text: silent ? '' : result.reply,
@@ -142,7 +145,7 @@ export async function runTurn(
       })
       // The swap is also a fact of the turn in the record's receipts, committed with the turn.
       if (swap) {
-        appendReceipt(recordDir, { event: 'model_swap', room: opts.room, asked: swap.asked, spoke: swap.spoke, reason: swap.reason }, opts.room)
+        appendReceipt(recordDir, { event: 'model_swap', room, asked: swap.asked, spoke: swap.spoke, reason: swap.reason }, room)
       }
       persisted = true
     }
@@ -151,7 +154,7 @@ export async function runTurn(
     // One commit per private turn for what it wrote, even when the model call threw after a tool
     // had written. Fire-and-forget: a failed commit never fails the person's turn (it is counted by
     // the git queue, logged to stderr, and retried with the room's next commit).
-    if (commitMemory && !opts.deferMemoryCommit) void commitRoomMemory(recordDir, opts.room)
+    if (commitMemory && !opts.deferMemoryCommit) void commitRoomMemory(recordDir, room)
   }
 }
 

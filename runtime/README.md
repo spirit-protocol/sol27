@@ -205,6 +205,7 @@ Health reports; it never gates. Nothing in the house reads it to refuse work, an
 - Only files the runtime itself wrote and noted are committed after an unclean stop (at the next start). A file left in the record by hand, or left uncommitted by a version of this runtime from before the pending-write journal, is not picked up: health shows it in `git.uncommitted`, and a keeper commits it.
 - The nursery export (`tools/export-nursery.mjs`) counts public works by telling alone, so its count can include a made work that is not yet ratified. The count only; the work's content stays out.
 - A lock under `.cache/` is made with a hard link, so a record on a filesystem without hard links cannot take one.
+- After a house fault the HTTP door answers 500 and does not say that the person's words were kept. A client that sends the same message again gets it written again: the first row carries the house-fault mark, the second is the turn that was answered.
 - The commit queue's `failed` count is not reset while the process lives, even after later commits succeed.
 - The practice rhythm's ledger records which model spoke a run, but not a swap; the swap is in that turn's transcript row and receipt.
 
