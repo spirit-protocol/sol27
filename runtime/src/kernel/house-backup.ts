@@ -54,6 +54,11 @@ export const SEALED_TAR_FILE = 'sealed.tar'
 export const DEFAULT_BACKUP_KEEP = 14
 export const DEFAULT_BACKUP_MAX_AGE_HOURS = 26
 
+/** How long one `git` or `tar` step of a backup or a restore may take. */
+export const BACKUP_PROGRAM_TIMEOUT_MS = 60 * 60_000
+/** A half-made set is a folder this code made under this name and never renamed. Nothing else is touched. */
+const TMP_SET_RE = /^\.tmp-\d+-[0-9a-f]{8}$/
+
 /** The only programs backup and restore ever start. */
 export const BACKUP_PROGRAMS = Object.freeze(['git', 'tar'] as const)
 export type BackupProgram = (typeof BACKUP_PROGRAMS)[number]
@@ -211,7 +216,8 @@ function runProgram(
   if (!(BACKUP_PROGRAMS as readonly string[]).includes(program)) {
     return Promise.reject(new Error(`backup only starts git or tar, not ${String(program)}`))
   }
-  return run(program, args, opts)
+  // A record of many years is large: these are given an hour, not the two minutes of a house tool.
+  return run(program, args, { ...opts, timeoutMs: opts?.timeoutMs ?? BACKUP_PROGRAM_TIMEOUT_MS })
 }
 
 function takeLock(houseDir: string): HeldLock {
@@ -232,12 +238,23 @@ function isRegularFile(p: string): boolean {
   }
 }
 
+/** sha256 and size of a file, read in pieces (a bundle of many years does not fit in memory). */
 function sha256AndBytes(file: string): BackupFileInfo {
-  const buf = fs.readFileSync(file)
-  return {
-    sha256: createHash('sha256').update(buf).digest('hex'),
-    bytes: buf.length,
+  const hash = createHash('sha256')
+  const chunk = Buffer.allocUnsafe(1024 * 1024)
+  let bytes = 0
+  const fd = fs.openSync(file, 'r')
+  try {
+    for (;;) {
+      const n = fs.readSync(fd, chunk, 0, chunk.length, null)
+      if (n === 0) break
+      hash.update(chunk.subarray(0, n))
+      bytes += n
+    }
+  } finally {
+    fs.closeSync(fd)
   }
+  return { sha256: hash.digest('hex'), bytes }
 }
 
 function fsyncDirBestEffort(dir: string): void {
@@ -273,7 +290,7 @@ function hashTreeFiles(rootDir: string): Map<string, string> | null {
         if (!walk(full)) return false
       } else if (st.isFile()) {
         const rel = path.relative(rootDir, full).split(path.sep).join('/')
-        out.set(rel, createHash('sha256').update(fs.readFileSync(full)).digest('hex'))
+        out.set(rel, sha256AndBytes(full).sha256)
       } else {
         return false
       }
@@ -350,35 +367,51 @@ function sameDeviceAsHouse(backupDir: string, house: HouseView): boolean {
   }
 }
 
-function ensurePrivateDir(dir: string, label: string): string | null {
-  let exists = false
+/**
+ * The folder the keeper named for backups: made 0700 when it is not there. One that is already
+ * there is used as it is (it may be a disk's mount point); its mode is the keeper's.
+ */
+function ensureBackupRoot(dir: string): string | null {
   try {
-    const st = fs.lstatSync(dir)
-    exists = true
-    if (st.isSymbolicLink()) {
-      const target = fs.statSync(dir)
-      if (!target.isDirectory()) return `${label} (${dir}) is not a folder`
-    } else if (!st.isDirectory()) {
-      return `${label} (${dir}) is not a folder`
-    }
+    if (!fs.statSync(dir).isDirectory()) return `backup folder (${dir}) is not a folder`
+    return null
   } catch {
-    exists = false
-  }
-  if (!exists) {
-    try {
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-    } catch {
-      return `${label} (${dir}) could not be created`
-    }
+    // not there yet
   }
   try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     fs.chmodSync(dir, 0o700)
   } catch {
-    return `${label} (${dir}) could not be set to mode 0700`
+    return `backup folder (${dir}) could not be created`
   }
-  const mode = fs.statSync(dir).mode & 0o777
+  return null
+}
+
+/**
+ * This agent's own folder inside the backup folder: made 0700 when it is not there. One that is
+ * already there must be a real folder closed to group and others; it is never changed here.
+ */
+function ensureAgentBackupDir(dir: string): string | null {
+  let st: fs.Stats | null = null
+  try {
+    st = fs.lstatSync(dir)
+  } catch {
+    st = null
+  }
+  if (st === null) {
+    try {
+      fs.mkdirSync(dir, { mode: 0o700 })
+      fs.chmodSync(dir, 0o700)
+    } catch {
+      return `agent backup folder (${dir}) could not be created`
+    }
+    return null
+  }
+  if (st.isSymbolicLink()) return `agent backup folder (${dir}) may not be a symlink`
+  if (!st.isDirectory()) return `agent backup folder (${dir}) is not a folder`
+  const mode = st.mode & 0o777
   if ((mode & 0o077) !== 0) {
-    return `${label} (${dir}) is readable or writable by group or others (mode ${mode.toString(8)}); it must be 0700`
+    return `agent backup folder (${dir}) is open to group or others (mode ${mode.toString(8)}); run: chmod 700 ${dir}`
   }
   return null
 }
@@ -473,27 +506,23 @@ function stoppedBackup(out: (l: string) => void, what: string, err: unknown): { 
   return { code: 3, outcome: 'stopped' }
 }
 
-/** Remove half-made sets left by a cut run: names starting with a dot, or folders without `backup.json`. */
+/**
+ * Remove half-made sets left by a cut run: folders this code made under its own temporary name
+ * (`.tmp-<pid>-<random>`). A set gets its final name only with its `backup.json` inside, so nothing
+ * else in the folder is a leftover of ours, and nothing else is ever removed here.
+ */
 function cleanHalfMadeSets(agentBackupDir: string): number {
   let removed = 0
   for (const name of fs.readdirSync(agentBackupDir)) {
+    if (!TMP_SET_RE.test(name)) continue
     const full = path.join(agentBackupDir, name)
-    if (name.startsWith('.')) {
-      fs.rmSync(full, { recursive: true, force: true })
-      removed++
-      continue
-    }
-    if (name === BACKUP_LATEST_FILE) continue
-    let st: fs.Stats
     try {
-      st = fs.lstatSync(full)
+      if (!fs.lstatSync(full).isDirectory()) continue
     } catch {
       continue
     }
-    if (st.isDirectory() && !isRegularFile(path.join(full, BACKUP_MANIFEST_FILE))) {
-      fs.rmSync(full, { recursive: true, force: true })
-      removed++
-    }
+    fs.rmSync(full, { recursive: true, force: true })
+    removed++
   }
   return removed
 }
@@ -672,18 +701,10 @@ async function backupLocked(
   }
 
   // Check or create backup folder and agent backup folder with mode 0700.
-  const bErr = ensurePrivateDir(backupDir, 'backup folder')
+  const bErr = ensureBackupRoot(backupDir)
   if (bErr) return refuse(bErr)
   const agentBackupDir = path.join(backupDir, agentId)
-  // Refuse a symlink at `<backupDir>/<agentId>`.
-  try {
-    if (fs.lstatSync(agentBackupDir).isSymbolicLink()) {
-      return refuse(`agent backup folder (${agentBackupDir}) may not be a symlink`)
-    }
-  } catch {
-    // does not exist yet
-  }
-  const aErr = ensurePrivateDir(agentBackupDir, 'agent backup folder')
+  const aErr = ensureAgentBackupDir(agentBackupDir)
   if (aErr) return refuse(aErr)
 
   out(`Backup of the house at ${dir} -> ${agentBackupDir}`)

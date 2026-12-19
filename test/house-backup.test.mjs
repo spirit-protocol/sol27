@@ -401,19 +401,22 @@ test('4. process killed mid-backup leaves LATEST on the last proven set; next ru
   assert.equal(fs.readFileSync(path.join(agentDir, BACKUP_LATEST_FILE), 'utf8').trim(), first.set)
   assert.ok(fs.readdirSync(agentDir).some((n) => n.startsWith('.tmp-')), 'expected half-made .tmp-* folder')
 
-  // Also plant a non-dot folder without backup.json to verify both kinds of half-made sets are cleaned.
-  const strayHalf = path.join(agentDir, '2026-01-01T00-00-00-000Z-1234567')
-  fs.mkdirSync(strayHalf, { mode: 0o700 })
-  fs.writeFileSync(path.join(strayHalf, 'record.bundle'), 'partial')
+  // A folder that is not ours (no backup.json, not our temporary name) and a dot file of the keeper's:
+  // a backup never removes what it did not make.
+  const notOurs = path.join(agentDir, 'keepers-own-folder')
+  fs.mkdirSync(notOurs, { mode: 0o700 })
+  fs.writeFileSync(path.join(notOurs, 'notes.txt'), 'kept')
+  fs.writeFileSync(path.join(agentDir, '.keepers-dot-file'), 'kept')
 
-  // Next run takes over the dead lock, cleans both half-made sets, and proves a new set.
+  // Next run takes over the dead lock, removes its own half-made set only, and proves a new set.
   const lines = []
   const second = await backupHouse(dir, { by: 'keeper' }, { out: (l) => lines.push(l) })
   assert.equal(second.code, 0, lines.join('\n'))
   assert.notEqual(second.set, first.set)
   assert.equal(fs.readFileSync(path.join(agentDir, BACKUP_LATEST_FILE), 'utf8').trim(), second.set)
   const remaining = fs.readdirSync(agentDir).sort()
-  assert.deepEqual(remaining, [BACKUP_LATEST_FILE, first.set, second.set].sort())
+  assert.deepEqual(remaining, ['.keepers-dot-file', BACKUP_LATEST_FILE, first.set, 'keepers-own-folder', second.set].sort())
+  assert.equal(fs.readFileSync(path.join(notOurs, 'notes.txt'), 'utf8'), 'kept')
 })
 
 // ── 5 ──
@@ -617,6 +620,25 @@ test('9. modes: backup folders are 0700 and backup files are 0600; backupDir ref
   for (const f of [RECORD_BUNDLE_FILE, SEALED_TAR_FILE, 'house.json', BACKUP_MANIFEST_FILE]) {
     assert.equal(modeOf(path.join(res.setDir, f)), 0o600, `${f} mode`)
   }
+
+  // A backup folder that is already there keeps the mode the keeper gave it (it may be a mount point).
+  const shared = path.join(path.dirname(backups), 'shared-disk')
+  fs.mkdirSync(shared, { mode: 0o755 })
+  fs.chmodSync(shared, 0o755)
+  const onShared = await backupHouse(dir, { to: shared, by: 'keeper' }, { out: () => {} })
+  assert.equal(onShared.code, 0)
+  assert.equal(modeOf(shared), 0o755)
+  assert.equal(modeOf(path.dirname(onShared.setDir)), 0o700)
+
+  // An agent folder already there and open to others is refused, and is not changed.
+  const open = path.join(path.dirname(backups), 'open-disk')
+  fs.mkdirSync(path.join(open, path.basename(agentDir)), { recursive: true })
+  fs.chmodSync(path.join(open, path.basename(agentDir)), 0o755)
+  const lines = []
+  const refusedOpen = await backupHouse(dir, { to: open, by: 'keeper' }, { out: (l) => lines.push(l) })
+  assert.equal(refusedOpen.code, 2, lines.join('\n'))
+  assert.match(lines.join('\n'), /open to group or others/)
+  assert.equal(modeOf(path.join(open, path.basename(agentDir))), 0o755)
 })
 
 // ── 10 ──

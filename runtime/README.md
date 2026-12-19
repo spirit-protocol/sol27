@@ -437,9 +437,9 @@ npm run house -- status --house=/srv/agent
 npm run house -- unit --backup --house=/srv/agent
 ```
 
-`backupDir` is refused if it points inside (or holds) the house's `record`, `sealed`, `keys`, `releases`, `current` or `previous` folders, including through symlinks. With `backupDir` unset, `backup` requires `--to=<dir>` and the install's backup check stays `not checked`.
+`backupDir` is refused if it points inside (or holds) the house's `record`, `sealed`, `keys`, `releases`, `current` or `previous` folders, including through symlinks. With `backupDir` unset, `backup` requires `--to=<dir>` and the install's backup check stays `not checked`. A backup folder that is not there is made with mode `0700`; one that is already there (a disk's mount point, for one) is used as it is and its mode is never changed. The agent's own folder inside it, `<backupDir>/<agentId>/`, is made `0700`; if it is already there and open to group or others, the backup is refused and says which `chmod` to run.
 
-**What a set holds (and does not hold).** Each proven set lives at `<backupDir>/<agentId>/<UTC time>-<first 7 of record HEAD>/` (folders mode `0700`, files mode `0600`) and holds exactly four files:
+**What a set holds (and does not hold).** Each proven set lives at `<backupDir>/<agentId>/<UTC time>-<first 7 of record HEAD>/` (set folders mode `0700`, files mode `0600`) and holds exactly four files:
 
 - `record.bundle`: `git bundle create` of `HEAD` and every ref of the record (committed history only).
 - `sealed.tar`: the `sealed/` folder.
@@ -448,7 +448,7 @@ npm run house -- unit --backup --house=/srv/agent
 
 Beside the sets sits `LATEST`, a small mode-`0600` text file holding the newest proven set's folder name (written whole under a temporary name and renamed, not a symlink). A set never holds `secrets.env`, `keys/`, `releases/`, or uncommitted record files.
 
-**The drill.** Under `.house.lock`, `backup` first cleans any half-made sets left by a cut run (dot-prefixed leftovers or set folders without `backup.json`), writes into a dot-prefixed temporary folder, then clones `record.bundle` and unpacks `sealed.tar` into a scratch folder inside it and checks:
+**The drill.** Under `.house.lock`, `backup` first removes its own half-made sets left by a cut run (folders under its temporary name, `.tmp-<pid>-<random>`; nothing else in the folder is ever removed), writes into a new temporary folder, then clones `record.bundle` and unpacks `sealed.tar` into a scratch folder inside it and checks:
 
 - the clone's HEAD equals the record's HEAD at the moment of the bundle;
 - `git fsck --full` on the clone passes;
@@ -478,6 +478,11 @@ Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_fa
 - **A same-disk copy does not survive the disk.** When `backupDir` is on the same filesystem device (`stat.dev`) as the house or its record, `backup` and `status` warn plainly.
 - **Uncommitted record files are not in the backup.** `record.bundle` carries committed Git history only; `backup.json` and the command output report the count of uncommitted tracked paths (never their names or contents).
 - **Sealed folder writes are not locked.** `sealPersonRecord` and `withdrawPersonRecord` write `sealed/people/*.enc` and `sealed/people/ledger.jsonl` directly without `.house.lock`. A write that lands while `tar` is running is caught by the before/after sha256 check in the drill and fails the backup cleanly, but a file already left half-written by a crashed writer before `backup` starts is copied as it sits.
+- **A set is trusted as it sits.** `restore` checks the two files against the hashes in the same set's `backup.json`; someone who can rewrite the set can rewrite both. Nothing is signed.
+- **A busy night can fail a backup.** If the brain writes to the record or the sealed folder while the backup checks them, the drill may not match and the run ends as `backup_failed` (exit `3`). The set before it stays `LATEST`; the next run tries again.
+- Each `git` or `tar` step may take up to an hour; a record too large for that fails with a closed reason.
+- A restored record's Git remote `origin` points at the bundle file it was cloned from; the remotes the old record had are not carried.
+- **Old sets are removed.** After a proven run, proven sets beyond `--keep` are deleted from the backup folder. Nothing that is not a proven set of this agent is ever removed.
 - **No timer is installed or enabled.** `unit --backup` prints a systemd service and timer as text only.
 - **Restore brings memory, not keys, secrets or code.** The keeper must supply `secrets.env`, `keys/` and run `house install` before starting a brain.
 
