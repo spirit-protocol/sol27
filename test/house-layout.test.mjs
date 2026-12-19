@@ -20,6 +20,7 @@ import {
   setHouseFact,
   systemdUnit,
 } from '../runtime/src/kernel/house.ts'
+import { acquireFileLockSync } from '../runtime/src/kernel/file-lock.ts'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const RUNTIME = path.join(REPO_ROOT, 'runtime')
@@ -650,4 +651,56 @@ test('the separations hold through odd names and symlinks: ..archive, a symlink 
   setHouseFact(dir, 'record', '..record', 'keeper')
   setHouseFact(dir, 'keys', 'record-keys', 'keeper')
   assert.equal(readHouse(dir).paths.record, path.join(dir, '..record'))
+})
+
+function runCliAsync(args, home) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [HOUSE_CLI, ...args], { env: cleanEnv(home), cwd: home, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.setEncoding('utf8').on('data', (c) => (stdout += c))
+    child.stderr.setEncoding('utf8').on('data', (c) => (stderr += c))
+    child.once('exit', (status) => resolve({ status, stdout, stderr }))
+  })
+}
+
+// ── H4 ──
+test('two sets at once both land and both log; a held lock makes set wait, then refuse without changing anything', async (t) => {
+  const dir = newHouse(t)
+  const home = path.dirname(dir)
+  const log = path.join(dir, 'install-log.jsonl')
+  for (let round = 1; round <= 4; round++) {
+    const [a, b] = await Promise.all([
+      runCliAsync(['set', 'publicRateLimit', String(10 + round), `--by=keeper-a`, `--house=${dir}`], home),
+      runCliAsync(['set', 'publicDailyMaxCalls', String(100 + round), `--by=keeper-b`, `--house=${dir}`], home),
+    ])
+    assert.equal(a.status, 0, a.stderr)
+    assert.equal(b.status, 0, b.stderr)
+    const json = JSON.parse(fs.readFileSync(path.join(dir, 'house.json'), 'utf8'))
+    assert.equal(json.publicRateLimit, 10 + round, `round ${round}: the first set was lost`)
+    assert.equal(json.publicDailyMaxCalls, 100 + round, `round ${round}: the second set was lost`)
+    assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, round * 2)
+  }
+
+  // Someone holds the lock: set waits for it...
+  const lockPath = path.join(dir, '.house.lock')
+  let held = acquireFileLockSync(lockPath, 1000)
+  assert.ok(held)
+  const waiting = runCliAsync(['set', 'port', '8111', '--by=keeper', `--house=${dir}`], home)
+  await sleep(400)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'house.json'), 'utf8')).port, 2727, 'set did not wait for the lock')
+  held.release()
+  assert.equal((await waiting).status, 0)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'house.json'), 'utf8')).port, 8111)
+
+  // ...and when it is not let go in time, set refuses and changes nothing.
+  held = acquireFileLockSync(lockPath, 1000)
+  t.after(() => held.release())
+  const before = fs.readFileSync(path.join(dir, 'house.json'), 'utf8')
+  const lines = fs.readFileSync(log, 'utf8')
+  const refused = await runCliAsync(['set', 'port', '8222', '--by=keeper', `--house=${dir}`], home)
+  assert.notEqual(refused.status, 0)
+  assert.match(refused.stderr, /try again/)
+  assert.equal(fs.readFileSync(path.join(dir, 'house.json'), 'utf8'), before)
+  assert.equal(fs.readFileSync(log, 'utf8'), lines)
 })

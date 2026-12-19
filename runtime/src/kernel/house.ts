@@ -34,6 +34,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getModelSpec, loadEnv } from './config.ts'
+import { acquireFileLockSync } from './file-lock.ts'
 import { getStudioRoomIds, loadAgentManifest } from './protocol.ts'
 import { isManifestTrackedPath } from './spirit-record.ts'
 
@@ -46,6 +47,10 @@ export const INSTALL_LOG_FILE = 'install-log.jsonl'
 export const RELEASES_DIR = 'releases'
 export const CURRENT_LINK = 'current'
 export const PREVIOUS_LINK = 'previous'
+/** Held around every read-change-write of house.json. */
+export const HOUSE_LOCK_FILE = '.house.lock'
+/** How long `set` waits for another `set` to finish. */
+export const HOUSE_LOCK_WAIT_MS = 3_000
 
 /** A refusal about a house. Its message never carries a secret value. */
 export class HouseError extends Error {
@@ -521,7 +526,7 @@ function writeFileAtomic(file: string, data: string, mode: number): void {
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`)
   const fd = fs.openSync(tmp, 'wx', mode)
   try {
-    fs.writeSync(fd, data)
+    fs.writeFileSync(fd, data) // writes it all (loops on short writes)
     fs.fsyncSync(fd)
   } finally {
     fs.closeSync(fd)
@@ -626,6 +631,19 @@ export function setHouseFact(houseDir: string, field: string, value: FactValue |
   if (!isSafeText(who) || who.length > 200) throw new HouseError('--by must be one line of at most 200 characters')
   const fact = factByField(field)
   if (!fact) throw new HouseError(unknownFieldMessage(field))
+  readHouse(dir) // a house must be there before its lock is taken
+  const lock = acquireFileLockSync(path.join(dir, HOUSE_LOCK_FILE), HOUSE_LOCK_WAIT_MS)
+  if (!lock) {
+    throw new HouseError(`another change to ${HOUSE_FILE} is in progress (${HOUSE_LOCK_FILE} is held); nothing was changed, try again`)
+  }
+  try {
+    return setHouseFactLocked(dir, fact, field, value, who)
+  } finally {
+    lock.release()
+  }
+}
+
+function setHouseFactLocked(dir: string, fact: HostFact, field: string, value: FactValue | null, who: string): SetHouseFactResult {
   const current = readHouse(dir)
   const raw = JSON.parse(fs.readFileSync(houseJsonPath(dir), 'utf8')) as Record<string, unknown>
   const old = (raw[field] as FactValue | undefined) ?? null
@@ -657,7 +675,13 @@ export function setHouseFact(houseDir: string, field: string, value: FactValue |
     throw new HouseError(`the value for ${field} holds a value from ${SECRETS_FILE}; secrets never go in ${HOUSE_FILE}`)
   }
   writeFileAtomic(houseJsonPath(dir), serializeHouse(out), 0o644)
-  const log = appendHouseLog(dir, { event: 'setting', field, old, new: next, by: who })
+  // The log line follows the change it records; if it cannot be written, say so plainly.
+  let log: HouseLogEntry
+  try {
+    log = appendHouseLog(dir, { event: 'setting', field, old, new: next, by: who })
+  } catch {
+    throw new HouseError(`${field} WAS changed in ${HOUSE_FILE}, but its line in ${INSTALL_LOG_FILE} could not be written; add it by hand`)
+  }
   return { field, old, new: next, log }
 }
 
