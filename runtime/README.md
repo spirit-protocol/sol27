@@ -419,7 +419,7 @@ A backup nobody has restored is a hope, not a backup. Every backup proves itself
 1. **A backup counts only after it was restored and checked.** The command restores what it just wrote into a scratch folder and checks it. Only then is `backup.json` written and the set marked proven.
 2. **A backup holds memory, never keys.** The record and the sealed folder go in; `secrets.env` and `keys/` never do. The keeper holds those elsewhere.
 3. **A restore builds a new house and never writes over a living one.** Memory never goes back.
-4. **It edits no cloud resource.** No network call at all. The only programs it starts are `git` and `tar`. Copying a set to another machine is the keeper's own tool and is not built here.
+4. **It edits no cloud resource.** It makes no network call. The only programs it starts are `git` and `tar`, with Git told never to fetch and no hooks. Copying a set to another machine is the keeper's own tool and is not built here.
 
 ```bash
 # optional: set the house's backup folder and freshness window (hours, default 26)
@@ -444,7 +444,7 @@ npm run house -- unit --backup --house=/srv/agent
 - `record.bundle`: `git bundle create` of `HEAD` and every ref of the record (committed history only).
 - `sealed.tar`: the `sealed/` folder.
 - `house.json`: a copy of the host facts.
-- `backup.json` (`house-backup/1`): written last, only after the drill passed (`agentId`, `madeAt`, `provedAt`, `recordHead`, `recordBranch`, sha256 and byte sizes of `record.bundle` and `sealed.tar`, sealed file count, uncommitted record path count, kit release, fixed check names/booleans, `by`). Never a word from the record, never a file path, never a secret.
+- `backup.json` (`house-backup/1`): written last, only after the drill passed (`agentId`, `madeAt`, `provedAt`, `recordHead`, `recordBranch`, sha256 and byte sizes of `record.bundle`, `sealed.tar` and `house.json`, sealed file count, uncommitted record path count, kit release, fixed check names/booleans, `by`). Never a word from the record, never a file path, never a secret.
 
 Beside the sets sits `LATEST`, a small mode-`0600` text file holding the newest proven set's folder name (written whole under a temporary name and renamed, not a symlink). A set never holds `secrets.env`, `keys/`, `releases/`, or uncommitted record files.
 
@@ -452,14 +452,16 @@ Beside the sets sits `LATEST`, a small mode-`0600` text file holding the newest 
 
 - the clone's HEAD equals the record's HEAD at the moment of the bundle;
 - `git fsck --full` on the clone passes;
-- every file in the unpacked `sealed/` matches the live `sealed/` sha256 taken both before and after packing (no missing, extra, changed or symlinked file);
-- `verifySpiritRecord` on the restored record and sealed folder (without keys) matches the live record check made just before (when uncommitted record paths exist, the clean restored commit may pass checks that failed only on uncommitted working-tree changes, but may never regress any passing check).
+- every file in the unpacked `sealed/` matches the live `sealed/` sha256 taken both before and after packing (no missing, extra, changed or linked file; a symbolic link or a file with a second name in `sealed/` refuses the backup before anything is written, so a key or the secrets cannot ride in under another name);
+- the restored record's `agent.json` names the same agent as the living one;
+- the two archives hash the same after the drill as before it;
+- `verifySpiritRecord` on the restored record and sealed folder (without keys) matches the live record check made just before (when uncommitted record paths exist, a check that failed only on the changed working tree may pass on the committed copy; the format and the list of checks must be the same, and no passing check may fail).
 
-The scratch folder is removed, `backup.json` is written, the folder is renamed to its final name, `LATEST` is updated, `backup_proved` is logged, and proven sets beyond `--keep` (default `14`) are removed (the newest proven set is never removed, and nothing is removed when a run fails). Exit codes: `0` proven, `2` refused (nothing changed), `3` a person is needed (the drill failed and the half-made set was removed with `LATEST` unchanged, or the command stopped on an unexpected error via `stopped`).
+The scratch folder is removed, `backup.json` is written, the folder is renamed to its final name, `LATEST` is updated, `backup_proved` is logged, and proven sets beyond `--keep` (default `14`) are removed (the newest proven set is never removed, and nothing is removed when a run fails). Only a folder that is wholly a set of this agent is ever removed: its name is a set name, its `backup.json` names this agent, and it holds exactly the four files. One backup at a time writes to an agent's backup folder, whichever house it runs from (`.backup.lock` inside it). An agent folder that already holds a `LATEST` this tool did not write is refused and left as it is. Exit codes: `0` proven, `2` refused (nothing changed), `3` a person is needed (the drill failed and the half-made set was removed with `LATEST` unchanged, or the command stopped on an unexpected error via `stopped`).
 
-**Restore.** `restore` refuses (exit `2`, nothing changed) if the target `--house` exists and holds anything, if `<set dir>` has no valid `backup.json`, or if the sha256 or byte size of `record.bundle` or `sealed.tar` does not match the manifest. Otherwise it runs `initHouse`, clones `record.bundle` into `record/` on its original branch, unpacks `sealed.tar` into `sealed/`, writes `house.json` with its path facts pointing into the new house, runs the drill checks on the result, logs `restored`, and prints what the keeper must still bring: `secrets.env` (listing missing secret names, never values), `keys/`, and `house install`.
+**Restore.** `restore` refuses (exit `2`, nothing changed) if the target `--house` exists and holds anything, if it sits inside a house or inside a backup folder (checked on real paths, through links), if `<set dir>` has no valid `backup.json`, or if the sha256 or byte size of `record.bundle`, `sealed.tar` or `house.json` does not match the manifest. The new house folder is made mode `0700`, because the record inside holds private words. The old house's `backupDir` is not carried over: set it again for the new house, or its backups would prune the sets of the house it came from. Otherwise it runs `initHouse`, clones `record.bundle` into `record/` on its original branch, unpacks `sealed.tar` into `sealed/`, writes `house.json` with its path facts pointing into the new house, runs the drill checks on the result, logs `restored`, and prints what the keeper must still bring: `secrets.env` (listing missing secret names, never values), `keys/`, and `house install`.
 
-**The install's check.** When `backupDir` is set, `house install` reads `LATEST` and its `backup.json`, re-hashes `record.bundle` and `sealed.tar`, checks that `recordHead` is the record's HEAD or an ancestor of it, and checks that `provedAt` is within `backupMaxAgeHours` (default `26`). Any failure refuses the install before anything changes and names the backup command to run.
+**The install's check.** When `backupDir` is set, `house install` reads `LATEST` and its `backup.json`, re-hashes `record.bundle` and `sealed.tar`, re-hashes the set's `house.json`, checks that `recordHead` is the record's HEAD or an ancestor of it, and checks that `provedAt` is within `backupMaxAgeHours` (default `26`). Any failure refuses the install before anything changes and names the backup command to run.
 
 **What each new line in `install-log.jsonl` means:**
 
@@ -483,6 +485,7 @@ Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_fa
 - Each `git` or `tar` step may take up to an hour; a record too large for that fails with a closed reason.
 - A restored record's Git remote `origin` points at the bundle file it was cloned from; the remotes the old record had are not carried.
 - **Old sets are removed.** After a proven run, proven sets beyond `--keep` are deleted from the backup folder. Nothing that is not a proven set of this agent is ever removed.
+- Git's own settings in the keeper's home folder still apply to the `git` this starts. A filter program named there would run during a clone; hooks do not.
 - **No timer is installed or enabled.** `unit --backup` prints a systemd service and timer as text only.
 - **Restore brings memory, not keys, secrets or code.** The keeper must supply `secrets.env`, `keys/` and run `house install` before starting a brain.
 

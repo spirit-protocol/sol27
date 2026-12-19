@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { acquireFileLockSync } from '../runtime/src/kernel/file-lock.ts'
+import { acquireFileLockSync, tryAcquireFileLock } from '../runtime/src/kernel/file-lock.ts'
 import {
   defaultProcessStarter,
   houseFingerprint,
@@ -25,6 +25,7 @@ import {
   restoreHouse,
   SEALED_TAR_FILE,
   systemdBackupUnit,
+  verifyLatestBackupForInstall,
 } from '../runtime/src/kernel/house-backup.ts'
 import { installRelease } from '../runtime/src/kernel/house-install.ts'
 import { loopbackGet } from '../runtime/src/kernel/house-loopback.ts'
@@ -789,3 +790,113 @@ test('unexpected error during backup stops cleanly (exit 3), removes half-made s
   assert.deepEqual(fs.readdirSync(agentDir), [])
 })
 
+
+// ── What a backup may remove, and where it may write ──
+test('a backup removes only its own whole sets, refuses a folder with a LATEST it did not write, and one backup at a time writes to a folder', async (t) => {
+  const { dir, backups } = makeHouse(t, { setBackupDir: true })
+  const first = await backupHouse(dir, { by: 'keeper' }, { out: () => {} })
+  assert.equal(first.code, 0)
+  const agentDir = path.dirname(first.setDir)
+
+  // Another agent's proven set, and a set of ours with one more file in it: neither is ours to remove.
+  const others = path.join(agentDir, '2020-01-01T00-00-00-000Z-aaaaaaa')
+  fs.cpSync(first.setDir, others, { recursive: true })
+  const m = JSON.parse(fs.readFileSync(path.join(others, BACKUP_MANIFEST_FILE), 'utf8'))
+  fs.writeFileSync(path.join(others, BACKUP_MANIFEST_FILE), JSON.stringify({ ...m, agentId: 'another-agent' }))
+  const withMore = path.join(agentDir, '2020-01-02T00-00-00-000Z-bbbbbbb')
+  fs.cpSync(first.setDir, withMore, { recursive: true })
+  fs.writeFileSync(path.join(withMore, 'keepers-file.txt'), 'kept')
+
+  const second = await backupHouse(dir, { by: 'keeper', keep: 1 }, { out: () => {} })
+  assert.equal(second.code, 0)
+  const left = fs.readdirSync(agentDir).sort()
+  assert.deepEqual(left, [path.basename(others), path.basename(withMore), BACKUP_LATEST_FILE, second.set].sort())
+  assert.equal(fs.readFileSync(path.join(withMore, 'keepers-file.txt'), 'utf8'), 'kept')
+
+  // A folder whose LATEST is somebody else's file is not used, and the file is not replaced.
+  const foreign = path.join(path.dirname(backups), 'foreign')
+  const foreignAgent = path.join(foreign, path.basename(agentDir))
+  fs.mkdirSync(foreignAgent, { recursive: true, mode: 0o700 })
+  fs.chmodSync(foreignAgent, 0o700)
+  fs.writeFileSync(path.join(foreignAgent, BACKUP_LATEST_FILE), 'my own notes about the latest thing\n')
+  const lines = []
+  const refused = await backupHouse(dir, { to: foreign, by: 'keeper' }, { out: (l) => lines.push(l) })
+  assert.equal(refused.code, 2, lines.join('\n'))
+  assert.match(lines.join('\n'), /did not write/)
+  assert.equal(fs.readFileSync(path.join(foreignAgent, BACKUP_LATEST_FILE), 'utf8'), 'my own notes about the latest thing\n')
+  assert.deepEqual(fs.readdirSync(foreignAgent), [BACKUP_LATEST_FILE])
+
+  // While another backup (from any house) holds the folder, this one refuses and changes nothing.
+  const held = tryAcquireFileLock(path.join(agentDir, '.backup.lock'))
+  assert.ok(held)
+  const before = fs.readdirSync(agentDir).filter((n) => n !== '.backup.lock').sort()
+  const busy = await backupHouse(dir, { by: 'keeper' }, { out: () => {} })
+  assert.equal(busy.code, 2)
+  assert.deepEqual(fs.readdirSync(agentDir).filter((n) => n !== '.backup.lock').sort(), before)
+  held.release()
+  assert.equal((await backupHouse(dir, { by: 'keeper' }, { out: () => {} })).code, 0)
+})
+
+test('a key or the secrets under a second name in sealed/ never enter a set; an identity changed and not committed does not prove', async (t) => {
+  const { dir, record, backups } = makeHouse(t, { setBackupDir: true })
+  // A hard link in sealed/ to secrets.env: the backup refuses before writing anything.
+  fs.linkSync(path.join(dir, 'secrets.env'), path.join(dir, 'sealed', 'people', 'looks-ordinary.enc'))
+  const lines = []
+  const refused = await backupHouse(dir, { by: 'keeper' }, { out: (l) => lines.push(l) })
+  assert.equal(refused.code, 2, lines.join('\n'))
+  assertNoLeaks(lines.join('\n'), 'refusal')
+  const agentDirs = fs.existsSync(backups) ? fs.readdirSync(backups) : []
+  for (const a of agentDirs) assert.deepEqual(fs.readdirSync(path.join(backups, a)).filter((n) => !n.startsWith('.backup.lock')), [])
+  fs.rmSync(path.join(dir, 'sealed', 'people', 'looks-ordinary.enc'))
+
+  // agent.json's id changed in the working tree and never committed: the committed copy is another agent's.
+  const agentFile = path.join(record, 'agent.json')
+  const agent = JSON.parse(fs.readFileSync(agentFile, 'utf8'))
+  fs.writeFileSync(agentFile, `${JSON.stringify({ ...agent, agentId: 'renamed-agent' }, null, 2)}\n`)
+  const lines2 = []
+  const failed = await backupHouse(dir, { by: 'keeper' }, { out: (l) => lines2.push(l) })
+  assert.equal(failed.code, 3, lines2.join('\n'))
+  assert.equal(failed.reason, 'verify_mismatch')
+  assert.equal(fs.existsSync(path.join(backups, 'renamed-agent', BACKUP_LATEST_FILE)), false)
+})
+
+test('restore: the new house is closed to others, carries no old backup folder, has no hooks, and is never built inside a house or a backup folder', async (t) => {
+  const { root, dir, backups } = makeHouse(t, { setBackupDir: true })
+  const b = await backupHouse(dir, { by: 'keeper' }, { out: () => {} })
+  assert.equal(b.code, 0)
+
+  const newDir = path.join(root, 'restored')
+  const lines = []
+  const r = await restoreHouse(newDir, { from: b.setDir, by: 'keeper' }, { out: (l) => lines.push(l) })
+  assert.equal(r.code, 0, lines.join('\n'))
+  assert.equal(modeOf(newDir), 0o700)
+  assert.equal(readHouse(newDir).paths.backupDir, null)
+  assert.match(lines.join('\n'), /backup folder was not carried over/)
+  const hooks = path.join(newDir, 'record', '.git', 'hooks')
+  assert.ok(!fs.existsSync(hooks) || fs.readdirSync(hooks).length === 0, 'no hook is copied into the restored record')
+
+  // Inside the living house (an empty keys/ sub-folder), and inside the backup folder: refused, nothing made.
+  const insideHouse = path.join(dir, 'keys', 'new-house')
+  const r2 = await restoreHouse(insideHouse, { from: b.setDir, by: 'keeper' }, { out: () => {} })
+  assert.equal(r2.code, 2)
+  assert.equal(fs.existsSync(insideHouse), false)
+  const insideBackups = path.join(path.dirname(b.setDir), 'new-house')
+  const r3 = await restoreHouse(insideBackups, { from: b.setDir, by: 'keeper' }, { out: () => {} })
+  assert.equal(r3.code, 2)
+  assert.equal(fs.existsSync(insideBackups), false)
+  // Through a link whose real place is inside the backup folder.
+  const link = path.join(root, 'link-into-backups')
+  fs.symlinkSync(path.dirname(b.setDir), link)
+  const r4 = await restoreHouse(path.join(link, 'via-link'), { from: b.setDir, by: 'keeper' }, { out: () => {} })
+  assert.equal(r4.code, 2)
+  assert.equal(fs.existsSync(path.join(path.dirname(b.setDir), 'via-link')), false)
+
+  // A set whose house.json was changed after it was proven: the install's check and a restore both refuse it.
+  fs.appendFileSync(path.join(b.setDir, 'house.json'), '\n')
+  const check = await verifyLatestBackupForInstall(readHouse(dir))
+  assert.equal(check.ok, false)
+  const r5 = await restoreHouse(path.join(root, 'restored-two'), { from: b.setDir, by: 'keeper' }, { out: () => {} })
+  assert.equal(r5.code, 2)
+  assert.equal(fs.existsSync(path.join(root, 'restored-two')), false)
+  assert.ok(backups)
+})
