@@ -82,6 +82,11 @@ export function swapReasonFor(err: unknown): SwapReason {
   return 'provider_error'
 }
 
+/** True when the error is an abort (the turn was cut by a stop), not a provider failure. */
+export function isAbortError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError'
+}
+
 /**
  * Speak with the turn's model; if its provider fails, hand the turn to one fallback model. The
  * fallback is told it took over (`takeover`), and the result carries `swap` (asked, spoke, reason

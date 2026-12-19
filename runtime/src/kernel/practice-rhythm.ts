@@ -648,6 +648,14 @@ export class PracticeRhythm {
     }
     const stopped = signal.aborted && !result
     const workId = madeWorkId(recordDir, madeIds)
+    if (stopped) {
+      // A cut turn may still write after this point (its invitation line, marked as a house fault):
+      // commit that once the turn settles. A process that exits first leaves it to the next private turn.
+      void turn.then(
+        () => commitRoomMemory(recordDir, room, 'practice rhythm, cut by a stop'),
+        () => commitRoomMemory(recordDir, room, 'practice rhythm, cut by a stop')
+      )
+    }
 
     if (stopped && !workId) {
       // Cut by a stop before anything was made: no ledger line; the next start runs today.
