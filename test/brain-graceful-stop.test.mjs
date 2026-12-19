@@ -452,4 +452,5 @@ test('process: a second signal during the grace period exits at once', async (t)
   const { code } = await brain.exited
   assert.equal(code, 2)
   assert.ok(Date.now() - startedAt < 2000, 'second signal exits without waiting for the grace period')
+  assert.match(brain.output().stderr, /second SIGINT during stop: exiting now without waiting/, 'the line reaches a piped stderr')
 })

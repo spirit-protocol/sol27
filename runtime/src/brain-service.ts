@@ -10,6 +10,7 @@
  *   - Private doors (steward room-key or admin bearer auth): `POST /api/owner/chat`, `GET /api/manifest`
  *   - Graceful stop on SIGTERM/SIGINT (`stopBrainServer`, grace from `SOL27_STOP_GRACE_SEC`)
  */
+import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -474,7 +475,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   let stopSignal: string | null = null
   const onSignal = (signal: NodeJS.Signals) => {
     if (stopSignal) {
-      console.error(`[sol27-open-runtime] second ${signal} during stop: exiting now without waiting`)
+      // Synchronous write: stderr may be a pipe, where an async write would be lost on exit.
+      try {
+        fs.writeSync(2, `[sol27-open-runtime] second ${signal} during stop: exiting now without waiting\n`)
+      } catch {
+        // Nothing more to do if stderr is gone
+      }
       process.exit(2)
     }
     stopSignal = signal
