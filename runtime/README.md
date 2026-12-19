@@ -55,11 +55,14 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 
 ## What Is Written and Kept
 
-- **Private rooms** (`studio` and each collaborator's 1:1 room) append conversation lines to `rooms/<room>/transcripts/<day>.jsonl`, and the `remember` tool appends to `rooms/<room>/notes.jsonl` (plus a line in `receipts/<day>.jsonl`). When a private-room turn ends, everything that turn wrote is **committed to the record's Git history as one commit**, together with `MANIFEST.json` with only those files' hashes refreshed, so a `git clone` (and the restore drill) carries what the being remembered and still passes `verify`.
-- The commit stages only that room's files and the shared record files the turn changed (never `git add -A`); other rooms' uncommitted files are left alone. The message holds the room id and a fixed label, never conversation text.
-- A commit failure never fails the turn: it is counted in `gitQueueStats` and logged as one stderr line. A record directory that is not a Git repository is written as before, with no commit.
+- **Private rooms** (`studio` and each collaborator's 1:1 room) append conversation lines to `rooms/<room>/transcripts/<day>.jsonl`; the `remember` tool appends to `rooms/<room>/notes.jsonl` and `make_work` writes `works/new/<id>.json` and a line in `works/works.jsonl` (each tool also adds a line to `receipts/<day>.jsonl`). When a private-room turn ends, even one whose model call failed, everything that turn wrote is **committed to the record's Git history as one commit**, so a `git clone` (and the restore drill) carries what the being remembered.
+- The commit's `MANIFEST.json` is the previous commit's manifest plus the hashes of exactly the bytes in that commit, built in a temporary index inside the record's git queue; the working-tree `MANIFEST.json` is then set to the committed one.
+- **A clone at any memory commit passes `verify`**, whatever other turns were writing at the time.
+- **Leftovers from an unclean stop are committed at the next private turn** (once per record per process, one commit per private room).
+- The commit contains only that room's files and the shared record files the turn changed (never `git add -A`); other rooms' uncommitted files are left alone. The message holds the room id and a fixed label, never conversation text.
+- A commit failure never fails the turn: it is counted in `gitQueueStats`, logged as one stderr line, and retried with the room's next commit. A record directory that is not a Git repository is written as before, with no commit.
 - Paths the format excludes from `MANIFEST.json` stay out of Git: `works/drafts/`, `rooms/<room>/{darkroom,uploads}/`, the public rooms' rolling transcripts, telemetry receipts, and `.cache/`. **Public rooms write nothing to the record.**
-- Not covered by the per-turn commit: work files from `make_work` (they have their own commit path), and notes written through `mcp:runtime` outside a turn.
+- Not covered: notes written through `mcp:runtime` outside a turn (until the next private turn's leftover check in a new process).
 
 ## Environment Variables
 
