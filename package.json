@@ -38,6 +38,7 @@
     "spirit-record": "node runtime/scripts/spirit-record.ts",
     "brain": "node runtime/src/brain-service.ts",
     "rhythm": "node runtime/scripts/practice-rhythm.ts",
+    "dream": "node runtime/scripts/dream.ts",
     "house": "node runtime/scripts/house.ts",
     "work": "node runtime/scripts/work.ts",
     "chat": "node runtime/src/doors/cli.ts",
