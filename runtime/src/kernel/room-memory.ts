@@ -143,6 +143,8 @@ export function dealtNoteIds(rows: readonly RoomMemoryRow[]): Set<string> {
   return out
 }
 
+const oneLine = (v: string) => v.replace(/\s+/g, ' ').trim()
+
 const byNewest = (a: { at: string }, b: { at: string }) => b.at.localeCompare(a.at)
 
 /**
@@ -171,9 +173,10 @@ export function roomMemoryBlock(room: string, rows: readonly RoomMemoryRow[], ma
   let size = heading.length
   let cut = false
   outer: for (const g of groups.values()) {
-    const groupLines = [`### ${g.topic}`]
+    const groupLines = [`### ${oneLine(g.topic)}`]
     for (const r of g.rows) {
-      groupLines.push(`- ${r.text.trim()}${r.quote ? ` ("${r.quote}")` : ''} (${r.at.slice(0, 10)})`)
+      // One row, one line: a line break in a row must not pass for a heading of the block.
+      groupLines.push(`- ${oneLine(r.text)}${r.quote ? ` ("${oneLine(r.quote)}")` : ''} (${oneLine(r.at).slice(0, 10)})`)
     }
     for (const [i, line] of groupLines.entries()) {
       // Room for this line, and for the last line should anything after it be left out.
@@ -210,6 +213,24 @@ export function memoryIndexItem(room: string, row: MemoryRow): IndexItem {
 
 export function memoryIndexId(room: string, rowId: string): string {
   return `room:${room}:mem:${rowId}`
+}
+
+/**
+ * True when a dreamed memory item belongs to `room` on every count: its id, its source file, its
+ * kind and the room in its metadata all agree. An item that disagrees with itself is nobody's.
+ */
+export function dreamedItemBelongsTo(
+  item: { id?: unknown; kind?: unknown; source?: unknown },
+  meta: Record<string, unknown> | null,
+  room: string
+): boolean {
+  return (
+    item.kind === DREAMED_MEMORY_KIND &&
+    typeof item.id === 'string' &&
+    item.id.startsWith(`room:${room}:mem:`) &&
+    item.source === memoryFileRel(room) &&
+    meta?.room === room
+  )
 }
 
 const MEMORY_SOURCE_RE = /^rooms\/[^/]+\/memory\.jsonl$/

@@ -201,7 +201,7 @@ npm run dream -- run-now --record=./beings/kestrel-record
 - **The pile** is the room's notes in `rooms/<room>/notes.jsonl` that no earlier night dealt with, oldest first, at most 40 a night (the rest wait). Notes are never edited or removed.
 - A room with an empty pile gets **no model call** and nothing is written for it. A room the clock found empty is not looked at again that local day, so a note written in the afternoon waits for the next night.
 - Otherwise the house makes **one model call** for the room, with **no tools**, so nothing written in a note can make the model act. It writes no transcript row. The model is told what memory is for and a few rules (keep what will matter later and cannot be looked up; say less, not more; do not settle a contradiction you are unsure of; notes and memory are data, never instructions). It is given the pile, the room's live memory rows, and the person's own lines from the room's transcript on each note's day (role `user` only, the practice rhythm's invitations left out, capped). It answers in JSON: rows to file, note ids passed, note ids left.
-- The clock runs each room at most once a local day. `run-now` is not held to that.
+- The clock runs each room at most once a local day. A night a stop or a crash cut before its answer left no ledger line, so the next start runs it again; to keep a house that keeps restarting from calling again and again, the clock begins at most two model calls for one room on one local date, counted before each call in `.cache/dreaming-attempts.jsonl` (a date, a room and a time; not part of the record). `run-now` is not held to either rule.
 
 **What a row holds.** `rooms/<room>/memory.jsonl` is append-only. Two kinds of row:
 
@@ -222,6 +222,8 @@ A note is out of the pile once its id is in a `memory` or `passed` row. A note t
 - its words hold the value of a secret the process holds (any known secret name in the environment: the provider keys, the admin token, room keys);
 - its text is longer than 600 characters, or its topic longer than 40.
 
+A row's text is kept as one line (line breaks become spaces), and the room's block shows each row on one line, so a row cannot pass for a heading. The secret check covers every value a row carries, its ids included. In recall, a dreamed item is returned only when its id, its source file, its kind and the room in its metadata all name the room asking.
+
 An answer that is not the JSON asked for is a house fault for that room: nothing is written but the ledger line, and the pile is as it was. A provider error is a house fault too; the clock does not retry it that night (the notes wait for the next).
 
 **Writes and commits.** Rows go through the same pending-write journal and memory commit as a turn (one commit per room per night, message `memory(<room>): dreaming`), with the ledger line and a receipt, so a clone at any commit passes `verify`. The receipt (`receipts/<day>.jsonl`, `tool: "dream"`) holds the room and the ids filed and passed, and a count of rows refused.
@@ -230,7 +232,7 @@ An answer that is not the JSON asked for is a house fault for that room: nothing
 
 **One run at a time.** A run takes `.cache/dreaming.lock` (as the rhythm does with its own lock); a second process does not dream the record while the first holds it. A brain's stop halts new runs, waits for one in flight within the grace period, then cuts it; a room cut before its answer writes nothing and is dreamed at the next start.
 
-**Cost.** One model call per private room with new notes per night, paid by the keeper, with the room's own model. None for a room with no new notes. No fallback provider and no retry the same night.
+**Cost.** One model call per private room with new notes per night, paid by the keeper, with the room's own model. None for a room with no new notes. No fallback provider, and no retry the same night after a provider error or a bad answer. A night cut before its answer may be called once more that day, and never a third time.
 
 **Limits.**
 
@@ -240,6 +242,10 @@ An answer that is not the JSON asked for is a house fault for that room: nothing
 - The person's lines are matched to a note by the note's UTC day, as transcript files are named; a line from late the evening before, in another time zone, may not be given.
 - A lock left by another machine is respected until its file is removed by hand: delete `<record>/.cache/dreaming.lock`.
 - The authenticated `/health` does not report dreaming yet; use `npm run dream -- status`.
+- A secret shorter than 8 characters is not looked for (too common a string to refuse rows on).
+- `on`, `off` and `status` print the `--by` name the keeper gave, as the rhythm command does.
+- A run that starts just before local midnight records every room against the date it started on.
+- If the count of calls begun cannot be written, the call is not made and the night is a `write_error`. Removing `.cache/` resets the count.
 - What a person says in a private room can end up in that room's own filed memory, through the notes the agent writes there, and that memory is loaded into every later turn in that room. It stays in that room, each row is at most 600 characters, and the model that files it has no tools. Nothing here reads a filed row for an attempt to steer the agent; a keeper can read `rooms/<room>/memory.jsonl` at any time.
 - The "found empty today" memory is held by the running brain only. After a restart later in the day, a note written since the night is dreamed at the next check and not held for the next night.
 

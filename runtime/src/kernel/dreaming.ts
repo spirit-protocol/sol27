@@ -46,6 +46,13 @@ export const DREAM_SCHEMA = 'dream-night/1'
 export const DREAMING_FILE = 'practice/dreaming.json'
 export const DREAMS_FILE = 'practice/dreams.jsonl'
 export const DREAM_LOCK_FILE = '.cache/dreaming.lock'
+/** Model calls the clock began, one line each (date, room, time). Not part of the record. */
+export const DREAM_ATTEMPTS_FILE = '.cache/dreaming-attempts.jsonl'
+/**
+ * Model calls the clock may begin for one room on one local date. The second is for a night a stop
+ * or a crash cut before its answer; a house that keeps restarting cannot call again and again.
+ */
+export const MAX_CLOCK_CALLS_PER_DAY = 2
 export const DEFAULT_DREAM_AT = '03:00'
 
 /** Notes given to the model in one run, oldest first. The rest wait for another night. */
@@ -193,6 +200,36 @@ export function readDreams(recordDir: string, opts: { strict?: boolean } = {}): 
     }
   }
   return out
+}
+
+// ── Calls begun ─────────────────────────────────────────────────────────────────────────────────
+
+/** How many model calls the clock began for each room on `date`. Unreadable or absent counts none. */
+export function clockCallsBegun(recordDir: string, date: string): Map<string, number> {
+  const out = new Map<string, number>()
+  let text: string
+  try {
+    text = fs.readFileSync(path.join(recordDir, DREAM_ATTEMPTS_FILE), 'utf8')
+  } catch {
+    return out
+  }
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    try {
+      const r = JSON.parse(line) as { date?: unknown; room?: unknown }
+      if (r && r.date === date && typeof r.room === 'string') out.set(r.room, (out.get(r.room) ?? 0) + 1)
+    } catch {
+      // a torn line is not a call
+    }
+  }
+  return out
+}
+
+/** Note, before the call is made, that the clock is beginning one. Throws if it cannot be written. */
+function noteClockCall(recordDir: string, date: string, room: string, at: string): void {
+  const file = path.join(recordDir, DREAM_ATTEMPTS_FILE)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  appendJsonlLine(file, JSON.stringify({ date, room, at }))
 }
 
 // ── The pile ────────────────────────────────────────────────────────────────────────────────────
@@ -446,7 +483,8 @@ export function checkDreamAnswer(
     const r = raw as Record<string, unknown>
     if (typeof r.topic !== 'string' || typeof r.text !== 'string') return null
     const topic = r.topic.replace(/\s+/g, ' ').trim()
-    const text = r.text.trim()
+    // One row is one line: a line break in a row could pass for a heading in the room's block.
+    const text = r.text.replace(/\s+/g, ' ').trim()
     if (!topic || topic.length > MAX_TOPIC || !text || text.length > MAX_ROW_TEXT) return null
     if (!Array.isArray(r.notes) || r.notes.length === 0 || !r.notes.every((x) => typeof x === 'string')) return null
     const notes = [...new Set(r.notes as string[])]
@@ -469,7 +507,8 @@ export function checkDreamAnswer(
       quote = r.quote
       quoteFrom = { file: from.file, time: from.time }
     }
-    if (holdsSecret(topic) || holdsSecret(text) || (quote !== undefined && holdsSecret(quote))) return null
+    // Every value the row would carry, its ids included.
+    if ([topic, text, quote ?? '', ...notes, ...(replaces ?? [])].some(holdsSecret)) return null
     const row: MemoryRow = {
       kind: 'memory',
       id: `mem-${day}-${crypto.randomUUID().slice(0, 8)}`,
@@ -492,7 +531,9 @@ export function checkDreamAnswer(
   for (const r of rows) for (const id of r.notes) dealt.add(id)
   const left = new Set(answer.left)
   // A note named as passed and as left is left: an unsure note stays in the pile.
-  const passedNotes = [...new Set(answer.passed)].filter((id) => pileIds.has(id) && !dealt.has(id) && !left.has(id))
+  const passedNotes = [...new Set(answer.passed)].filter(
+    (id) => pileIds.has(id) && !dealt.has(id) && !left.has(id) && !holdsSecret(id)
+  )
   for (const id of passedNotes) dealt.add(id)
   return { rows, passedNotes, refused, dealt }
 }
@@ -700,7 +741,10 @@ export class Dreaming {
    */
   private roomsDueByClock(ledger: DreamEntry[], date: string): string[] {
     const done = new Set(ledger.filter((e) => e.date === date).map((e) => e.room))
-    return this.privateRooms().filter((r) => !done.has(r) && this.emptyOn.get(r) !== date)
+    const begun = clockCallsBegun(this.recordDir, date)
+    return this.privateRooms().filter(
+      (r) => !done.has(r) && this.emptyOn.get(r) !== date && (begun.get(r) ?? 0) < MAX_CLOCK_CALLS_PER_DAY
+    )
   }
 
   private async runGuarded(now: Date, date: string, trigger: 'clock' | 'run-now'): Promise<DreamTickResult> {
@@ -724,7 +768,9 @@ export class Dreaming {
       if (!ledger) return { action: 'none', reason: 'ledger-unreadable' }
       const rooms = trigger === 'clock' ? this.roomsDueByClock(ledger, date) : this.privateRooms()
       for (const room of rooms) {
+        // A stop (halt) between rooms starts no further room; what is left runs at the next start.
         if (run.controller.signal.aborted) return { action: 'cut', date, entries, commits }
+        if (this.halted && trigger === 'clock') break
         const res = await this.dreamRoom(room, date, trigger, now, run)
         if (res === 'cut') return { action: 'cut', date, entries, commits }
         if (res === null && trigger === 'clock') this.emptyOn.set(room, date)
@@ -791,6 +837,16 @@ export class Dreaming {
     entry.notesLeft = pile.pile.length
 
     const signal = run.controller.signal
+    if (trigger === 'clock') {
+      // Counted before the call is made, so a night cut after the request left still counts.
+      try {
+        noteClockCall(recordDir, date, room, startedAt)
+      } catch {
+        // The call cannot be counted, so it is not made.
+        entry.houseFault = 'write_error'
+        return this.record(room, entry, [], [])
+      }
+    }
     const call = this.dreamModel({
       room,
       modelId,

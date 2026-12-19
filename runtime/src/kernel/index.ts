@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { RECORD_DIR, type ScopeToken, utcNow } from './config.ts'
 import { isSafeSlug, loadAgentManifest } from './protocol.ts'
 import { isUnratifiedWork, loadSymbientRelations } from './relations.ts'
-import { isDreamedMemoryItem, liveMemoryRows, memoryIndexItem, readRoomMemory } from './room-memory.ts'
+import { dreamedItemBelongsTo, isDreamedMemoryItem, liveMemoryRows, memoryIndexItem, readRoomMemory } from './room-memory.ts'
 
 export type Shelf = 'works' | 'rulings' | 'claims' | 'memory' | 'journal' | 'rooms'
 
@@ -1137,7 +1137,7 @@ export function scopedRecall(
     // whatever its telling (it is not ratified, and nothing can ratify it yet).
     if (isDreamedMemoryItem(r)) {
       if (scope.visibility === 'public') return
-      if (String(r.id).split(':')[1] !== scope.room) return
+      if (!dreamedItemBelongsTo(r, meta, scope.room)) return
     }
     // Anything the index marks as not yet ratified stays out of public recall, whatever its shelf.
     if (scope.visibility === 'public' && isUnratifiedWork(meta)) return
