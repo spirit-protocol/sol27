@@ -90,7 +90,7 @@ export function isAbortError(err: unknown): boolean {
 /**
  * Speak with the turn's model; if its provider fails, hand the turn to one fallback model. The
  * fallback is told it took over (`takeover`), and the result carries `swap` (asked, spoke, reason
- * class), reported as one stderr line. Privacy and egress refusals never fail over.
+ * class), reported as one stderr line. Privacy and egress refusals, and a turn cut by a stop, never fail over.
  */
 export async function speakWithFailover(
   params: SpeakParams,
@@ -107,6 +107,8 @@ export async function speakWithFailover(
     const msg = err instanceof Error ? err.message : String(err)
     // Never fail over on privacy fence refusals
     if (/privacy|egress/i.test(msg)) throw err
+    // A turn cut by a stop is not a provider failure: no fallback, nothing counted against the provider.
+    if (params.signal?.aborted || isAbortError(err)) throw err
     breaker.recordFailure(primarySpec.provider)
     const fallbackId = primarySpec.provider === 'anthropic' ? 'gemini-4-neon' : 'claude-sonnet-5-5'
     const fallbackSpec = getModelSpec(fallbackId)

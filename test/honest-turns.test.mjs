@@ -386,6 +386,24 @@ test('a turn cut by a stop keeps the person\'s words with class "stopped"', asyn
   assert.equal(git(recordDir, ['status', '--porcelain', '--', 'rooms']), '')
 })
 
+test('a turn cut by a stop does not fail over and counts nothing against the provider', async (t) => {
+  withEnv(t, { ...NO_KEYS, GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' })
+  const { recordDir } = freshBeing(t, 'faultf')
+  const breaker = new ProviderCircuitBreaker(1) // one counted failure would open the provider
+  for (const when of ['during', 'before']) {
+    const { speakImpl, calls } = hangingStandIn()
+    const controller = new AbortController()
+    if (when === 'before') controller.abort()
+    const running = turn(recordDir, 'studio', speakImpl, { modelId: 'claude-opus-5-5', signal: controller.signal, breaker })
+    if (when === 'during') setTimeout(() => controller.abort(), 20)
+    await assert.rejects(running, (err) => err.name === 'AbortError')
+    assert.deepEqual(calls.map((c) => c.modelId), ['claude-opus-5-5'], `${when}: the fallback was never called`)
+    assert.equal(breaker.isOpen('anthropic'), false, `${when}: no failure counted against the provider`)
+  }
+  await drainGitQueues(recordDir)
+  assert.deepEqual(transcriptRows(recordDir).map((r) => r.houseFault), ['stopped', 'stopped'])
+})
+
 // ── Change 2: the house tells the truth about who played the turn ───────────────────────────────
 
 const PRIMARY = 'claude-opus-5-5'
