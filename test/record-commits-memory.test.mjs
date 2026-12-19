@@ -461,6 +461,32 @@ test('make_work on an index whose last line has no newline keeps both rows whole
   verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
 })
 
+test('a transcript, a note and a receipt whose last line was cut short each get the next line whole', async (t) => {
+  const { recordDir } = setupBeing(t, 'sol27-memory-cutline-', 'cutmemo')
+  const { appendTranscriptTurn, appendReceipt } = await import('../runtime/src/kernel/tools.ts')
+  const agent = loadAgentManifest(recordDir)
+  const torn = '{"id":"cut-short","text":"half a li'
+  const lastRow = (file) => JSON.parse(fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).at(-1))
+
+  // A transcript whose last write was cut short (the process was killed mid-line).
+  const first = appendTranscriptTurn({ recordDir, room: 'studio', scope: scopeForAgentRoom('studio', agent), role: 'user', text: 'the first words' })
+  fs.appendFileSync(first.file, torn, 'utf8')
+  appendTranscriptTurn({ recordDir, room: 'studio', scope: scopeForAgentRoom('studio', agent), role: 'user', text: 'the words after the cut' })
+  assert.equal(lastRow(first.file).text, 'the words after the cut')
+
+  const notes = path.join(recordDir, 'rooms', 'studio', 'notes.jsonl')
+  fs.mkdirSync(path.dirname(notes), { recursive: true })
+  fs.appendFileSync(notes, torn, 'utf8')
+  const out = await runTool('remember', { text: 'kept after the cut' }, toolCtx({ recordDir, room: 'studio' }))
+  assert.equal(out.ok, true, out.summary)
+  assert.equal(lastRow(notes).text, 'kept after the cut')
+
+  const receipts = appendReceipt(recordDir, { event: 'test_first' })
+  fs.appendFileSync(receipts, torn, 'utf8')
+  appendReceipt(recordDir, { event: 'test_after_cut' })
+  assert.equal(lastRow(receipts).event, 'test_after_cut')
+})
+
 test('propose_page_edit refuses a proposal the record\'s own check would refuse, and writes nothing', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-proposal-', 'propmemo')
   const ctx = toolCtx({ recordDir, room: 'studio' })
