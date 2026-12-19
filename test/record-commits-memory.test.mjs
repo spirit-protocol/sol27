@@ -12,7 +12,7 @@ import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { runRestoreDrill } from '../runtime/src/kernel/passport.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { buildRecordManifest, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
-import { commitLeftoverRoomMemory, memoryCommitTestHooks, noteRoomWrite, runTool, simulateProcessRestartForTests } from '../runtime/src/kernel/tools.ts'
+import { commitLeftoverRoomMemory, memoryCommitTestHooks, memoryJournalTestHooks, MEMORY_JOURNAL_DIR, noteRoomWrite, runTool, simulateProcessRestartForTests } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
@@ -515,6 +515,72 @@ test('leftovers an earlier life noted are committed at the next private turn, on
   assert.ok(dirtyPaths(recordDir).includes('?? rooms/studio/letter-by-hand.md'))
   // Every journal entry is committed: no journal file is left.
   assert.deepEqual(fs.readdirSync(path.join(recordDir, '.cache', 'pending-memory-writes')), [])
+})
+
+/** Plant a journal file as a dead (or unreadable) owner left it, with entries for files already written. */
+function plantJournal(recordDir, name, ownerLine, entries) {
+  const dir = path.join(recordDir, MEMORY_JOURNAL_DIR)
+  fs.mkdirSync(dir, { recursive: true })
+  for (const { rel, line } of entries) {
+    fs.mkdirSync(path.dirname(path.join(recordDir, rel)), { recursive: true })
+    fs.appendFileSync(path.join(recordDir, rel), `${line}\n`, 'utf8')
+  }
+  const file = path.join(dir, name)
+  fs.writeFileSync(file, ownerLine + entries.map(({ room, rel }) => `${JSON.stringify({ room, rel })}\n`).join(''), 'utf8')
+  return file
+}
+
+test('a journal whose owner line cannot be read is left alone for a minute, then swept', async (t) => {
+  const { recordDir, base } = setupBeing(t, 'sol27-memory-journal-torn-', 'jtornmemo')
+  const file = plantJournal(recordDir, '424242-torn.jsonl', '{"owner":{"pid":42\n', [
+    { room: 'studio', rel: 'rooms/studio/notes.jsonl', line: '{"id":"note-torn","written_by":"self","text":"left by a torn journal"}' },
+  ])
+  simulateProcessRestartForTests()
+  await commitLeftoverRoomMemory(recordDir)
+  await waitForGitQueue(recordDir)
+  assert.equal(head(recordDir), base, 'a fresh journal with an unreadable owner is not taken')
+  assert.ok(fs.existsSync(file))
+
+  const twoMinutesAgo = new Date(Date.now() - 120_000)
+  fs.utimesSync(file, twoMinutesAgo, twoMinutesAgo)
+  simulateProcessRestartForTests()
+  await commitLeftoverRoomMemory(recordDir)
+  await waitForGitQueue(recordDir)
+  assert.equal(git(recordDir, ['log', '-1', '--format=%s']).trim(), 'memory(studio): leftovers from an unclean stop')
+  assert.equal(fs.existsSync(file), false)
+  assert.deepEqual(dirtyPaths(recordDir), [])
+})
+
+test('a sweep that cannot write its own journal keeps the dead process\'s journal for the next start', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-journal-fail-', 'jfailmemo')
+  const deadOwner = `${JSON.stringify({ owner: { pid: 999_999_999, host: os.hostname(), token: 'dead' } })}\n`
+  const file = plantJournal(recordDir, '999999999-dead.jsonl', deadOwner, [
+    { room: 'studio', rel: 'rooms/studio/notes.jsonl', line: '{"id":"note-dead","written_by":"self","text":"left by a dead process"}' },
+  ])
+  simulateProcessRestartForTests()
+  memoryJournalTestHooks.beforeWrite = () => {
+    throw new Error('stand-in for an unwritable journal folder')
+  }
+  t.after(() => delete memoryJournalTestHooks.beforeWrite)
+  const quiet = process.stderr.write.bind(process.stderr)
+  const warned = []
+  process.stderr.write = (chunk) => (warned.push(String(chunk)), true)
+  t.after(() => (process.stderr.write = quiet))
+  await commitLeftoverRoomMemory(recordDir)
+  // The process "exits" before its commit settles: the dead journal must still be there.
+  assert.ok(fs.existsSync(file), 'the original journal is kept when an entry could not be persisted')
+  await waitForGitQueue(recordDir)
+  process.stderr.write = quiet
+  delete memoryJournalTestHooks.beforeWrite
+  assert.ok(warned.some((l) => l.includes('pending-write journal not updated')), warned.join(''))
+
+  // Even if that commit landed, the next start finds the journal and leaves the record clean.
+  simulateProcessRestartForTests()
+  await commitLeftoverRoomMemory(recordDir)
+  await waitForGitQueue(recordDir)
+  assert.equal(fs.existsSync(file), false)
+  verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.deepEqual(dirtyPaths(recordDir), [])
 })
 
 /** A child that runs one private turn making a work (stand-in model), then dies before any commit. */

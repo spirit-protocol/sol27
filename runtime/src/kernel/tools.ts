@@ -128,8 +128,19 @@ function journalWarn(err: unknown): void {
   process.stderr.write(`[record] pending-write journal not updated: ${detail}\n`)
 }
 
-function journalAppend(recordDir: string, room: string, rel: string): void {
-  if (!isGitRecord(recordDir)) return // nothing will ever commit it
+/** TEST-ONLY: runs before each write to this process's journal; throwing stands in for a failed write. */
+export const memoryJournalTestHooks: { beforeWrite?: (file: string) => void } = {}
+
+/** A journal file whose owner line cannot be read is left alone until it is older than this. */
+const JOURNAL_UNREADABLE_OWNER_GRACE_MS = 60_000
+
+/**
+ * Add `{room, rel}` to this process's journal. The file is created whole (owner line and first entry
+ * written to a temporary file, then linked into place), so a sweeper never sees a journal without its
+ * owner. Returns whether the entry is on disk.
+ */
+function journalAppend(recordDir: string, room: string, rel: string): boolean {
+  if (!isGitRecord(recordDir)) return true // nothing will ever commit it
   const key = path.resolve(recordDir)
   let held = journaled.get(key)
   if (!held) {
@@ -137,15 +148,28 @@ function journalAppend(recordDir: string, room: string, rel: string): void {
     journaled.set(key, held)
   }
   const entry = `${room}\u0000${rel}`
-  if (held.has(entry)) return
+  if (held.has(entry)) return true
   try {
     const file = journalPath(recordDir)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const line = `${JSON.stringify({ room, rel })}\n`
-    fs.appendFileSync(file, held.size === 0 && !fs.existsSync(file) ? journalOwnerLine() + line : line, 'utf8')
+    memoryJournalTestHooks.beforeWrite?.(file)
+    if (fs.existsSync(file)) {
+      fs.appendFileSync(file, line, 'utf8')
+    } else {
+      const tmp = `${file}.new-${crypto.randomUUID().slice(0, 8)}`
+      try {
+        fs.writeFileSync(tmp, journalOwnerLine() + line, { encoding: 'utf8', flag: 'wx' })
+        fs.linkSync(tmp, file)
+      } finally {
+        fs.rmSync(tmp, { force: true })
+      }
+    }
     held.add(entry)
+    return true
   } catch (err) {
     journalWarn(err)
+    return false
   }
 }
 
@@ -178,8 +202,9 @@ function journalRewrite(recordDir: string): void {
   }
 }
 
-function addPendingRoomWrite(recordDir: string, room: string, rel: string): void {
-  if (!isManifestTrackedPath(rel)) return
+/** Note a pending write in memory and in the journal; returns whether the journal holds it. */
+function addPendingRoomWrite(recordDir: string, room: string, rel: string): boolean {
+  if (!isManifestTrackedPath(rel)) return true // never committed, so nothing to keep
   const key = roomWritesKey(recordDir, room)
   let set = pendingRoomWrites.get(key)
   if (!set) {
@@ -187,7 +212,7 @@ function addPendingRoomWrite(recordDir: string, room: string, rel: string): void
     pendingRoomWrites.set(key, set)
   }
   set.add(rel)
-  journalAppend(recordDir, room, rel)
+  return journalAppend(recordDir, room, rel)
 }
 
 /**
@@ -198,7 +223,7 @@ function addPendingRoomWrite(recordDir: string, room: string, rel: string): void
  */
 export function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
   const rel = path.relative(path.resolve(recordDir), path.resolve(absFile)).split(path.sep).join('/')
-  addPendingRoomWrite(recordDir, room, rel)
+  void addPendingRoomWrite(recordDir, room, rel)
 }
 
 /**
@@ -461,7 +486,7 @@ export function commitRoomMemory(
       return sha
     },
     (err: unknown) => {
-      for (const rel of paths) addPendingRoomWrite(recordDir, room, rel)
+      for (const rel of paths) void addPendingRoomWrite(recordDir, room, rel)
       settle()
       const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
       process.stderr.write(`[record] memory commit failed for room "${room}": ${detail}\n`)
@@ -486,7 +511,9 @@ function journalOwnerIsLive(owner: { pid?: unknown; host?: unknown; token?: unkn
  * per room, and nothing else: a file left in the record by hand is never picked up. Covers every
  * path the runtime notes (rooms, works, the works index, receipts, `practice/`). A live process's
  * journal is left to that process. A dead process's entries move into this process's own journal
- * before its file is removed, so a failed commit here still loses nothing.
+ * before its file is removed, and the file is removed only if every entry reached this process's
+ * journal, so a failed commit or a failed journal write here still loses nothing. A journal whose
+ * owner line cannot be read is left alone until it is a minute old (it may still be being written).
  */
 export function commitLeftoverRoomMemory(recordDir: string): Promise<Array<string | null>> {
   const key = path.resolve(recordDir)
@@ -501,7 +528,9 @@ export function commitLeftoverRoomMemory(recordDir: string): Promise<Array<strin
     for (const name of names) {
       const file = path.join(dir, name)
       let lines: string[]
+      let mtimeMs: number
       try {
+        mtimeMs = fs.statSync(file).mtimeMs
         lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim())
       } catch {
         continue // removed by another sweeper
@@ -512,7 +541,12 @@ export function commitLeftoverRoomMemory(recordDir: string): Promise<Array<strin
       } catch {
         owner = null
       }
-      if (journalOwnerIsLive(owner)) continue
+      if (!owner || typeof owner.pid !== 'number') {
+        if (Date.now() - mtimeMs <= JOURNAL_UNREADABLE_OWNER_GRACE_MS) continue
+      } else if (journalOwnerIsLive(owner)) {
+        continue
+      }
+      let allKept = true
       for (const line of lines.slice(1)) {
         let row: { room?: unknown; rel?: unknown }
         try {
@@ -523,10 +557,11 @@ export function commitLeftoverRoomMemory(recordDir: string): Promise<Array<strin
         const room = typeof row.room === 'string' ? row.room : ''
         const rel = typeof row.rel === 'string' ? row.rel : ''
         if (!/^[A-Za-z0-9._-]+$/.test(room) || !rel || rel.startsWith('/') || rel.split('/').includes('..')) continue
-        addPendingRoomWrite(recordDir, room, rel)
+        if (!addPendingRoomWrite(recordDir, room, rel)) allKept = false
         rooms.add(room)
       }
-      fs.rmSync(file, { force: true })
+      // Removed only once every entry is in this process's journal; otherwise a later start retries.
+      if (allKept) fs.rmSync(file, { force: true })
     }
   } catch (err) {
     const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
