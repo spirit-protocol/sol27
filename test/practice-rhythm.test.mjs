@@ -21,6 +21,7 @@ import {
 } from '../runtime/src/kernel/practice-rhythm.ts'
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { runTool } from '../runtime/src/kernel/tools.ts'
+import { runTurn } from '../runtime/src/kernel/turn.ts'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const RHYTHM_MODULE = pathToFileURL(path.join(REPO_ROOT, 'runtime/src/kernel/practice-rhythm.ts')).href
@@ -102,6 +103,7 @@ function toolCtx(params) {
  * Stand-in model (no network). `mode` is a fixed string or a function of the call number:
  * `make` (calls make_work, then replies), `decline` (replies, makes nothing), `blank` (empty reply),
  * `claim` (says it made something but calls no tool), `throw` (provider error),
+ * `make-then-throw` / `make-then-hang` (make_work succeeds, then the provider fails or hangs),
  * `hang` (waits until aborted), or `{ delayMs, then }`.
  */
 function standIn(mode) {
@@ -116,6 +118,12 @@ function standIn(mode) {
     }
     const tools = []
     let reply = ''
+    if (m === 'make-then-throw' || m === 'make-then-hang') {
+      const out = await runTool('make_work', { title: 'Study', kind: 'writing', text: WORK_TEXT }, toolCtx(params))
+      assert.equal(out.ok, true, out.summary)
+      calls.at(-1).workId = out.data.workId
+      m = m === 'make-then-throw' ? 'throw' : 'hang'
+    }
     if (m === 'throw') throw new Error('stand-in provider outage')
     if (m === 'hang') {
       await new Promise((_, reject) => {
@@ -688,4 +696,106 @@ test('the command: on commits who and when, off reverses it, status tells the tr
   assert.equal((await rhythm.runNow()).reason, 'has-outcome')
 
   verifyEveryCommitSince(t, being, base)
+})
+
+test('a provider error after make_work: the day is made with that work, the fault is noted, and no second run follows', async (t) => {
+  const being = freshBeing(t)
+  const { recordDir } = being
+  await turnOn(recordDir, { extra: ['--allow-make-work'] })
+  const base = head(recordDir)
+  const { speakImpl, calls } = standIn('make-then-throw')
+  const { at, warnings } = scheduler(recordDir, speakImpl)
+
+  const res = await at('2026-12-14T08:00:00Z')
+  assert.equal(res.action, 'ran')
+  assert.equal(res.entry.outcome, 'made')
+  assert.equal(res.entry.workId, calls[0].workId)
+  assert.equal(res.entry.houseFaultAfterWork, 'provider_error')
+  assert.equal(res.entry.houseFault, undefined)
+  for (const iso of ['2026-12-14T08:31:00Z', '2026-12-14T09:30:00Z', '2026-12-14T22:00:00Z']) {
+    assert.equal((await at(iso)).reason, 'has-outcome')
+  }
+  const turnCalls = new Set(calls.map((c) => c.workId)).size
+  assert.equal(turnCalls, 1, 'one work for the day, however many provider calls the failover made')
+  assert.equal(readLedger(recordDir).length, 1)
+  assert.equal(warnings.some((w) => /house fault \(/.test(w)), false)
+  assert.ok(filesIn(recordDir, 'HEAD').includes(`works/new/${res.entry.workId}.json`))
+  const shas = verifyEveryCommitSince(t, being, base)
+  const cloneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-rhythm-made-clone-'))
+  t.after(() => fs.rmSync(cloneDir, { recursive: true, force: true }))
+  execFileSync('git', ['clone', '--quiet', recordDir, cloneDir], { stdio: 'pipe' })
+  assert.ok(fs.existsSync(path.join(cloneDir, 'works', 'new', `${res.entry.workId}.json`)), 'the clone holds the work')
+  assert.equal(shas.length, 1)
+})
+
+test('a stop that cuts a run after make_work: the day is made, and nothing runs at the next start that day', async (t) => {
+  const being = freshBeing(t)
+  const { recordDir } = being
+  await turnOn(recordDir, { extra: ['--allow-make-work'] })
+  const base = head(recordDir)
+  const { speakImpl, calls } = standIn('make-then-hang')
+  const server = createBrainServer({ recordDir, speakImpl })
+  const rhythm = createPracticeRhythm({ recordDir, speakImpl, clock: () => new Date('2026-12-14T08:00:00Z'), log: () => {} })
+  attachBrainWork(server, rhythm)
+  const ticking = rhythm.tick()
+  const result = await stopBrainServer(server, { graceMs: 300 })
+  assert.equal(result.cutRuns, 1)
+  assert.equal(result.commitsDrained, true)
+  const res = await ticking
+  assert.equal(res.action, 'ran')
+  assert.equal(res.entry.outcome, 'made')
+  assert.equal(res.entry.workId, calls[0].workId)
+  assert.equal(res.entry.houseFaultAfterWork, 'stopped')
+  assert.equal(fs.existsSync(path.join(recordDir, LOCK_FILE)), false)
+
+  // The next start the same local day runs nothing.
+  const again = standIn('make')
+  const next = scheduler(recordDir, again.speakImpl, { start: '2026-12-14T08:05:00Z' })
+  for (const iso of ['2026-12-14T08:05:00Z', '2026-12-14T12:00:00Z']) {
+    assert.equal((await next.at(iso)).reason, 'has-outcome')
+  }
+  assert.equal(again.calls.length, 0)
+  assert.equal(readLedger(recordDir).length, 1)
+  verifyEveryCommitSince(t, being, base)
+})
+
+test('a provider error with no work made is still a house fault and is retried; older works and a chat\'s work are never taken for the run\'s', async (t) => {
+  const { recordDir } = freshBeing(t)
+  await turnOn(recordDir, { extra: ['--allow-make-work'] })
+
+  // An older work, made by an earlier studio chat, is on disk before the run.
+  const older = standIn('make')
+  await runTurn({ room: 'studio', history: [{ role: 'user', text: 'earlier chat' }], recordDir }, older.speakImpl)
+  await drainGitQueues(recordDir)
+  assert.ok(older.calls[0])
+
+  // During the run a studio chat (started from outside the run, as a request would be) makes a work;
+  // the run's own provider then fails.
+  let runStarted
+  const started = new Promise((r) => (runStarted = r))
+  let releaseRun
+  const released = new Promise((r) => (releaseRun = r))
+  const runSpeak = async () => {
+    runStarted()
+    await released
+    throw new Error('stand-in provider outage')
+  }
+  const chatWork = standIn('make')
+  const { rhythm, clock, at } = scheduler(recordDir, runSpeak)
+  clock.ms = Date.parse('2026-12-14T08:00:00Z')
+  const ticking = rhythm.tick()
+  await started
+  await runTurn({ room: 'studio', history: [{ role: 'user', text: 'a chat at the same time' }], recordDir }, chatWork.speakImpl)
+  assert.ok(chatWork.calls.length === 1)
+  releaseRun()
+  const first = await ticking
+  await drainGitQueues(recordDir)
+  const worksOnDisk = fs.readdirSync(path.join(recordDir, 'works', 'new'))
+  assert.ok(worksOnDisk.length >= 2, 'the older work and the chat\'s work are both on disk')
+
+  // The retry follows, as before.
+  assert.equal((await at('2026-12-14T08:10:00Z')).reason, 'retry-spacing')
+  const second = await at('2026-12-14T08:30:00Z')
+  assert.equal(second.entry.attempt, 2)
+  assert.equal(second.entry.houseFault, 'provider_error')
 })
