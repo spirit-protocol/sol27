@@ -7,6 +7,7 @@
  *   - `make_work`        (commit text/audio/dataset/specification/note/etc. work to works/new/ + works.jsonl)
  *   - `propose_page_edit`(append staged page edit proposal for steward review)
  *   - `appendTranscriptTurn`, `appendReceipt`, `gitCommitRecord`, `getGitHead`, `getGitCommitDiff`
+ *   - `commitRoomMemory`  (one end-of-turn commit of what a private room's turn wrote)
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -21,6 +22,7 @@ import {
   gitCommitRecord as gitCommitRecordIo,
 } from './record-io.ts'
 import { normalizeWorkModality } from './relations.ts'
+import { isManifestTrackedPath, refreshManifestEntries } from './spirit-record.ts'
 import { logStamp } from './stamp.ts'
 import { TOOL_DEFINITIONS } from './tool-schemas.ts'
 
@@ -46,12 +48,62 @@ export interface ToolOutcome {
 export function appendReceipt(
   recordDir: string,
   entry: Record<string, unknown>
-): void {
+): string {
   const dir = path.join(recordDir, 'receipts')
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, `${todayIso()}.jsonl`)
   const stamped = { ...logStamp('tool'), ...entry }
   fs.appendFileSync(file, `${JSON.stringify(stamped)}\n`, 'utf8')
+  return file
+}
+
+// ── Per-room record writes awaiting the end-of-turn commit ──────────────────────────────────────
+// Keyed by resolved record dir + room, so a commit for one room never picks up another room's files.
+const pendingRoomWrites = new Map<string, Set<string>>()
+
+function roomWritesKey(recordDir: string, room: string): string {
+  return `${path.resolve(recordDir)}\u0000${room}`
+}
+
+function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
+  const rel = path.relative(path.resolve(recordDir), path.resolve(absFile)).split(path.sep).join('/')
+  if (!isManifestTrackedPath(rel)) return
+  const key = roomWritesKey(recordDir, room)
+  let set = pendingRoomWrites.get(key)
+  if (!set) {
+    set = new Set()
+    pendingRoomWrites.set(key, set)
+  }
+  set.add(rel)
+}
+
+/**
+ * Commit what turns in `room` wrote into the record (transcript lines, notes, and the shared record
+ * files those tools appended to), as one commit, staging only those paths plus MANIFEST.json with
+ * just their hashes refreshed. Fire-and-forget: never throws and never rejects. A failure is
+ * counted by the git queue (`gitQueueStats`) and reported as one stderr line. A record directory
+ * that is not a Git repository is left exactly as before. The commit message holds only the room id
+ * and a fixed label, never conversation text.
+ */
+export function commitRoomMemory(recordDir: string, room: string): Promise<string | null> {
+  const key = roomWritesKey(recordDir, room)
+  const written = pendingRoomWrites.get(key)
+  pendingRoomWrites.delete(key)
+  if (!written || written.size === 0) return Promise.resolve(null)
+  if (!fs.existsSync(path.join(recordDir, '.git'))) return Promise.resolve(null)
+  const report = (err: unknown): null => {
+    const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
+    process.stderr.write(`[record] memory commit failed for room "${room}": ${detail}\n`)
+    return null
+  }
+  try {
+    const paths = [...written].filter((rel) => fs.existsSync(path.join(recordDir, rel))).sort()
+    if (paths.length === 0) return Promise.resolve(null)
+    if (refreshManifestEntries(recordDir, paths)) paths.push('MANIFEST.json')
+    return gitCommitRecordAsync(recordDir, paths, `memory(${room}): private-room turn`, {}).catch(report)
+  } catch (err) {
+    return Promise.resolve(report(err))
+  }
 }
 
 export function appendTranscriptTurn(opts: {
@@ -77,6 +129,7 @@ export function appendTranscriptTurn(opts: {
     text: opts.text,
   }
   fs.appendFileSync(file, `${JSON.stringify(row)}\n`, 'utf8')
+  noteRoomWrite(opts.recordDir, opts.room, file)
   try {
     indexItemIncremental(
       {
@@ -150,6 +203,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
     text,
   }
   fs.appendFileSync(noteFile, `${JSON.stringify(row)}\n`, 'utf8')
+  noteRoomWrite(ctx.recordDir, ctx.room, noteFile)
   try {
     indexItemIncremental(
       {
@@ -168,7 +222,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
   } catch {
     // Non-fatal
   }
-  appendReceipt(ctx.recordDir, { tool: 'remember', room: ctx.room, id, telling })
+  noteRoomWrite(ctx.recordDir, ctx.room, appendReceipt(ctx.recordDir, { tool: 'remember', room: ctx.room, id, telling }))
   return { ok: true, summary: `Saved note ${id} (telling: ${telling}).`, data: { id, telling } }
 }
 
@@ -240,7 +294,8 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
     `${JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })}\n`,
     'utf8'
   )
-  appendReceipt(ctx.recordDir, { tool: 'propose_page_edit', room: ctx.room, id })
+  noteRoomWrite(ctx.recordDir, ctx.room, file)
+  noteRoomWrite(ctx.recordDir, ctx.room, appendReceipt(ctx.recordDir, { tool: 'propose_page_edit', room: ctx.room, id }))
   return { ok: true, summary: `Logged page edit proposal ${id} for steward ratification.`, data: { id } }
 }
 

@@ -2,13 +2,14 @@
  * Unified Turn Pipeline (`runtime/src/kernel/turn.ts`).
  *
  * Runs `speakWithFailover`, persists private-room transcripts strictly inside the active
- * `ScopeToken`, and keeps public Open Door turns zero-disk-write by default.
+ * `ScopeToken`, commits what a private turn wrote into the record's Git history (one commit per
+ * turn), and keeps public Open Door turns zero-disk-write by default.
  */
 import { RECORD_DIR, type RoomId } from './config.ts'
 import { ProviderCircuitBreaker, sharedBreaker, speakWithFailover } from './failover.ts'
 import { speak, type ChatTurnInput, type SpeakResult } from './mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
-import { appendTranscriptTurn } from './tools.ts'
+import { appendTranscriptTurn, commitRoomMemory } from './tools.ts'
 
 export interface RunTurnOptions {
   room: RoomId
@@ -81,6 +82,11 @@ export async function runTurn(
       modelId: result.modelId,
     })
     persisted = true
+  }
+  if (!opts.trial && !isPublic) {
+    // One commit per private turn for what it wrote into the record. Fire-and-forget: a failed
+    // commit never fails the person's turn (it is counted by the git queue and logged to stderr).
+    void commitRoomMemory(recordDir, opts.room)
   }
 
   return { ...result, persisted }
