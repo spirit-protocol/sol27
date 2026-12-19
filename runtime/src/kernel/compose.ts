@@ -22,6 +22,7 @@ import {
   scopeForAgentRoom,
 } from './protocol.ts'
 import { collectActiveRatifiedRulingRefs, evaluateWorkConsentGate, isUnratifiedWork } from './relations.ts'
+import { readRoomMemory, roomMemoryBlock, RoomMemoryUnreadable } from './room-memory.ts'
 
 export interface ComposedManifestMeta {
   pageSource: string
@@ -216,6 +217,15 @@ export function composeContext(opts: {
     if (profile) roomBlocks.push({ name: 'room-profile', text: `## ROOM PROFILE (${opts.room})\n${profile}` })
     const handoff = readBlock(recordDir, `rooms/${opts.room}/handoff.md`, unreadable)
     if (handoff) roomBlocks.push({ name: 'handoff', text: `## HANDOFF\n${handoff}` })
+    // 6b. The room's own filed memory (dreaming), live rows only, cut at a fixed size. Not ratified,
+    // so it is never loaded in a public room, whatever a row's telling says.
+    try {
+      const memory = roomMemoryBlock(opts.room, readRoomMemory(recordDir, opts.room, { strict: true }))
+      if (memory) roomBlocks.push({ name: 'room-memory', text: memory })
+    } catch (err) {
+      if (!(err instanceof RoomMemoryUnreadable)) throw err
+      unreadable.push(`rooms/${opts.room}/memory.jsonl`)
+    }
   }
 
   // 7. Recent scoped works (consent-gated on public rooms)

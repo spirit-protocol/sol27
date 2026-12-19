@@ -12,6 +12,7 @@
  *   - Private doors (steward room-key or admin bearer auth): `POST /api/owner/chat`, `GET /api/manifest`
  *   - Graceful stop on SIGTERM/SIGINT (`stopBrainServer`, grace from `SOL27_STOP_GRACE_SEC`)
  *   - Practice rhythm clock (`kernel/practice-rhythm.ts`): off unless the record's keeper turned it on
+ *   - Dreaming clock (`kernel/dreaming.ts`): off unless the record's keeper turned it on
  */
 import fs from 'node:fs'
 import http from 'node:http'
@@ -29,6 +30,7 @@ import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
+import { createDreaming } from './kernel/dreaming.ts'
 import { createPracticeRhythm } from './kernel/practice-rhythm.ts'
 import { createRecordHealth, type RecordHealthOptions } from './kernel/record-health.ts'
 import {
@@ -99,12 +101,12 @@ export interface BrainStopResult {
   cutRequests: number
   /** True when no record commit was still queued when the stop finished. */
   commitsDrained: boolean
-  /** Background runs (such as a practice rhythm turn) still in flight at the deadline and aborted. */
+  /** Background runs (a practice rhythm turn, a dreaming run) still in flight at the deadline and aborted. */
   cutRuns: number
 }
 
 /**
- * Work the brain runs outside a request (the practice rhythm). A stop halts it so nothing new
+ * Work the brain runs outside a request (the practice rhythm, dreaming). A stop halts it so nothing new
  * starts, waits for it within the grace period like a request in flight, and cuts it at the deadline.
  */
 export interface BrainBackgroundWork {
@@ -569,11 +571,15 @@ if (isMainModule(import.meta)) {
   // A trial brain writes nothing, so it runs no practice turns.
   const rhythm = trial ? null : createPracticeRhythm({ recordDir })
   if (rhythm) attachBrainWork(server, rhythm)
+  // Dreaming: beside the rhythm, a once-a-minute clock that does nothing unless the record turns it on.
+  const dreaming = trial ? null : createDreaming({ recordDir })
+  if (dreaming) attachBrainWork(server, dreaming)
   server.listen(port, host, () => {
     const addr = server.address()
     const boundPort = addr && typeof addr === 'object' ? addr.port : port
     console.log(`[sol27-open-runtime] listening on http://${host}:${boundPort} (record=${recordDir})`)
     rhythm?.start()
+    dreaming?.start()
   })
 
   // Let stdout/stderr flush; a turn cut at the deadline may still hold the event loop, so force exit shortly after.
@@ -603,7 +609,7 @@ if (isMainModule(import.meta)) {
         }
         console.error(
           `[sol27-open-runtime] stop was forced after ${graceSec}s: cut ${result.cutRequests} request(s) in flight; ` +
-            (result.cutRuns > 0 ? `cut ${result.cutRuns} practice run(s), to run again at the next start; ` : '') +
+            (result.cutRuns > 0 ? `cut ${result.cutRuns} background run(s) (practice or dreaming), to run again at the next start; ` : '') +
             `record commits ${result.commitsDrained ? 'drained' : 'still queued'}`
         )
         exitSoon(1)

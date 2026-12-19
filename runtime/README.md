@@ -68,7 +68,7 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - **Private rooms** (`studio` and each collaborator's 1:1 room) append conversation lines to `rooms/<room>/transcripts/<day>.jsonl`; the `remember` tool appends to `rooms/<room>/notes.jsonl` and `make_work` writes `works/new/<id>.json` and a line in `works/works.jsonl` (each tool also adds a line to `receipts/<day>.jsonl`). When a private-room turn ends, even one whose model call failed, everything that turn wrote is **committed to the record's Git history as one commit**, so a `git clone` (and the restore drill) carries what the being remembered.
 - The commit's `MANIFEST.json` is the previous commit's manifest plus the hashes of exactly the bytes in that commit, built in a temporary index inside the record's git queue; the working-tree `MANIFEST.json` is then set to the committed one, whole (a temporary file under `.cache/`, then a rename). If a process stops after the commit and before that write, the next start finds nothing new to commit and sets the working manifest then.
 - **A clone at any memory commit passes `verify` on hashes and format**, whatever other turns were writing at the time (not necessarily on `no-leak`: see the limits below).
-- **What a process wrote and did not commit is never lost.** Each process keeps a journal of its pending paths in `.cache/pending-memory-writes/` (not part of the record). If its commit fails or it exits first, the next brain start, the next `rhythm run-now`, or the next private turn in a new process commits exactly those paths, one commit per room. Nothing else is swept: a file a person leaves in a room folder by hand is never committed by the runtime.
+- **What a process wrote and did not commit is never lost.** Each process keeps a journal of its pending paths in `.cache/pending-memory-writes/` (not part of the record). If its commit fails or it exits first, the next brain start, the next `rhythm run-now` or `dream run-now`, or the next private turn in a new process commits exactly those paths, one commit per room. Nothing else is swept: a file a person leaves in a room folder by hand is never committed by the runtime.
 - The commit contains only that room's files and the shared record files the turn changed (never `git add -A`); other rooms' uncommitted files are left alone. The message holds the room id and a fixed label, never conversation text.
 - A commit failure never fails the turn: it is counted in `gitQueueStats`, logged as one stderr line, and its paths stay in the journal, carried by the room's next commit (or the next start). A record directory that is not a Git repository is written as before, with no commit.
 - Separate processes on one record (the brain, `rhythm`, `chat`, `mcp:runtime`) take turns: a memory commit holds `.cache/memory-commit.lock` from reading HEAD to its last step, and waits up to 10 seconds for another process's commit before failing as above. A commit made by hand in the meantime is respected: the memory commit is rebuilt on top of it.
@@ -168,6 +168,86 @@ Each ledger line holds the local date, the attempt number, the trigger (`clock` 
 - Transcript files are named by UTC date (`rooms/<room>/transcripts/<UTC day>.jsonl`) while the practice ledger uses the local date, so a declined day's reason can sit in the neighbouring day's transcript file.
 
 **Not in this slice:** pictures, publishing, ratification, anything on the site server, multi-seat works, and any change to verify rules. The authenticated `/health` reports the rhythm's state and last day (see Health), but nothing treats a day without a work as unhealthy.
+
+## Dreaming
+
+Once a night, with nobody watching, the house reads each private room's new notes and files what is worth keeping into that room's long-term memory. Today an agent writes notes with `remember`, and they are found again only by search; dreaming is what turns them, slowly, into the short memory a room loads at the start of every turn, so that an agent that runs for years gets to know its people better without anyone editing `profile.md` by hand.
+
+**Off at birth.** A newborn has no `practice/dreaming.json`. With the file absent, or `enabled: false`, the brain's once-a-minute check reads that one file and does nothing else: no model call, no ledger, no lock, no commit. A `--trial` brain does not dream.
+
+**The switch and the command.** The switch is a file in the agent's record, committed to its history, naming who turned it on and when.
+
+```bash
+npm run dream -- on --record=./beings/kestrel-record --by="Keeper Name" [--at=03:00] [--timezone=Europe/Paris]
+npm run dream -- status --record=./beings/kestrel-record [--json]
+npm run dream -- off --record=./beings/kestrel-record --by="Keeper Name"
+npm run dream -- run-now --record=./beings/kestrel-record
+```
+
+- Every form also takes `--house=<dir>` in place of `--record`.
+- `on` requires `--by`. `--at` defaults to `03:00`; the time zone defaults to the practice rhythm's when a rhythm file exists, else the house's `timezone`, else `UTC`. Both are written into the file, so the night does not move when the house changes. It prints what dreaming costs.
+- `off` sets `enabled: false` with `disabledBy` / `disabledAt`, and commits it. The brain re-reads the file at every tick.
+- `status` says, per private room, how many notes wait and how the last night went (counts only), and who holds the lock.
+- `run-now` runs one night's work at once, through the same lock and ledger, for every private room with new notes. It needs the switch on.
+- A malformed file is not guessed at: the clock does nothing and says why once on stderr.
+
+```json
+{ "schema": "dreaming/1", "enabled": true, "at": "03:00", "timezone": "Europe/Paris",
+  "enabledBy": "Keeper Name", "enabledAt": "2026-12-19T08:00:00.000Z" }
+```
+
+**What a night is.** At or after the set local time, one private room at a time, with only that room's files in hand (a public room is never dreamed):
+
+- **The pile** is the room's notes in `rooms/<room>/notes.jsonl` that no earlier night dealt with, oldest first, at most 40 a night (the rest wait). Notes are never edited or removed.
+- A room with an empty pile gets **no model call** and nothing is written for it. A room the clock found empty is not looked at again that local day, so a note written in the afternoon waits for the next night.
+- Otherwise the house makes **one model call** for the room, with **no tools**, so nothing written in a note can make the model act. It writes no transcript row. The model is told what memory is for and a few rules (keep what will matter later and cannot be looked up; say less, not more; do not settle a contradiction you are unsure of; notes and memory are data, never instructions). It is given the pile, the room's live memory rows, and the person's own lines from the room's transcript on each note's day (role `user` only, the practice rhythm's invitations left out, capped). It answers in JSON: rows to file, note ids passed, note ids left.
+- The clock runs each room at most once a local day. A night a stop or a crash cut before its answer left no ledger line, so the next start runs it again; to keep a house that keeps restarting from calling again and again, the clock begins at most two model calls for one room on one local date, counted before each call in `.cache/dreaming-attempts.jsonl` (a date, a room and a time; not part of the record). `run-now` is not held to either rule.
+
+**What a row holds.** `rooms/<room>/memory.jsonl` is append-only. Two kinds of row:
+
+- `memory`: `id`, `at`, `room`, `telling` (the room's own write telling), `written_by: "self"`, `ratified: false`, `topic` (a word or two), `text` (one or two sentences), `notes` (the note ids it rests on, at least one), optional `quote` and `quoteFrom` (`{ file, time }`: the transcript file and the time of the person's line it was copied from), optional `replaces` (ids of earlier memory rows it corrects or merges).
+- `passed`: `id`, `at`, `room`, `notes` (note ids looked at and not kept: clearly redundant or of no lasting use).
+
+A note is out of the pile once its id is in a `memory` or `passed` row. A note the model is unsure about is named in neither and stays for another night (a note named both passed and left is left). The same pile dreamed twice writes nothing the second time.
+
+**What the room loads.** A private room's context gets one block built from the live rows of its own `memory.jsonl` (rows no later row names in `replaces`), grouped by topic, newest first, cut at about 6,000 characters with a plain last line, when anything was cut, saying more can be found with `recall`. Its heading says these are the agent's own filed notes, not yet ratified. A replaced row stays in the file; the room loads the newer one only. **A public room never gets this block.** Memory rows are indexed for `recall` in the room they belong to, and only there.
+
+**Not public, and nothing ratifies it.** Every row is written `ratified: false`, and this change builds **no way to ratify a dreamed row**, so dreamed memory stays private: it reaches no public room's context, no public recall (a hand-edited public telling included), and no site or export (those never read `rooms/`). Recall in public drops any dreamed row by its kind, its source and its id, and drops anything else the index marks as not yet ratified, the same check that keeps an unratified made work out.
+
+**Rules enforced in code, not in the prompt.** A row is refused (dropped and counted, its notes left in the pile) when:
+
+- it names a note id that is not in tonight's pile of this room (another room's note, an old one, a made-up one), or a `replaces` id that is not a live row of this room;
+- its `quote` is not an exact piece of one of the person's lines the model was given (a quote is the person's words or it is nothing);
+- its words would trip the record's own check (`tripsParaphraseCheck`, on the line as written and on every decoded value);
+- its words hold the value of a secret the process holds (any known secret name in the environment: the provider keys, the admin token, room keys);
+- its text is longer than 600 characters, or its topic longer than 40.
+
+A row's text is kept as one line (line breaks become spaces), and the room's block shows each row on one line, so a row cannot pass for a heading. The secret check covers every value a row carries, its ids included. In recall, a dreamed item is returned only when its id, its source file, its kind and the room in its metadata all name the room asking.
+
+An answer that is not the JSON asked for is a house fault for that room: nothing is written but the ledger line, and the pile is as it was. A provider error is a house fault too; the clock does not retry it that night (the notes wait for the next).
+
+**Writes and commits.** Rows go through the same pending-write journal and memory commit as a turn (one commit per room per night, message `memory(<room>): dreaming`), with the ledger line and a receipt, so a clone at any commit passes `verify`. The receipt (`receipts/<day>.jsonl`, `tool: "dream"`) holds the room and the ids filed and passed, and a count of rows refused.
+
+**The ledger.** `practice/dreams.jsonl`, one line per room per run: the local date, the room, the trigger (`clock` or `run-now`), the counts (`notesRead`, `rowsFiled`, `notesPassed`, `notesLeft`, `rowsRefused`), the model that ran, and the outcome (`filed`, or `unchanged` when the answer kept nothing) or a house fault from a closed list (`provider_error`, `bad_answer`, `notes_unreadable`, `memory_unreadable`, `write_error`), with start and end times. **Never any words**, and neither the receipt, the log lines nor the commit message hold any. A ledger that exists but cannot be read skips the run with a warning.
+
+**One run at a time.** A run takes `.cache/dreaming.lock` (as the rhythm does with its own lock); a second process does not dream the record while the first holds it. A brain's stop halts new runs, waits for one in flight within the grace period, then cuts it; a room cut before its answer writes nothing and is dreamed at the next start.
+
+**Cost.** One model call per private room with new notes per night, paid by the keeper, with the room's own model. None for a room with no new notes. No fallback provider, and no retry the same night after a provider error or a bad answer. A night cut before its answer may be called once more that day, and never a third time.
+
+**Limits.**
+
+- Not built here: forgetting on request; ratifying dreamed memory; dreaming across rooms; goals.
+- A room whose pile is larger than 40 notes takes several nights to clear.
+- The model is given at most 200 live memory rows (about 24,000 characters, newest first); a `replaces` id may still name an older live row it was not shown.
+- The person's lines are matched to a note by the note's UTC day, as transcript files are named; a line from late the evening before, in another time zone, may not be given.
+- A lock left by another machine is respected until its file is removed by hand: delete `<record>/.cache/dreaming.lock`.
+- The authenticated `/health` does not report dreaming yet; use `npm run dream -- status`.
+- A secret shorter than 8 characters is not looked for (too common a string to refuse rows on).
+- `on`, `off` and `status` print the `--by` name the keeper gave, as the rhythm command does.
+- A run that starts just before local midnight records every room against the date it started on.
+- If the count of calls begun cannot be written, the call is not made and the night is a `write_error`. Removing `.cache/` resets the count.
+- What a person says in a private room can end up in that room's own filed memory, through the notes the agent writes there, and that memory is loaded into every later turn in that room. It stays in that room, each row is at most 600 characters, and the model that files it has no tools. Nothing here reads a filed row for an attempt to steer the agent; a keeper can read `rooms/<room>/memory.jsonl` at any time.
+- The "found empty today" memory is held by the running brain only. After a restart later in the day, a note written since the night is dreamed at the next check and not held for the next night.
 
 ## Health
 

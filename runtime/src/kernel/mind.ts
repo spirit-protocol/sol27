@@ -111,11 +111,11 @@ function toolsForRoom(room: RoomId, recordDir: string): Array<Record<string, unk
 
 async function runAnthropic(
   spec: ModelSpec,
-  composed: ComposedContext,
+  system: string,
   history: ChatTurnInput[],
   maxTokens: number,
   toolDefs: Array<Record<string, unknown>>,
-  toolCtx: ToolContext,
+  toolCtx: ToolContext | null,
   fetchImpl: typeof fetch,
   signal?: AbortSignal
 ): Promise<{ reply: string; tools: ToolTrace[]; usage: SpeakResult['usage'] }> {
@@ -140,7 +140,7 @@ async function runAnthropic(
       body: JSON.stringify({
         model: spec.id,
         max_tokens: Math.min(maxTokens, spec.maxTokens),
-        system: composed.systemPrompt,
+        system,
         messages,
         ...(toolDefs.length > 0 ? { tools: toolDefs } : {}),
       }),
@@ -163,7 +163,8 @@ async function runAnthropic(
 
     const blocks = Array.isArray(data.content) ? data.content : []
     const toolUses = blocks.filter((b) => b.type === 'tool_use')
-    if (toolUses.length === 0 || data.stop_reason !== 'tool_use') {
+    // With no tools given (or no context to run them in), a tool request is never acted on.
+    if (toolUses.length === 0 || data.stop_reason !== 'tool_use' || toolDefs.length === 0 || !toolCtx) {
       const text = blocks
         .filter((b) => b.type === 'text' && typeof b.text === 'string')
         .map((b) => String(b.text))
@@ -193,7 +194,7 @@ async function runAnthropic(
 
 async function runGemini(
   spec: ModelSpec,
-  composed: ComposedContext,
+  system: string,
   history: ChatTurnInput[],
   maxTokens: number,
   fetchImpl: typeof fetch,
@@ -210,7 +211,7 @@ async function runGemini(
         'x-goog-api-key': apiKey,
       },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: composed.systemPrompt }] },
+        systemInstruction: { parts: [{ text: system }] },
         contents: history.map((h) => ({
           role: h.role === 'assistant' ? 'model' : 'user',
           parts: [{ text: h.text }],
@@ -247,7 +248,7 @@ async function runGemini(
 
 async function runOpenAiCompat(
   spec: ModelSpec,
-  composed: ComposedContext,
+  system: string,
   history: ChatTurnInput[],
   maxTokens: number,
   fetchImpl: typeof fetch,
@@ -266,7 +267,7 @@ async function runOpenAiCompat(
       model,
       max_tokens: Math.min(maxTokens, spec.maxTokens),
       messages: [
-        { role: 'system', content: composed.systemPrompt },
+        { role: 'system', content: system },
         ...history.map((h) => ({ role: h.role, content: h.text })),
       ],
     }),
@@ -322,11 +323,11 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
 
   let out: { reply: string; tools: ToolTrace[]; usage: SpeakResult['usage'] }
   if (spec.provider === 'anthropic') {
-    out = await runAnthropic(spec, composed, params.history, maxTokens, toolDefs, toolCtx, fetchImpl, params.signal)
+    out = await runAnthropic(spec, composed.systemPrompt, params.history, maxTokens, toolDefs, toolCtx, fetchImpl, params.signal)
   } else if (spec.provider === 'google') {
-    out = await runGemini(spec, composed, params.history, maxTokens, fetchImpl, params.signal)
+    out = await runGemini(spec, composed.systemPrompt, params.history, maxTokens, fetchImpl, params.signal)
   } else {
-    out = await runOpenAiCompat(spec, composed, params.history, maxTokens, fetchImpl, params.signal)
+    out = await runOpenAiCompat(spec, composed.systemPrompt, params.history, maxTokens, fetchImpl, params.signal)
   }
 
   let reply = out.reply
@@ -348,4 +349,36 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     usage: out.usage,
     durationMs: Date.now() - started,
   }
+}
+
+export interface AskAloneParams {
+  modelId: string
+  /** The house's own system text for this call (no record context is composed). */
+  system: string
+  /** One message, given as the person's side of the exchange. */
+  prompt: string
+  maxTokens?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}
+
+/**
+ * One model call with no tools and no composed context: the caller gives the whole system text and
+ * one message. Nothing is written anywhere and no tool can run, whatever the answer asks for. Used
+ * by dreaming (`dreaming.ts`), where nothing written in a note may make the model act.
+ */
+export async function askAlone(params: AskAloneParams): Promise<{ text: string; modelId: string }> {
+  const spec = getModelSpec(params.modelId)
+  const fetchImpl = params.fetchImpl ?? globalThis.fetch
+  const maxTokens = params.maxTokens ?? 4096
+  const history: ChatTurnInput[] = [{ role: 'user', text: params.prompt }]
+  let out: { reply: string }
+  if (spec.provider === 'anthropic') {
+    out = await runAnthropic(spec, params.system, history, maxTokens, [], null, fetchImpl, params.signal)
+  } else if (spec.provider === 'google') {
+    out = await runGemini(spec, params.system, history, maxTokens, fetchImpl, params.signal)
+  } else {
+    out = await runOpenAiCompat(spec, params.system, history, maxTokens, fetchImpl, params.signal)
+  }
+  return { text: out.reply, modelId: spec.id }
 }

@@ -14,6 +14,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { RECORD_DIR, type ScopeToken, utcNow } from './config.ts'
 import { isSafeSlug, loadAgentManifest } from './protocol.ts'
 import { isUnratifiedWork, loadSymbientRelations } from './relations.ts'
+import { dreamedItemBelongsTo, isDreamedMemoryItem, liveMemoryRows, memoryIndexItem, readRoomMemory } from './room-memory.ts'
 
 export type Shelf = 'works' | 'rulings' | 'claims' | 'memory' | 'journal' | 'rooms'
 
@@ -794,6 +795,12 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
           counts.rooms++
         }
 
+        // Long-term memory filed by dreaming (live rows only; never public, see `scopedRecall`)
+        for (const m of liveMemoryRows(readRoomMemory(recordDir, roomName))) {
+          upsertItem(db, memoryIndexItem(roomName, m))
+          counts.rooms++
+        }
+
         // Live sol27 transcripts for this room
         const tdir = path.join(rdir, 'transcripts')
         if (fs.existsSync(tdir)) {
@@ -974,6 +981,23 @@ export function indexItemIncremental(item: IndexItem, recordDir = RECORD_DIR): v
   }
 }
 
+/** Remove items from the live index by id (a memory row another row replaced, for one). */
+export function removeIndexItems(ids: readonly string[], recordDir = RECORD_DIR): void {
+  if (ids.length === 0) return
+  const db = ensureIndexed(recordDir)
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    const del = db.prepare('DELETE FROM items WHERE id = ?')
+    for (const id of ids) del.run(id)
+    db.exec('COMMIT')
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK')
+    } catch {}
+    throw err
+  }
+}
+
 export function indexClaimIncremental(
   claim: {
     claim_id: string
@@ -1109,6 +1133,14 @@ export function scopedRecall(
     seen.add(id)
     const rawBody = String(r.body ?? '')
     const meta = r.meta_json ? (JSON.parse(String(r.meta_json)) as Record<string, unknown>) : null
+    // A dreamed memory row is recalled only in its own private room, and never in a public one,
+    // whatever its telling (it is not ratified, and nothing can ratify it yet).
+    if (isDreamedMemoryItem(r)) {
+      if (scope.visibility === 'public') return
+      if (!dreamedItemBelongsTo(r, meta, scope.room)) return
+    }
+    // Anything the index marks as not yet ratified stays out of public recall, whatever its shelf.
+    if (scope.visibility === 'public' && isUnratifiedWork(meta)) return
     // A made work is not public until it is ratified, whatever its telling. The index's flag is not
     // trusted alone: the work's current row in `works/works.jsonl` decides.
     if (scope.visibility === 'public' && String(r.shelf) === 'works') {
