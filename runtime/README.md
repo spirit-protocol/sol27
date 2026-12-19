@@ -43,6 +43,15 @@ npm run brain
   - **Budget limits to note:** one daily call slot is reserved atomically before each public turn (and counts failed turns too), and a single turn can execute up to 5 tool rounds with provider failover (up to 10 paid model requests per turn). There is no cross-process lock if two separate brain processes point at the same record directory. A corrupt, unreadable, or future-dated counter file fails closed (`429 daily_public_budget_exceeded`).
 - **Reverse-proxy note:** The built-in IP limiter reads `req.socket.remoteAddress` directly (ignoring untrusted `X-Forwarded-For` headers). Behind a reverse proxy, all visitors appear as the proxy's address and share one per-IP bucket; enforce per-visitor rate limiting at your reverse proxy and keep the daily call/token caps tuned to your budget.
 
+#### Stopping
+
+On `SIGTERM` or `SIGINT` the brain stops without cutting a request in flight, so an install or restart does not need the rooms to be empty first:
+
+- It stops accepting connections and closes idle kept-alive connections. Requests already in flight run to the end; queued record commits are waited for; the index database is closed; the process exits `0`.
+- A request that reaches it after the stop began gets `503` with `Retry-After` and `Connection: close`. `GET /health` answers `503` with `"stopping": true` so a proxy can stop routing; `GET /healthz` is unchanged. The sheltered-gestation gate still runs first, so a sheltered being refuses the same paths with the same `403`.
+- `SOL27_STOP_GRACE_SEC` (default `150`) bounds the wait for requests and commits together. If it runs out, the remaining requests are cut, stderr says how many and whether record commits were still queued, and the process exits `1`. Set your service manager's stop timeout above this value (systemd's default of 90 seconds is lower).
+- A second signal during the grace period exits `2` at once.
+
 ### 3. Interactive CLI & Local Stdio MCP Server
 
 ```bash
@@ -62,6 +71,7 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - `SOL27_PUBLIC_RATE_LIMIT` / `SOL27_PUBLIC_GLOBAL_RATE_LIMIT` — rolling 10-minute public chat rate limits (defaults: `20` per address, `120` global).
 - `SOL27_PUBLIC_DAILY_MAX_CALLS` / `SOL27_PUBLIC_DAILY_MAX_TOKENS` — UTC daily public chat call/token caps (defaults: `200` calls, `200000` tokens).
 - `ANTHROPIC_API_KEY` / `GOOGLE_AI_API_KEY` / `SOL27_LOCAL_URL` — model provider credentials/endpoint.
+- `SOL27_STOP_GRACE_SEC` — seconds a stopping brain waits for requests in flight and queued record commits before cutting them (default: `150`).
 - `SOL27_TIMEZONE` / `SOL27_WARM_HOURS` — optional timezone (default `UTC`) and active hours window.
 
 ## Deliberately Not Included
