@@ -402,6 +402,27 @@ async function settleWorkingTree(
   }
 }
 
+/**
+ * Append one line to a JSON-lines file. If the file's last line has no newline (a hand edit, or a
+ * write cut short), a newline goes first, so the new line is never joined onto it.
+ */
+export function appendJsonlLine(file: string, line: string): void {
+  let lead = ''
+  try {
+    const fd = fs.openSync(file, 'r')
+    try {
+      const size = fs.fstatSync(fd).size
+      const last = Buffer.alloc(1)
+      if (size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a) lead = '\n'
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    // no file yet
+  }
+  fs.appendFileSync(file, `${lead}${line}\n`, 'utf8')
+}
+
 /** The works index lock (`works/works.jsonl` is appended to by `make_work` and rewritten by a ratification). */
 export const WORKS_INDEX_LOCK = '.cache/works-index.lock'
 /** How long a writer of the works index waits (synchronously) for another process's write. */
@@ -759,7 +780,7 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
     fs.mkdirSync(newDir, { recursive: true })
     fs.writeFileSync(workFile, stored, 'utf8')
     worksIndexTestHooks.insideLock?.('make_work')
-    fs.appendFileSync(worksIndex, `${JSON.stringify(workRecord)}\n`, 'utf8')
+    appendJsonlLine(worksIndex, JSON.stringify(workRecord))
   } finally {
     indexLock.release()
   }

@@ -867,3 +867,31 @@ test('run-now says plainly when the day is written but its commit did not land, 
   assert.equal(readLedger(recordDir).length, 1, 'the day is on disk')
   fs.rmSync(lockPath)
 })
+
+test('a day ledger that exists but cannot be read skips the run with a warning; a torn last line is still tolerated', async (t) => {
+  const { recordDir } = freshBeing(t)
+  await turnOn(recordDir, { timezone: 'UTC' })
+  const { speakImpl, calls } = standIn('decline')
+  const s = scheduler(recordDir, speakImpl)
+  // Unreadable: the ledger path is a folder.
+  const ledger = path.join(recordDir, DAYS_FILE)
+  fs.mkdirSync(ledger, { recursive: true })
+  const res = await s.at('2026-12-14T09:30:00Z')
+  assert.deepEqual(res, { action: 'none', reason: 'ledger-unreadable' })
+  assert.equal(calls.length, 0, 'no turn is run on an unreadable ledger')
+  assert.ok(s.warnings.some((w) => w.includes('cannot be read')), s.warnings.join('\n'))
+  assert.deepEqual(await s.rhythm.runNow(), { action: 'none', reason: 'ledger-unreadable' })
+  assert.equal(calls.length, 0)
+
+  // A ledger with a torn last line (a write cut short) is read without it, and the day runs.
+  fs.rmSync(ledger, { recursive: true })
+  fs.writeFileSync(ledger, '{"date":"2026-12-1', 'utf8')
+  const ran = await s.at('2026-12-14T09:31:00Z')
+  assert.equal(ran.action, 'ran', JSON.stringify(ran))
+  assert.equal(calls.length, 1)
+  // The new entry is on its own line, not joined onto the torn one: the day has its outcome.
+  const lines = fs.readFileSync(ledger, 'utf8').split('\n')
+  assert.equal(lines[0], '{"date":"2026-12-1')
+  assert.equal(JSON.parse(lines[1]).date, '2026-12-14')
+  assert.deepEqual(await s.at('2026-12-14T11:00:00Z'), { action: 'none', reason: 'has-outcome' })
+})

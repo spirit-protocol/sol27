@@ -154,15 +154,18 @@ test('a made work with telling "public" stays off every public surface until a k
   const fileAfter = JSON.parse(fs.readFileSync(path.join(recordDir, 'works', 'new', `${workId}.json`), 'utf8'))
   assert.deepEqual({ ...fileAfter, ratified: false, ratifiedBy: undefined, ratifiedAt: undefined }, { ...fileBefore, ratifiedBy: undefined, ratifiedAt: undefined })
   assert.equal(fileAfter.ratified, true)
-  assert.equal(fileAfter.ratifiedBy, 'Jordan Rivera')
+  // The record says a keeper ratified it; the keeper's name is in the receipt only.
+  assert.equal(fileAfter.ratifiedBy, 'keeper')
+  assert.equal(JSON.stringify(fileAfter).includes('Jordan'), false)
   assert.equal(fileAfter.text, WORK_TEXT)
   const row = fs.readFileSync(path.join(recordDir, 'works', 'works.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((r) => r.id === workId)
   assert.equal(row.ratified, true)
-  assert.equal(row.ratifiedBy, 'Jordan Rivera')
+  assert.equal(row.ratifiedBy, 'keeper')
+  assert.equal(JSON.stringify(row).includes('Jordan'), false)
   assert.equal(row.ratifiedAt, fileAfter.ratifiedAt)
   assert.equal(row.text, WORK_TEXT)
   const receipt = receipts(recordDir).find((r) => r.event === 'work_ratified')
-  assert.deepEqual({ workId: receipt.workId, by: receipt.by }, { workId, by: 'keeper' })
+  assert.deepEqual({ workId: receipt.workId, by: receipt.by, keeper: receipt.keeper }, { workId, by: 'keeper', keeper: 'Jordan Rivera' })
   assert.equal(JSON.stringify(receipt).includes('Cormorants'), false)
 
   assert.deepEqual(publicSurfaces(recordDir), { context: true, recall: true, site: true })
@@ -182,7 +185,7 @@ test('a reader the keeper chose ratifies on yes and leaves the work out on no; e
   const being = setup(t, 'ratifyreader', { ratification: { by: 'reader', reader: 'test-second-reader' } })
   const { recordDir } = being
   const seen = []
-  let answer = { ok: true, reason: 'clear' }
+  let answer = { ok: true, reason: 'approved' }
   registerWorkReader('test-second-reader', async (work, ctx) => {
     seen.push({ id: work.id, recordDir: ctx.recordDir, hasSignal: ctx.signal instanceof AbortSignal })
     return answer
@@ -202,6 +205,13 @@ test('a reader the keeper chose ratifies on yes and leaves the work out on no; e
   answer = { ok: false, reason: 'Contains a free sentence the reader wrote, which must not be kept' }
   const noId = await makePublicWork(recordDir)
   await workReadersIdle()
+  // A word-shaped reason that is not on the kit's list is dropped as well.
+  answer = { ok: false, reason: 'subtly_derivative' }
+  const offListId = await makePublicWork(recordDir)
+  await workReadersIdle()
+  answer = { ok: false, reason: 'declined' }
+  const declinedId = await makePublicWork(recordDir)
+  await workReadersIdle()
   await commitStudio(recordDir)
   const noFile = JSON.parse(fs.readFileSync(path.join(recordDir, 'works', 'new', `${noId}.json`), 'utf8'))
   assert.equal(noFile.ratified, false)
@@ -209,8 +219,10 @@ test('a reader the keeper chose ratifies on yes and leaves the work out on no; e
   assert.deepEqual(
     verdicts.map((r) => ({ workId: r.workId, reader: r.reader, verdict: r.verdict, reason: r.reason })),
     [
-      { workId: yesId, reader: 'test-second-reader', verdict: 'ratified', reason: 'clear' },
+      { workId: yesId, reader: 'test-second-reader', verdict: 'ratified', reason: 'approved' },
       { workId: noId, reader: 'test-second-reader', verdict: 'not_ratified', reason: undefined },
+      { workId: offListId, reader: 'test-second-reader', verdict: 'not_ratified', reason: undefined },
+      { workId: declinedId, reader: 'test-second-reader', verdict: 'not_ratified', reason: 'declined' },
     ]
   )
   for (const r of verdicts) {
@@ -313,7 +325,7 @@ const RATIFYING_CHILD = `
     fs.writeFileSync(marker, String(Date.now()))
     sleepSync(800)
   }
-  const res = ratifyWork(recordDir, workId, 'Jordan Rivera', { event: 'work_ratified', by: 'keeper' }, workDigest(readMadeWork(recordDir, workId)))
+  const res = ratifyWork(recordDir, workId, 'keeper', { event: 'work_ratified', by: 'keeper' }, workDigest(readMadeWork(recordDir, workId)))
   const commit = res.ok ? await res.commit : null
   await drainGitQueues(recordDir)
   closeSharedDb(recordDir)
@@ -573,4 +585,56 @@ test('ratification refuses a work whose index title the record\'s own check woul
   assert.deepEqual(res, { ok: false, reason: 'refused_words' })
   assert.equal(fs.readFileSync(workFile, 'utf8'), fileBefore)
   assert.equal(fs.readFileSync(indexFile, 'utf8'), indexBefore)
+})
+
+test('a brain\'s stop waits for a reader run in its grace period, and cuts one that outlasts it by aborting its signal', async (t) => {
+  const { createBrainServer, stopBrainServer } = await import('../runtime/src/brain-service.ts')
+  const being = setup(t, 'ratifystop', { ratification: { by: 'reader', reader: 'test-stop-reader' } })
+  const { recordDir } = being
+  let mode = 'slow-yes'
+  const signals = []
+  registerWorkReader('test-stop-reader', async (_work, ctx) => {
+    signals.push(ctx.signal)
+    if (mode === 'slow-yes') {
+      await new Promise((r) => setTimeout(r, 300))
+      return { ok: true, reason: 'approved' }
+    }
+    // Hangs until the stop aborts it.
+    await new Promise((resolve) => ctx.signal.addEventListener('abort', resolve, { once: true }))
+    return { ok: true, reason: 'approved' }
+  })
+  t.after(() => unregisterWorkReader('test-stop-reader'))
+  const startServer = async () => {
+    const server = createBrainServer({ recordDir })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    return server
+  }
+
+  // Within the grace period: the stop waits, and the reader's yes is written before it resolves.
+  let server = await startServer()
+  const slowId = await makePublicWork(recordDir)
+  const first = await stopBrainServer(server, { graceMs: 5_000 })
+  assert.equal(first.cutRuns, 0)
+  assert.equal(readMadeWork(recordDir, slowId).ratified, true)
+  assert.equal(signals[0].aborted, false)
+
+  // Past the grace period: the reader's signal is aborted, nothing is written, the stop says so.
+  mode = 'hang'
+  const dir2 = setup(t, 'ratifystop2', { ratification: { by: 'reader', reader: 'test-stop-reader' } }).recordDir
+  server = createBrainServer({ recordDir: dir2 })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const hungId = await makePublicWork(dir2)
+  await new Promise((r) => setTimeout(r, 50)) // the run has started
+  const second = await stopBrainServer(server, { graceMs: 200 })
+  assert.equal(second.cutRuns, 1)
+  assert.equal(second.clean, false)
+  assert.equal(signals.at(-1).aborted, true)
+  await workReadersIdle()
+  assert.equal(readMadeWork(dir2, hungId).ratified, false)
+  assert.equal(receipts(dir2).some((r) => r.event === 'work_reader_verdict'), false)
+  // A work made while that record's brain is stopped starts no new reader run.
+  const before = signals.length
+  await makePublicWork(dir2)
+  await workReadersIdle()
+  assert.equal(signals.length, before)
 })

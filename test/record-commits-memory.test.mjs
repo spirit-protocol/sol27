@@ -436,6 +436,31 @@ test('make_work refuses a work the record\'s own check would refuse, and writes 
   assert.deepEqual(checkSummary(v), checkSummary(baseline))
 })
 
+test('make_work on an index whose last line has no newline keeps both rows whole', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-nonl-', 'nonlmemo')
+  const practicePath = path.join(recordDir, 'practice.json')
+  const practice = JSON.parse(fs.readFileSync(practicePath, 'utf8'))
+  practice.capabilities.push('make_work')
+  practice.roomCapabilities.studio.push('make_work')
+  fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
+  // A keeper's hand edit left the index without its final newline.
+  const indexPath = path.join(recordDir, 'works', 'works.jsonl')
+  const handRow = JSON.stringify({ id: 'hand-row', title: 'Kept by hand', kind: 'writing', telling: 'private_self', written_by: 'self', ratified: true })
+  fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8') + handRow, 'utf8')
+  buildRecordManifest({ recordDir, sealedDir })
+  git(recordDir, ['commit', '--quiet', '-m', 'test setup: make_work, hand row', '--', 'practice.json', 'MANIFEST.json', 'works/works.jsonl'])
+  const base = head(recordDir)
+
+  const out = await runTool('make_work', { title: 'Tide table', kind: 'writing', text: 'Low water at six.' }, toolCtx({ recordDir, room: 'studio' }))
+  assert.equal(out.ok, true, out.summary)
+  const rows = fs.readFileSync(indexPath, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l))
+  assert.deepEqual(rows.slice(-2).map((r) => r.id), ['hand-row', out.data.workId])
+  const { commitRoomMemory } = await import('../runtime/src/kernel/tools.ts')
+  await commitRoomMemory(recordDir, 'studio')
+  await waitForGitQueue(recordDir)
+  verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+})
+
 test('propose_page_edit refuses a proposal the record\'s own check would refuse, and writes nothing', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-proposal-', 'propmemo')
   const ctx = toolCtx({ recordDir, room: 'studio' })

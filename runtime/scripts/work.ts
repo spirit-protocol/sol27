@@ -156,7 +156,8 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
     io.err(`Refused: the work's words are not the ones with digest ${expected} (they changed since they were shown, or the digest is shorter than 8 characters); nothing was written.`)
     return 1
   }
-  const res = ratifyWork(recordDir, workId, by, { event: 'work_ratified', by: 'keeper' }, digest)
+  // The work and its row say "keeper"; the keeper's name is kept in the receipt only.
+  const res = ratifyWork(recordDir, workId, 'keeper', { event: 'work_ratified', by: 'keeper', keeper: by }, digest)
   if (!res.ok) {
     const why: Record<string, string> = {
       unknown_work: `no made work "${workId}" in this record`,

@@ -6,7 +6,8 @@
  * work a keeper curated or imported by hand) is not touched by this rule.
  *
  * Two ways to ratify, and the kit does not assume a human signs each work:
- *   1. The keeper's command: `npm run work -- ratify <workId> --record=<dir> --by=<name>`.
+ *   1. The keeper's command: `npm run work -- ratify <workId> --record=<dir> --by=<name>`. The work
+ *      and its row say `ratifiedBy: "keeper"`; the name is kept in the receipt only.
  *   2. A second reader the keeper chose, named in `practice.json`:
  *      `"ratification": { "by": "reader", "reader": "<reader id>" }` (default `{ "by": "keeper" }`).
  *      A reader is a function the house is given (`registerWorkReader`); the kit ships none and makes
@@ -47,10 +48,14 @@ export function ratificationPolicy(recordDir: string): RatificationPolicy {
   return { by: 'keeper' }
 }
 
+/** The only reasons a reader's verdict may carry into a receipt; anything else is dropped. */
+export const WORK_READER_REASONS = ['approved', 'declined', 'unsure', 'unreadable', 'error'] as const
+export type WorkReaderReason = (typeof WORK_READER_REASONS)[number]
+
 export interface WorkReaderVerdict {
   ok: boolean
-  /** A short fixed word (lowercase letters and `_`); anything else is dropped, never recorded. */
-  reason?: string
+  /** One of `WORK_READER_REASONS`; anything else is dropped, never recorded. */
+  reason?: WorkReaderReason | string
 }
 
 export type WorkReader = (
@@ -108,7 +113,7 @@ export function workDigest(work: Record<string, unknown>): string {
 }
 
 /**
- * Ratify a made work: set `ratified: true`, `ratifiedBy`, `ratifiedAt` on its file and on its row in
+ * Ratify a made work: set `ratified: true`, `ratifiedBy` (`keeper` or `reader:<id>`), `ratifiedAt` on its file and on its row in
  * `works/works.jsonl` (nothing else in either changes, the text included), append a receipt, and
  * commit through the memory commit. Refuses a work that does not exist or is already ratified.
  *
@@ -121,7 +126,8 @@ export function workDigest(work: Record<string, unknown>): string {
 export function ratifyWork(
   recordDir: string,
   workId: string,
-  ratifiedBy: string,
+  /** What the record keeps as who ratified: `keeper`, or `reader:<id>`. A person's name goes in the receipt only. */
+  ratifiedBy: 'keeper' | `reader:${string}`,
   receipt: Record<string, unknown>,
   expectedDigest: string
 ): RatifyResult {
@@ -217,12 +223,51 @@ function refreshIndex(recordDir: string): void {
 
 // ── The second reader, after a work is made ────────────────────────────────────────────────────
 
-const inFlightReads = new Set<Promise<void>>()
+interface ReadRun {
+  recordDir: string
+  controller: AbortController
+  done: Promise<void>
+}
+
+const inFlightReads = new Set<ReadRun>()
 const reportedMissing = new Set<string>()
+/** Records whose brain is stopping: no new reader run starts for them. */
+const haltedRecords = new Map<string, number>()
 
 /** Resolves when no reader run started by this process is still going (for tests and stops). */
 export async function workReadersIdle(): Promise<void> {
-  while (inFlightReads.size > 0) await Promise.all([...inFlightReads])
+  while (inFlightReads.size > 0) await Promise.all([...inFlightReads].map((r) => r.done))
+}
+
+/**
+ * The reader runs for one record, as background work a brain's stop waits for (the shape of
+ * `BrainBackgroundWork`): `halt` starts no new run for the record (a work made meanwhile stays
+ * unratified until a keeper ratifies it), `idle` waits for the runs in flight, and `cut` aborts the
+ * signal each running reader was given.
+ */
+export function createWorkReaderWork(recordDir: string): { halt(): void; idle(): Promise<void>; cut(): number } {
+  const key = path.resolve(recordDir)
+  const mine = () => [...inFlightReads].filter((r) => r.recordDir === key)
+  let halted = false
+  return {
+    halt() {
+      if (halted) return
+      halted = true
+      haltedRecords.set(key, (haltedRecords.get(key) ?? 0) + 1)
+    },
+    async idle() {
+      for (let runs = mine(); runs.length > 0; runs = mine()) await Promise.all(runs.map((r) => r.done))
+    },
+    cut() {
+      let n = 0
+      for (const r of mine()) {
+        if (r.controller.signal.aborted) continue
+        r.controller.abort()
+        n += 1
+      }
+      return n
+    },
+  }
 }
 
 /**
@@ -243,20 +288,26 @@ export function afterWorkMade(recordDir: string, workId: string): void {
     }
     return
   }
-  const run = (async () => {
+  const key = path.resolve(recordDir)
+  if (haltedRecords.has(key)) return // the brain is stopping
+  const controller = new AbortController()
+  const done = (async () => {
     // Off the person's response path: start after the current turn's synchronous work.
     await new Promise((resolve) => setImmediate(resolve))
+    if (controller.signal.aborted) return
     const work = readMadeWork(recordDir, workId)
     if (!work || work.ratified !== false) return
     // The yes is bound to this copy: if the words change while the reader reads, it is not written.
     const digest = workDigest(work)
     let verdict: WorkReaderVerdict | null = null
     try {
-      verdict = await reader({ ...work }, { recordDir, signal: new AbortController().signal })
+      verdict = await reader({ ...work }, { recordDir, signal: controller.signal })
     } catch {
       verdict = null
     }
-    const reason = typeof verdict?.reason === 'string' && /^[a-z_]{1,32}$/.test(verdict.reason) ? verdict.reason : undefined
+    // A run the stop cut writes no verdict: the work stays unratified, and nothing is written.
+    if (controller.signal.aborted) return
+    const reason = (WORK_READER_REASONS as readonly string[]).includes(String(verdict?.reason)) ? verdict?.reason : undefined
     const base = { event: 'work_reader_verdict', reader: policy.reader, ...(reason ? { reason } : {}) }
     let outcome = verdict ? 'not_ratified' : 'reader_failed'
     let refused: string | undefined
@@ -277,6 +328,7 @@ export function afterWorkMade(recordDir: string, workId: string): void {
     const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
     process.stderr.write(`[record] work reader run failed: ${detail}\n`)
   })
+  const run: ReadRun = { recordDir: key, controller, done }
   inFlightReads.add(run)
-  void run.finally(() => inFlightReads.delete(run))
+  void done.finally(() => inFlightReads.delete(run))
 }
