@@ -53,6 +53,14 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - `npm run mcp` continues to serve the World MCP server from `mcp-server.mjs`; `npm run mcp:runtime` serves the runtime stdio MCP server from `runtime/src/doors/mcp-server.ts`.
 - **MCP security model:** `mcp:runtime` runs locally over stdio with **no authentication** and lets the caller choose the `room` parameter. Passing a private room such as `room=studio` reads private studio memory and writes notes even during gestation, while public rooms (`stranger`, `chamber`) and `passport` still refuse while in sheltered gestation. Keep `mcp:runtime` strictly local to trusted operator sessions.
 
+## What Is Written and Kept
+
+- **Private rooms** (`studio` and each collaborator's 1:1 room) append conversation lines to `rooms/<room>/transcripts/<day>.jsonl`, and the `remember` tool appends to `rooms/<room>/notes.jsonl` (plus a line in `receipts/<day>.jsonl`). When a private-room turn ends, everything that turn wrote is **committed to the record's Git history as one commit**, together with `MANIFEST.json` with only those files' hashes refreshed, so a `git clone` (and the restore drill) carries what the being remembered and still passes `verify`.
+- The commit stages only that room's files and the shared record files the turn changed (never `git add -A`); other rooms' uncommitted files are left alone. The message holds the room id and a fixed label, never conversation text.
+- A commit failure never fails the turn: it is counted in `gitQueueStats` and logged as one stderr line. A record directory that is not a Git repository is written as before, with no commit.
+- Paths the format excludes from `MANIFEST.json` stay out of Git: `works/drafts/`, `rooms/<room>/{darkroom,uploads}/`, the public rooms' rolling transcripts, telemetry receipts, and `.cache/`. **Public rooms write nothing to the record.**
+- Not covered by the per-turn commit: work files from `make_work` (they have their own commit path), and notes written through `mcp:runtime` outside a turn.
+
 ## Environment Variables
 
 - `SOL27_RECORD_DIR` — path to the being's Git record (default: `./record`).
