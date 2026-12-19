@@ -117,8 +117,10 @@ interface BrainLifecycle {
 
 const lifecycles = new WeakMap<http.Server, BrainLifecycle>()
 
+/** The error's name and message only: never the stack or any attached detail. */
 function logRequestError(err: unknown): void {
-  console.error('[sol27-open-runtime] request error:', err)
+  const line = err instanceof Error ? `${err.name}: ${err.message}` : 'non-error thrown'
+  console.error(`[sol27-open-runtime] request error: ${line.split('\n')[0].slice(0, 300)}`)
 }
 
 export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
