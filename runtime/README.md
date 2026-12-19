@@ -486,6 +486,7 @@ Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_fa
 - A restored record's Git remote `origin` points at the bundle file it was cloned from; the remotes the old record had are not carried.
 - **Old sets are removed.** After a proven run, proven sets beyond `--keep` are deleted from the backup folder. Nothing that is not a proven set of this agent is ever removed.
 - Git's own settings in the keeper's home folder still apply to the `git` this starts. A filter program named there would run during a clone; hooks do not.
+- The backup folder is locked with a file named `.sol27-backup.lock`. A file of that name left there by another program holds every backup off until the keeper removes it; no set is lost.
 - **No timer is installed or enabled.** `unit --backup` prints a systemd service and timer as text only.
 - **Restore brings memory, not keys, secrets or code.** The keeper must supply `secrets.env`, `keys/` and run `house install` before starting a brain.
 
