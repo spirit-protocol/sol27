@@ -385,6 +385,20 @@ function walkRecordFiles(dir: string, base = dir): string[] {
   return out
 }
 
+/**
+ * True when the record-relative path `rel` is one the format hashes into MANIFEST.json, i.e. part
+ * of the record kept in Git. False for the excluded paths above (drafts, uploads, public rolling
+ * transcripts, telemetry receipts, `.cache/`, `MANIFEST.json` itself) and for unsafe paths.
+ */
+export function isManifestTrackedPath(rel: string): boolean {
+  if (!rel || rel.startsWith('/') || rel.includes('\\')) return false
+  const parts = rel.split('/')
+  if (parts.some((p) => p === '' || p === '.' || p === '..' || IGNORED_TOP_NAMES.has(p) || p.startsWith('._'))) {
+    return false
+  }
+  return !IGNORED_REL_RE.test(rel)
+}
+
 export function hashRecordFiles(recordDir: string): Record<string, string> {
   const files: Record<string, string> = Object.create(null)
   for (const rel of walkRecordFiles(recordDir)) {
