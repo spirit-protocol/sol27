@@ -242,11 +242,12 @@ The brain, the chat and MCP doors, and `npm run rhythm` all take `--house=<dir>`
 What a keeper needs to know:
 
 - **The record must be there, or nothing starts.** In a house the brain, the doors and the rhythm command refuse to start unless the record folder exists and holds a readable `agent.json`, so a mistyped path or an unmounted disk stops the agent instead of running a blank one. `status` says when the record is missing.
-- **No credentials in a URL.** `localModelUrl` refuses a user, password, query string or fragment; a key for the local model goes in `secrets.env` as `SOL27_LOCAL_API_KEY`. No host fact may hold a value that is in `secrets.env`.
+- **No credentials in a URL.** `localModelUrl` refuses a user, password, query string or fragment; a key for the local model goes in `secrets.env` as `SOL27_LOCAL_API_KEY`. No host fact, and no `--by` name, may hold a value that is in `secrets.env` (a secret of 8 characters or more is caught; if `secrets.env` cannot be read, `set` changes nothing). A path fact may not be a URL.
 - **`--record` is not taken in a house** (nor `--sealed` or `--keys`): the house's folders are in `house.json`, and its keys are not used on another record.
 - **Secrets must be long enough to be used:** the admin token at least 16 characters, a room key at least 8. `status` names one that is too short and still counts it as missing.
 - Two `set` commands at once take turns (`.house.lock`); one that cannot get its turn in a few seconds changes nothing and says to try again.
 - Child processes the runtime starts (git, the record check) inherit the house's environment, secrets included.
+- An `init` that is stopped halfway leaves a partial folder that `init` then refuses; remove the folder and run `init` again (it never held a record).
 
 ## Known Limits
 

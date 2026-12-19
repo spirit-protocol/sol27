@@ -260,7 +260,8 @@ test('status never prints a secret value', (t) => {
 function fakeRelease(houseDir, name, poison) {
   const rel = path.join(houseDir, 'releases', name)
   fs.mkdirSync(rel, { recursive: true })
-  fs.cpSync(RUNTIME, path.join(rel, 'runtime'), { recursive: true })
+  // Never copy a developer's own .env.local (it may be a link to their real settings).
+  fs.cpSync(RUNTIME, path.join(rel, 'runtime'), { recursive: true, filter: (src) => path.basename(src) !== '.env.local' })
   const envLocal = `SOL27_BRAIN_PORT=1\nSOL27_TIMEZONE=${poison}\nANTHROPIC_API_KEY=${poison}\n`
   fs.writeFileSync(path.join(rel, '.env.local'), envLocal)
   fs.writeFileSync(path.join(rel, 'runtime', '.env.local'), envLocal)
@@ -815,4 +816,40 @@ test('in a house, --record/--sealed/--keys are refused; secrets shorter than the
   assert.ok(!status.stdout.includes('7chars'))
   writeSecrets(dir, `ANTHROPIC_API_KEY=a\nSOL27_ADMIN_TOKEN=${shortAdmin}x\n`)
   assert.deepEqual(missingSecrets(dir), [])
+})
+
+test('a path fact is not a URL, a --by name is not a secret, and a long path below a link still resolves', (t) => {
+  const tokenish = 'tok-3f9a77c2d1e8'
+  // init refuses a record "path" that is a URL carrying a user and password, and writes nothing.
+  const root = tmpDir(t)
+  assert.throws(
+    () => initHouse(path.join(root, 'house'), { record: `https://user:${tokenish}@example.org/record.git` }),
+    (e) => /not a URL/.test(e.message) && !e.message.includes(tokenish)
+  )
+  assert.equal(fs.existsSync(path.join(root, 'house')), false)
+
+  const dir = newHouse(t)
+  const file = path.join(dir, 'house.json')
+  const log = path.join(dir, 'install-log.jsonl')
+  assert.throws(() => setHouseFact(dir, 'record', `https://user:${tokenish}@example.org/record.git`, 'keeper'), /not a URL/)
+
+  // A secret given as the --by name never reaches the log.
+  const secret = 'local-model-key-55210'
+  fs.writeFileSync(path.join(dir, 'secrets.env'), `SOL27_LOCAL_API_KEY=${secret}\n`, { mode: 0o600 })
+  const before = { file: fs.readFileSync(file, 'utf8'), log: fs.readFileSync(log, 'utf8') }
+  assert.throws(() => setHouseFact(dir, 'port', 8123, secret), (e) => /--by/.test(e.message) && !e.message.includes(secret))
+  assert.deepEqual({ file: fs.readFileSync(file, 'utf8'), log: fs.readFileSync(log, 'utf8') }, before)
+
+  // If secrets.env cannot be read, a value cannot be checked against it: set changes nothing.
+  fs.writeFileSync(path.join(dir, 'secrets.env'), 'this line is not a setting\n', { mode: 0o600 })
+  assert.throws(() => setHouseFact(dir, 'port', 8124, 'keeper'))
+  assert.equal(fs.readFileSync(file, 'utf8'), before.file)
+  fs.writeFileSync(path.join(dir, 'secrets.env'), '', { mode: 0o600 })
+
+  // keys through a link into the record, then 70 folders that do not exist yet: still inside the record.
+  const record = path.join(dir, 'record')
+  fs.mkdirSync(record, { recursive: true })
+  fs.symlinkSync(record, path.join(dir, 'side-door'))
+  const deep = path.join('side-door', ...Array.from({ length: 70 }, (_, i) => `d${i}`))
+  assert.throws(() => setHouseFact(dir, 'keys', deep, 'keeper'), /must not be the same folder or inside each other/)
 })

@@ -261,9 +261,10 @@ export function factProblem(fact: HostFact, value: unknown): string | null {
         ? null
         : `${name} must be a whole number of at least 1`
     case 'path':
-      return typeof value === 'string' && value.trim() !== '' && value === value.trim() && isSafeText(value)
+      // A URL is not a path (and could carry a user and password into house.json).
+      return typeof value === 'string' && value.trim() !== '' && value === value.trim() && isSafeText(value) && !value.includes('://')
         ? null
-        : `${name} must be a path (absolute, or relative to the house)`
+        : `${name} must be a path (absolute, or relative to the house), not a URL`
     case 'origins':
       if (!Array.isArray(value) || value.length === 0) return `${name} must be a non-empty list of origins`
       for (const o of value) {
@@ -455,7 +456,8 @@ export function isInside(child: string, parent: string): boolean {
 export function realThroughAncestors(p: string): string {
   let cur = path.resolve(p)
   const tail: string[] = []
-  for (let hops = 0; hops < 64; hops++) {
+  // Only symlink hops are counted (a loop of links must end); climbing to a parent always ends at the root.
+  for (let links = 0; links < 64; ) {
     try {
       return path.join(fs.realpathSync(cur), ...tail)
     } catch {
@@ -464,6 +466,7 @@ export function realThroughAncestors(p: string): string {
     try {
       if (fs.lstatSync(cur).isSymbolicLink()) {
         cur = path.resolve(path.dirname(cur), fs.readlinkSync(cur))
+        links += 1
         continue
       }
     } catch {
@@ -632,6 +635,8 @@ export function setHouseFact(houseDir: string, field: string, value: FactValue |
   const fact = factByField(field)
   if (!fact) throw new HouseError(unknownFieldMessage(field))
   readHouse(dir) // a house must be there before its lock is taken
+  // The name is written to install-log.jsonl, which others can read.
+  if (holdsASecretValue(dir, who)) throw new HouseError(`--by holds a value from ${SECRETS_FILE}; give a name`)
   const lock = acquireFileLockSync(path.join(dir, HOUSE_LOCK_FILE), HOUSE_LOCK_WAIT_MS)
   if (!lock) {
     throw new HouseError(`another change to ${HOUSE_FILE} is in progress (${HOUSE_LOCK_FILE} is held); nothing was changed, try again`)
@@ -691,7 +696,8 @@ function holdsASecretValue(houseDir: string, value: FactValue): boolean {
   try {
     secrets = readSecrets(houseDir)
   } catch {
-    return false // an unreadable secrets.env is reported where it is read
+    // Unreadable: the value cannot be checked, so nothing is written.
+    throw new HouseError(`${SECRETS_FILE} cannot be read, so the value cannot be checked against it; nothing was changed. Mend ${SECRETS_FILE} first`)
   }
   const text = Array.isArray(value) ? value.join('\n') : String(value)
   for (const v of secrets.values()) if (v.length >= 8 && text.includes(v)) return true
@@ -953,6 +959,11 @@ export function startSettings(
       if (problem) throw new HouseError(`Refusing to start in the house at ${house.dir}: ${problem}`)
     }
     const entered = enterHouse(dir)
+    // Checked again on the settings actually entered (a `set record` may have landed in between).
+    if (opts.requireRecord !== false) {
+      const problem = recordProblem(entered.house.paths.record)
+      if (problem) throw new HouseError(`Refusing to start in the house at ${entered.house.dir}: ${problem}`)
+    }
     return { mode: 'house', house: entered.house, set: entered.set }
   }
   if (opts.dotenv !== false) loadEnv()
