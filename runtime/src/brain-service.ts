@@ -117,6 +117,10 @@ interface BrainLifecycle {
 
 const lifecycles = new WeakMap<http.Server, BrainLifecycle>()
 
+function logRequestError(err: unknown): void {
+  console.error('[sol27-open-runtime] request error:', err)
+}
+
 export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   const recordDir = path.resolve(opts.recordDir ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
   const defaultTrial = Boolean(opts.defaultTrial)
@@ -148,20 +152,29 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   const recordHealth = createRecordHealth(recordDir, opts.recordHealth)
   life.work.add(recordHealth)
 
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer((req, res) => {
     // A request is admitted only if it arrived before a stop began; admitted requests run to the end.
     const admitted = !life.stopping
     if (admitted) {
       life.inFlight.add(res)
-      res.once('close', () => {
-        life.inFlight.delete(res)
-        if (life.stopping && life.inFlight.size === 0) life.onIdle?.()
-      })
     } else {
       // Whatever the answer (503, or a gate refusal), close the connection after it.
       res.setHeader('Connection', 'close')
     }
+    // In flight until the handler (and the turn it awaits) has finished, not until the socket closes:
+    // a client that disconnects mid-turn must not let a stop look clean before the turn's commit.
+    void handle(req, res, admitted)
+      .catch((err: unknown) => {
+        logRequestError(err)
+      })
+      .finally(() => {
+        if (!admitted) return
+        life.inFlight.delete(res)
+        if (life.stopping && life.inFlight.size === 0) life.onIdle?.()
+      })
+  })
 
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse, admitted: boolean): Promise<void> {
     const url = new URL(req.url || '/', 'http://localhost')
     const pathname = url.pathname
 
@@ -415,10 +428,10 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
 
       sendJson(res, 404, { error: 'not_found' }, cors)
     } catch (err) {
-      console.error('[sol27-open-runtime] request error:', err)
-      sendJson(res, 500, { error: 'internal_error' }, cors)
+      logRequestError(err)
+      if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal_error' }, cors)
     }
-  })
+  }
   lifecycles.set(server, life)
   return server
 }
