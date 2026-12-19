@@ -190,7 +190,7 @@ test('a turn in flight finishes with its full answer, new requests get 503, and 
   assert.equal(json.persisted, true)
 
   const result = await stopping
-  assert.deepEqual(result, { clean: true, cutRequests: 0, commitsDrained: true })
+  assert.deepEqual(result, { clean: true, cutRequests: 0, commitsDrained: true, cutRuns: 0 })
   assert.equal(gitQueueStats(recordDir).pending, 0)
   assert.match(gitLog(recordDir), /test: commit queued during the turn/, 'queued commit is in git when the stop resolves')
   assert.equal(server.listening, false)
@@ -220,7 +220,7 @@ test('a turn longer than the grace period is cut and reported as not clean', asy
   const startedAt = Date.now()
   const result = await stopBrainServer(server, { graceMs: 200 })
   const elapsed = Date.now() - startedAt
-  assert.deepEqual(result, { clean: false, cutRequests: 1, commitsDrained: true })
+  assert.deepEqual(result, { clean: false, cutRequests: 1, commitsDrained: true, cutRuns: 0 })
   assert.ok(elapsed >= 190 && elapsed < 2000, `stop should end near the deadline, took ${elapsed}ms`)
 
   const outcome = await inFlight
@@ -261,7 +261,7 @@ test('a turn ending a hair before the deadline still gets its queued commit into
 
   const result = await stopping
   const elapsed = Date.now() - stopStartedAt
-  assert.deepEqual(result, { clean: true, cutRequests: 0, commitsDrained: true })
+  assert.deepEqual(result, { clean: true, cutRequests: 0, commitsDrained: true, cutRuns: 0 })
   assert.ok(elapsed > graceMs, `the commit ran past the grace period on the floor (took ${elapsed}ms)`)
   assert.ok(elapsed < graceMs + COMMIT_DRAIN_FLOOR_MS, `and finished inside it (took ${elapsed}ms)`)
   assert.match(gitLog(recordDir), /test: commit queued at the deadline/)
@@ -290,7 +290,7 @@ test('an idle server with a kept-alive connection stops promptly', async (t) => 
   const startedAt = Date.now()
   const result = await stopBrainServer(server, { graceMs: 30_000 })
   const elapsed = Date.now() - startedAt
-  assert.deepEqual(result, { clean: true, cutRequests: 0, commitsDrained: true })
+  assert.deepEqual(result, { clean: true, cutRequests: 0, commitsDrained: true, cutRuns: 0 })
   assert.ok(elapsed < 1000, `idle stop should be prompt, took ${elapsed}ms`)
 })
 
@@ -345,7 +345,7 @@ test('a sheltered being refuses the same paths while stopping as before', async 
   }
   releaseTurn.resolve()
   assert.equal((await inFlight).status, 200)
-  assert.deepEqual(await stopping, { clean: true, cutRequests: 0, commitsDrained: true })
+  assert.deepEqual(await stopping, { clean: true, cutRequests: 0, commitsDrained: true, cutRuns: 0 })
 })
 
 test('SOL27_STOP_GRACE_SEC parsing falls back to the default for missing or bad values', () => {

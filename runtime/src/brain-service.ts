@@ -9,6 +9,7 @@
  *   - Public doors (rate-limited, gated during gestation): `GET /api/public/opener`, `POST /api/public/chat`
  *   - Private doors (steward room-key or admin bearer auth): `POST /api/owner/chat`, `GET /api/manifest`
  *   - Graceful stop on SIGTERM/SIGINT (`stopBrainServer`, grace from `SOL27_STOP_GRACE_SEC`)
+ *   - Practice rhythm clock (`kernel/practice-rhythm.ts`): off unless the record's keeper turned it on
  */
 import fs from 'node:fs'
 import http from 'node:http'
@@ -25,6 +26,7 @@ import {
 import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
+import { createPracticeRhythm } from './kernel/practice-rhythm.ts'
 import {
   getStudioRoomIds,
   loadAgentManifest,
@@ -85,6 +87,19 @@ export interface BrainStopResult {
   cutRequests: number
   /** True when no record commit was still queued when the stop finished. */
   commitsDrained: boolean
+  /** Background runs (such as a practice rhythm turn) still in flight at the deadline and aborted. */
+  cutRuns: number
+}
+
+/**
+ * Work the brain runs outside a request (the practice rhythm). A stop halts it so nothing new
+ * starts, waits for it within the grace period like a request in flight, and cuts it at the deadline.
+ */
+export interface BrainBackgroundWork {
+  halt(): void
+  idle(): Promise<void>
+  /** Abort what is in flight; returns how many runs were cut. */
+  cut(): number
 }
 
 interface BrainLifecycle {
@@ -93,6 +108,7 @@ interface BrainLifecycle {
   inFlight: Set<http.ServerResponse>
   onIdle: (() => void) | null
   stop: Promise<BrainStopResult> | null
+  work: Set<BrainBackgroundWork>
 }
 
 const lifecycles = new WeakMap<http.Server, BrainLifecycle>()
@@ -116,7 +132,14 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
     path.join(recordDir, '.cache', 'public-daily-budget.json')
   )
   let lastShelteredDecision: boolean | null = null
-  const life: BrainLifecycle = { recordDir, stopping: false, inFlight: new Set(), onIdle: null, stop: null }
+  const life: BrainLifecycle = {
+    recordDir,
+    stopping: false,
+    inFlight: new Set(),
+    onIdle: null,
+    stop: null,
+    work: new Set(),
+  }
 
   const server = http.createServer(async (req, res) => {
     // A request is admitted only if it arrived before a stop began; admitted requests run to the end.
@@ -393,6 +416,17 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   return server
 }
 
+/**
+ * Count `work` as in flight for `server`'s graceful stop. Attaching to a server that is already
+ * stopping halts the work at once.
+ */
+export function attachBrainWork(server: http.Server, work: BrainBackgroundWork): void {
+  const life = lifecycles.get(server)
+  if (!life) throw new Error('attachBrainWork: server was not made by createBrainServer')
+  life.work.add(work)
+  if (life.stopping) work.halt()
+}
+
 /** Resolve `true` if `p` settles before `deadline` (epoch ms), else `false`. */
 function settlesBefore(p: Promise<unknown>, deadline: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -422,6 +456,7 @@ export function stopBrainServer(server: http.Server, opts: BrainStopOptions = {}
 
 async function runStop(server: http.Server, life: BrainLifecycle, deadline: number): Promise<BrainStopResult> {
   life.stopping = true
+  for (const w of life.work) w.halt()
   const closed = new Promise<void>((resolve) => server.close(() => resolve()))
   // Admitted requests close their connection once answered, so kept-alive sockets do not linger.
   for (const res of life.inFlight) {
@@ -433,19 +468,24 @@ async function runStop(server: http.Server, life: BrainLifecycle, deadline: numb
     life.onIdle = resolve
     if (life.inFlight.size === 0) resolve()
   })
-  const requestsFinished = await settlesBefore(idle, deadline)
+  const workIdle = Promise.all([...life.work].map((w) => w.idle()))
+  const requestsFinished = await settlesBefore(Promise.all([idle, workIdle]), deadline)
   const cutRequests = requestsFinished ? 0 : life.inFlight.size
+  let cutRuns = 0
   if (!requestsFinished) {
     for (const res of life.inFlight) res.destroy()
+    for (const w of life.work) cutRuns += w.cut()
   }
 
   const commitDeadline = Math.max(deadline, Date.now() + COMMIT_DRAIN_FLOOR_MS)
+  // A cut run writes no outcome; give it the commit window to let go of its lock and queue its commit.
+  if (cutRuns > 0) await settlesBefore(workIdle, commitDeadline)
   const commitsDrained = await settlesBefore(drainGitQueues(life.recordDir), commitDeadline)
   closeSharedDb(life.recordDir)
   server.closeAllConnections()
   await closed
 
-  return { clean: cutRequests === 0 && commitsDrained, cutRequests, commitsDrained }
+  return { clean: cutRequests === 0 && cutRuns === 0 && commitsDrained, cutRequests, commitsDrained, cutRuns }
 }
 
 /** Parse `SOL27_STOP_GRACE_SEC` (non-negative seconds); anything else falls back to the default. */
@@ -460,11 +500,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const port = Number(process.env.SOL27_BRAIN_PORT || process.env.PORT || 2727)
   const recordDir = path.resolve(process.env.SOL27_RECORD_DIR || RECORD_DIR)
   const graceSec = stopGraceSecFromEnv(process.env.SOL27_STOP_GRACE_SEC)
-  const server = createBrainServer({ recordDir, defaultTrial: process.argv.includes('--trial') })
+  const trial = process.argv.includes('--trial')
+  const server = createBrainServer({ recordDir, defaultTrial: trial })
+  // The practice rhythm: a once-a-minute clock that does nothing unless the record turns it on.
+  // A trial brain writes nothing, so it runs no practice turns.
+  const rhythm = trial ? null : createPracticeRhythm({ recordDir })
+  if (rhythm) attachBrainWork(server, rhythm)
   server.listen(port, host, () => {
     const addr = server.address()
     const boundPort = addr && typeof addr === 'object' ? addr.port : port
     console.log(`[sol27-open-runtime] listening on http://${host}:${boundPort} (record=${recordDir})`)
+    rhythm?.start()
   })
 
   // Let stdout/stderr flush; a turn cut at the deadline may still hold the event loop, so force exit shortly after.
@@ -494,6 +540,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         }
         console.error(
           `[sol27-open-runtime] stop was forced after ${graceSec}s: cut ${result.cutRequests} request(s) in flight; ` +
+            (result.cutRuns > 0 ? `cut ${result.cutRuns} practice run(s), to run again at the next start; ` : '') +
             `record commits ${result.commitsDrained ? 'drained' : 'still queued'}`
         )
         exitSoon(1)
