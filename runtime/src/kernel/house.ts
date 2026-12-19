@@ -1191,8 +1191,12 @@ export function releaseOfCode(codeRoot: string, houseDir: string): string | null
  */
 export function brainStartCommand(houseDir: string): string {
   const dir = path.resolve(houseDir)
-  const q = (p: string) => (/^[A-Za-z0-9._\/\-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`)
-  return `node ${q(path.join(dir, CURRENT_LINK, 'runtime', 'src', 'brain-service.ts'))} --house=${q(dir)}`
+  return `node ${shellWord(path.join(dir, CURRENT_LINK, 'runtime', 'src', 'brain-service.ts'))} --house=${shellWord(dir)}`
+}
+
+/** `p` as one word of a shell command a keeper may copy: quoted unless it is plainly safe bare. */
+export function shellWord(p: string): string {
+  return /^[A-Za-z0-9._\/\-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`
 }
 
 export function systemdUnit(houseDir: string): string {

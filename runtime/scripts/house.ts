@@ -340,7 +340,12 @@ export async function runHouseCli(argv: readonly string[], io: Out = defaultIo):
           `The service file's stop timeout must now be at least ${res.new + 5} seconds (TimeoutStopSec=${res.new + 5}); print a new one with: npm run house -- unit --house=${path.resolve(dir)}`
         )
       }
-      io.out('A running brain reads host facts at start; restart it for the change to take effect.')
+      // The backup facts are read by the backup and install commands, never by the brain.
+      if (res.field === 'backupDir' || res.field === 'backupMaxAgeHours') {
+        io.out('No restart is needed: backup and install read this themselves.')
+      } else {
+        io.out('A running brain reads host facts at start; restart it for the change to take effect.')
+      }
       return 0
     }
     if (cmd === 'status') return status(dir, io)

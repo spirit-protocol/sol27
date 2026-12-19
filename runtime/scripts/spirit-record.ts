@@ -42,12 +42,19 @@ function getOpt(argv: string[], flag: string): string | undefined {
 export async function runSpiritRecordCli(argv: string[]): Promise<number> {
   // In a house (`--house=<dir>` or `SOL27_HOUSE`) the three folders come from house.json and from
   // nowhere else. Only the paths are read: no secret is loaded for these commands.
+  const houseFlags = argv.filter((x) => x === '--house' || x.startsWith('--house='))
+  if (houseFlags.length > 1) throw new HouseError('Refusing more than one --house: name one house')
   const houseDir = houseDirFromArgs(argv)
   if (houseDir) {
-    const flags = argv.filter((x) => HOUSE_PATH_FLAGS.some((f) => x === f || x.startsWith(`${f}=`)))
+    // `--out` is this command's older name for `--record`; it is refused beside a house as well, so a
+    // writing command (seal, withdraw, manifest --commit) can never land on a folder the caller did not mean.
+    const pathFlags = [...HOUSE_PATH_FLAGS, '--out']
+    const flags = argv.filter((x) => pathFlags.some((f) => x === f || x.startsWith(`${f}=`)))
     if (flags.length > 0) {
       const names = [...new Set(flags.map((x) => x.split('=')[0]))].join(', ')
-      throw new HouseError(`Refusing ${names} with --house: the house's record, sealed and keys folders are in its house.json`)
+      throw new HouseError(
+        `Refusing ${names} in the house at ${houseDir} (--house or SOL27_HOUSE): its record, sealed and keys folders are in its house.json`
+      )
     }
   }
   const housePaths = houseDir ? readHouse(houseDir).paths : null

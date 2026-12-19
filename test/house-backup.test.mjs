@@ -262,6 +262,8 @@ test('1. real round trip: commit private line, back up, restore into new house; 
   assert.match(rOut, /^\s+SOL27_ADMIN_TOKEN \(at least 16 characters\)/m)
   assert.match(rOut, /\(--unit=<name> \| --no-restart\)/)
   assert.match(rOut, /keeps the old one's port \(\d+\).*set port <n>/)
+  // The port comes before the install: an install asks whatever answers on the house's port.
+  assert.ok(rOut.indexOf('set port <n>') < rOut.indexOf('house -- install'), rOut)
 
   // Backup log entry in original house.
   const bLog = readLog(dir).at(-1)

@@ -355,13 +355,17 @@ npm run birth -- \
   --out=/srv/agent --record-dir=/srv/agent/record --sealed=/srv/agent/sealed --keys=/srv/agent/keys
 ```
 
+Birth ends by printing its own next steps, one of which starts a brain with `npm run brain`. That line is for a being outside a house; here, skip it and go on to step 2. The origin letter it asks for can be written at any time.
+
 For a being that already exists (one made by `npm run quickstart` is at `~/.sol27/beings/<id>-record`, with `<id>-sealed` and `<id>-keys` beside it), leave its folders where they are and point the house at all three. A house whose `sealed` and `keys` do not point at the being's own folders runs, but cannot open the people that being has sealed.
 
 ```bash
-npm run house -- init --house=/srv/agent --record=/home/me/.sol27/beings/kestrel-record
-npm run house -- set sealed /home/me/.sol27/beings/kestrel-sealed --by="keeper" --house=/srv/agent
-npm run house -- set keys   /home/me/.sol27/beings/kestrel-keys   --by="keeper" --house=/srv/agent
+npm run house -- init --house=/srv/agent --record="$HOME/.sol27/beings/kestrel-record"
+npm run house -- set sealed "$HOME/.sol27/beings/kestrel-sealed" --by="keeper" --house=/srv/agent
+npm run house -- set keys   "$HOME/.sol27/beings/kestrel-keys"   --by="keeper" --house=/srv/agent
 ```
+
+The record then stays where it was. Wherever a later step says `/srv/agent/record`, use that path instead; `status` prints it.
 
 **2. Write the secrets.** `status` says which secret names this record needs; it never prints a value.
 
@@ -401,12 +405,16 @@ npm run house -- check --house=/srv/agent        # ends with "<commit> answers a
 curl http://127.0.0.1:2727/healthz               # the port is the house's `port`
 ```
 
-**5. Back it up.** The backup folder may not be the record, the sealed folder, the keys folder or the installed code, nor inside one of them. Another disk is best; `backup` and `status` say so when it is on the same disk as the house.
+A `check` run by itself prints `not checked` for `record_check`, `settings_unchanged` and `record_forward`. That is expected: those three compare with what was there before an install, and a `check` alone has no before. The record's own check is step 6's `spirit-record -- verify`.
+
+**5. Back it up.** The backup folder may not be the record, the sealed folder, the keys folder or the installed code, nor inside one of them, nor a folder that holds one of them. Another disk is best; `backup` and `status` say so when it is on the same disk as the house.
 
 ```bash
 npm run house -- set backupDir /mnt/backups --by="keeper" --house=/srv/agent
 npm run house -- backup --house=/srv/agent --by="keeper"      # ends with "Backup proved: <set>"
 ```
+
+The brain does not need a restart for this: `backup` reads `backupDir` itself, and the brain can stay up while it runs.
 
 **6. Restore it into a second house and see that it is whole.** A restore never writes over a house; it builds a new one.
 
@@ -417,7 +425,12 @@ git -C /srv/agent/record rev-parse HEAD                      # the same commit..
 git -C /srv/agent-new/record rev-parse HEAD                  # ...as this one
 ```
 
-The restored house has the being's memory and nothing else. To run it, do steps 2 to 4 again for `/srv/agent-new`: write its `secrets.env` (a backup never holds secrets), copy your `keys/` folder into it if the being has sealed people (a backup never holds keys), and install the code. If the old house still runs on the same machine, give the new one another port before you start it: `npm run house -- set port 2728 --by="keeper" --house=/srv/agent-new`.
+The restored house has the being's memory (its record and its sealed folder) and the old house's host facts, such as `port` and `localModelUrl`, except the backup folder. It has no secrets, no keys and no code. A restore counts files in the sealed folder, not people: a being with no sealed people still has one sealed file, its ledger. To run it:
+
+1. Write its `secrets.env` as in step 2 (a backup never holds secrets).
+2. Copy your `keys/` folder into it if the being has sealed people (a backup never holds keys).
+3. **If the old house still runs on the same machine, give the new one another port now, before installing.** A restored house keeps the old one's port, and an install asks whatever answers on that port, sending this house's admin token: `npm run house -- set port 2728 --by="keeper" --house=/srv/agent-new`.
+4. Install the code and start the brain as in steps 3 and 4.
 
 #### Choosing the model
 
@@ -430,7 +443,15 @@ npm run spirit-record -- manifest --house=/srv/agent --commit
 npm run spirit-record -- verify --house=/srv/agent
 ```
 
-To run with no paid key, set all three to a local model's name (one that begins `local`, `qwen`, `llama` or `mistral`) and tell the house where the local server is: `npm run house -- set localModelUrl http://127.0.0.1:11434 --by="keeper" --house=/srv/agent`, and `set localModel <name>` if the server wants another name than the one in the record. A house with no reachable model still installs, starts and answers its health checks; it cannot hold a conversation.
+To run with no paid key, set all three to a local model's name (one that begins `local`, `qwen`, `llama` or `mistral`), for example:
+
+```json
+  "defaultModel": "llama3.2",
+  "chamberModel": "llama3.2",
+  "publicChatModel": "llama3.2",
+```
+
+Commit and seal as above, then tell the house where the local server is: `npm run house -- set localModelUrl http://127.0.0.1:11434 --by="keeper" --house=/srv/agent`, and `set localModel <name>` if the server wants another name than the one in the record. A house with no reachable model still installs, starts and answers its health checks; it cannot hold a conversation.
 
 ### Installing a release
 
@@ -578,7 +599,7 @@ Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_fa
 - **Sets are not encrypted.** `record.bundle` and `house.json` are plaintext; files inside `sealed.tar` are already AES-256-GCM encrypted per person (their keys are kept outside the backup). Modes `0700`/`0600` limit only other local users on the host.
 - **An off-machine copy is not built.** `backup` makes no network call and edits no cloud resource; copying proven sets to another disk or machine is the keeper's own tool.
 - **A same-disk copy does not survive the disk.** When `backupDir` is on the same filesystem device (`stat.dev`) as the house or its record, `backup` and `status` warn plainly.
-- **Uncommitted record files are not in the backup.** `record.bundle` carries committed Git history only; `backup.json` and the command output report the count of uncommitted tracked paths (never their names or contents).
+- **Uncommitted record files are not in the backup.** `record.bundle` carries committed Git history only; `backup.json` holds the count of uncommitted tracked paths, and the command says so when there are any (never their names or contents).
 - **Sealed folder writes are not locked.** `sealPersonRecord` and `withdrawPersonRecord` write `sealed/people/*.enc` and `sealed/people/ledger.jsonl` directly without `.house.lock`. A write that lands while `tar` is running is caught by the before/after sha256 check in the drill and fails the backup cleanly, but a file already left half-written by a crashed writer before `backup` starts is copied as it sits.
 - **A set is trusted as it sits.** `restore` checks the two files against the hashes in the same set's `backup.json`; someone who can rewrite the set can rewrite both. Nothing is signed.
 - **A busy night can fail a backup.** If the brain writes to the record or the sealed folder while the backup checks them, the drill may not match and the run ends as `backup_failed` (exit `3`). The set before it stays `LATEST`; the next run tries again.
@@ -586,7 +607,7 @@ Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_fa
 - A restored record's Git remote `origin` points at the bundle file it was cloned from; the remotes the old record had are not carried.
 - **Old sets are removed.** After a proven run, proven sets beyond `--keep` are deleted from the backup folder. Nothing that is not a proven set of this agent is ever removed.
 - Git's own settings in the keeper's home folder still apply to the `git` this starts. A filter program named there would run during a clone; hooks do not.
-- The backup folder is locked with a file named `.sol27-backup.lock`. A file of that name left there by another program holds every backup off until the keeper removes it; no set is lost.
+- One agent's backups take turns through a file named `.sol27-backup.lock` in `<backupDir>/<agentId>/`. What a cut run leaves there is taken over by the next run. A file of that name written there by another program, in the same shape and naming a process that is alive, holds that agent's backups off until it is removed; no set is lost.
 - **No timer is installed or enabled.** `unit --backup` prints a systemd service and timer as text only.
 - **Restore brings memory, not keys, secrets or code.** The keeper must supply `secrets.env`, `keys/` and run `house install` before starting a brain.
 

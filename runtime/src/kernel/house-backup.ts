@@ -33,6 +33,7 @@ import {
   initHouse,
   isInside,
   ADMIN_TOKEN_NEED,
+  shellWord,
   missingSecrets,
   readHouse,
   realThroughAncestors,
@@ -1267,9 +1268,11 @@ async function restoreInner(
   out(`  1. ${SECRETS_FILE} (mode 0600), one NAME=value line each. Missing secret names:`)
   for (const name of missingNames) out(`       ${name}`)
   out(`  2. keys/ (mode 0700) at ${path.join(newDir, 'keys')} (never stored in backups)`)
-  out(`  3. install the code: npm run house -- install <checkout> --commit=<ref> --by=<name> --house=${newDir} (--unit=<name> | --no-restart)`)
   out(
-    `This house keeps the old one's port (${String(readHouse(newDir).facts.port)}). If the old house still runs on this machine, give this one another first: npm run house -- set port <n> --by=<name> --house=${newDir}`
+    `  3. another port, if the old house still runs on this machine. This house keeps the old one's port (${String(readHouse(newDir).facts.port)}), and an install asks whatever answers there, with this house's admin token. Before installing: npm run house -- set port <n> --by=<name> --house=${shellWord(newDir)}`
+  )
+  out(
+    `  4. install the code: npm run house -- install <checkout> --commit=<ref> --by=<name> --house=${shellWord(newDir)} (--unit=<name> | --no-restart)`
   )
 
   return {

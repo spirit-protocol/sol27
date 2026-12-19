@@ -181,6 +181,7 @@ test('set changes exactly one field, leaves the others byte for byte, logs who a
   const before = fs.readFileSync(file, 'utf8').split('\n')
   const t0 = Date.now()
   const res = runCli(['set', 'port', '8123', '--by=keeper-one', `--house=${dir}`], home)
+  assert.match(res.stdout, /restart it for the change to take effect/)
   assert.equal(res.status, 0, res.stderr)
   const after = fs.readFileSync(file, 'utf8').split('\n')
   assert.equal(after.length, before.length)
@@ -209,6 +210,12 @@ test('set changes exactly one field, leaves the others byte for byte, logs who a
   assert.equal(grace.status, 0, grace.stderr)
   assert.match(grace.stdout, /at least 45 seconds/)
   assert.match(systemdUnit(dir), /^TimeoutStopSec=45$/m)
+
+  // A backup fact is read by the backup and install commands, not the brain: no restart is asked for.
+  const bk = runCli(['set', 'backupMaxAgeHours', '30', '--by=keeper-one', `--house=${dir}`], home)
+  assert.equal(bk.status, 0, bk.stderr)
+  assert.match(bk.stdout, /No restart is needed/)
+  assert.doesNotMatch(bk.stdout, /restart it for the change/)
 
   // No temporary file is left behind.
   assert.deepEqual(fs.readdirSync(dir).filter((n) => n.includes('.tmp-')), [])
@@ -901,5 +908,22 @@ test('spirit-record verify takes --house and refuses a path flag beside it', (t)
 
   const both = run(['verify', `--house=${dir}`, '--record=/somewhere/else'])
   assert.notEqual(both.status, 0)
-  assert.match(both.stderr, /Refusing --record with --house/)
+  assert.match(both.stderr, /Refusing --record in the house at/)
+
+  // `--out` is the older name for `--record`. With the house named only by the environment, a
+  // writing command aimed at another folder must be refused, not run against the house.
+  const ledger = path.join(dir, 'sealed', 'people', 'ledger.jsonl')
+  const before = fs.existsSync(ledger) ? fs.readFileSync(ledger, 'utf8') : null
+  const byEnv = spawnSync(process.execPath, [cli, 'withdraw', '--out=/somewhere/else', '--person=p_demo'], {
+    encoding: 'utf8',
+    env: { ...cleanEnv(path.dirname(dir)), SOL27_HOUSE: dir },
+    cwd: path.dirname(dir),
+  })
+  assert.notEqual(byEnv.status, 0)
+  assert.match(byEnv.stderr, /Refusing --out in the house at/)
+  assert.equal(fs.existsSync(ledger) ? fs.readFileSync(ledger, 'utf8') : null, before)
+
+  const two = run(['verify', `--house=${dir}`, '--house=/somewhere/else'])
+  assert.notEqual(two.status, 0)
+  assert.match(two.stderr, /more than one --house/)
 })

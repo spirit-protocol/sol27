@@ -41,6 +41,7 @@ import {
   recordProblem,
   RELEASES_DIR,
   secretUsable,
+  shellWord,
   type HouseFingerprint,
   type HouseLogEntry,
   type HouseProgram,
@@ -642,7 +643,7 @@ async function installLocked(
     out('Not restarted (--no-restart). The keeper must restart the brain now. With no service manager, stop the old one if one is running, then run:')
     out(`  ${brainStartCommand(dir)}`)
     out('Then, from a checkout of the kit:')
-    out(`  npm run house -- check --house=${dir}`)
+    out(`  npm run house -- check --house=${shellWord(dir)}`)
     return { code: 0, outcome: 'installed_unchecked', current: commit }
   }
 
@@ -792,7 +793,7 @@ export async function rollbackRelease(houseDir: string, opts: { by: string }, de
       out('Not restarted (--no-restart). The keeper must restart the brain now. With no service manager, stop the old one if one is running, then run:')
       out(`  ${brainStartCommand(dir)}`)
       out('Then, from a checkout of the kit:')
-      out(`  npm run house -- check --house=${dir}`)
+      out(`  npm run house -- check --house=${shellWord(dir)}`)
       return { code: 0, outcome: 'rolled_back_unchecked', current: prev }
     }
     let result: WalkResult
