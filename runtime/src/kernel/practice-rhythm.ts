@@ -17,9 +17,9 @@
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { ProviderCircuitBreaker } from './failover.ts'
+import { inspectFileLock, tryAcquireFileLock, type HeldLock } from './file-lock.ts'
 import { speak } from './mind.ts'
 import { getStudioRoomIds, loadAgentManifest, roomHasCapability, scopeForAgentRoom } from './protocol.ts'
 import { commitRoomMemory, noteRoomWrite, watchMadeWorks } from './tools.ts'
@@ -37,10 +37,6 @@ export const DEFAULT_MAX_ATTEMPTS_PER_DAY = 3
 export const DEFAULT_RETRY_SPACING_MS = 30 * 60_000
 /** Interval of the brain's clock. */
 export const DEFAULT_TICK_INTERVAL_MS = 60_000
-/** A takeover guard older than this was left by a process that died mid-takeover. */
-const TAKEOVER_GUARD_STALE_MS = 30_000
-/** A lock file with unreadable content younger than this is still being written by its holder. */
-const LOCK_WRITE_WINDOW_MS = 5_000
 
 export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
 export type Weekday = (typeof WEEKDAYS)[number]
@@ -276,140 +272,19 @@ export function defaultInvitation(now: Date, timeZone: string, canMakeWork: bool
 
 // ── Lock ────────────────────────────────────────────────────────────────────────────────────────
 
-interface LockHolder {
-  pid: number
-  host: string
-  startedAt: string
-  processStartedAt: string
-  token: string
-}
-
-const PROCESS_STARTED_AT = new Date(Date.now() - Math.round(process.uptime() * 1000)).toISOString()
-
-function readHolder(lockPath: string): { holder: LockHolder | null; mtimeMs: number } | null {
-  let text: string
-  let mtimeMs: number
-  try {
-    mtimeMs = fs.statSync(lockPath).mtimeMs
-    text = fs.readFileSync(lockPath, 'utf8')
-  } catch {
-    return null // gone
-  }
-  try {
-    const h = JSON.parse(text) as LockHolder
-    if (h && typeof h.pid === 'number' && typeof h.token === 'string') return { holder: h, mtimeMs }
-  } catch {
-    // fall through
-  }
-  return { holder: null, mtimeMs }
-}
-
-function pidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-/** Whether the lock's holder must be respected. A slow holder is never treated as hung. */
-function holderIsLive(seen: { holder: LockHolder | null; mtimeMs: number }, now = Date.now()): boolean {
-  const h = seen.holder
-  if (!h) return now - seen.mtimeMs < LOCK_WRITE_WINDOW_MS // still being written
-  if (h.host !== os.hostname()) return true // cannot check another machine's processes
-  if (h.pid === process.pid) return h.processStartedAt === PROCESS_STARTED_AT // same pid, earlier life = dead
-  return pidAlive(h.pid)
-}
-
-/** Remove a dead holder's lock under an exclusive takeover guard, so two takers cannot both win. */
-function takeOverStaleLock(lockPath: string, seen: LockHolder | null): void {
-  const guard = `${lockPath}.takeover`
-  let fd: number
-  try {
-    fd = fs.openSync(guard, 'wx')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
-      try {
-        if (Date.now() - fs.statSync(guard).mtimeMs > TAKEOVER_GUARD_STALE_MS) fs.unlinkSync(guard)
-      } catch {
-        // another taker cleaned it
-      }
-    }
-    return
-  }
-  try {
-    fs.closeSync(fd)
-    const now = readHolder(lockPath)
-    if (!now) return
-    const same = seen === null ? now.holder === null : now.holder?.token === seen.token
-    if (same && !holderIsLive(now)) fs.unlinkSync(lockPath)
-  } finally {
-    try {
-      fs.unlinkSync(guard)
-    } catch {
-      // already gone
-    }
-  }
-}
-
-export interface HeldLock {
-  release(): void
-}
+export type { HeldLock }
 
 /**
- * Take the record's rhythm lock (exclusive create), or return null when a live holder has it. A
- * lock left by a dead process on this machine is taken over.
+ * Take the record's rhythm lock (created whole, see `file-lock.ts`), or return null when a live
+ * holder has it. A lock left by a dead process on this machine is taken over.
  */
 export function acquireRhythmLock(recordDir: string): HeldLock | null {
-  const lockPath = path.join(recordDir, LOCK_FILE)
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true })
-  const holder: LockHolder = {
-    pid: process.pid,
-    host: os.hostname(),
-    startedAt: new Date().toISOString(),
-    processStartedAt: PROCESS_STARTED_AT,
-    token: crypto.randomUUID(),
-  }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let fd: number
-    try {
-      fd = fs.openSync(lockPath, 'wx')
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-      const seen = readHolder(lockPath)
-      if (seen === null) continue // released meanwhile: try again
-      if (holderIsLive(seen)) return null
-      takeOverStaleLock(lockPath, seen.holder)
-      continue
-    }
-    try {
-      fs.writeSync(fd, `${JSON.stringify(holder)}\n`)
-    } finally {
-      fs.closeSync(fd)
-    }
-    return {
-      release() {
-        const now = readHolder(lockPath)
-        if (now?.holder?.token === holder.token) {
-          try {
-            fs.unlinkSync(lockPath)
-          } catch {
-            // already gone
-          }
-        }
-      },
-    }
-  }
-  return null
+  return tryAcquireFileLock(path.join(recordDir, LOCK_FILE))
 }
 
 /** Who holds the lock now, if anyone (for `status`). */
 export function inspectRhythmLock(recordDir: string): { held: boolean; live: boolean; pid: number | null; startedAt: string | null } {
-  const seen = readHolder(path.join(recordDir, LOCK_FILE))
-  if (!seen) return { held: false, live: false, pid: null, startedAt: null }
-  return { held: true, live: holderIsLive(seen), pid: seen.holder?.pid ?? null, startedAt: seen.holder?.startedAt ?? null }
+  return inspectFileLock(path.join(recordDir, LOCK_FILE))
 }
 
 // ── Scheduler ───────────────────────────────────────────────────────────────────────────────────
