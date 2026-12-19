@@ -809,3 +809,28 @@ test('a provider error with no work made is still a house fault and is retried; 
   assert.equal(second.entry.attempt, 2)
   assert.equal(second.entry.houseFault, 'provider_error')
 })
+
+test('on refuses an invitation (or a name) the record\'s own check would refuse; nothing is written or committed', async (t) => {
+  const being = freshBeing(t)
+  const { recordDir } = being
+  const base = head(recordDir)
+  const res = await cli(['on', `--record=${recordDir}`, '--at=09:00', '--timezone=UTC', '--by=Jordan Rivera', '--invitation=Write a letter to the author.'])
+  assert.equal(res.code, 2)
+  assert.match(res.err, /^Refused: the record does not accept third-person phrases/)
+  assert.equal(res.err.includes('Write a letter'), false, 'the refusal does not echo the text')
+  const byRes = await cli(['on', `--record=${recordDir}`, '--at=09:00', '--timezone=UTC', '--by=the author'])
+  assert.equal(byRes.code, 2)
+  assert.equal(fs.existsSync(path.join(recordDir, RHYTHM_FILE)), false)
+  assert.equal(head(recordDir), base)
+  assert.equal(git(recordDir, ['status', '--porcelain', '--', 'practice', 'practice.json']), '')
+
+  // `off` refuses such a name too, and leaves the switch on.
+  await turnOn(recordDir, { timezone: 'UTC' })
+  const onHead = head(recordDir)
+  const off = await cli(['off', `--record=${recordDir}`, '--by=the author'])
+  assert.equal(off.code, 2)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(recordDir, RHYTHM_FILE), 'utf8')).enabled, true)
+  assert.equal(head(recordDir), onHead)
+  const v = verifySpiritRecord({ recordDir, sealedDir: being.sealedDir, keysDir: being.keysDir })
+  assert.equal(v.ok, true, JSON.stringify(v.checks))
+})

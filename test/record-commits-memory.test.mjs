@@ -326,6 +326,38 @@ test('make_work is part of the turn\'s one commit, and the clone verifies with t
   assert.deepEqual(dirtyPaths(recordDir), [])
 })
 
+test('make_work refuses a work the record\'s own check would refuse, and writes nothing', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-paraphrase-', 'paramemo')
+  const practicePath = path.join(recordDir, 'practice.json')
+  const practice = JSON.parse(fs.readFileSync(practicePath, 'utf8'))
+  practice.capabilities.push('make_work')
+  practice.roomCapabilities.studio.push('make_work')
+  fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
+  buildRecordManifest({ recordDir, sealedDir })
+  git(recordDir, ['commit', '--quiet', '-m', 'test setup: enable make_work', '--', 'practice.json', 'MANIFEST.json'])
+  const before = head(recordDir)
+  const worksIndexBefore = fs.readFileSync(path.join(recordDir, 'works', 'works.jsonl'), 'utf8')
+  const receipts = path.join(recordDir, 'receipts', `${today()}.jsonl`)
+  const receiptsBefore = fs.existsSync(receipts) ? fs.readFileSync(receipts, 'utf8') : null
+  const ctx = toolCtx({ recordDir, room: 'studio' })
+  for (const input of [
+    { title: 'Notes on what the author believes', kind: 'writing', text: 'Plain words.' },
+    { title: 'Harbor', kind: 'writing', text: 'The author argues for the tide.' },
+  ]) {
+    const out = await runTool('make_work', input, ctx)
+    assert.equal(out.ok, false)
+    assert.match(out.summary, /^make_work refused: .*Reword it and try again\.$/)
+    assert.equal(out.summary.includes('tide') || out.summary.includes('believes'), false, 'the refusal does not echo the text')
+  }
+  assert.equal(fs.existsSync(path.join(recordDir, 'works', 'new')), false)
+  assert.equal(fs.readFileSync(path.join(recordDir, 'works', 'works.jsonl'), 'utf8'), worksIndexBefore)
+  assert.equal(fs.existsSync(receipts) ? fs.readFileSync(receipts, 'utf8') : null, receiptsBefore)
+  await waitForGitQueue(recordDir)
+  assert.equal(head(recordDir), before)
+  const v = verifySpiritRecord({ recordDir, sealedDir, keysDir })
+  assert.deepEqual(checkSummary(v), checkSummary(baseline))
+})
+
 test('a provider error after a tool wrote still commits what was written', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-throw-', 'throwmemo')
   await assert.rejects(turn(recordDir, 'studio', { remember: NOTE_WORDS, throwAfterTools: true }), /stand-in provider outage/)

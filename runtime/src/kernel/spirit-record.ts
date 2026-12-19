@@ -42,6 +42,14 @@ export const PARAPHRASE_PATTERNS: readonly RegExp[] = [
 ]
 
 /**
+ * True when `text` would trip the `no-paraphrase` check. The verifier and the write-time refusals
+ * (the rhythm switch, `make_work`) all use this one test, so they cannot drift apart.
+ */
+export function tripsParaphraseCheck(text: string): boolean {
+  return PARAPHRASE_PATTERNS.some((re) => re.test(text))
+}
+
+/**
  * Narrow exemption for `venues/<id>-facts.md` from `no-paraphrase` ONLY (nothing wider: not
  * `venues/*.md` in general, not `self/`, not nested subpaths). These files carry a venue's and
  * third parties' own words verbatim (e.g. a quoted review or external public note), which is the
@@ -681,7 +689,7 @@ export function verifySpiritRecord(opts: {
       // Check metadata fields of works.jsonl, exempting the agent's own work `text` / `body`
       for (const row of worksJsonl) {
         const metaText = [row.title, row.subtitle, row.source].filter(Boolean).join(' ')
-        if (PARAPHRASE_PATTERNS.some((re) => re.test(metaText))) {
+        if (tripsParaphraseCheck(metaText)) {
           paraphraseHits.push(`${rel}#${String(row.id ?? '')}`)
           break
         }
@@ -691,7 +699,7 @@ export function verifySpiritRecord(opts: {
     const textToScan = verbatimHeaderMap.has(rel)
       ? (verbatimHeaderMap.get(rel) as string)
       : fs.readFileSync(path.join(recordDir, rel), 'utf8')
-    if (PARAPHRASE_PATTERNS.some((re) => re.test(textToScan))) {
+    if (tripsParaphraseCheck(textToScan)) {
       paraphraseHits.push(rel)
     }
   }

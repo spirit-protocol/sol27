@@ -28,7 +28,7 @@ import {
   gitCommitRecord as gitCommitRecordIo,
 } from './record-io.ts'
 import { normalizeWorkModality } from './relations.ts'
-import { isManifestTrackedPath, sha256Hex } from './spirit-record.ts'
+import { isManifestTrackedPath, sha256Hex, tripsParaphraseCheck } from './spirit-record.ts'
 import { logStamp } from './stamp.ts'
 import { TOOL_DEFINITIONS } from './tool-schemas.ts'
 
@@ -434,7 +434,6 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'work'
   const workId = `${agent.agentId}-${day}-${slug}-${crypto.randomUUID().slice(0, 6)}`
   const newDir = path.join(ctx.recordDir, 'works', 'new')
-  fs.mkdirSync(newDir, { recursive: true })
   const workRecord = {
     id: workId,
     title,
@@ -449,7 +448,17 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
   }
   const workFile = path.join(newDir, `${workId}.json`)
   const worksIndex = path.join(ctx.recordDir, 'works', 'works.jsonl')
-  fs.writeFileSync(workFile, `${JSON.stringify(workRecord, null, 2)}\n`, 'utf8')
+  const stored = `${JSON.stringify(workRecord, null, 2)}\n`
+  // The record's own check refuses third-person summaries in a work file; such a work would make
+  // every clone fail to verify, so it is refused before anything is written.
+  if (tripsParaphraseCheck(stored)) {
+    return {
+      ok: false,
+      summary: 'make_work refused: the title or text uses a third-person phrase the record does not accept (such as "the author"). Reword it and try again.',
+    }
+  }
+  fs.mkdirSync(newDir, { recursive: true })
+  fs.writeFileSync(workFile, stored, 'utf8')
   fs.appendFileSync(worksIndex, `${JSON.stringify(workRecord)}\n`, 'utf8')
   // Committed with the rest of the turn by `commitRoomMemory` (one commit per turn).
   noteRoomWrite(ctx.recordDir, ctx.room, workFile)

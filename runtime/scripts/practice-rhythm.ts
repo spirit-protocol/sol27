@@ -30,6 +30,7 @@ import {
   type Weekday,
 } from '../src/kernel/practice-rhythm.ts'
 import { loadAgentManifest, loadPracticeManifest, roomHasCapability } from '../src/kernel/protocol.ts'
+import { tripsParaphraseCheck } from '../src/kernel/spirit-record.ts'
 import { commitRoomMemory, noteRoomWrite } from '../src/kernel/tools.ts'
 
 function getOpt(argv: string[], flag: string): string | undefined {
@@ -56,10 +57,19 @@ const defaultIo: Out = {
   err: (s) => process.stderr.write(`${s}\n`),
 }
 
+function jsonText(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`
+}
+
 function writeJson(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  fs.writeFileSync(file, jsonText(value), 'utf8')
 }
+
+/** The record's own check refuses third-person summaries in `practice/rhythm.json`. */
+const PARAPHRASE_REFUSAL =
+  'Refused: the record does not accept third-person phrases such as "the author" in its practice ' +
+  'settings, and would then fail its own check. Reword the invitation (or the name) and try again.'
 
 async function commitSwitch(recordDir: string, room: string, label: string, io: Out): Promise<boolean> {
   if (!fs.existsSync(path.join(recordDir, '.git'))) {
@@ -124,6 +134,10 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
       io.err(`Refused: ${problem}${weekdaysRaw ? ` (weekdays are ${WEEKDAYS.join(',')})` : ''}`)
       return 2
     }
+    if (tripsParaphraseCheck(jsonText(next))) {
+      io.err(PARAPHRASE_REFUSAL)
+      return 2
+    }
 
     const allowMakeWork = rest.includes('--allow-make-work')
     let makeWork = roomHasCapability(room, 'make_work', { recordDir })
@@ -185,6 +199,11 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
       return 1
     }
     const next: PracticeRhythmFile = { ...st.rhythm, enabled: false, disabledBy: by, disabledAt: new Date().toISOString() }
+    // Only the name is new here; a switch that is already off-limits must still be turnable off.
+    if (tripsParaphraseCheck(by)) {
+      io.err(PARAPHRASE_REFUSAL)
+      return 2
+    }
     writeJson(rhythmPath, next)
     noteRoomWrite(recordDir, next.room, rhythmPath)
     io.out(`Practice rhythm off for ${agent.agentId}. Turned off by ${by} at ${next.disabledAt}.`)
