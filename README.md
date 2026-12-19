@@ -128,7 +128,7 @@ Artists and studios need a working archive where private notes, collaborator tru
 
 ---
 
-## Cloud Deploy & Nightly Auto-Sync
+## Cloud Deploy & Auto-Sync
 
 `sol27` supports two production deployment architectures from the same plain-Git record:
 
@@ -172,8 +172,16 @@ docker run --rm -p 8080:8080 \
 
 Open **`http://127.0.0.1:8080`**.
 
-### Nightly & Webhook Auto-Sync (`.github/workflows/sync-world.yml`)
-The included GitHub Action ([`.github/workflows/sync-world.yml`](./.github/workflows/sync-world.yml)) runs nightly (`0 6 * * *`), on manual `workflow_dispatch`, or immediately when your `<slug>-record` repo sends a `record-updated` `repository_dispatch`. It refuses to deploy to production when `vars.RECORD_REPO` is unset, validates every schema and SHA-256 hash, runs `npm test`, commits newly synced feed works back to `RECORD_REPO` so Git remains canonical, aborts if any privacy-fence check fails, and deploys via **GitHub OIDC** (`aws-actions/configure-aws-credentials@v4`—zero long-lived AWS keys).
+### Hand-Run & Webhook Auto-Sync (`.github/workflows/sync-world.yml`)
+The included GitHub Action ([`.github/workflows/sync-world.yml`](./.github/workflows/sync-world.yml)) runs when you start it by hand (`workflow_dispatch`) or immediately when your `<slug>-record` repo sends a `record-updated` `repository_dispatch`. It has no schedule of its own: nothing runs on a timer until a keeper chooses one. It refuses to deploy to production when `vars.RECORD_REPO` is unset, validates every schema and SHA-256 hash, runs `npm test`, commits newly synced feed works back to `RECORD_REPO` so Git remains canonical, aborts if any privacy-fence check fails, and deploys via **GitHub OIDC** (`aws-actions/configure-aws-credentials@v4`—zero long-lived AWS keys).
+
+To run it on a timer for your own agent, add these three lines under `on:` in your copy of the workflow, with the hour you choose (UTC):
+
+```yaml
+  schedule:
+    # every day at 06:00 UTC
+    - cron: '0 6 * * *'
+```
 
 ### Live Public Feed Auto-Sync (`npm run sync:feed` & `buildspec.cloud.yml`)
 For living artists or autonomous agents publishing new works daily via a public HTTPS JSON feed, run [`tools/sync-live-feed.mjs`](./tools/sync-live-feed.mjs):
