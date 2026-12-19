@@ -9,7 +9,7 @@ import { RECORD_DIR, type RoomId } from './config.ts'
 import { ProviderCircuitBreaker, sharedBreaker, speakWithFailover } from './failover.ts'
 import { speak, type ChatTurnInput, type SpeakResult } from './mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
-import { appendTranscriptTurn, commitRoomMemory } from './tools.ts'
+import { appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
 
 export interface RunTurnOptions {
   room: RoomId
@@ -41,53 +41,57 @@ export async function runTurn(
   const modelId = opts.modelId || spec.defaultModel || agent.defaultModel || 'claude-opus-5-5'
   const isPublic = scope.visibility === 'public'
 
-  const result = await speakWithFailover(
-    {
-      room: opts.room,
-      history: opts.history,
-      modelId,
-      trial: opts.trial,
-      maxTokens: opts.maxTokens,
-      compound: opts.compound,
-      declaredSpeaker: opts.speakerName,
-      recordDir,
-      signal: opts.signal,
-      fetchImpl: opts.fetchImpl,
-    },
-    opts.breaker ?? sharedBreaker,
-    speakImpl
-  )
+  const commitMemory = !opts.trial && !isPublic
+  // Leftovers from an unclean stop: committed once per record per process, before this turn writes.
+  if (commitMemory) void commitLeftoverRoomMemory(recordDir)
+  try {
+    const result = await speakWithFailover(
+      {
+        room: opts.room,
+        history: opts.history,
+        modelId,
+        trial: opts.trial,
+        maxTokens: opts.maxTokens,
+        compound: opts.compound,
+        declaredSpeaker: opts.speakerName,
+        recordDir,
+        signal: opts.signal,
+        fetchImpl: opts.fetchImpl,
+      },
+      opts.breaker ?? sharedBreaker,
+      speakImpl
+    )
 
-  let persisted = false
-  if (!opts.trial && !isPublic && result.reply) {
-    const userText = (opts.userMessage ?? opts.history[opts.history.length - 1]?.text ?? '').trim()
-    if (userText) {
+    let persisted = false
+    if (!opts.trial && !isPublic && result.reply) {
+      const userText = (opts.userMessage ?? opts.history[opts.history.length - 1]?.text ?? '').trim()
+      if (userText) {
+        appendTranscriptTurn({
+          recordDir,
+          room: opts.room,
+          scope,
+          role: 'user',
+          text: userText,
+          speaker: opts.speakerName ?? opts.room,
+          modelId: result.modelId,
+        })
+      }
       appendTranscriptTurn({
         recordDir,
         room: opts.room,
         scope,
-        role: 'user',
-        text: userText,
-        speaker: opts.speakerName ?? opts.room,
+        role: 'assistant',
+        text: result.reply,
+        speaker: agent.agentId,
         modelId: result.modelId,
       })
+      persisted = true
     }
-    appendTranscriptTurn({
-      recordDir,
-      room: opts.room,
-      scope,
-      role: 'assistant',
-      text: result.reply,
-      speaker: agent.agentId,
-      modelId: result.modelId,
-    })
-    persisted = true
+    return { ...result, persisted }
+  } finally {
+    // One commit per private turn for what it wrote, even when the model call threw after a tool
+    // had written. Fire-and-forget: a failed commit never fails the person's turn (it is counted by
+    // the git queue, logged to stderr, and retried with the room's next commit).
+    if (commitMemory) void commitRoomMemory(recordDir, opts.room)
   }
-  if (!opts.trial && !isPublic) {
-    // One commit per private turn for what it wrote into the record. Fire-and-forget: a failed
-    // commit never fails the person's turn (it is counted by the git queue and logged to stderr).
-    void commitRoomMemory(recordDir, opts.room)
-  }
-
-  return { ...result, persisted }
 }

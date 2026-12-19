@@ -8,21 +8,26 @@
  *   - `propose_page_edit`(append staged page edit proposal for steward review)
  *   - `appendTranscriptTurn`, `appendReceipt`, `gitCommitRecord`, `getGitHead`, `getGitCommitDiff`
  *   - `commitRoomMemory`  (one end-of-turn commit of what a private room's turn wrote)
+ *   - `commitLeftoverRoomMemory` (once per record per process: commit private-room leftovers)
  */
+import { execFile, execFileSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
-import { gitCommitRecordAsync } from './git-queue.ts'
+import { enqueueGitOp } from './git-queue.ts'
 import { indexItemIncremental, scopedRecall, type Shelf } from './index.ts'
-import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
+import { loadAgentManifest, roomHasCapability, scopeForAgentRoom, type PracticeCapability } from './protocol.ts'
 import {
+  defaultGitAuthorForAgent,
   getGitCommitDiff as getGitCommitDiffIo,
   getGitHead as getGitHeadIo,
   gitCommitRecord as gitCommitRecordIo,
 } from './record-io.ts'
 import { normalizeWorkModality } from './relations.ts'
-import { isManifestTrackedPath, refreshManifestEntries } from './spirit-record.ts'
+import { isManifestTrackedPath, sha256Hex } from './spirit-record.ts'
 import { logStamp } from './stamp.ts'
 import { TOOL_DEFINITIONS } from './tool-schemas.ts'
 
@@ -65,8 +70,7 @@ function roomWritesKey(recordDir: string, room: string): string {
   return `${path.resolve(recordDir)}\u0000${room}`
 }
 
-function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
-  const rel = path.relative(path.resolve(recordDir), path.resolve(absFile)).split(path.sep).join('/')
+function addPendingRoomWrite(recordDir: string, room: string, rel: string): void {
   if (!isManifestTrackedPath(rel)) return
   const key = roomWritesKey(recordDir, room)
   let set = pendingRoomWrites.get(key)
@@ -77,32 +81,183 @@ function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
   set.add(rel)
 }
 
+function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
+  const rel = path.relative(path.resolve(recordDir), path.resolve(absFile)).split(path.sep).join('/')
+  addPendingRoomWrite(recordDir, room, rel)
+}
+
+const execFileAsync = promisify(execFile)
+
+async function gitOut(recordDir: string, args: string[], env?: Record<string, string>, input?: Buffer): Promise<string> {
+  const pending = execFileAsync('git', args, {
+    cwd: recordDir,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    env: env ? { ...process.env, ...env } : process.env,
+  })
+  pending.child.stdin?.end(input ?? undefined)
+  const { stdout } = await pending
+  return stdout.trim()
+}
+
+function authorEnv(recordDir: string): Record<string, string> {
+  const m = defaultGitAuthorForAgent(recordDir).match(/^(.*?)\s*<([^>]*)>\s*$/)
+  return m ? { GIT_AUTHOR_NAME: m[1] || 'agent', GIT_AUTHOR_EMAIL: m[2] } : {}
+}
+
 /**
- * Commit what turns in `room` wrote into the record (transcript lines, notes, and the shared record
- * files those tools appended to), as one commit, staging only those paths plus MANIFEST.json with
- * just their hashes refreshed. Fire-and-forget: never throws and never rejects. A failure is
- * counted by the git queue (`gitQueueStats`) and reported as one stderr line. A record directory
- * that is not a Git repository is left exactly as before. The commit message holds only the room id
- * and a fixed label, never conversation text.
+ * TEST-ONLY injection points for the memory commit. Unset in production. `afterSnapshot` runs after
+ * the files' bytes are read and stored as blobs; `beforeUpdateRef` runs just before HEAD moves.
  */
-export function commitRoomMemory(recordDir: string, room: string): Promise<string | null> {
+export const memoryCommitTestHooks: {
+  afterSnapshot?: (recordDir: string) => void | Promise<void>
+  beforeUpdateRef?: (recordDir: string) => void | Promise<void>
+} = {}
+
+/**
+ * Runs inside the record's git queue. Reads each path's bytes once, stores them as blobs, and derives
+ * MANIFEST.json from HEAD's committed manifest plus the SHA-256 of exactly those bytes. The tree is
+ * built in a temporary index from HEAD (the real index and other staged files are never used), and
+ * HEAD moves by compare-and-swap. Only after HEAD has moved is the working-tree MANIFEST.json set to
+ * the committed one and the real index entries of these paths reset to the new commit.
+ */
+async function commitMemorySnapshot(recordDir: string, paths: string[], subject: string): Promise<string | null> {
+  const head = await gitOut(recordDir, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  const entries: Array<{ rel: string; blob: string; bytes: Buffer }> = []
+  for (const rel of paths) {
+    const abs = path.join(recordDir, rel)
+    if (!fs.existsSync(abs) || !fs.lstatSync(abs).isFile()) continue
+    const bytes = fs.readFileSync(abs)
+    const blob = await gitOut(recordDir, ['hash-object', '-w', '--no-filters', '--stdin'], undefined, bytes)
+    entries.push({ rel, blob, bytes })
+  }
+  if (entries.length === 0) return null
+  await memoryCommitTestHooks.afterSnapshot?.(recordDir)
+
+  let manifestBytes: Buffer | null = null
+  let prevManifest: string | null = null
+  try {
+    prevManifest = await gitOut(recordDir, ['cat-file', 'blob', `${head}:MANIFEST.json`])
+  } catch {
+    prevManifest = null // record without a committed manifest: commit the files alone
+  }
+  if (prevManifest !== null) {
+    const manifest = JSON.parse(prevManifest) as Record<string, unknown>
+    const files = (manifest.files && typeof manifest.files === 'object' ? manifest.files : {}) as Record<string, string>
+    for (const e of entries) files[e.rel] = sha256Hex(e.bytes)
+    manifest.files = files
+    const works = entries.find((e) => e.rel === 'works/works.jsonl')
+    if (works && manifest.counts && typeof manifest.counts === 'object') {
+      const counts = manifest.counts as Record<string, number>
+      const rows = works.bytes.toString('utf8').split(/\r?\n/).filter((l) => l.trim()).length
+      counts.works = Math.max(rows, Number(counts.verbatim_work_files) || 0)
+    }
+    manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+    const blob = await gitOut(recordDir, ['hash-object', '-w', '--no-filters', '--stdin'], undefined, manifestBytes)
+    entries.push({ rel: 'MANIFEST.json', blob, bytes: manifestBytes })
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'record-memory-index-'))
+  let commit: string
+  try {
+    const indexEnv = { GIT_INDEX_FILE: path.join(tmpDir, 'index') }
+    await gitOut(recordDir, ['read-tree', head], indexEnv)
+    await gitOut(
+      recordDir,
+      ['update-index', '--add', ...entries.flatMap((e) => ['--cacheinfo', `100644,${e.blob},${e.rel}`])],
+      indexEnv
+    )
+    const tree = await gitOut(recordDir, ['write-tree'], indexEnv)
+    if (tree === (await gitOut(recordDir, ['rev-parse', `${head}^{tree}`]))) return null
+    commit = await gitOut(recordDir, ['commit-tree', tree, '-p', head, '-m', subject], authorEnv(recordDir))
+    await memoryCommitTestHooks.beforeUpdateRef?.(recordDir)
+    await gitOut(recordDir, ['update-ref', '-m', `commit: ${subject}`, 'HEAD', commit, head])
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+  if (manifestBytes) fs.writeFileSync(path.join(recordDir, 'MANIFEST.json'), manifestBytes)
+  try {
+    await gitOut(recordDir, ['reset', '-q', commit, '--', ...entries.map((e) => e.rel)])
+  } catch {
+    // Index refresh only; the commit itself has landed.
+  }
+  return commit.slice(0, 7)
+}
+
+/**
+ * Commit what turns in `room` wrote into the record (transcript lines, notes, made works, and the
+ * shared record files those tools appended to) as one commit, with a manifest that matches exactly
+ * the bytes in that commit (see `commitMemorySnapshot`). Fire-and-forget: never throws and never
+ * rejects. A failure is counted by the git queue (`gitQueueStats`), reported as one stderr line, and
+ * its paths are kept pending so the room's next commit carries them. A record directory that is not
+ * a Git repository is left exactly as before. The message holds only the room id and a fixed label.
+ */
+export function commitRoomMemory(
+  recordDir: string,
+  room: string,
+  label = 'private-room turn'
+): Promise<string | null> {
   const key = roomWritesKey(recordDir, room)
   const written = pendingRoomWrites.get(key)
   pendingRoomWrites.delete(key)
   if (!written || written.size === 0) return Promise.resolve(null)
   if (!fs.existsSync(path.join(recordDir, '.git'))) return Promise.resolve(null)
-  const report = (err: unknown): null => {
-    const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
-    process.stderr.write(`[record] memory commit failed for room "${room}": ${detail}\n`)
-    return null
-  }
+  const paths = [...written].sort()
+  return enqueueGitOp(recordDir, () => commitMemorySnapshot(recordDir, paths, `memory(${room}): ${label}`)).catch(
+    (err: unknown) => {
+      for (const rel of paths) addPendingRoomWrite(recordDir, room, rel)
+      const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
+      process.stderr.write(`[record] memory commit failed for room "${room}": ${detail}\n`)
+      return null
+    }
+  )
+}
+
+const leftoverSweptRecords = new Set<string>()
+
+/**
+ * Once per record per process: commit memory files under private rooms that an unclean stop left
+ * uncommitted (manifest-tracked paths only), one commit per room. Public rooms, rooms the agent does
+ * not declare, deletions, and paths the format excludes are never touched.
+ */
+export function commitLeftoverRoomMemory(recordDir: string): Promise<Array<string | null>> {
+  const key = path.resolve(recordDir)
+  if (leftoverSweptRecords.has(key)) return Promise.resolve([])
+  leftoverSweptRecords.add(key)
+  if (!fs.existsSync(path.join(recordDir, '.git'))) return Promise.resolve([])
   try {
-    const paths = [...written].filter((rel) => fs.existsSync(path.join(recordDir, rel))).sort()
-    if (paths.length === 0) return Promise.resolve(null)
-    if (refreshManifestEntries(recordDir, paths)) paths.push('MANIFEST.json')
-    return gitCommitRecordAsync(recordDir, paths, `memory(${room}): private-room turn`, {}).catch(report)
+    const out = execFileSync('git', ['status', '--porcelain', '-z', '--untracked-files=all', '--', 'rooms'], {
+      cwd: recordDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const agent = loadAgentManifest(recordDir)
+    const rooms = new Set<string>()
+    const items = out.split('\0')
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]
+      if (item.length < 4) continue
+      const xy = item.slice(0, 2)
+      const rel = item.slice(3)
+      if (xy[0] === 'R' || xy[0] === 'C') i++ // the next item is the original path
+      if (xy.includes('D') || !isManifestTrackedPath(rel)) continue
+      const m = rel.match(/^rooms\/([^/]+)\//)
+      if (!m) continue
+      let isPrivate = false
+      try {
+        isPrivate = scopeForAgentRoom(m[1], agent).visibility === 'private'
+      } catch {
+        isPrivate = false
+      }
+      if (!isPrivate) continue
+      addPendingRoomWrite(recordDir, m[1], rel)
+      rooms.add(m[1])
+    }
+    return Promise.all([...rooms].sort().map((room) => commitRoomMemory(recordDir, room, 'leftovers from an unclean stop')))
   } catch (err) {
-    return Promise.resolve(report(err))
+    const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
+    process.stderr.write(`[record] leftover memory check failed: ${detail}\n`)
+    return Promise.resolve([])
   }
 }
 
@@ -261,16 +416,14 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
     text,
     createdAt: utcNow(),
   }
-  fs.writeFileSync(path.join(newDir, `${workId}.json`), `${JSON.stringify(workRecord, null, 2)}\n`, 'utf8')
-  fs.appendFileSync(path.join(ctx.recordDir, 'works', 'works.jsonl'), `${JSON.stringify(workRecord)}\n`, 'utf8')
-  appendReceipt(ctx.recordDir, { tool: 'make_work', room: ctx.room, workId, modality, telling })
-  void gitCommitRecordAsync(
-    ctx.recordDir,
-    ['works/works.jsonl', `works/new/${workId}.json`],
-    `work(${modality}): ${title.slice(0, 60)}`
-  ).catch(() => {
-    // Non-git temp record is fine
-  })
+  const workFile = path.join(newDir, `${workId}.json`)
+  const worksIndex = path.join(ctx.recordDir, 'works', 'works.jsonl')
+  fs.writeFileSync(workFile, `${JSON.stringify(workRecord, null, 2)}\n`, 'utf8')
+  fs.appendFileSync(worksIndex, `${JSON.stringify(workRecord)}\n`, 'utf8')
+  // Committed with the rest of the turn by `commitRoomMemory` (one commit per turn).
+  noteRoomWrite(ctx.recordDir, ctx.room, workFile)
+  noteRoomWrite(ctx.recordDir, ctx.room, worksIndex)
+  noteRoomWrite(ctx.recordDir, ctx.room, appendReceipt(ctx.recordDir, { tool: 'make_work', room: ctx.room, workId, modality, telling }))
   return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).`, data: { workId, modality, telling } }
 }
 
