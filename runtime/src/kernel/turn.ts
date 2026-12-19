@@ -7,9 +7,9 @@
  */
 import { RECORD_DIR, type RoomId } from './config.ts'
 import { ProviderCircuitBreaker, sharedBreaker, speakWithFailover } from './failover.ts'
-import { speak, type ChatTurnInput, type SpeakResult } from './mind.ts'
+import { speak, type ChatTurnInput, type ModelSwap, type SpeakResult } from './mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
-import { appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
+import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory, noteRoomWrite } from './tools.ts'
 
 export interface RunTurnOptions {
   room: RoomId
@@ -39,6 +39,8 @@ export interface RunTurnResult extends SpeakResult {
    * valid outcome, not an error: in a private room it is recorded like any other turn.
    */
   silent: boolean
+  /** The house swapped models inside this turn (asked, spoke, reason class), or null. */
+  swap: ModelSwap | null
 }
 
 export async function runTurn(
@@ -74,6 +76,7 @@ export async function runTurn(
     )
 
     const silent = !result.reply.trim()
+    const swap = result.swap ?? null
     let persisted = false
     if (!opts.trial && !isPublic) {
       const userText = (opts.userMessage ?? opts.history[opts.history.length - 1]?.text ?? '').trim()
@@ -98,10 +101,19 @@ export async function runTurn(
         silent,
         speaker: agent.agentId,
         modelId: result.modelId,
+        swap,
       })
+      // The swap is also a fact of the turn in the record's receipts, committed with the turn.
+      if (swap) {
+        noteRoomWrite(
+          recordDir,
+          opts.room,
+          appendReceipt(recordDir, { event: 'model_swap', room: opts.room, asked: swap.asked, spoke: swap.spoke, reason: swap.reason })
+        )
+      }
       persisted = true
     }
-    return { ...result, persisted, silent }
+    return { ...result, persisted, silent, swap }
   } finally {
     // One commit per private turn for what it wrote, even when the model call threw after a tool
     // had written. Fire-and-forget: a failed commit never fails the person's turn (it is counted by

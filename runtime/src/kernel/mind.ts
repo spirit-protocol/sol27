@@ -28,10 +28,25 @@ export interface ToolTrace {
   data?: Record<string, unknown>
 }
 
+/**
+ * Why the house handed a turn to its fallback model. A fixed class derived from the failure, never
+ * the provider's error text (which can hold addresses or secrets).
+ */
+export type SwapReason = 'provider_error' | 'rate_limited' | 'provider_unavailable' | 'not_configured' | 'timeout'
+
+/** A model swap inside one turn: the model the turn asked for, the model that spoke, and why. */
+export interface ModelSwap {
+  asked: string
+  spoke: string
+  reason: SwapReason
+}
+
 export interface SpeakParams {
   room: RoomId
   history: ChatTurnInput[]
   modelId?: string
+  /** Set by the house when this call takes over a turn whose first model failed. */
+  takeover?: { from: string; reason: SwapReason }
   trial?: boolean
   maxTokens?: number
   compound?: boolean
@@ -57,6 +72,8 @@ export interface SpeakResult {
     calls: number
   }
   durationMs: number
+  /** Set by `speakWithFailover` when the house swapped models inside this turn. */
+  swap?: ModelSwap | null
 }
 
 function toolsForRoom(room: RoomId, recordDir: string): Array<Record<string, unknown>> {
@@ -263,6 +280,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     trial: params.trial,
     compound: params.compound,
     declaredSpeaker: params.declaredSpeaker,
+    takeover: params.takeover,
     recordDir,
   })
   const maxTokens = params.maxTokens ?? 1024

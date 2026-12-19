@@ -88,6 +88,34 @@ export function scanPublicEgress(
   return { clean: hits.length === 0, hits }
 }
 
+/**
+ * The house's own words, every turn, on which model plays the agent; and, when the house swapped
+ * models inside the turn, that this model took over and from which. In a public room a model name
+ * that matches one of the record's privacy markers is not named (so neither the public context nor
+ * the restore drill's scan of it carries a marker).
+ */
+export function houseModelLines(
+  modelId: string,
+  takeover: { from: string; reason: string } | undefined,
+  isPublic: boolean,
+  recordDir = RECORD_DIR
+): string[] {
+  const named = (id: string) => !isPublic || privateMarkersIn(id, recordDir).length === 0
+  const lines = [
+    named(modelId)
+      ? `House: this turn is played by model ${modelId}.`
+      : 'House: this turn is played by a model this room does not name.',
+  ]
+  if (takeover) {
+    lines.push(
+      named(modelId) && named(takeover.from)
+        ? `House: model ${modelId} took over this turn from model ${takeover.from} (${takeover.reason}).`
+        : `House: the model playing this turn took over from another model (${takeover.reason}).`
+    )
+  }
+  return lines
+}
+
 export function composeContext(opts: {
   room: RoomId
   modelId?: string
@@ -96,6 +124,8 @@ export function composeContext(opts: {
   spokenVoice?: boolean
   compound?: boolean
   declaredSpeaker?: string | null
+  /** This turn was taken over from another model, which failed (`reason` is a fixed class). */
+  takeover?: { from: string; reason: string }
   asOf?: Date
   recordDir?: string
 }): ComposedContext {
@@ -218,6 +248,7 @@ export function composeContext(opts: {
   const volatileParts = [`Current date${isPublic ? '' : '/time'}: ${nowStr}`]
   if (opts.declaredSpeaker) volatileParts.push(`Speaker: ${opts.declaredSpeaker}`)
   if (trial) volatileParts.push('Mode: trial (dry-run — no memory writes)')
+  volatileParts.push(...houseModelLines(modelSpec.id, opts.takeover, isPublic, recordDir))
   const volatileSystemPrompt = volatileParts.join('\n')
   const systemPrompt = `${stableSystemPrompt}\n\n---\n\n${volatileSystemPrompt}`.trim()
 
@@ -243,7 +274,7 @@ export function composeContext(opts: {
       pageSha256: crypto.createHash('sha256').update(rawPage, 'utf8').digest('hex'),
       publicFence: isPublic,
       lawRefs,
-      volatileBlockIds: ['clock'],
+      volatileBlockIds: ['clock', 'model'],
       toolNames,
     },
     stats: {

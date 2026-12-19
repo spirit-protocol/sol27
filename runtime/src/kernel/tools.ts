@@ -19,7 +19,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
 import { enqueueGitOp } from './git-queue.ts'
-import { indexItemIncremental, scopedRecall, type Shelf } from './index.ts'
+import { indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
 import { loadAgentManifest, roomHasCapability, scopeForAgentRoom, type PracticeCapability } from './protocol.ts'
 import {
   defaultGitAuthorForAgent,
@@ -295,6 +295,8 @@ export function appendTranscriptTurn(opts: {
   silent?: boolean
   speaker?: string | null
   modelId?: string
+  /** The house swapped models inside this turn: which was asked, which spoke, and a reason class. */
+  swap?: { asked: string; spoke: string; reason: string } | null
 }): { file: string } {
   const dir = path.join(opts.recordDir, 'rooms', opts.room, 'transcripts')
   fs.mkdirSync(dir, { recursive: true })
@@ -307,6 +309,7 @@ export function appendTranscriptTurn(opts: {
     room: opts.room,
     telling: opts.scope.defaultWriteTelling,
     modelId: opts.modelId ?? null,
+    ...(opts.swap ? { swap: { asked: opts.swap.asked, spoke: opts.swap.spoke, reason: opts.swap.reason } } : {}),
     ...(opts.silent ? { silent: true, text: null } : { text: opts.text }),
   }
   fs.appendFileSync(file, `${JSON.stringify(row)}\n`, 'utf8')
@@ -320,7 +323,7 @@ export function appendTranscriptTurn(opts: {
         shelf: 'rooms',
         kind: 'live_turn',
         title: `${opts.room} (${day})`,
-        subtitle: null,
+        subtitle: liveTurnSubtitle(row),
         date: day,
         telling: opts.scope.defaultWriteTelling,
         source: `rooms/${opts.room}/transcripts/${day}.jsonl`,

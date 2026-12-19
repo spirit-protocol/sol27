@@ -324,6 +324,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             reply: result.reply,
             silent: result.silent,
             modelId: result.modelId,
+            swap: result.swap,
             durationMs: result.durationMs,
           },
           cors
@@ -400,6 +401,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             reply: result.reply,
             silent: result.silent,
             modelId: result.modelId,
+            swap: result.swap,
             persisted: result.persisted,
             durationMs: result.durationMs,
           },

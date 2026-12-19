@@ -82,6 +82,15 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 - The doors answer `200` with `"silent": true` (`false` for an answered turn); the private door's `persisted` says whether the turn was written. Public rooms write nothing, as for any turn, and still mark the turn silent.
 - A turn whose provider threw is not a silent turn: it fails as before and nothing of it is written to the transcript.
 
+### Which Model Played a Turn
+
+- **The agent is told.** Every turn's context ends with the house's own line, `House: this turn is played by model <id>.` When the turn's model fails and the house hands the turn to its fallback, the fallback's context also says `House: model <fallback> took over this turn from model <asked> (<reason>).` In a public room a model name that matches one of the record's privacy markers is not named (`a model this room does not name`), so the public context, and the restore drill's marker scan of it, never carries a marker.
+- **A swap is a fact of the turn**: `swap: { asked, spoke, reason }`, where `reason` is a fixed class (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`). The provider's error text is never kept, returned, or put in the agent's context.
+- In a private room the swap is on the agent's transcript row (next to `modelId`, which is always the model that spoke) and in a `model_swap` line in `receipts/<day>.jsonl`, both committed with the turn. Public rooms write nothing. Every room reports a swap as one stderr line: `[sol27] model swap in room "<room>": asked <asked>, spoke <spoke> (<reason>)`.
+- The chat doors return `swap` (`null` when the turn's own model spoke).
+- In a private room the agent can find out which model spoke a past turn with `recall`: a hit on one of its own transcript lines has the subtitle `model <id>`, or `model <spoke>, took over from <asked> (<reason>)`.
+- Privacy and egress refusals never fail over.
+
 ## Practice Rhythm
 
 A clock inside the brain that, for one agent whose keeper turned it on, opens one private turn at a set local time each day and records what came of it. Nothing more: it does not publish, ratify, picture, or report on whether a day's work happened.

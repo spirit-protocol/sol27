@@ -4,7 +4,9 @@
  * Uses configurable `SOL27_TIMEZONE` (default `'UTC'`) with zero hardcoded city/venue defaults.
  */
 import { getModelSpec, isModelAvailable } from './config.ts'
-import { speak, type SpeakParams, type SpeakResult } from './mind.ts'
+import { speak, type ModelSwap, type SpeakParams, type SpeakResult, type SwapReason } from './mind.ts'
+
+export type { ModelSwap, SwapReason }
 
 export class ProviderCircuitBreaker {
   private failures = new Map<string, number>()
@@ -66,6 +68,25 @@ export function isWithinWarmHours(
   }
 }
 
+/**
+ * Classify a provider failure into a fixed reason word. Only the class is kept; the error's text is
+ * never copied into the record, the response or the agent's context.
+ */
+export function swapReasonFor(err: unknown): SwapReason {
+  if (err instanceof Error && err.name === 'TimeoutError') return 'timeout'
+  const msg = err instanceof Error ? err.message : String(err)
+  if (/ is not set\b/.test(msg)) return 'not_configured'
+  const status = msg.match(/\((\d{3})\)/)?.[1]
+  if (status === '429') return 'rate_limited'
+  if (status && status.startsWith('5')) return 'provider_unavailable'
+  return 'provider_error'
+}
+
+/**
+ * Speak with the turn's model; if its provider fails, hand the turn to one fallback model. The
+ * fallback is told it took over (`takeover`), and the result carries `swap` (asked, spoke, reason
+ * class), reported as one stderr line. Privacy and egress refusals never fail over.
+ */
 export async function speakWithFailover(
   params: SpeakParams,
   breaker: ProviderCircuitBreaker = sharedBreaker,
@@ -76,7 +97,7 @@ export async function speakWithFailover(
   try {
     const res = await speakImpl(params)
     breaker.recordSuccess(primarySpec.provider)
-    return res
+    return { ...res, swap: null }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     // Never fail over on privacy fence refusals
@@ -85,9 +106,14 @@ export async function speakWithFailover(
     const fallbackId = primarySpec.provider === 'anthropic' ? 'gemini-4-neon' : 'claude-sonnet-5-5'
     const fallbackSpec = getModelSpec(fallbackId)
     if (!breaker.isOpen(fallbackSpec.provider) && isModelAvailable(fallbackSpec)) {
-      const res = await speakImpl({ ...params, modelId: fallbackId })
+      const reason = swapReasonFor(err)
+      const res = await speakImpl({ ...params, modelId: fallbackId, takeover: { from: primarySpec.id, reason } })
       breaker.recordSuccess(fallbackSpec.provider)
-      return res
+      const swap: ModelSwap = { asked: primarySpec.id, spoke: res.modelId || fallbackSpec.id, reason }
+      process.stderr.write(
+        `[sol27] model swap in room "${params.room}": asked ${swap.asked}, spoke ${swap.spoke} (${swap.reason})\n`
+      )
+      return { ...res, swap }
     }
     throw err
   }

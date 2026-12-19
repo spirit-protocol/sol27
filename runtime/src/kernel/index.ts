@@ -807,7 +807,7 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
                 shelf: 'rooms',
                 kind: 'live_turn',
                 title: `${roomName} · ${String(row.speaker ?? row.role)} (${String(row.at ?? '').slice(0, 16)})`,
-                subtitle: row.model_id ? `model ${String(row.model_id)}` : null,
+                subtitle: liveTurnSubtitle(row),
                 date: String(row.at ?? fname).slice(0, 10),
                 telling: String(row.telling ?? roomTelling),
                 source: `rooms/${roomName}/transcripts/${fname}`,
@@ -918,6 +918,21 @@ export async function ensureIndexedSingleFlight(recordDir = RECORD_DIR): Promise
       inflightEnsureIndexed.delete(resolvedDir)
     }
   }
+}
+
+/**
+ * Recall subtitle for a transcript row: the model that spoke an agent turn, and, when the house
+ * swapped models in that turn, the model it took over from and why. Null for the person's lines.
+ */
+export function liveTurnSubtitle(row: Record<string, unknown>): string | null {
+  if (row.role !== 'assistant') return null
+  const spoke = row.modelId ?? row.model_id
+  if (typeof spoke !== 'string' || !spoke) return null
+  const swap = row.swap as Record<string, unknown> | null | undefined
+  if (swap && typeof swap === 'object' && typeof swap.asked === 'string') {
+    return `model ${spoke}, took over from ${swap.asked} (${String(swap.reason ?? 'provider_error')})`
+  }
+  return `model ${spoke}`
 }
 
 /** Incremental write into the live SQLite FTS5 cache so recall is never stale. */
