@@ -11,7 +11,9 @@
  *   - `.cache/practice-rhythm.lock`: exclusive lock (process id, start time), not part of the record.
  *
  * Outcomes: `made` (a `make_work` in that turn), `declined` (an answer, nothing made), `blank` (no
- * answer, nothing made). A provider error or other turn failure is a house fault, never an outcome.
+ * answer, nothing made). A provider error or other turn failure is a house fault, never an outcome;
+ * but a work written before the house failed or a stop cut the run still makes the day `made`
+ * (with `houseFaultAfterWork`), and the day is not run again.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -20,7 +22,7 @@ import path from 'node:path'
 import { ProviderCircuitBreaker } from './failover.ts'
 import { speak } from './mind.ts'
 import { getStudioRoomIds, loadAgentManifest, roomHasCapability, scopeForAgentRoom } from './protocol.ts'
-import { commitRoomMemory, noteRoomWrite } from './tools.ts'
+import { commitRoomMemory, noteRoomWrite, watchMadeWorks } from './tools.ts'
 import { runTurn } from './turn.ts'
 
 export const RHYTHM_SCHEMA = 'practice-rhythm/1'
@@ -69,6 +71,8 @@ export interface PracticeDayEntry {
   outcome?: PracticeOutcome
   houseFault?: HouseFault
   workId?: string
+  /** On a `made` day: the house failed (or a stop cut the run) after the work was written. */
+  houseFaultAfterWork?: HouseFault | 'stopped'
   model: string | null
   startedAt: string
   endedAt: string
@@ -607,28 +611,46 @@ export class PracticeRhythm {
       }
     }
 
+    // Works this attempt wrote, reported by `make_work` from inside this turn's own async context only
+    // (a chat running at the same time, or another process, never reports here).
+    const madeIds: string[] = []
+    const signal = run.controller.signal
+    const turn = watchMadeWorks(
+      (id) => madeIds.push(id),
+      () =>
+        runTurn(
+          {
+            room,
+            history: [{ role: 'user', text: invitation }],
+            userMessage: invitation,
+            speakerName: 'practice-rhythm',
+            recordDir,
+            breaker: this.breaker,
+            signal,
+            deferMemoryCommit: true,
+          },
+          watchedSpeak
+        )
+    )
+    turn.catch(() => {}) // a turn that rejects after a cut is not waited for
+    const cutSignal = new Promise<'cut'>((resolve) => {
+      if (signal.aborted) resolve('cut')
+      else signal.addEventListener('abort', () => resolve('cut'), { once: true })
+    })
+
     let result: Awaited<ReturnType<typeof runTurn>> | null = null
     let failed = false
     try {
-      result = await runTurn(
-        {
-          room,
-          history: [{ role: 'user', text: invitation }],
-          userMessage: invitation,
-          speakerName: 'practice-rhythm',
-          recordDir,
-          breaker: this.breaker,
-          signal: run.controller.signal,
-          deferMemoryCommit: true,
-        },
-        watchedSpeak
-      )
+      const settled = await Promise.race([turn, cutSignal])
+      if (settled !== 'cut') result = settled
     } catch {
       failed = true
     }
+    const stopped = signal.aborted && !result
+    const workId = madeWorkId(recordDir, madeIds)
 
-    if (run.controller.signal.aborted) {
-      // Cut by a stop: the house's fault, not the agent's. No ledger line; the next start runs today.
+    if (stopped && !workId) {
+      // Cut by a stop before anything was made: no ledger line; the next start runs today.
       void commitRoomMemory(recordDir, room, 'practice rhythm, cut by a stop')
       return { action: 'cut', date }
     }
@@ -644,16 +666,17 @@ export class PracticeRhythm {
       startedAt,
       endedAt: this.clock().toISOString(),
     }
-    if (failed || !result) {
-      entry.houseFault = providerFailed ? 'provider_error' : 'turn_error'
+    const fault: HouseFault | null = failed || !result ? (providerFailed ? 'provider_error' : 'turn_error') : null
+    if (workId) {
+      // A work made in this attempt is the day's outcome, whatever the house did afterwards.
+      entry.outcome = 'made'
+      entry.workId = workId
+      if (stopped) entry.houseFaultAfterWork = 'stopped'
+      else if (fault) entry.houseFaultAfterWork = fault
+    } else if (fault) {
+      entry.houseFault = fault
     } else {
-      const workId = madeWorkId(recordDir, result.tools)
-      if (workId) {
-        entry.outcome = 'made'
-        entry.workId = workId
-      } else {
-        entry.outcome = result.reply.trim() ? 'declined' : 'blank'
-      }
+      entry.outcome = result!.reply.trim() ? 'declined' : 'blank'
     }
     // Keep the ledger's key order stable for readers.
     const line = JSON.stringify(entry)
@@ -668,18 +691,16 @@ export class PracticeRhythm {
     if (entry.houseFault) {
       this.log(`${date}: house fault (${entry.houseFault}), attempt ${attempt} of ${this.maxAttempts}`, 'warn')
     } else {
-      this.log(`${date}: ${entry.outcome}`, 'info')
+      this.log(`${date}: ${entry.outcome}${entry.houseFaultAfterWork ? ` (house fault after the work: ${entry.houseFaultAfterWork})` : ''}`, 'info')
     }
     return { action: 'ran', entry, commit }
   }
 }
 
-/** The id of a work that a successful `make_work` in this turn wrote to `works/new/`, if any. */
-function madeWorkId(recordDir: string, tools: Array<{ name: string; ok: boolean; data?: Record<string, unknown> }>): string | null {
-  for (const t of tools ?? []) {
-    if (t?.name !== 'make_work' || !t.ok) continue
-    const id = t.data?.workId
-    if (typeof id !== 'string' || !/^[A-Za-z0-9._-]+$/.test(id)) continue
+/** The first work this attempt reported that is on disk in `works/new/`, if any. */
+function madeWorkId(recordDir: string, ids: string[]): string | null {
+  for (const id of ids) {
+    if (!/^[A-Za-z0-9._-]+$/.test(id)) continue
     if (fs.existsSync(path.join(recordDir, 'works', 'new', `${id}.json`))) return id
   }
   return null

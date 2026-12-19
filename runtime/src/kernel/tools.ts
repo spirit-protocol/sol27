@@ -10,6 +10,7 @@
  *   - `commitRoomMemory`  (one end-of-turn commit of what a private room's turn wrote)
  *   - `commitLeftoverRoomMemory` (once per record per process: commit private-room leftovers)
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile, execFileSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -60,6 +61,19 @@ export function appendReceipt(
   const stamped = { ...logStamp('tool'), ...entry }
   fs.appendFileSync(file, `${JSON.stringify(stamped)}\n`, 'utf8')
   return file
+}
+
+// ── Works made inside one watched call ──────────────────────────────────────────────────────────
+// The watcher travels with the async context of `fn`, so a turn running at the same time in another
+// request (another context) never reports its works to this watcher.
+const workWatch = new AsyncLocalStorage<(workId: string) => void>()
+
+/**
+ * Run `fn`, calling `onWork(workId)` each time `make_work` inside it (and only inside it) has written
+ * a work to disk. Used by the practice rhythm to tie a work to the attempt that made it.
+ */
+export function watchMadeWorks<T>(onWork: (workId: string) => void, fn: () => Promise<T>): Promise<T> {
+  return workWatch.run(onWork, fn)
 }
 
 // ── Per-room record writes awaiting the end-of-turn commit ──────────────────────────────────────
@@ -430,6 +444,11 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
   // Committed with the rest of the turn by `commitRoomMemory` (one commit per turn).
   noteRoomWrite(ctx.recordDir, ctx.room, workFile)
   noteRoomWrite(ctx.recordDir, ctx.room, worksIndex)
+  try {
+    workWatch.getStore()?.(workId)
+  } catch {
+    // A watcher's failure never fails the tool.
+  }
   noteRoomWrite(ctx.recordDir, ctx.room, appendReceipt(ctx.recordDir, { tool: 'make_work', room: ctx.room, workId, modality, telling }))
   return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).`, data: { workId, modality, telling } }
 }
