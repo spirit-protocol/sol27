@@ -161,6 +161,9 @@ test('a private-room turn commits what it wrote; a fresh clone holds it and stil
   // Exactly one new commit for the turn, and nothing of studio's memory left uncommitted.
   assert.equal(git(recordDir, ['rev-parse', 'HEAD~1']).trim(), base)
   assert.deepEqual(dirtyPaths(recordDir), [])
+  // The agent is both author and committer, so the commit does not lean on the machine's Git identity.
+  const [author, committer] = git(recordDir, ['log', '-1', '--format=%an <%ae>%n%cn <%ce>']).trim().split('\n')
+  assert.equal(committer, author)
   const committed = filesIn(recordDir, 'HEAD')
   assert.ok(committed.includes('rooms/studio/notes.jsonl'), committed.join(', '))
   assert.ok(committed.includes(`rooms/studio/transcripts/${today()}.jsonl`), committed.join(', '))

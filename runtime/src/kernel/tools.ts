@@ -102,7 +102,10 @@ async function gitOut(recordDir: string, args: string[], env?: Record<string, st
 
 function authorEnv(recordDir: string): Record<string, string> {
   const m = defaultGitAuthorForAgent(recordDir).match(/^(.*?)\s*<([^>]*)>\s*$/)
-  return m ? { GIT_AUTHOR_NAME: m[1] || 'agent', GIT_AUTHOR_EMAIL: m[2] } : {}
+  if (!m) return {}
+  const name = m[1] || 'agent'
+  // Committer too: a restored clone has no repository-local identity, and a commit must not depend on the machine's.
+  return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: m[2], GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: m[2] }
 }
 
 /**
