@@ -32,6 +32,7 @@ import { normalizeWorkModality } from './relations.ts'
 import { isManifestTrackedPath, sha256Hex, tripsParaphraseCheck } from './spirit-record.ts'
 import { logStamp } from './stamp.ts'
 import { TOOL_DEFINITIONS } from './tool-schemas.ts'
+import { afterWorkMade } from './work-ratification.ts'
 
 export { TOOL_DEFINITIONS }
 export const getGitHead = getGitHeadIo
@@ -673,6 +674,9 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
     // A watcher's failure never fails the tool.
   }
   appendReceipt(ctx.recordDir, { tool: 'make_work', room: ctx.room, workId, modality, telling }, ctx.room)
+  // Made works stay out of public surfaces until ratified; a second reader, if the record names one,
+  // runs in the background.
+  afterWorkMade(ctx.recordDir, workId)
   return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).`, data: { workId, modality, telling } }
 }
 

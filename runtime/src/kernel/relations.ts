@@ -428,3 +428,14 @@ export function loadAgentExhibitions(
     return []
   }
 }
+
+/**
+ * The one rule for made works: a work row that says `ratified: false` is not public, whatever its
+ * telling (`make_work` writes it so until a keeper or the keeper's chosen reader ratifies it; see
+ * `work-ratification.ts`). A row with no `ratified` field (a work curated or imported by hand) is not
+ * touched. The site-side twin is `isExcludedWork` in `tools/record/privacy-fence.mjs`, which the site
+ * container loads without the runtime; a test holds the two to the same answers.
+ */
+export function isUnratifiedWork(row: unknown): boolean {
+  return Boolean(row) && typeof row === 'object' && (row as { ratified?: unknown }).ratified === false
+}

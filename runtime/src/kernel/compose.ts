@@ -21,7 +21,7 @@ import {
   resolveRoomSpecForAgent,
   scopeForAgentRoom,
 } from './protocol.ts'
-import { collectActiveRatifiedRulingRefs, evaluateWorkConsentGate } from './relations.ts'
+import { collectActiveRatifiedRulingRefs, evaluateWorkConsentGate, isUnratifiedWork } from './relations.ts'
 
 export interface ComposedManifestMeta {
   pageSource: string
@@ -228,13 +228,16 @@ export function composeContext(opts: {
         if (!allowedSet.has(telling)) return false
         if (isPublic && ratifiedRefs && !evaluateWorkConsentGate(w, ratifiedRefs).ok) return false
         if (isPublic && (w.public === false || (w.visibility && w.visibility !== 'public'))) return false
+        // A made work is not public until it is ratified, whatever its telling.
+        if (isPublic && isUnratifiedWork(w)) return false
         return w.written_by !== 'system'
       })
       .sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
       .slice(0, 3)
     if (recent.length > 0) {
       let wlines = recent.map(
-        (w) => `### ${w.title} (${w.date ?? 'undated'} · ${w.id})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
+        (w) =>
+          `### ${w.title} (${w.date ?? 'undated'} · ${w.id}${isUnratifiedWork(w) ? ' · not yet ratified' : ''})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
       )
       if (isPublic) {
         wlines = wlines.map((l) => dropPrivateLinesForPublic(l, recordDir)).filter((l) => l.trim().length > 0)

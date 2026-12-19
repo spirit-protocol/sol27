@@ -1,0 +1,142 @@
+#!/usr/bin/env node
+/**
+ * Made works CLI (`npm run work -- <ratify|list> --record=<dir>`).
+ *
+ *   ratify <workId> --by="<keeper>"   ratify a made work so it may reach public surfaces (per its telling)
+ *   list [--unratified]               list the record's works and whether each is ratified
+ *
+ * A made work (`make_work`) is written with `ratified: false` and stays out of every public surface
+ * until it is ratified. A work curated or imported by hand (no `ratified` field) is not affected.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { RECORD_DIR } from '../src/kernel/config.ts'
+import { drainGitQueues } from '../src/kernel/git-queue.ts'
+import { closeSharedDb } from '../src/kernel/index.ts'
+import {
+  isWorkReaderRegistered,
+  ratificationPolicy,
+  ratifyWork,
+} from '../src/kernel/work-ratification.ts'
+
+function getOpt(argv: string[], flag: string): string | undefined {
+  const prefix = `${flag}=`
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg.startsWith(prefix)) return arg.slice(prefix.length)
+    if (arg === flag && argv[i + 1] && !argv[i + 1].startsWith('--')) return argv[i + 1]
+  }
+  return undefined
+}
+
+const USAGE =
+  'Usage: work.ts <ratify|list> --record=<dir>\n' +
+  '  ratify <workId> --by="<keeper>"\n' +
+  '  list   [--unratified]'
+
+type Out = { out: (s: string) => void; err: (s: string) => void }
+
+const defaultIo: Out = {
+  out: (s) => process.stdout.write(`${s}\n`),
+  err: (s) => process.stderr.write(`${s}\n`),
+}
+
+function readWorkRows(recordDir: string): Array<Record<string, unknown>> {
+  let text = ''
+  try {
+    text = fs.readFileSync(path.join(recordDir, 'works', 'works.jsonl'), 'utf8')
+  } catch {
+    return []
+  }
+  const rows: Array<Record<string, unknown>> = []
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    try {
+      const row = JSON.parse(line) as Record<string, unknown>
+      if (row && typeof row === 'object') rows.push(row)
+    } catch {
+      // a torn line is not a work
+    }
+  }
+  return rows
+}
+
+export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<number> {
+  const cmd = argv[0]
+  const rest = argv.slice(1)
+  const recordDir = path.resolve(getOpt(rest, '--record') ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
+  if (!cmd || !['ratify', 'list'].includes(cmd)) {
+    io.err(USAGE)
+    return 2
+  }
+  if (!fs.existsSync(path.join(recordDir, 'agent.json'))) {
+    io.err(`No agent record at ${recordDir}`)
+    return 2
+  }
+  const policy = ratificationPolicy(recordDir)
+  const readerLine =
+    policy.by === 'reader'
+      ? `Ratification: by the reader "${policy.reader}"${isWorkReaderRegistered(policy.reader) ? '' : ' (not registered in this process: made works stay unratified until a keeper ratifies them)'}, or by a keeper.`
+      : 'Ratification: by a keeper (npm run work -- ratify <workId> --by="<name>").'
+
+  if (cmd === 'list') {
+    const unratifiedOnly = rest.includes('--unratified')
+    const rows = readWorkRows(recordDir).filter((r) => !unratifiedOnly || r.ratified === false)
+    io.out(readerLine)
+    if (rows.length === 0) io.out(unratifiedOnly ? 'No unratified works.' : 'No works.')
+    for (const r of rows) {
+      const status =
+        r.ratified === false
+          ? 'unratified'
+          : r.ratified === true
+            ? `ratified by ${String(r.ratifiedBy ?? 'unknown')}`
+            : 'curated'
+      io.out(`${String(r.id)}  ${String(r.telling ?? 'private_self')}  ${status}`)
+    }
+    return 0
+  }
+
+  // ratify
+  const workId = rest[0] && !rest[0].startsWith('--') ? rest[0] : undefined
+  const by = getOpt(rest, '--by')?.trim()
+  if (!workId || !by) {
+    io.err('ratify requires a work id and --by="<keeper>"')
+    return 2
+  }
+  const res = ratifyWork(recordDir, workId, by, { event: 'work_ratified', by: 'keeper' })
+  if (!res.ok) {
+    const why: Record<string, string> = {
+      unknown_work: `no made work "${workId}" in this record`,
+      already_ratified: `"${workId}" is already ratified`,
+      not_a_made_work: `"${workId}" was not made by the agent (it has no ratified field); it is public per its telling already`,
+      refused_words: 'the record does not accept third-person phrases such as "the author"; use another name',
+    }
+    io.err(`Refused: ${why[res.reason]}.`)
+    return res.reason === 'unknown_work' ? 2 : 1
+  }
+  const sha = await res.commit
+  await drainGitQueues(recordDir)
+  closeSharedDb(recordDir)
+  io.out(`Ratified ${workId} (by ${by}).`)
+  if (!fs.existsSync(path.join(recordDir, '.git'))) {
+    io.out('The record is not a Git repository: the change is written but not committed.')
+    return 0
+  }
+  if (!sha) {
+    io.err('The ratification is written to the record but not yet committed to its history (see the line above, if any); the next start of the brain commits it.')
+    return 1
+  }
+  io.out(`Committed to the record's history: ${sha}`)
+  return 0
+}
+
+if (import.meta.main) {
+  runWorkCli(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch((err) => {
+      console.error(err instanceof Error ? err.message : String(err))
+      process.exitCode = 1
+    })
+}

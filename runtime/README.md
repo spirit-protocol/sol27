@@ -75,6 +75,13 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - Paths the format excludes from `MANIFEST.json` stay out of Git: `works/drafts/`, `rooms/<room>/{darkroom,uploads}/`, the public rooms' rolling transcripts, telemetry receipts, and `.cache/`. **Public rooms write nothing to the record.**
 - Words the record's own `verify` would refuse (a third-person summary such as "the author ...") are refused before they are written: `make_work` returns a tool failure, and `rhythm on` refuses such an invitation or name.
 
+### Made Works Stay Private Until Ratified
+
+- A work the agent makes with `make_work` is written with `ratified: false`. **Until it is ratified it reaches no public surface, whatever its telling**: not a public room's context, not public recall, not the public site or the exports. Private rooms that may read it (per its telling) still see it, marked "not yet ratified". A work a keeper curated or imported by hand (no `ratified` field) is not affected.
+- **Ratified by the keeper:** `npm run work -- ratify <workId> --record=<dir> --by="<name>"` sets `ratified: true`, `ratifiedBy` and `ratifiedAt` on the work's file and its row in `works/works.jsonl` (the text is not touched), adds a receipt and commits it. `npm run work -- list --record=<dir> [--unratified]` shows each work and its state.
+- **Ratified by a second reader the keeper chose:** in `practice.json`, `"ratification": { "by": "reader", "reader": "<reader id>" }` (the default is `{ "by": "keeper" }`). A reader is a function the house is given with `registerWorkReader("<reader id>", fn)` (from `runtime/src/kernel/work-ratification.ts`), where `fn(work, { recordDir, signal })` resolves to `{ ok, reason? }`. After a work is made, the house runs it in the background, never on the person's response path, and ratifies the work (`ratifiedBy: "reader:<id>"`) or leaves it unratified. One receipt line records the reader id and the verdict; never the work's text, never free text from the reader. If the record names a reader that is not registered, the work stays unratified and the brain says so on stderr (and `work list` says so).
+- **The kit ships no reader** and makes no model call for this. The practice rhythm's ledger still says `made` for a made work; ratification is a separate fact.
+
 ### Silent Turns
 
 A turn that ends with nothing sent (the model returned no words) is a valid outcome, not an error.
