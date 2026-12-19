@@ -12,7 +12,7 @@ import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { runRestoreDrill } from '../runtime/src/kernel/passport.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { buildRecordManifest, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
-import { memoryCommitTestHooks, runTool } from '../runtime/src/kernel/tools.ts'
+import { memoryCommitTestHooks, noteRoomWrite, runTool, simulateProcessRestartForTests } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
@@ -409,20 +409,29 @@ test('a provider error after a tool wrote still commits what was written', async
   assert.deepEqual(dirtyPaths(recordDir), [])
 })
 
-test('leftovers from an unclean stop are committed at the next private turn, one commit per room', async (t) => {
+test('leftovers an earlier life noted are committed at the next private turn, one commit per room; a hand file is not', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-leftover-', 'leftmemo')
-  const leftover = (rel, line) => {
+  const leftover = (room, rel, line) => {
     const abs = path.join(recordDir, rel)
     fs.mkdirSync(path.dirname(abs), { recursive: true })
+    noteRoomWrite(recordDir, room, abs)
     fs.appendFileSync(abs, `${line}\n`, 'utf8')
   }
-  leftover('rooms/studio/notes.jsonl', '{"id":"note-left-1","written_by":"self","text":"studio leftover"}')
-  leftover('rooms/jordan/notes.jsonl', '{"id":"note-left-2","written_by":"self","text":"jordan leftover"}')
-  leftover(`rooms/jordan/transcripts/${today()}.jsonl`, '{"role":"user","text":"jordan leftover line"}')
-  // Public room and excluded path: never touched.
-  leftover('rooms/stranger/notes.jsonl', '{"text":"public leftover"}')
-  leftover(`rooms/stranger/transcripts/${today()}.jsonl`, '{"text":"public rolling line"}')
-  leftover('works/drafts/scratch.txt', 'draft')
+  leftover('studio', 'rooms/studio/notes.jsonl', '{"id":"note-left-1","written_by":"self","text":"studio leftover"}')
+  leftover('jordan', 'rooms/jordan/notes.jsonl', '{"id":"note-left-2","written_by":"self","text":"jordan leftover"}')
+  leftover('jordan', `rooms/jordan/transcripts/${today()}.jsonl`, '{"role":"user","text":"jordan leftover line"}')
+  // Left by hand, never noted by the runtime: never committed, whatever room it is in.
+  const byHand = {
+    'rooms/studio/letter-by-hand.md': 'a person left this here\n',
+    'rooms/stranger/notes.jsonl': '{"text":"public leftover"}\n',
+    'works/drafts/scratch.txt': 'draft\n',
+  }
+  for (const [rel, text] of Object.entries(byHand)) {
+    fs.mkdirSync(path.dirname(path.join(recordDir, rel)), { recursive: true })
+    fs.writeFileSync(path.join(recordDir, rel), text, 'utf8')
+  }
+  // The process dies before its commit; a new one starts.
+  simulateProcessRestartForTests()
 
   await turn(recordDir, 'studio')
   assert.equal((await waitForGitQueue(recordDir)).failed, 0)
@@ -436,9 +445,87 @@ test('leftovers from an unclean stop are committed at the next private turn, one
   assert.deepEqual(filesIn(recordDir, studioSha), ['MANIFEST.json', 'rooms/studio/notes.jsonl'])
   assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'jordan', 'notes.jsonl'), 'utf8').includes('jordan leftover'))
   assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes('studio leftover'))
-  for (const rel of ['rooms/stranger/notes.jsonl', `rooms/stranger/transcripts/${today()}.jsonl`, 'works/drafts/scratch.txt']) {
+  for (const rel of Object.keys(byHand)) {
     assert.equal(fs.existsSync(path.join(cloneDir, rel)), false, `${rel} must not be committed`)
   }
+  // What is left uncommitted is exactly what was left by hand.
+  for (const line of dirtyPaths(recordDir)) assert.ok(Object.keys(byHand).includes(line.slice(3)), line)
+  assert.ok(dirtyPaths(recordDir).includes('?? rooms/studio/letter-by-hand.md'))
+  // Every journal entry is committed: no journal file is left.
+  assert.deepEqual(fs.readdirSync(path.join(recordDir, '.cache', 'pending-memory-writes')), [])
+})
+
+/** A child that runs one private turn making a work (stand-in model), then dies before any commit. */
+const DYING_CHILD = `
+  const { runTurn } = await import(${JSON.stringify(moduleUrl('runtime/src/kernel/turn.ts'))})
+  const { runTool } = await import(${JSON.stringify(moduleUrl('runtime/src/kernel/tools.ts'))})
+  const { loadAgentManifest, scopeForAgentRoom } = await import(${JSON.stringify(moduleUrl('runtime/src/kernel/protocol.ts'))})
+  const recordDir = process.argv[1]
+  let workId = null
+  const speakImpl = async (p) => {
+    const agent = loadAgentManifest(recordDir)
+    const ctx = { room: p.room, scope: scopeForAgentRoom(p.room, agent), modelId: 'stand-in', trial: false, recordDir }
+    const out = await runTool('make_work', { title: 'Field study at the pier', kind: 'writing', text: 'Gulls, rope, a long low tone.' }, ctx)
+    workId = out.data?.workId ?? null
+    return { reply: 'I kept it as a work.', modelId: 'stand-in', provider: 'openai-compat', room: p.room, trial: false,
+      composed: null, tools: [], usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 1 } }
+  }
+  await runTurn({ room: 'studio', history: [{ role: 'user', text: 'make something' }], recordDir, deferMemoryCommit: true }, speakImpl)
+  process.stdout.write(JSON.stringify({ workId }))
+  process.exit(0) // dies with the turn's writes uncommitted
+`
+
+test('a turn that made a work, then the process died: the next brain start commits all of it; a hand file stays out', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-died-', 'diedmemo')
+  const practicePath = path.join(recordDir, 'practice.json')
+  const practice = JSON.parse(fs.readFileSync(practicePath, 'utf8'))
+  practice.capabilities.push('make_work')
+  practice.roomCapabilities.studio.push('make_work')
+  fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
+  buildRecordManifest({ recordDir, sealedDir })
+  git(recordDir, ['commit', '--quiet', '-m', 'test setup: enable make_work', '--', 'practice.json', 'MANIFEST.json'])
+  const base = head(recordDir)
+
+  const { out } = await runChild(DYING_CHILD, [recordDir])
+  assert.ok(out.workId)
+  assert.equal(head(recordDir), base, 'nothing was committed before the process died')
+  const handFile = path.join(recordDir, 'rooms', 'studio', 'left-by-hand.md')
+  fs.writeFileSync(handFile, 'a person put this here before the start\n', 'utf8')
+
+  // The next start: a real brain process. Its start-up commits the journal's paths; then it stops.
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-memory-died-cwd-'))
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }))
+  const brain = spawn(process.execPath, [path.join(REPO_ROOT, 'runtime/src/brain-service.ts')], {
+    cwd,
+    env: offlineEnv({ PATH: process.env.PATH || '/usr/bin:/bin', HOME: cwd, SOL27_RECORD_DIR: recordDir, SOL27_BRAIN_HOST: '127.0.0.1', SOL27_BRAIN_PORT: '0' }, {}),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  t.after(() => {
+    if (brain.exitCode === null && brain.signalCode === null) brain.kill('SIGKILL')
+  })
+  let stdout = ''
+  let stderr = ''
+  brain.stdout.setEncoding('utf8').on('data', (c) => (stdout += c))
+  brain.stderr.setEncoding('utf8').on('data', (c) => (stderr += c))
+  const exited = new Promise((resolve) => brain.once('exit', (code) => resolve(code)))
+  const startedAt = Date.now()
+  while (!/listening on/.test(stdout)) {
+    if (Date.now() - startedAt > 10_000 || brain.exitCode !== null) throw new Error(`brain did not start: ${stderr}`)
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  brain.kill('SIGTERM')
+  assert.equal(await exited, 0, stderr)
+
+  const { cloneDir, shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.equal(shas.length, 1)
+  assert.equal(git(recordDir, ['log', '-1', '--format=%s']).trim(), 'memory(studio): leftovers from an unclean stop')
+  const files = filesIn(recordDir, shas[0])
+  for (const f of [`works/new/${out.workId}.json`, 'works/works.jsonl', `receipts/${today()}.jsonl`, `rooms/studio/transcripts/${today()}.jsonl`, 'MANIFEST.json']) {
+    assert.ok(files.includes(f), `${f} in ${files.join(', ')}`)
+  }
+  assert.ok(fs.existsSync(path.join(cloneDir, 'works', 'new', `${out.workId}.json`)))
+  assert.equal(fs.existsSync(path.join(cloneDir, 'rooms', 'studio', 'left-by-hand.md')), false)
+  assert.deepEqual(dirtyPaths(recordDir), ['?? rooms/studio/left-by-hand.md'])
 })
 
 test('a public-room turn creates no commit and writes nothing to the record', async (t) => {

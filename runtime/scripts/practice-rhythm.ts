@@ -32,7 +32,7 @@ import {
 } from '../src/kernel/practice-rhythm.ts'
 import { loadAgentManifest, loadPracticeManifest, roomHasCapability } from '../src/kernel/protocol.ts'
 import { tripsParaphraseCheck } from '../src/kernel/spirit-record.ts'
-import { commitRoomMemory, noteRoomWrite } from '../src/kernel/tools.ts'
+import { commitLeftoverRoomMemory, commitRoomMemory, noteRoomWrite } from '../src/kernel/tools.ts'
 
 function getOpt(argv: string[], flag: string): string | undefined {
   const prefix = `${flag}=`
@@ -162,13 +162,13 @@ export async function runPracticeRhythmCli(
         ...((custom.roomCapabilities as Record<string, unknown>) ?? {}),
         [room]: [...roomCaps],
       }
-      writeJson(practicePath, custom)
       noteRoomWrite(recordDir, room, practicePath)
+      writeJson(practicePath, custom)
       makeWork = roomHasCapability(room, 'make_work', { recordDir })
     }
 
-    writeJson(rhythmPath, next)
     noteRoomWrite(recordDir, room, rhythmPath)
+    writeJson(rhythmPath, next)
     const days = next.weekdays ? next.weekdays.join(', ') : 'every day'
     io.out(`Practice rhythm on for ${agent.agentId}: ${next.at} ${next.timezone}, ${days}, room "${room}".`)
     io.out(`Turned on by ${by} at ${next.enabledAt}.`)
@@ -210,8 +210,8 @@ export async function runPracticeRhythmCli(
       io.err(PARAPHRASE_REFUSAL)
       return 2
     }
-    writeJson(rhythmPath, next)
     noteRoomWrite(recordDir, next.room, rhythmPath)
+    writeJson(rhythmPath, next)
     io.out(`Practice rhythm off for ${agent.agentId}. Turned off by ${by} at ${next.disabledAt}.`)
     const ok = await commitSwitch(recordDir, next.room, 'practice rhythm off', io)
     closeSharedDb(recordDir)
@@ -270,7 +270,8 @@ export async function runPracticeRhythmCli(
     return 0
   }
 
-  // run-now
+  // run-now: first commit what an earlier process noted and never committed.
+  await commitLeftoverRoomMemory(recordDir)
   const rhythm = createPracticeRhythm({ recordDir, speakImpl: opts.speakImpl })
   const res = await rhythm.runNow()
   await drainGitQueues(recordDir)
@@ -282,7 +283,10 @@ export async function runPracticeRhythmCli(
     }
     io.out(`${res.entry.date}: ${res.entry.outcome}${res.entry.workId ? ` (${res.entry.workId})` : ''}.`)
     if (res.commit === null && fs.existsSync(path.join(recordDir, '.git'))) {
-      io.err('The day is written to the record but not yet committed to its history (see the line above, if any).')
+      io.err(
+        'The day is written to the record but not yet committed to its history (see the line above, if any); ' +
+          'the next start of the brain or the next run-now commits it.'
+      )
       return 1
     }
     return 0

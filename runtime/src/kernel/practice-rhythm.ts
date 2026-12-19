@@ -556,9 +556,9 @@ export class PracticeRhythm {
     // Keep the ledger's key order stable for readers.
     const line = JSON.stringify(entry)
     const daysPath = path.join(recordDir, DAYS_FILE)
+    noteRoomWrite(recordDir, room, daysPath)
     fs.mkdirSync(path.dirname(daysPath), { recursive: true })
     fs.appendFileSync(daysPath, `${line}\n`, 'utf8')
-    noteRoomWrite(recordDir, room, daysPath)
     // A hand-edited switch is carried into history with the day it governed.
     noteRoomWrite(recordDir, room, path.join(recordDir, RHYTHM_FILE))
     const commit = await commitRoomMemory(recordDir, room, 'practice rhythm')

@@ -36,7 +36,7 @@ import {
   loadVenueConfig,
   type AgentManifest,
 } from './kernel/protocol.ts'
-import { getGitHead } from './kernel/tools.ts'
+import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
 import { runTurn } from './kernel/turn.ts'
 import {
   corsHeadersFor,
@@ -535,6 +535,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const graceSec = stopGraceSecFromEnv(process.env.SOL27_STOP_GRACE_SEC)
   const trial = process.argv.includes('--trial')
   const server = createBrainServer({ recordDir, defaultTrial: trial })
+  // Commit what an earlier process wrote and noted but never committed (a trial brain writes nothing).
+  if (!trial) void commitLeftoverRoomMemory(recordDir)
   // The practice rhythm: a once-a-minute clock that does nothing unless the record turns it on.
   // A trial brain writes nothing, so it runs no practice turns.
   const rhythm = trial ? null : createPracticeRhythm({ recordDir })
