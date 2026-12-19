@@ -293,6 +293,39 @@ test('(c) a failed commit does not fail the turn, is visible, leaves no stale ma
   assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
 })
 
+test('a committed manifest that cannot be read fails the commit instead of landing without it', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-manifest-read-', 'mreadmemo')
+  const manifestBefore = fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8')
+  const failedBefore = gitQueueStats(recordDir).failed
+  // The read of HEAD's MANIFEST.json overflows its output limit, as a very large one used to.
+  memoryCommitTestHooks.manifestMaxBuffer = 10
+  t.after(() => delete memoryCommitTestHooks.manifestMaxBuffer)
+  const originalWrite = process.stderr.write.bind(process.stderr)
+  const stderrLines = []
+  process.stderr.write = (chunk, ...rest) => {
+    stderrLines.push(String(chunk))
+    return originalWrite(chunk, ...rest)
+  }
+  t.after(() => (process.stderr.write = originalWrite))
+
+  await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  const stats = await waitForGitQueue(recordDir)
+  process.stderr.write = originalWrite
+  delete memoryCommitTestHooks.manifestMaxBuffer
+  assert.equal(stats.failed, failedBefore + 1)
+  assert.equal(head(recordDir), base, 'nothing landed without its manifest')
+  assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), manifestBefore)
+  assert.ok(stderrLines.some((l) => l.includes('memory commit failed for room "studio"')))
+
+  // The paths stayed pending: the next commit carries them, with the manifest, and a clone verifies.
+  await turn(recordDir, 'studio')
+  await waitForGitQueue(recordDir)
+  const { cloneDir, shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
+  assert.equal(shas.length, 1)
+  assert.ok(filesIn(recordDir, shas[0]).includes('MANIFEST.json'))
+  assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
+})
+
 test('make_work is part of the turn\'s one commit, and the clone verifies with the work in it', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-work-', 'workmemo')
   // Enable make_work in studio, then reseal and commit that setup change.

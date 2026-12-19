@@ -106,11 +106,17 @@ export function noteRoomWrite(recordDir: string, room: string, absFile: string):
 
 const execFileAsync = promisify(execFile)
 
-async function gitOut(recordDir: string, args: string[], env?: Record<string, string>, input?: Buffer): Promise<string> {
+async function gitOut(
+  recordDir: string,
+  args: string[],
+  env?: Record<string, string>,
+  input?: Buffer,
+  maxBuffer = 16 * 1024 * 1024
+): Promise<string> {
   const pending = execFileAsync('git', args, {
     cwd: recordDir,
     encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
+    maxBuffer,
     env: env ? { ...process.env, ...env } : process.env,
   })
   pending.child.stdin?.end(input ?? undefined)
@@ -133,7 +139,12 @@ function authorEnv(recordDir: string): Record<string, string> {
 export const memoryCommitTestHooks: {
   afterSnapshot?: (recordDir: string) => void | Promise<void>
   beforeUpdateRef?: (recordDir: string) => void | Promise<void>
+  /** Output limit for reading HEAD's MANIFEST.json (to force a read failure). */
+  manifestMaxBuffer?: number
 } = {}
+
+/** Output limit for reading a committed MANIFEST.json: room for a very large record. */
+const MANIFEST_READ_MAX_BUFFER = 512 * 1024 * 1024
 
 /**
  * Runs inside the record's git queue. Reads each path's bytes once, stores them as blobs, and derives
@@ -156,14 +167,20 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
   await memoryCommitTestHooks.afterSnapshot?.(recordDir)
 
   let manifestBytes: Buffer | null = null
-  let prevManifest: string | null = null
-  try {
-    prevManifest = await gitOut(recordDir, ['cat-file', 'blob', `${head}:MANIFEST.json`])
-  } catch {
-    prevManifest = null // record without a committed manifest: commit the files alone
-  }
-  if (prevManifest !== null) {
+  // Presence is decided by listing that one path, which cannot be mistaken for a failed read. A
+  // record without a committed manifest commits the files alone; a manifest that is present but
+  // cannot be read or parsed fails the commit (the paths stay pending), never lands without it.
+  const hasManifest = (await gitOut(recordDir, ['ls-tree', '--name-only', head, '--', 'MANIFEST.json'])) === 'MANIFEST.json'
+  if (hasManifest) {
+    const prevManifest = await gitOut(
+      recordDir,
+      ['cat-file', 'blob', `${head}:MANIFEST.json`],
+      undefined,
+      undefined,
+      memoryCommitTestHooks.manifestMaxBuffer ?? MANIFEST_READ_MAX_BUFFER
+    )
     const manifest = JSON.parse(prevManifest) as Record<string, unknown>
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('committed MANIFEST.json is not an object')
     const files = (manifest.files && typeof manifest.files === 'object' ? manifest.files : {}) as Record<string, string>
     for (const e of entries) files[e.rel] = sha256Hex(e.bytes)
     manifest.files = files
