@@ -94,13 +94,21 @@ export function scanPublicEgress(
  * that matches one of the record's privacy markers is not named (so neither the public context nor
  * the restore drill's scan of it carries a marker).
  */
+/**
+ * Whether a model name may be named in a room: always in a private room; in a public room only when
+ * it matches none of the record's privacy markers. Used by the house lines and the public door.
+ */
+export function mayNameModel(modelId: string, isPublic: boolean, recordDir = RECORD_DIR): boolean {
+  return !isPublic || privateMarkersIn(modelId, recordDir).length === 0
+}
+
 export function houseModelLines(
   modelId: string,
   takeover: { from: string; reason: string } | undefined,
   isPublic: boolean,
   recordDir = RECORD_DIR
 ): string[] {
-  const named = (id: string) => !isPublic || privateMarkersIn(id, recordDir).length === 0
+  const named = (id: string) => mayNameModel(id, isPublic, recordDir)
   const lines = [
     named(modelId)
       ? `House: this turn is played by model ${modelId}.`

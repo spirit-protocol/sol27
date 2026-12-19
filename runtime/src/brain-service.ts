@@ -24,6 +24,7 @@ import {
   isShelteredGestation,
   SHELTERED_GESTATION_ERROR,
 } from './kernel/gestation.ts'
+import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
@@ -333,6 +334,16 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         )
         const totalTokens = (result.usage?.inputTokens ?? 0) + (result.usage?.outputTokens ?? 0)
         publicDailyBudget.recordTokens(totalTokens)
+        // A model name the record marks private is not named at the public door.
+        const named = (id: string | null | undefined) => typeof id === 'string' && mayNameModel(id, true, recordDir)
+        const publicSwap = result.swap
+          ? {
+              reason: result.swap.reason,
+              ...(named(result.swap.asked) && named(result.swap.spoke)
+                ? { asked: result.swap.asked, spoke: result.swap.spoke }
+                : {}),
+            }
+          : null
         sendJson(
           res,
           200,
@@ -341,8 +352,8 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             room: 'stranger',
             reply: result.reply,
             silent: result.silent,
-            modelId: result.modelId,
-            swap: result.swap,
+            modelId: named(result.modelId) ? result.modelId : null,
+            swap: publicSwap,
             durationMs: result.durationMs,
           },
           cors

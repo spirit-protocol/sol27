@@ -398,6 +398,43 @@ test('a swap in a public room: nothing written to the record, the response carri
   assert.equal(stderr.filter((l) => l.includes('model swap in room "stranger"')).length, 1)
 })
 
+test('the public door does not name a model the record marks private; the private door still does', async (t) => {
+  withEnv(t, { ...FALLBACK_KEYS, SOL27_ROOM_KEY_STUDIO: STUDIO_KEY })
+  const { recordDir } = freshBeing(t, 'swapn')
+  graduate(recordDir)
+  const server = createBrainServer({
+    recordDir,
+    // The public room's model fails; the fallback answers and reports a marker-named model.
+    speakImpl: standIn((n) => (n % 2 === 0 ? { throw: 'Anthropic API error (503)' } : { reply: REPLY_WORDS })).speakImpl,
+  })
+  const url = await listen(server)
+  // Without a marker the public door names both models, as before.
+  let res = await postJson(`${url}/api/public/chat`, { message: USER_WORDS })
+  assert.equal(res.status, 200)
+  const { asked, spoke } = res.json.swap
+  assert.ok(asked && spoke)
+  assert.equal(res.json.modelId, spoke)
+
+  // The keeper marks the fallback's name private.
+  fs.writeFileSync(path.join(recordDir, 'privacy', 'markers.json'), `${JSON.stringify({ markers: [spoke] })}\n`)
+  res = await postJson(`${url}/api/public/chat`, { message: USER_WORDS })
+  assert.equal(res.status, 200)
+  assert.equal(res.json.modelId, null)
+  assert.deepEqual(res.json.swap, { reason: 'provider_unavailable' })
+  assert.equal(JSON.stringify(res.json).includes(spoke), false)
+
+  // The private door is unchanged: it names both.
+  res = await postJson(
+    `${url}/api/owner/chat`,
+    { room: 'studio', message: USER_WORDS, modelId: asked },
+    { authorization: `Bearer ${STUDIO_KEY}` }
+  )
+  assert.equal(res.status, 200)
+  assert.equal(res.json.modelId, spoke)
+  assert.deepEqual(res.json.swap, { asked, spoke, reason: 'provider_unavailable' })
+  await drainGitQueues(recordDir)
+})
+
 test('the context names the model playing the turn; the fallback is told it took over and from which model', async (t) => {
   withEnv(t, FALLBACK_KEYS)
   const { recordDir } = freshBeing(t, 'swapc')
