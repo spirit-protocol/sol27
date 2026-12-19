@@ -396,43 +396,80 @@ function unknownFieldMessage(key: string): string {
   return `"${key}" is not a field of ${HOUSE_FILE} (fields: ${HOST_FACTS.map((f) => f.field).join(', ')})`
 }
 
-/** No setting lives in an installed release folder, so no path fact may point into one. */
+/**
+ * The separations a house promises, checked on lexical and real paths (through symlinks, including
+ * a path that does not exist yet below a symlink): no path fact inside `releases/`, `current` or
+ * `previous` (nor holding one of them); `keys` outside `record` and `sealed`; `record` and `sealed`
+ * not inside each other.
+ */
 function checkPathsOutsideReleases(houseDir: string, facts: HouseFacts): void {
   const absHouse = path.resolve(houseDir)
-  const codeDirs = [RELEASES_DIR, CURRENT_LINK, PREVIOUS_LINK].map((d) => path.join(absHouse, d))
-  const realCodeDirs = codeDirs.map((d) => realpathOrNull(d)).filter((d): d is string => Boolean(d))
-  const abs: Record<string, string> = {}
+  const forms = (p: string) => [...new Set([p, realThroughAncestors(p)])]
+  const codeDirs = [RELEASES_DIR, CURRENT_LINK, PREVIOUS_LINK].map((d) => ({
+    name: d,
+    forms: forms(path.join(absHouse, d)),
+  }))
+  const at: Record<string, string[]> = {}
   for (const fact of HOST_FACTS) {
     if (fact.kind !== 'path' || facts[fact.field] === undefined) continue
-    const p = path.resolve(absHouse, facts[fact.field] as string)
-    abs[fact.field] = p
-    const real = realpathOrNull(p) ?? p
-    for (const code of [...codeDirs, ...realCodeDirs]) {
-      if (isInside(p, code) || isInside(real, code)) {
-        throw new HouseError(`${HOUSE_FILE}: ${fact.field} may not point into the code (${path.basename(code)}/); code folders hold no settings`)
+    const mine = forms(path.resolve(absHouse, facts[fact.field] as string))
+    at[fact.field] = mine
+    for (const code of codeDirs) {
+      if (mine.some((p) => code.forms.some((c) => isInside(p, c)))) {
+        throw new HouseError(`${HOUSE_FILE}: ${fact.field} may not point into the code (${code.name}/); code folders hold no settings`)
+      }
+      if (mine.some((p) => code.forms.some((c) => isInside(c, p)))) {
+        throw new HouseError(`${HOUSE_FILE}: ${fact.field} may not hold the code (${code.name}/)`)
       }
     }
   }
-  if (abs.keys) {
-    for (const other of ['record', 'sealed']) {
-      if (abs[other] && (isInside(abs.keys, abs[other]) || isInside(abs[other], abs.keys))) {
-        throw new HouseError(`${HOUSE_FILE}: keys must sit outside ${other}, and ${other} outside keys`)
-      }
-    }
+  const apart = (a: string, b: string) =>
+    !at[a] || !at[b] || !at[a].some((x) => at[b].some((y) => isInside(x, y) || isInside(y, x)))
+  for (const [a, b] of [
+    ['keys', 'record'],
+    ['keys', 'sealed'],
+    ['record', 'sealed'],
+  ]) {
+    if (!apart(a, b)) throw new HouseError(`${HOUSE_FILE}: ${a} and ${b} must not be the same folder or inside each other`)
   }
 }
 
-function isInside(child: string, parent: string): boolean {
+/** True when `child` is `parent` or below it. A name such as `..archive` is below, not outside. */
+export function isInside(child: string, parent: string): boolean {
   const rel = path.relative(parent, child)
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+  if (rel === '') return true
+  if (path.isAbsolute(rel)) return false
+  return !(rel === '..' || rel.startsWith(`..${path.sep}`))
 }
 
-function realpathOrNull(p: string): string | null {
-  try {
-    return fs.realpathSync(p)
-  } catch {
-    return null
+/**
+ * The real path of `p`, resolved through the real path of its nearest existing ancestor, so a path
+ * that does not exist yet below a symlink still lands where the symlink points. A dangling symlink
+ * on the way is followed by its target.
+ */
+export function realThroughAncestors(p: string): string {
+  let cur = path.resolve(p)
+  const tail: string[] = []
+  for (let hops = 0; hops < 64; hops++) {
+    try {
+      return path.join(fs.realpathSync(cur), ...tail)
+    } catch {
+      // not there (or a dangling link): look closer
+    }
+    try {
+      if (fs.lstatSync(cur).isSymbolicLink()) {
+        cur = path.resolve(path.dirname(cur), fs.readlinkSync(cur))
+        continue
+      }
+    } catch {
+      // does not exist at all
+    }
+    const parent = path.dirname(cur)
+    if (parent === cur) break
+    tail.unshift(path.basename(cur))
+    cur = parent
   }
+  return path.join(cur, ...tail)
 }
 
 function readLinkTarget(houseDir: string, name: string): string | null {

@@ -611,3 +611,43 @@ test('no host fact can carry a credential: URLs with a user, query or fragment a
   // A clean local URL is fine.
   setHouseFact(dir, 'localModelUrl', 'http://127.0.0.1:8089/v1', 'keeper')
 })
+
+// ── H2 ──
+test('the separations hold through odd names and symlinks: ..archive, a symlink into the record, a missing descendant', (t) => {
+  const dir = newHouse(t)
+  fs.mkdirSync(path.join(dir, 'releases', 'r1'), { recursive: true })
+  fs.mkdirSync(path.join(dir, 'record', 'sub'), { recursive: true })
+  const refusedAs = (field, value, re) => assert.throws(() => setHouseFact(dir, field, value, 'keeper'), re, `${field}=${value}`)
+
+  // A folder named "..archive" under releases/ is inside releases/, not outside.
+  fs.mkdirSync(path.join(dir, 'releases', '..archive'))
+  refusedAs('record', 'releases/..archive/record', /may not point into the code \(releases\/\)/)
+  refusedAs('sealed', path.join(dir, 'releases', '..archive'), /may not point into the code/)
+
+  // A symlink outside the record that points into it.
+  fs.symlinkSync(path.join(dir, 'record', 'sub'), path.join(dir, 'keylink'))
+  refusedAs('keys', 'keylink', /keys and record must not be the same folder or inside each other/)
+  refusedAs('keys', 'keylink/later', /keys and record/)
+  refusedAs('sealed', 'keylink', /record and sealed/)
+
+  // A path that does not exist yet, below a symlink into a release.
+  fs.symlinkSync(path.join(dir, 'releases', 'r1'), path.join(dir, 'data'))
+  refusedAs('record', 'data/not-yet/record', /may not point into the code/)
+  refusedAs('turnReceiptsDir', 'data/receipts', /may not point into the code/)
+  // ...and below a dangling symlink to a release that is not installed yet.
+  fs.symlinkSync(path.join(dir, 'releases', 'r9'), path.join(dir, 'later'))
+  refusedAs('record', 'later/record', /may not point into the code/)
+  // ...and through current.
+  fs.symlinkSync(path.join('releases', 'r1'), path.join(dir, 'current'))
+  refusedAs('record', 'current/x', /may not point into the code/)
+
+  // A path that would hold the code, or two that coincide.
+  refusedAs('record', '.', /may not hold the code/)
+  refusedAs('sealed', 'record', /record and sealed/)
+  refusedAs('record', 'record/../keys', /keys and record/)
+
+  // Names that only look like them are fine.
+  setHouseFact(dir, 'record', '..record', 'keeper')
+  setHouseFact(dir, 'keys', 'record-keys', 'keeper')
+  assert.equal(readHouse(dir).paths.record, path.join(dir, '..record'))
+})
