@@ -271,12 +271,20 @@ function fakeRelease(houseDir, name, poison) {
   return rel
 }
 
-/** Run `startSettings` in a child from `cwd`, with the given module, and return the environment it ends with. */
-function probeSettings(houseModule, cwd, args, env) {
+/**
+ * Run `startSettings` in a child from `cwd`, with the given module. The child prints only the names
+ * asked for and whether `watch` appears in any value, never its whole environment: a developer's
+ * own `.env.local` may hold real keys, and test output is kept.
+ */
+function probeSettings(houseModule, cwd, args, env, names, watch = null) {
   const code =
     `const { startSettings } = await import(${JSON.stringify(pathToFileURL(houseModule).href)});\n` +
     `const r = startSettings(process.argv.slice(1));\n` +
-    `process.stdout.write(JSON.stringify({ mode: r.mode, env: process.env }));`
+    `const names = ${JSON.stringify(names)};\n` +
+    `const watch = ${JSON.stringify(watch)};\n` +
+    'const env = Object.fromEntries(names.filter((n) => n in process.env).map((n) => [n, process.env[n]]));\n' +
+    'const watchSeen = watch === null ? null : Object.values(process.env).some((v) => String(v).includes(watch));\n' +
+    'process.stdout.write(JSON.stringify({ mode: r.mode, env, watchSeen }));'
   const res = spawnSync(process.execPath, ['--input-type=module', '-e', code, '--', ...args], { cwd, env, encoding: 'utf8' })
   assert.equal(res.status, 0, res.stderr)
   return JSON.parse(res.stdout)
@@ -296,10 +304,16 @@ test('nothing under a release folder is a setting', (t) => {
     ['--house', [`--house=${dir}`], {}],
     ['SOL27_HOUSE', [], { SOL27_HOUSE: dir }],
   ]) {
-    const out = probeSettings(houseModule, rel, args, cleanEnv(rel, extra))
+    const out = probeSettings(
+      houseModule,
+      rel,
+      args,
+      cleanEnv(rel, extra),
+      ['SOL27_BRAIN_PORT', 'SOL27_BRAIN_HOST', 'SOL27_RECORD_DIR', 'ANTHROPIC_API_KEY', 'SOL27_HOUSE'],
+      poison
+    )
     assert.equal(out.mode, 'house', label)
-    const values = Object.values(out.env).join('\n')
-    assert.ok(!values.includes(poison), `${label}: a release's .env.local reached the environment`)
+    assert.equal(out.watchSeen, false, `${label}: a release's .env.local reached the environment`)
     assert.equal(out.env.SOL27_BRAIN_PORT, '2727', `${label}: port must come from the house's house.json`)
     assert.equal(out.env.SOL27_BRAIN_HOST, '127.0.0.1', `${label}: the stray house.json was read`)
     assert.equal(out.env.SOL27_RECORD_DIR, path.join(dir, 'record'))
@@ -309,8 +323,9 @@ test('nothing under a release folder is a setting', (t) => {
 
   // Control: the same code from the same folder outside a house does read the poison, so the
   // checks above would see it.
-  const control = probeSettings(houseModule, rel, [], cleanEnv(rel))
+  const control = probeSettings(houseModule, rel, [], cleanEnv(rel), ['SOL27_TIMEZONE'], poison)
   assert.equal(control.mode, 'plain')
+  assert.equal(control.watchSeen, true)
   assert.equal(control.env.SOL27_TIMEZONE, poison)
 })
 
@@ -318,7 +333,13 @@ test('nothing under a release folder is a setting', (t) => {
 test('without --house and SOL27_HOUSE, start-up reads .env.local as before', (t) => {
   const cwd = tmpDir(t)
   fs.writeFileSync(path.join(cwd, '.env.local'), 'SOL27_TIMEZONE=Europe/Paris\nSOL27_BRAIN_PORT=4555\n')
-  const out = probeSettings(path.join(RUNTIME, 'src/kernel/house.ts'), cwd, [], cleanEnv(cwd))
+  // This runs the checkout's own runtime, so loadEnv also reads <checkout>/runtime/.env.local if a
+  // developer has one: the probe prints only the planted names.
+  const out = probeSettings(path.join(RUNTIME, 'src/kernel/house.ts'), cwd, [], cleanEnv(cwd), [
+    'SOL27_TIMEZONE',
+    'SOL27_BRAIN_PORT',
+    'SOL27_HOUSE',
+  ])
   assert.equal(out.mode, 'plain')
   assert.equal(out.env.SOL27_TIMEZONE, 'Europe/Paris')
   assert.equal(out.env.SOL27_BRAIN_PORT, '4555')
