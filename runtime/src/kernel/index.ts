@@ -13,7 +13,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { RECORD_DIR, type ScopeToken, utcNow } from './config.ts'
 import { isSafeSlug, loadAgentManifest } from './protocol.ts'
-import { loadSymbientRelations } from './relations.ts'
+import { isUnratifiedWork, loadSymbientRelations } from './relations.ts'
 
 export type Shelf = 'works' | 'rulings' | 'claims' | 'memory' | 'journal' | 'rooms'
 
@@ -411,6 +411,8 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
           subject_image_path: w.subject_image_path ?? null,
           sha256: w.sha256 ?? null,
           engine: w.engine ?? null,
+          // A made work not yet ratified: public recall leaves it out (see `scopedRecall`).
+          ...(isUnratifiedWork(w) ? { ratified: false } : {}),
         }),
       })
       counts.works++
@@ -1071,6 +1073,8 @@ export function scopedRecall(
     seen.add(id)
     const rawBody = String(r.body ?? '')
     const meta = r.meta_json ? (JSON.parse(String(r.meta_json)) as Record<string, unknown>) : null
+    // A made work is not public until it is ratified, whatever its telling.
+    if (scope.visibility === 'public' && String(r.shelf) === 'works' && isUnratifiedWork(meta)) return
     const ftsSnip = typeof r.fts_snippet === 'string' && r.fts_snippet.trim() ? r.fts_snippet.trim() : null
     const safeFull = fullBody ? clipLargeFileExcerpt(rawBody) : null
     const snippet = safeFull

@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { composeContext, houseModelLines, scanPublicEgress } from '../runtime/src/kernel/compose.ts'
@@ -15,6 +17,10 @@ import { loadAgentManifest, matchRecordPrivacyMarkers, scopeForAgentRoom } from 
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
+import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+
+// No test in this file may reach a real model provider.
+stayOffline()
 
 // The person's words and the agent's words in these tests.
 const USER_WORDS = 'Tell me about the heron that waits by the culvert every evening.'
@@ -518,6 +524,43 @@ test('a swap in a public room: nothing written to the record, the response carri
   assert.equal(stderr.filter((l) => l.includes('model swap in room "stranger"')).length, 1)
 })
 
+test('the public door does not name a model the record marks private; the private door still does', async (t) => {
+  withEnv(t, { ...FALLBACK_KEYS, SOL27_ROOM_KEY_STUDIO: STUDIO_KEY })
+  const { recordDir } = freshBeing(t, 'swapn')
+  graduate(recordDir)
+  const server = createBrainServer({
+    recordDir,
+    // The public room's model fails; the fallback answers and reports a marker-named model.
+    speakImpl: standIn((n) => (n % 2 === 0 ? { throw: 'Anthropic API error (503)' } : { reply: REPLY_WORDS })).speakImpl,
+  })
+  const url = await listen(server)
+  // Without a marker the public door names both models, as before.
+  let res = await postJson(`${url}/api/public/chat`, { message: USER_WORDS })
+  assert.equal(res.status, 200)
+  const { asked, spoke } = res.json.swap
+  assert.ok(asked && spoke)
+  assert.equal(res.json.modelId, spoke)
+
+  // The keeper marks the fallback's name private.
+  fs.writeFileSync(path.join(recordDir, 'privacy', 'markers.json'), `${JSON.stringify({ markers: [spoke] })}\n`)
+  res = await postJson(`${url}/api/public/chat`, { message: USER_WORDS })
+  assert.equal(res.status, 200)
+  assert.equal(res.json.modelId, null)
+  assert.deepEqual(res.json.swap, { reason: 'provider_unavailable' })
+  assert.equal(JSON.stringify(res.json).includes(spoke), false)
+
+  // The private door is unchanged: it names both.
+  res = await postJson(
+    `${url}/api/owner/chat`,
+    { room: 'studio', message: USER_WORDS, modelId: asked },
+    { authorization: `Bearer ${STUDIO_KEY}` }
+  )
+  assert.equal(res.status, 200)
+  assert.equal(res.json.modelId, spoke)
+  assert.deepEqual(res.json.swap, { asked, spoke, reason: 'provider_unavailable' })
+  await drainGitQueues(recordDir)
+})
+
 test('the context names the model playing the turn; the fallback is told it took over and from which model', async (t) => {
   withEnv(t, FALLBACK_KEYS)
   const { recordDir } = freshBeing(t, 'swapc')
@@ -620,4 +663,97 @@ test('a privacy or egress refusal still does not fail over; in a private room th
     ['user', USER_WORDS, 'turn_error'],
   ])
   for (const probe of ['marker_1', 'fence', 'egress']) assert.equal(JSON.stringify(rows).includes(probe), false)
+})
+
+// ── Provider error bodies never reach a message, a log or the record ────────────────────────────
+
+const PLANTED_SECRET = 'sk-planted-7f3a9c2e1b-do-not-copy'
+const PROVIDER_ERROR_BODY = `{"error":{"message":"bad key ${PLANTED_SECRET} from 10.9.8.7"}}`
+
+function allRecordHistory(recordDir) {
+  return git(recordDir, ['log', '--all', '-p', '--format=%H%n%B'])
+}
+
+test('a provider error body is in no thrown message and nothing in the record, for all three providers', async (t) => {
+  const { recordDir } = freshBeing(t, 'errbody')
+  const fetchImpl = async () => new Response(PROVIDER_ERROR_BODY, { status: 500 })
+  const cases = [
+    { modelId: 'claude-opus-5-5', env: { ANTHROPIC_API_KEY: 'test-placeholder-not-a-key' }, label: 'Anthropic' },
+    { modelId: 'gemini-4-neon', env: { GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }, label: 'Gemini' },
+    { modelId: 'local-stand-in', env: { SOL27_LOCAL_URL: 'http://127.0.0.1:9' }, label: 'OpenAI-compat' },
+  ]
+  for (const c of cases) {
+    withEnv(t, { ...NO_KEYS, ...c.env })
+    const stderr = captureStderr(t)
+    await assert.rejects(turn(recordDir, 'studio', speak, { modelId: c.modelId, fetchImpl }), (err) => {
+      assert.equal(err.message, `${c.label} API error (500)`)
+      assert.equal(String(err.stack).includes(PLANTED_SECRET), false)
+      return true
+    })
+    assert.equal(stderr.join('').includes(PLANTED_SECRET), false)
+    withEnv(t, NO_KEYS)
+  }
+  await drainGitQueues(recordDir)
+  assert.equal(recordText(recordDir).includes(PLANTED_SECRET), false)
+  assert.equal(allRecordHistory(recordDir).includes(PLANTED_SECRET), false)
+})
+
+test('the brain logs a provider failure by name and status only: the error body is not on its stderr', async (t) => {
+  const { recordDir } = freshBeing(t, 'errlog')
+  // A loopback stand-in for a local model server that refuses with a body holding a secret.
+  const model = http.createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(PROVIDER_ERROR_BODY)
+    })
+  })
+  const modelUrl = await listen(model)
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-honest-turns-brain-'))
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }))
+  const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'runtime', 'src', 'brain-service.ts')
+  const child = spawn(process.execPath, [entry], {
+    cwd,
+    env: offlineEnv(
+      {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: cwd,
+        SOL27_LOCAL_URL: modelUrl,
+        SOL27_RECORD_DIR: recordDir,
+        SOL27_BRAIN_HOST: '127.0.0.1',
+        SOL27_BRAIN_PORT: '0',
+        SOL27_ROOM_KEY_STUDIO: STUDIO_KEY,
+      },
+      {}
+    ),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  })
+  let stdout = ''
+  let stderr = ''
+  child.stdout.setEncoding('utf8').on('data', (c) => (stdout += c))
+  child.stderr.setEncoding('utf8').on('data', (c) => (stderr += c))
+  const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)))
+  const startedAt = Date.now()
+  while (!/listening on http:\/\/127\.0\.0\.1:(\d+)/.test(stdout)) {
+    if (Date.now() - startedAt > 10_000 || child.exitCode !== null) throw new Error(`brain did not start: ${stderr}`)
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  const port = Number(stdout.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/)[1])
+  const res = await postJson(
+    `http://127.0.0.1:${port}/api/owner/chat`,
+    { room: 'studio', message: USER_WORDS, modelId: 'local-stand-in' },
+    { authorization: `Bearer ${STUDIO_KEY}` }
+  )
+  assert.equal(res.status, 500)
+  assert.equal(JSON.stringify(res.json).includes(PLANTED_SECRET), false)
+  child.kill('SIGTERM')
+  assert.equal(await exited, 0, stderr)
+  assert.match(stderr, /request error: Error: OpenAI-compat API error \(500\)/)
+  assert.equal(stderr.includes(PLANTED_SECRET), false, stderr)
+  assert.equal(stdout.includes(PLANTED_SECRET), false)
+  assert.equal(recordText(recordDir).includes(PLANTED_SECRET), false)
+  assert.equal(allRecordHistory(recordDir).includes(PLANTED_SECRET), false)
 })

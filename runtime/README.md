@@ -68,11 +68,19 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - **Private rooms** (`studio` and each collaborator's 1:1 room) append conversation lines to `rooms/<room>/transcripts/<day>.jsonl`; the `remember` tool appends to `rooms/<room>/notes.jsonl` and `make_work` writes `works/new/<id>.json` and a line in `works/works.jsonl` (each tool also adds a line to `receipts/<day>.jsonl`). When a private-room turn ends, even one whose model call failed, everything that turn wrote is **committed to the record's Git history as one commit**, so a `git clone` (and the restore drill) carries what the being remembered.
 - The commit's `MANIFEST.json` is the previous commit's manifest plus the hashes of exactly the bytes in that commit, built in a temporary index inside the record's git queue; the working-tree `MANIFEST.json` is then set to the committed one.
 - **A clone at any memory commit passes `verify`**, whatever other turns were writing at the time.
-- **Leftovers from an unclean stop are committed at the next private turn** (once per record per process, one commit per private room).
+- **What a process wrote and did not commit is never lost.** Each process keeps a journal of its pending paths in `.cache/pending-memory-writes/` (not part of the record). If its commit fails or it exits first, the next brain start, the next `rhythm run-now`, or the next private turn in a new process commits exactly those paths, one commit per room. Nothing else is swept: a file a person leaves in a room folder by hand is never committed by the runtime.
 - The commit contains only that room's files and the shared record files the turn changed (never `git add -A`); other rooms' uncommitted files are left alone. The message holds the room id and a fixed label, never conversation text.
-- A commit failure never fails the turn: it is counted in `gitQueueStats`, logged as one stderr line, and retried with the room's next commit. A record directory that is not a Git repository is written as before, with no commit.
+- A commit failure never fails the turn: it is counted in `gitQueueStats`, logged as one stderr line, and its paths stay in the journal, carried by the room's next commit (or the next start). A record directory that is not a Git repository is written as before, with no commit.
+- Separate processes on one record (the brain, `rhythm`, `chat`, `mcp:runtime`) take turns: a memory commit holds `.cache/memory-commit.lock` from reading HEAD to its last step, and waits up to 10 seconds for another process's commit before failing as above. A commit made by hand in the meantime is respected: the memory commit is rebuilt on top of it.
 - Paths the format excludes from `MANIFEST.json` stay out of Git: `works/drafts/`, `rooms/<room>/{darkroom,uploads}/`, the public rooms' rolling transcripts, telemetry receipts, and `.cache/`. **Public rooms write nothing to the record.**
-- Not covered: notes written through `mcp:runtime` outside a turn (until the next private turn's leftover check in a new process).
+- Words the record's own `verify` would refuse (a third-person summary such as "the author ...") are refused before they are written: `make_work` returns a tool failure, and `rhythm on` refuses such an invitation or name.
+
+### Made Works Stay Private Until Ratified
+
+- A work the agent makes with `make_work` is written with `ratified: false`. **Until it is ratified it reaches no public surface, whatever its telling**: not a public room's context, not public recall, not the public site or the exports. Private rooms that may read it (per its telling) still see it, marked "not yet ratified". A work a keeper curated or imported by hand (no `ratified` field) is not affected.
+- **Ratified by the keeper:** `npm run work -- ratify <workId> --record=<dir> --by="<name>"` sets `ratified: true`, `ratifiedBy` and `ratifiedAt` on the work's file and its row in `works/works.jsonl` (the text is not touched), adds a receipt and commits it. `npm run work -- list --record=<dir> [--unratified]` shows each work and its state.
+- **Ratified by a second reader the keeper chose:** in `practice.json`, `"ratification": { "by": "reader", "reader": "<reader id>" }` (the default is `{ "by": "keeper" }`). A reader is a function the house is given with `registerWorkReader("<reader id>", fn)` (from `runtime/src/kernel/work-ratification.ts`), where `fn(work, { recordDir, signal })` resolves to `{ ok, reason? }`. After a work is made, the house runs it in the background, never on the person's response path, and ratifies the work (`ratifiedBy: "reader:<id>"`) or leaves it unratified. One receipt line records the reader id and the verdict; never the work's text, never free text from the reader. If the record names a reader that is not registered, the work stays unratified and the brain says so on stderr (and `work list` says so).
+- **The kit ships no reader** and makes no model call for this. The practice rhythm's ledger still says `made` for a made work; ratification is a separate fact.
 
 ### Silent Turns
 
@@ -87,9 +95,9 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 ### Which Model Played a Turn
 
 - **The agent is told.** Every turn's context ends with the house's own line, `House: this turn is played by model <id>.` When the turn's model fails and the house hands the turn to its fallback, the fallback's context also says `House: model <fallback> took over this turn from model <asked> (<reason>).` In a public room a model name that matches one of the record's privacy markers is not named (`a model this room does not name`), so the public context, and the restore drill's marker scan of it, never carries a marker.
-- **A swap is a fact of the turn**: `swap: { asked, spoke, reason }`, where `reason` is a fixed class (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`). The provider's error text is never kept, returned, or put in the agent's context.
+- **A swap is a fact of the turn**: `swap: { asked, spoke, reason }`, where `reason` is a fixed class (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`). The provider's error text is never kept, returned, logged, or put in the agent's context: a failed provider call is reported by provider and status code only (`Anthropic API error (503)`).
 - In a private room the swap is on the agent's transcript row (next to `modelId`, which is always the model that spoke) and in a `model_swap` line in `receipts/<day>.jsonl`, both committed with the turn. Public rooms write nothing. Every room reports a swap as one stderr line: `[sol27] model swap in room "<room>": asked <asked>, spoke <spoke> (<reason>)`.
-- The chat doors return `swap` (`null` when the turn's own model spoke).
+- The chat doors return `swap` (`null` when the turn's own model spoke). The public door does not name a model the record's privacy markers match: its `modelId` is then `null`, and its `swap` carries `reason` alone unless both models may be named.
 - In a private room the agent can find out which model spoke a past turn with `recall`: a hit on one of its own transcript lines has the subtitle `model <id>`, or `model <spoke>, took over from <asked> (<reason>)`.
 - Privacy and egress refusals never fail over, and neither does a turn cut by a stop (no fallback call, no failure counted against the provider).
 
@@ -113,7 +121,7 @@ npm run rhythm -- run-now --record=./beings/kestrel-record
 - `on` requires `--at` (24-hour `HH:MM`), `--timezone` (an IANA name, checked) and `--by`. Optional: `--room` (default `studio`; must be one of the agent's private rooms), `--weekdays=mon,wed,fri`, `--invitation="<text>"`. It prints what a run costs and whether the room has the `make_work` capability. It never switches that capability on by itself; `--allow-make-work` does, in `practice.json`, in the same commit.
 - `off` sets `enabled: false` with `disabledBy` / `disabledAt`, and commits it.
 - The running brain re-reads the file at every tick, so on and off take effect without a restart.
-- `run-now` runs today's turn through the same lock and ledger, and refuses a day that already has an outcome.
+- `run-now` runs today's turn through the same lock and ledger, and refuses a day that already has an outcome. If the day is written but its commit does not land, it says so and exits `1`; the next start or `run-now` commits it.
 - A malformed file is not guessed at: the clock does nothing and says why once on stderr.
 
 The file (`practice-rhythm/1`):
@@ -136,7 +144,7 @@ Each ledger line holds the local date, the attempt number, the trigger (`clock` 
 
 **House faults are the house's.** A provider error (or another failure of the turn) is recorded as `houseFault`, never as `blank` or `declined`. A work made in an attempt is that day's outcome whatever happens afterwards: if the house fails or a stop cuts the run after `make_work` wrote it, the day is `made` with that work's id and `houseFaultAfterWork` (`provider_error`, `turn_error` or `stopped`), and it is not run again. It is retried the same local day up to 3 attempts in all, at least 30 minutes apart; a day whose attempts all failed keeps its house-fault lines and no outcome. A run cut by a stop writes no ledger line and runs at the next start the same local day; the room's transcript keeps the invitation marked `"houseFault": "stopped"` (see Silent Turns), committed once the cut turn settles, or by the next private turn if the process exits first.
 
-**One run at a time, once a day.** A run takes `.cache/practice-rhythm.lock` (created exclusively; not part of the record) holding the process id, host and start time, and re-reads the ledger under the lock. A live holder is respected however long its run takes; a lock left by a dead process on the same machine is taken over. A day with an outcome is never run again by the clock.
+**One run at a time, once a day.** A run takes `.cache/practice-rhythm.lock` (created whole, with its holder already in it, or not at all; not part of the record) holding the process id, host and start time, and re-reads the ledger under the lock. A live holder is respected however long its run takes; a lock left by a dead process on the same machine is taken over. A day with an outcome is never run again by the clock.
 
 **Stopping.** A run counts as work in flight for the graceful stop: the stop waits for it within `SOL27_STOP_GRACE_SEC`, and cuts it at the deadline (no outcome written).
 

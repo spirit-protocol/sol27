@@ -20,8 +20,12 @@ import {
   RHYTHM_FILE,
 } from '../runtime/src/kernel/practice-rhythm.ts'
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
-import { runTool } from '../runtime/src/kernel/tools.ts'
+import { memoryCommitTestHooks, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
+import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+
+// No test in this file may reach a real model provider.
+stayOffline()
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const RHYTHM_MODULE = pathToFileURL(path.join(REPO_ROOT, 'runtime/src/kernel/practice-rhythm.ts')).href
@@ -81,10 +85,10 @@ function freshBeing(t) {
 }
 
 /** Run the command in-process; returns { code, out, err }. */
-async function cli(args) {
+async function cli(args, opts = {}) {
   const out = []
   const err = []
-  const code = await runPracticeRhythmCli(args, { out: (s) => out.push(s), err: (s) => err.push(s) })
+  const code = await runPracticeRhythmCli(args, { out: (s) => out.push(s), err: (s) => err.push(s) }, opts)
   return { code, out: out.join('\n'), err: err.join('\n') }
 }
 
@@ -295,7 +299,7 @@ test('two processes ticking the same instant on one record: exactly one run', as
   `
   const run = () =>
     new Promise((resolve, reject) => {
-      const p = spawn(process.execPath, ['--input-type=module', '-e', child, recordDir], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const p = spawn(process.execPath, ['--input-type=module', '-e', child, recordDir], { stdio: ['ignore', 'pipe', 'pipe'], env: offlineEnv() })
       let stdout = ''
       let stderr = ''
       p.stdout.on('data', (d) => (stdout += d))
@@ -659,7 +663,7 @@ test('the command: on commits who and when, off reverses it, status tells the tr
   const onOut = execFileSync(
     process.execPath,
     [CLI, 'on', `--record=${recordDir}`, '--at=09:00', '--timezone=UTC', '--by=Jordan Rivera'],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: offlineEnv() }
   )
   assert.match(onOut, /model call that the keeper pays for/)
   assert.match(onOut, /does not have the make_work capability/)
@@ -681,12 +685,15 @@ test('the command: on commits who and when, off reverses it, status tells the tr
   assert.equal(status.today.outcome, null)
   assert.deepEqual(status.lock, { held: false })
 
-  // run-now refuses a day that already has an outcome (today, in the rhythm's zone).
-  const today = localMoment(new Date(), 'UTC').date
-  fs.appendFileSync(
-    path.join(recordDir, DAYS_FILE),
-    `${JSON.stringify({ schema: 'practice-day/1', date: today, attempt: 1, trigger: 'clock', room: 'studio', outcome: 'blank', model: 'stand-in', startedAt: new Date().toISOString(), endedAt: new Date().toISOString() })}\n`
-  )
+  // run-now refuses a day that already has an outcome (today, in the rhythm's zone). The outcome is
+  // written for today and tomorrow, so a UTC midnight between here and the command changes nothing.
+  const nowMs = Date.now()
+  for (const date of [localMoment(new Date(nowMs), 'UTC').date, localMoment(new Date(nowMs + 86_400_000), 'UTC').date]) {
+    fs.appendFileSync(
+      path.join(recordDir, DAYS_FILE),
+      `${JSON.stringify({ schema: 'practice-day/1', date, attempt: 1, trigger: 'clock', room: 'studio', outcome: 'blank', model: 'stand-in', startedAt: new Date().toISOString(), endedAt: new Date().toISOString() })}\n`
+    )
+  }
   const refused = await cli(['run-now', `--record=${recordDir}`])
   assert.equal(refused.code, 1)
   assert.match(refused.err, /today already has an outcome/)
@@ -845,4 +852,51 @@ test('a provider error with no work made is still a house fault and is retried; 
   const second = await at('2026-12-14T08:30:00Z')
   assert.equal(second.entry.attempt, 2)
   assert.equal(second.entry.houseFault, 'provider_error')
+})
+
+test('on refuses an invitation (or a name) the record\'s own check would refuse; nothing is written or committed', async (t) => {
+  const being = freshBeing(t)
+  const { recordDir } = being
+  const base = head(recordDir)
+  const res = await cli(['on', `--record=${recordDir}`, '--at=09:00', '--timezone=UTC', '--by=Jordan Rivera', '--invitation=Write a letter to the author.'])
+  assert.equal(res.code, 2)
+  assert.match(res.err, /^Refused: the record does not accept third-person phrases/)
+  assert.equal(res.err.includes('Write a letter'), false, 'the refusal does not echo the text')
+  const byRes = await cli(['on', `--record=${recordDir}`, '--at=09:00', '--timezone=UTC', '--by=the author'])
+  assert.equal(byRes.code, 2)
+  assert.equal(fs.existsSync(path.join(recordDir, RHYTHM_FILE)), false)
+  assert.equal(head(recordDir), base)
+  assert.equal(git(recordDir, ['status', '--porcelain', '--', 'practice', 'practice.json']), '')
+
+  // `off` refuses such a name too, and leaves the switch on.
+  await turnOn(recordDir, { timezone: 'UTC' })
+  const onHead = head(recordDir)
+  const off = await cli(['off', `--record=${recordDir}`, '--by=the author'])
+  assert.equal(off.code, 2)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(recordDir, RHYTHM_FILE), 'utf8')).enabled, true)
+  assert.equal(head(recordDir), onHead)
+  const v = verifySpiritRecord({ recordDir, sealedDir: being.sealedDir, keysDir: being.keysDir })
+  assert.equal(v.ok, true, JSON.stringify(v.checks))
+})
+
+test('run-now says plainly when the day is written but its commit did not land, and exits non-zero', async (t) => {
+  const { recordDir } = freshBeing(t)
+  await turnOn(recordDir, { timezone: 'UTC' })
+  const base = head(recordDir)
+  // Another live process holds the record's memory commit lock past the wait.
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
+  t.after(() => sleeper.kill('SIGKILL'))
+  await new Promise((r) => sleeper.once('spawn', r))
+  const lockPath = path.join(recordDir, '.cache', 'memory-commit.lock')
+  fs.writeFileSync(lockPath, JSON.stringify({ pid: sleeper.pid, host: os.hostname(), startedAt: '', processStartedAt: '', token: 'other' }))
+  memoryCommitTestHooks.lockWaitMs = 200
+  t.after(() => delete memoryCommitTestHooks.lockWaitMs)
+  const res = await cli(['run-now', `--record=${recordDir}`], { speakImpl: standIn('decline').speakImpl })
+  delete memoryCommitTestHooks.lockWaitMs
+  assert.equal(res.code, 1)
+  assert.match(res.out, /: declined\./)
+  assert.match(res.err, /The day is written to the record but not yet committed to its history/)
+  assert.equal(head(recordDir), base)
+  assert.equal(readLedger(recordDir).length, 1, 'the day is on disk')
+  fs.rmSync(lockPath)
 })

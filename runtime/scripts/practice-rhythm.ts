@@ -15,6 +15,7 @@ import path from 'node:path'
 import { RECORD_DIR } from '../src/kernel/config.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { closeSharedDb } from '../src/kernel/index.ts'
+import type { speak } from '../src/kernel/mind.ts'
 import {
   createPracticeRhythm,
   inspectRhythmLock,
@@ -30,7 +31,8 @@ import {
   type Weekday,
 } from '../src/kernel/practice-rhythm.ts'
 import { loadAgentManifest, loadPracticeManifest, roomHasCapability } from '../src/kernel/protocol.ts'
-import { commitRoomMemory, noteRoomWrite } from '../src/kernel/tools.ts'
+import { tripsParaphraseCheck } from '../src/kernel/spirit-record.ts'
+import { commitLeftoverRoomMemory, commitRoomMemory, noteRoomWrite } from '../src/kernel/tools.ts'
 
 function getOpt(argv: string[], flag: string): string | undefined {
   const prefix = `${flag}=`
@@ -56,10 +58,19 @@ const defaultIo: Out = {
   err: (s) => process.stderr.write(`${s}\n`),
 }
 
+function jsonText(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`
+}
+
 function writeJson(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  fs.writeFileSync(file, jsonText(value), 'utf8')
 }
+
+/** The record's own check refuses third-person summaries in `practice/rhythm.json`. */
+const PARAPHRASE_REFUSAL =
+  'Refused: the record does not accept third-person phrases such as "the author" in its practice ' +
+  'settings, and would then fail its own check. Reword the invitation (or the name) and try again.'
 
 async function commitSwitch(recordDir: string, room: string, label: string, io: Out): Promise<boolean> {
   if (!fs.existsSync(path.join(recordDir, '.git'))) {
@@ -76,7 +87,12 @@ async function commitSwitch(recordDir: string, room: string, label: string, io: 
   return false
 }
 
-export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo): Promise<number> {
+export async function runPracticeRhythmCli(
+  argv: string[],
+  io: Out = defaultIo,
+  /** For tests: a stand-in model for `run-now`. */
+  opts: { speakImpl?: typeof speak } = {}
+): Promise<number> {
   const cmd = argv[0]
   const rest = argv.slice(1)
   const recordDir = path.resolve(getOpt(rest, '--record') ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
@@ -124,6 +140,10 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
       io.err(`Refused: ${problem}${weekdaysRaw ? ` (weekdays are ${WEEKDAYS.join(',')})` : ''}`)
       return 2
     }
+    if (tripsParaphraseCheck(jsonText(next))) {
+      io.err(PARAPHRASE_REFUSAL)
+      return 2
+    }
 
     const allowMakeWork = rest.includes('--allow-make-work')
     let makeWork = roomHasCapability(room, 'make_work', { recordDir })
@@ -142,13 +162,13 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
         ...((custom.roomCapabilities as Record<string, unknown>) ?? {}),
         [room]: [...roomCaps],
       }
-      writeJson(practicePath, custom)
       noteRoomWrite(recordDir, room, practicePath)
+      writeJson(practicePath, custom)
       makeWork = roomHasCapability(room, 'make_work', { recordDir })
     }
 
-    writeJson(rhythmPath, next)
     noteRoomWrite(recordDir, room, rhythmPath)
+    writeJson(rhythmPath, next)
     const days = next.weekdays ? next.weekdays.join(', ') : 'every day'
     io.out(`Practice rhythm on for ${agent.agentId}: ${next.at} ${next.timezone}, ${days}, room "${room}".`)
     io.out(`Turned on by ${by} at ${next.enabledAt}.`)
@@ -185,8 +205,13 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
       return 1
     }
     const next: PracticeRhythmFile = { ...st.rhythm, enabled: false, disabledBy: by, disabledAt: new Date().toISOString() }
-    writeJson(rhythmPath, next)
+    // Only the name is new here; a switch that is already off-limits must still be turnable off.
+    if (tripsParaphraseCheck(by)) {
+      io.err(PARAPHRASE_REFUSAL)
+      return 2
+    }
     noteRoomWrite(recordDir, next.room, rhythmPath)
+    writeJson(rhythmPath, next)
     io.out(`Practice rhythm off for ${agent.agentId}. Turned off by ${by} at ${next.disabledAt}.`)
     const ok = await commitSwitch(recordDir, next.room, 'practice rhythm off', io)
     closeSharedDb(recordDir)
@@ -245,8 +270,9 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
     return 0
   }
 
-  // run-now
-  const rhythm = createPracticeRhythm({ recordDir })
+  // run-now: first commit what an earlier process noted and never committed.
+  await commitLeftoverRoomMemory(recordDir)
+  const rhythm = createPracticeRhythm({ recordDir, speakImpl: opts.speakImpl })
   const res = await rhythm.runNow()
   await drainGitQueues(recordDir)
   closeSharedDb(recordDir)
@@ -256,6 +282,13 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
       return 1
     }
     io.out(`${res.entry.date}: ${res.entry.outcome}${res.entry.workId ? ` (${res.entry.workId})` : ''}.`)
+    if (res.commit === null && fs.existsSync(path.join(recordDir, '.git'))) {
+      io.err(
+        'The day is written to the record but not yet committed to its history (see the line above, if any); ' +
+          'the next start of the brain or the next run-now commits it.'
+      )
+      return 1
+    }
     return 0
   }
   if (res.action === 'cut') {

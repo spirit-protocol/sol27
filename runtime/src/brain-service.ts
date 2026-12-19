@@ -24,6 +24,7 @@ import {
   isShelteredGestation,
   SHELTERED_GESTATION_ERROR,
 } from './kernel/gestation.ts'
+import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
@@ -35,7 +36,7 @@ import {
   loadVenueConfig,
   type AgentManifest,
 } from './kernel/protocol.ts'
-import { getGitHead } from './kernel/tools.ts'
+import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
 import { runTurn } from './kernel/turn.ts'
 import {
   corsHeadersFor,
@@ -117,6 +118,12 @@ interface BrainLifecycle {
 
 const lifecycles = new WeakMap<http.Server, BrainLifecycle>()
 
+/** The error's name and message only: never the stack or any attached detail. */
+function logRequestError(err: unknown): void {
+  const line = err instanceof Error ? `${err.name}: ${err.message}` : 'non-error thrown'
+  console.error(`[sol27-open-runtime] request error: ${line.split('\n')[0].slice(0, 300)}`)
+}
+
 export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   const recordDir = path.resolve(opts.recordDir ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
   const defaultTrial = Boolean(opts.defaultTrial)
@@ -148,20 +155,29 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   const recordHealth = createRecordHealth(recordDir, opts.recordHealth)
   life.work.add(recordHealth)
 
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer((req, res) => {
     // A request is admitted only if it arrived before a stop began; admitted requests run to the end.
     const admitted = !life.stopping
     if (admitted) {
       life.inFlight.add(res)
-      res.once('close', () => {
-        life.inFlight.delete(res)
-        if (life.stopping && life.inFlight.size === 0) life.onIdle?.()
-      })
     } else {
       // Whatever the answer (503, or a gate refusal), close the connection after it.
       res.setHeader('Connection', 'close')
     }
+    // In flight until the handler (and the turn it awaits) has finished, not until the socket closes:
+    // a client that disconnects mid-turn must not let a stop look clean before the turn's commit.
+    void handle(req, res, admitted)
+      .catch((err: unknown) => {
+        logRequestError(err)
+      })
+      .finally(() => {
+        if (!admitted) return
+        life.inFlight.delete(res)
+        if (life.stopping && life.inFlight.size === 0) life.onIdle?.()
+      })
+  })
 
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse, admitted: boolean): Promise<void> {
     const url = new URL(req.url || '/', 'http://localhost')
     const pathname = url.pathname
 
@@ -318,6 +334,16 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         )
         const totalTokens = (result.usage?.inputTokens ?? 0) + (result.usage?.outputTokens ?? 0)
         publicDailyBudget.recordTokens(totalTokens)
+        // A model name the record marks private is not named at the public door.
+        const named = (id: string | null | undefined) => typeof id === 'string' && mayNameModel(id, true, recordDir)
+        const publicSwap = result.swap
+          ? {
+              reason: result.swap.reason,
+              ...(named(result.swap.asked) && named(result.swap.spoke)
+                ? { asked: result.swap.asked, spoke: result.swap.spoke }
+                : {}),
+            }
+          : null
         sendJson(
           res,
           200,
@@ -326,8 +352,8 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             room: 'stranger',
             reply: result.reply,
             silent: result.silent,
-            modelId: result.modelId,
-            swap: result.swap,
+            modelId: named(result.modelId) ? result.modelId : null,
+            swap: publicSwap,
             durationMs: result.durationMs,
           },
           cors
@@ -415,10 +441,10 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
 
       sendJson(res, 404, { error: 'not_found' }, cors)
     } catch (err) {
-      console.error('[sol27-open-runtime] request error:', err)
-      sendJson(res, 500, { error: 'internal_error' }, cors)
+      logRequestError(err)
+      if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal_error' }, cors)
     }
-  })
+  }
   lifecycles.set(server, life)
   return server
 }
@@ -509,6 +535,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const graceSec = stopGraceSecFromEnv(process.env.SOL27_STOP_GRACE_SEC)
   const trial = process.argv.includes('--trial')
   const server = createBrainServer({ recordDir, defaultTrial: trial })
+  // Commit what an earlier process wrote and noted but never committed (a trial brain writes nothing).
+  if (!trial) void commitLeftoverRoomMemory(recordDir)
   // The practice rhythm: a once-a-minute clock that does nothing unless the record turns it on.
   // A trial brain writes nothing, so it runs no practice turns.
   const rhythm = trial ? null : createPracticeRhythm({ recordDir })

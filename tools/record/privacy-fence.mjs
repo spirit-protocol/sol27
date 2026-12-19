@@ -283,6 +283,10 @@ export function isExcludedWork(row) {
   if (!row || typeof row !== 'object') return false
   if (isTruthyFlag(row.excluded) || isFalsyFlag(row.public)) return true
   if (row.written_by === 'second_writer') return true
+  // A work the agent made stays out of public surfaces until it is ratified, whatever its telling.
+  // Only an explicit `ratified: false` counts; a hand-curated row with no `ratified` field is public
+  // as before. Same rule as the runtime's isUnratifiedWork (runtime/src/kernel/relations.ts).
+  if (row.ratified === false) return true
   return false
 }
 
