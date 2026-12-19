@@ -119,15 +119,46 @@ Each ledger line holds the local date, the attempt number, the trigger (`clock` 
 
 **One run at a time, once a day.** A run takes `.cache/practice-rhythm.lock` (created exclusively; not part of the record) holding the process id, host and start time, and re-reads the ledger under the lock. A live holder is respected however long its run takes; a lock left by a dead process on the same machine is taken over. A day with an outcome is never run again by the clock.
 
-- A lock left by another machine is respected until removed by hand: delete `<record>/.cache/practice-rhythm.lock`.
-
 **Stopping.** A run counts as work in flight for the graceful stop: the stop waits for it within `SOL27_STOP_GRACE_SEC`, and cuts it at the deadline (no outcome written).
 
 **Commits.** The switch, and each run's ledger line together with whatever the turn wrote, are committed through the per-turn memory commit (one commit per run, message `memory(<room>): practice rhythm`), with a manifest that keeps a clone verifying at every commit.
 
 **Cost.** Each run is a model call the keeper pays for: up to five tool rounds, a fallback provider if the first fails, and up to two retries on a day the house fails.
 
-**Not in this slice:** pictures, publishing, ratification, anything on the site server, any health signal about whether today's work happened, multi-seat works, and any change to verify rules. `/health` and `/healthz` are unchanged.
+**Known limits.**
+
+- A lock left by another machine is respected until its file is removed by hand: delete `<record>/.cache/practice-rhythm.lock`.
+- Transcript files are named by UTC date (`rooms/<room>/transcripts/<UTC day>.jsonl`) while the practice ledger uses the local date, so a declined day's reason can sit in the neighbouring day's transcript file.
+
+**Not in this slice:** pictures, publishing, ratification, anything on the site server, multi-seat works, and any change to verify rules. The authenticated `/health` reports the rhythm's state and last day (see Health), but nothing treats a day without a work as unhealthy.
+
+## Health
+
+Health reports; it never gates. Nothing in the house reads it to refuse work, and the state of the record never changes the HTTP status.
+
+- `GET /healthz`: always `200 {"ok":true,"service":"sol27-open-runtime"}`, also while stopping. Unchanged.
+- `GET /health` without the admin bearer (or with a wrong one): `200 {"ok":true,"service":…,"uptimeSec":…}`, or `503` with `"stopping": true` while stopping. Unchanged, field for field, also for a sheltered being. A wrong token gets this answer, not an error.
+- `GET /health` with `Authorization: Bearer <SOL27_ADMIN_TOKEN>`: the same answer plus a `record` object, in counts, times, fixed words and true/false only. Never a room id, a name, a path, a work id or title, a note or transcript line, or error text.
+
+```json
+"record": {
+  "verify": { "ok": true, "checkedAt": "2026-12-19T09:00:12.345Z", "failedChecks": 0,
+              "running": false, "waiting": false, "error": false, "maxAgeSec": 60 },
+  "git": { "repository": true, "lastCommitAt": "2026-12-19T08:59:58.000Z", "uncommitted": 0,
+           "readAt": "2026-12-19T09:00:12.200Z" },
+  "commitQueue": { "pending": 0, "failed": 0 },
+  "rhythm": { "state": "on", "running": false, "lastDate": "2026-12-19", "lastOutcome": "made", "houseFault": false }
+}
+```
+
+- `verify`: whether the record passed `verify` at the last settled check, when, and how many of its checks failed (never which; run `npm run spirit-record -- verify` for the details). `ok` is `null` until the first check finishes. `running`: a check is running now. `waiting`: a check is due but waits for the record to settle. `error`: the last attempt could not run.
+- `git`: whether the record is a Git repository, the time of its last commit, and how many record files (paths the format hashes) differ from the last commit; leftovers from an unclean stop show here. Unknown values are `null` (always so for a directory that is not a Git repository).
+- `commitQueue`: this process's commit queue for the record: commits queued or running now, and commits failed since the process started.
+- `rhythm`: `absent`, `off`, `on` or `malformed`; whether a practice run holds the lock now; when on, the latest local date in the ledger, its outcome (`made`, `declined`, `blank`, or `null` when that day has no outcome) and whether that day saw a house fault (including one after a work was made).
+
+**How fresh.** A probe never waits for the record check. The check (`verifySpiritRecord`, which hashes every file) runs in a child process after a probe asks, at most once a minute (`RECORD_CHECK_MAX_AGE_MS`); Git facts are read again at most every 5 seconds (`GIT_FACTS_MAX_AGE_MS`). The first answer after a start says no check has finished yet. With no probes, nothing runs. The check reads `SOL27_SEALED_DIR` and `SOL27_KEYS_DIR` like the `spirit-record` command; without keys, sealed people stay closed, as for the passport.
+
+**It does not report a turn as damage.** A check runs only while the record is settled: no commit queued or running, and no record file (or `MANIFEST.json`) uncommitted. If anything moved while it ran (a commit queued or landed, HEAD changed, a file was written), its answer is thrown away. Until a settled check finishes, the last settled answer is reported with its time and `waiting: true`. So a record left with uncommitted files is not re-checked until they are committed; `git.uncommitted` says why.
 
 ## Environment Variables
 
