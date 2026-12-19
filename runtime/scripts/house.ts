@@ -11,6 +11,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { isMainModule } from '../src/kernel/config.ts'
 import {
   CURRENT_LINK,
   HOST_FACTS,
@@ -211,7 +212,7 @@ export async function runHouseCli(argv: readonly string[], io: Out = defaultIo):
   }
 }
 
-if (import.meta.main) {
+if (isMainModule(import.meta)) {
   runHouseCli(process.argv.slice(2))
     .then((code) => {
       process.exitCode = code

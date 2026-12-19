@@ -540,3 +540,23 @@ test('needed secrets come from the record: models and rooms', (t) => {
   writeSecrets(dir, 'ANTHROPIC_API_KEY=a\nGOOGLE_AI_API_KEY=g\nSOL27_ADMIN_TOKEN=admin-token-long-enough\n')
   assert.deepEqual(missingSecrets(dir), [])
 })
+
+// ── H5 ──
+test('isMainModule: without import.meta.main (Node before 24.2) it compares real paths, so a symlinked entry still starts', (t) => {
+  const dir = tmpDir(t)
+  const configUrl = pathToFileURL(path.join(RUNTIME, 'src/kernel/config.ts')).href
+  fs.mkdirSync(path.join(dir, 'releases', 'r1'), { recursive: true })
+  fs.writeFileSync(
+    path.join(dir, 'releases', 'r1', 'probe.mjs'),
+    `import { isMainModule } from ${JSON.stringify(configUrl)}\n` +
+      // An object with no \`main\`: the fallback branch, as on Node 24.0 and 24.1.
+      'const fallback = isMainModule({ url: import.meta.url })\n' +
+      `const other = isMainModule({ url: ${JSON.stringify(pathToFileURL(path.join(dir, 'other.mjs')).href)} })\n` +
+      'const told = [isMainModule({ main: true, url: "file:///x" }), isMainModule({ main: false, url: import.meta.url })]\n' +
+      'process.stdout.write(JSON.stringify({ fallback, other, told }))\n'
+  )
+  fs.symlinkSync(path.join('releases', 'r1'), path.join(dir, 'current'))
+  const res = spawnSync(process.execPath, [path.join(dir, 'current', 'probe.mjs')], { encoding: 'utf8', env: cleanEnv(dir) })
+  assert.equal(res.status, 0, res.stderr)
+  assert.deepEqual(JSON.parse(res.stdout), { fallback: true, other: false, told: [true, false] })
+})

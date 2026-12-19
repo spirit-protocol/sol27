@@ -12,7 +12,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { RECORD_DIR } from '../src/kernel/config.ts'
+import { isMainModule, RECORD_DIR } from '../src/kernel/config.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { HouseError, startSettings, withoutHouseArgs } from '../src/kernel/house.ts'
 import { closeSharedDb } from '../src/kernel/index.ts'
@@ -307,7 +307,7 @@ export async function runPracticeRhythmCli(
   return 1
 }
 
-if (import.meta.main) {
+if (isMainModule(import.meta)) {
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): the record and keys come from the house.
   // Outside one, nothing changes: this script never read `.env.local`.
   try {

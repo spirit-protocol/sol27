@@ -8,6 +8,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const SOL27_ROOT = path.resolve(import.meta.dirname, '..', '..')
 
@@ -38,6 +39,23 @@ export function loadEnv(): void {
         process.env[key] = val
       }
     }
+  }
+}
+
+/**
+ * True when the module whose `import.meta` is `meta` is the program Node was asked to run.
+ * Uses `meta.main` where Node has it (24.2 and later); before that, compares the real paths of
+ * `process.argv[1]` and the module file, so a program run through a symlink (a house's `current`)
+ * still counts as main.
+ */
+export function isMainModule(meta: { main?: unknown; url: string }): boolean {
+  if (typeof meta.main === 'boolean') return meta.main
+  const entry = process.argv[1]
+  if (!entry) return false
+  try {
+    return fs.realpathSync(path.resolve(entry)) === fs.realpathSync(fileURLToPath(meta.url))
+  } catch {
+    return false
   }
 }
 

@@ -7,7 +7,7 @@
  */
 import path from 'node:path'
 import readline from 'node:readline'
-import { RECORD_DIR } from '../kernel/config.ts'
+import { isMainModule, RECORD_DIR } from '../kernel/config.ts'
 import { HouseError, startSettings } from '../kernel/house.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent } from '../kernel/protocol.ts'
@@ -76,7 +76,7 @@ async function main() {
   promptNext()
 }
 
-if (import.meta.main) {
+if (isMainModule(import.meta)) {
   main().catch((err) => {
     console.error(err instanceof Error ? err.message : String(err))
     process.exit(err instanceof HouseError ? 2 : 1)

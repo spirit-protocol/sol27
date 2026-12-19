@@ -15,7 +15,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
-import { RECORD_DIR } from './kernel/config.ts'
+import { isMainModule, RECORD_DIR } from './kernel/config.ts'
 import { ProviderCircuitBreaker } from './kernel/failover.ts'
 import { drainGitQueues } from './kernel/git-queue.ts'
 import {
@@ -527,9 +527,9 @@ export function stopGraceSecFromEnv(raw: string | undefined): number {
   return (raw ?? '').trim() !== '' && Number.isFinite(n) && n >= 0 ? n : DEFAULT_STOP_GRACE_SEC
 }
 
-// `import.meta.main`, not a path compare: run through a house's `current` symlink, argv[1] is the
-// link while import.meta.url is the real file, and a compare would silently skip start-up.
-if (import.meta.main) {
+// Not a plain path compare: run through a house's `current` symlink, argv[1] is the link while
+// import.meta.url is the real file. `isMainModule` uses import.meta.main, or real paths before Node 24.2.
+if (isMainModule(import.meta)) {
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from house.json and secrets.env only.
   try {
     startSettings(process.argv.slice(2))

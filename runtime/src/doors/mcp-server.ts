@@ -10,7 +10,7 @@
  */
 import path from 'node:path'
 import readline from 'node:readline'
-import { RECORD_DIR, type RoomId } from '../kernel/config.ts'
+import { isMainModule, RECORD_DIR, type RoomId } from '../kernel/config.ts'
 import { isShelteredGestation, SHELTERED_GESTATION_ERROR } from '../kernel/gestation.ts'
 import { HouseError, startSettings } from '../kernel/house.ts'
 import { scopedRecall, type Shelf } from '../kernel/index.ts'
@@ -193,7 +193,7 @@ export async function handleMcpRequest(
   return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown method: ${req.method}` } }
 }
 
-if (import.meta.main) {
+if (isMainModule(import.meta)) {
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from the house; no `.env.local`.
   try {
     startSettings(process.argv.slice(2))
