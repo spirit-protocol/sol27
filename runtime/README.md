@@ -49,7 +49,8 @@ On `SIGTERM` or `SIGINT` the brain stops without cutting a request in flight, so
 
 - It stops accepting connections and closes idle kept-alive connections. Requests already in flight run to the end; queued record commits are waited for; the index database is closed; the process exits `0`.
 - A request that reaches it after the stop began gets `503` with `Retry-After` and `Connection: close`. `GET /health` answers `503` with `"stopping": true` so a proxy can stop routing; `GET /healthz` is unchanged. The sheltered-gestation gate still runs first, so a sheltered being refuses the same paths with the same `403`.
-- `SOL27_STOP_GRACE_SEC` (default `150`) bounds the wait for requests and commits together. If it runs out, the remaining requests are cut, stderr says how many and whether record commits were still queued, and the process exits `1`. Set your service manager's stop timeout above this value (systemd's default of 90 seconds is lower).
+- `SOL27_STOP_GRACE_SEC` (default `150`) bounds the wait for requests in flight. If it runs out, the remaining requests are cut, stderr says how many and whether record commits were still queued, and the process exits `1`.
+- Queued record commits always get at least 5 more seconds after the requests finish or are cut, even when the grace period is nearly or fully spent, so a turn ending just before the deadline keeps its commit. **Worst-case stop time is `SOL27_STOP_GRACE_SEC` + 5 seconds** (155 seconds by default). Set your service manager's stop timeout above that (systemd's default of 90 seconds is lower).
 - A second signal during the grace period exits `2` at once.
 
 ### 3. Interactive CLI & Local Stdio MCP Server
@@ -71,7 +72,7 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - `SOL27_PUBLIC_RATE_LIMIT` / `SOL27_PUBLIC_GLOBAL_RATE_LIMIT` — rolling 10-minute public chat rate limits (defaults: `20` per address, `120` global).
 - `SOL27_PUBLIC_DAILY_MAX_CALLS` / `SOL27_PUBLIC_DAILY_MAX_TOKENS` — UTC daily public chat call/token caps (defaults: `200` calls, `200000` tokens).
 - `ANTHROPIC_API_KEY` / `GOOGLE_AI_API_KEY` / `SOL27_LOCAL_URL` — model provider credentials/endpoint.
-- `SOL27_STOP_GRACE_SEC` — seconds a stopping brain waits for requests in flight and queued record commits before cutting them (default: `150`).
+- `SOL27_STOP_GRACE_SEC` — seconds a stopping brain waits for requests in flight before cutting them (default: `150`); queued record commits get at least 5 seconds more, so the worst-case stop is this value + 5 seconds.
 - `SOL27_TIMEZONE` / `SOL27_WARM_HOURS` — optional timezone (default `UTC`) and active hours window.
 
 ## Deliberately Not Included

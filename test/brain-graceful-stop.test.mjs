@@ -8,7 +8,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { birthBeing } from '../runtime/scripts/birth-being.ts'
-import { createBrainServer, stopBrainServer, stopGraceSecFromEnv } from '../runtime/src/brain-service.ts'
+import {
+  COMMIT_DRAIN_FLOOR_MS,
+  createBrainServer,
+  stopBrainServer,
+  stopGraceSecFromEnv,
+} from '../runtime/src/brain-service.ts'
 import { SHELTERED_ALLOWED_EXACT } from '../runtime/src/kernel/gestation.ts'
 import { enqueueGitOp, gitCommitRecordAsync, gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
@@ -220,6 +225,46 @@ test('a turn longer than the grace period is cut and reported as not clean', asy
 
   const outcome = await inFlight
   assert.ok(outcome.error, 'the cut request gets no answer: its connection is closed')
+})
+
+test('a turn ending a hair before the deadline still gets its queued commit into git', async (t) => {
+  withStudioKey(t)
+  const { recordDir } = birthTempBeing(t, 'stop-late-commit')
+  const graceMs = 300
+
+  const turnStarted = deferred()
+  let stopStartedAt = 0
+  const server = createBrainServer({
+    recordDir,
+    speakImpl: async () => {
+      turnStarted.resolve()
+      // End the turn ~20ms before the deadline, leaving a commit that needs well over 20ms.
+      while (!stopStartedAt) await sleep(5)
+      await sleep(Math.max(0, stopStartedAt + graceMs - 20 - Date.now()))
+      fs.mkdirSync(path.join(recordDir, 'notes'), { recursive: true })
+      fs.writeFileSync(path.join(recordDir, 'notes', 'late.md'), 'written at the end of the grace period\n', 'utf8')
+      void enqueueGitOp(recordDir, () => sleep(400))
+      void gitCommitRecordAsync(recordDir, ['notes/late.md'], 'test: commit queued at the deadline', {})
+      return { reply: 'just in time', modelId: 'stand-in', toolCalls: [], usage: { inputTokens: 1, outputTokens: 1 } }
+    },
+  })
+  const port = await listen(server)
+
+  const inFlight = ownerChat(port, 'finish near the deadline')
+  await turnStarted.promise
+  stopStartedAt = Date.now()
+  const stopping = stopBrainServer(server, { graceMs })
+
+  const res = await inFlight
+  assert.equal(res.status, 200)
+  assert.equal((await res.json()).reply, 'just in time')
+
+  const result = await stopping
+  const elapsed = Date.now() - stopStartedAt
+  assert.deepEqual(result, { clean: true, cutRequests: 0, commitsDrained: true })
+  assert.ok(elapsed > graceMs, `the commit ran past the grace period on the floor (took ${elapsed}ms)`)
+  assert.ok(elapsed < graceMs + COMMIT_DRAIN_FLOOR_MS, `and finished inside it (took ${elapsed}ms)`)
+  assert.match(gitLog(recordDir), /test: commit queued at the deadline/)
 })
 
 test('an idle server with a kept-alive connection stops promptly', async (t) => {

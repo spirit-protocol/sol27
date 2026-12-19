@@ -62,8 +62,18 @@ export const DEFAULT_STOP_GRACE_SEC = 150
 /** Seconds a client is told to wait (`Retry-After`) when it reaches a stopping brain. */
 const STOPPING_RETRY_AFTER_SEC = 5
 
+/**
+ * Time the record commit queue always gets after the requests phase ends (finished or cut), on top
+ * of whatever is left of the grace period, so a turn ending near the deadline does not lose its commit.
+ * Worst-case stop time is therefore the grace period plus this floor.
+ */
+export const COMMIT_DRAIN_FLOOR_MS = 5_000
+
 export interface BrainStopOptions {
-  /** Time allowed for requests in flight and queued record commits (default `DEFAULT_STOP_GRACE_SEC`). */
+  /**
+   * Time allowed for requests in flight and queued record commits (default `DEFAULT_STOP_GRACE_SEC`).
+   * Commits always get at least `COMMIT_DRAIN_FLOOR_MS` more after the requests phase ends.
+   */
   graceMs?: number
 }
 
@@ -396,7 +406,7 @@ function settlesBefore(p: Promise<unknown>, deadline: number): Promise<boolean> 
  *
  * Stops accepting connections, answers any new request with `503` + `Retry-After` +
  * `Connection: close`, closes idle kept-alive connections, lets admitted requests finish, waits
- * for queued record commits, then closes the record's index database. Requests still running at
+ * for queued record commits (at least `COMMIT_DRAIN_FLOOR_MS` after the requests phase), then closes the record's index database. Requests still running at
  * the deadline are cut (their connections closed) and the result says so. Calling it again
  * returns the same promise.
  */
@@ -428,7 +438,8 @@ async function runStop(server: http.Server, life: BrainLifecycle, deadline: numb
     for (const res of life.inFlight) res.destroy()
   }
 
-  const commitsDrained = await settlesBefore(drainGitQueues(life.recordDir), deadline)
+  const commitDeadline = Math.max(deadline, Date.now() + COMMIT_DRAIN_FLOOR_MS)
+  const commitsDrained = await settlesBefore(drainGitQueues(life.recordDir), commitDeadline)
   closeSharedDb(life.recordDir)
   server.closeAllConnections()
   await closed
