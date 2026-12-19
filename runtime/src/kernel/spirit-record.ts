@@ -50,6 +50,30 @@ export function tripsParaphraseCheck(text: string): boolean {
 }
 
 /**
+ * True when a `works/works.jsonl` row would trip the check: the verifier reads its title, subtitle
+ * and source, decoded and joined by a space (so a line break inside a title counts as a break).
+ */
+export function worksRowTripsParaphraseCheck(row: Record<string, unknown>): boolean {
+  return tripsParaphraseCheck([row.title, row.subtitle, row.source].filter(Boolean).join(' '))
+}
+
+/**
+ * For a write-time refusal of JSON the record keeps: true when its serialized text trips the check
+ * (what the verifier scans in a whole file) or any decoded string in it does (a `\n` in the text
+ * stands for a line break once decoded, which a reader of the decoded value sees).
+ */
+export function jsonTripsParaphraseCheck(serialized: string, value: unknown): boolean {
+  if (tripsParaphraseCheck(serialized)) return true
+  const walk = (v: unknown): boolean => {
+    if (typeof v === 'string') return tripsParaphraseCheck(v)
+    if (Array.isArray(v)) return v.some(walk)
+    if (v && typeof v === 'object') return Object.values(v as Record<string, unknown>).some(walk)
+    return false
+  }
+  return walk(value)
+}
+
+/**
  * Narrow exemption for `venues/<id>-facts.md` from `no-paraphrase` ONLY (nothing wider: not
  * `venues/*.md` in general, not `self/`, not nested subpaths). These files carry a venue's and
  * third parties' own words verbatim (e.g. a quoted review or external public note), which is the
@@ -688,8 +712,7 @@ export function verifySpiritRecord(opts: {
     if (rel === 'works/works.jsonl') {
       // Check metadata fields of works.jsonl, exempting the agent's own work `text` / `body`
       for (const row of worksJsonl) {
-        const metaText = [row.title, row.subtitle, row.source].filter(Boolean).join(' ')
-        if (tripsParaphraseCheck(metaText)) {
+        if (worksRowTripsParaphraseCheck(row as Record<string, unknown>)) {
           paraphraseHits.push(`${rel}#${String(row.id ?? '')}`)
           break
         }
