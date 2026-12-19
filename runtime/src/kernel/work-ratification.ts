@@ -14,6 +14,7 @@
  *      response path, and either ratifies the work or leaves it unratified; one receipt line records
  *      the reader id and the verdict, never the work's text or free text from the reader.
  */
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { utcNow } from './config.ts'
@@ -74,7 +75,7 @@ export function isWorkReaderRegistered(id: string): boolean {
 
 export type RatifyResult =
   | { ok: true; workId: string; commit: Promise<string | null> }
-  | { ok: false; reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' | 'busy' }
+  | { ok: false; reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' | 'busy' | 'changed_since_read' }
 
 const WORK_ID_RE = /^[A-Za-z0-9._-]+$/
 
@@ -94,11 +95,31 @@ export function readMadeWork(recordDir: string, workId: string): Record<string, 
 }
 
 /**
+ * The digest a yes is bound to: sha256 over the words a reader or keeper read (title, subtitle if
+ * any, text) and what they decide (telling, kind, modality). Fields absent count as absent.
+ */
+export function workDigest(work: Record<string, unknown>): string {
+  const field = (k: string) => (work[k] === undefined ? null : work[k])
+  const fields = ['title', 'subtitle', 'text', 'telling', 'kind', 'modality'].map(field)
+  return crypto.createHash('sha256').update(JSON.stringify(fields)).digest('hex')
+}
+
+/**
  * Ratify a made work: set `ratified: true`, `ratifiedBy`, `ratifiedAt` on its file and on its row in
  * `works/works.jsonl` (nothing else in either changes, the text included), append a receipt, and
  * commit through the memory commit. Refuses a work that does not exist or is already ratified.
+ *
+ * The yes is bound to the words read: `expectedDigest` is `workDigest` of the copy the reader or
+ * keeper was shown. Refused as `changed_since_read` unless the file matches it, exactly one index row
+ * has the work's id, and that row matches it too.
  */
-export function ratifyWork(recordDir: string, workId: string, ratifiedBy: string, receipt: Record<string, unknown>): RatifyResult {
+export function ratifyWork(
+  recordDir: string,
+  workId: string,
+  ratifiedBy: string,
+  receipt: Record<string, unknown>,
+  expectedDigest: string
+): RatifyResult {
   if (!readMadeWork(recordDir, workId)) return { ok: false, reason: 'unknown_work' }
   // `make_work` (perhaps in another process) appends to the index this rewrites: read, change and
   // replace it only under the index lock, so its new row is never lost.
@@ -109,6 +130,7 @@ export function ratifyWork(recordDir: string, workId: string, ratifiedBy: string
     if (!work) return { ok: false, reason: 'unknown_work' }
     if (work.ratified === true) return { ok: false, reason: 'already_ratified' }
     if (work.ratified !== false) return { ok: false, reason: 'not_a_made_work' }
+    if (workDigest(work) !== expectedDigest) return { ok: false, reason: 'changed_since_read' }
     const ratifiedAt = utcNow()
     const stamp = (row: Record<string, unknown>) => ({ ...row, ratified: true, ratifiedBy, ratifiedAt })
     const fileText = `${JSON.stringify(stamp(work), null, 2)}\n`
@@ -123,13 +145,15 @@ export function ratifyWork(recordDir: string, workId: string, ratifiedBy: string
       indexText = ''
     }
     worksIndexTestHooks.insideLock?.('ratify')
-    let rowFound = false
+    let rowsWithId = 0
+    let rowMatches = false
     const nextLines = indexText.split('\n').map((line) => {
       if (!line.trim()) return line
       try {
         const row = JSON.parse(line) as Record<string, unknown>
-        if (row && row.id === workId && row.ratified === false) {
-          rowFound = true
+        if (row && typeof row === 'object' && row.id === workId) {
+          rowsWithId += 1
+          rowMatches = workDigest(row) === expectedDigest
           return JSON.stringify(stamp(row))
         }
       } catch {
@@ -137,15 +161,14 @@ export function ratifyWork(recordDir: string, workId: string, ratifiedBy: string
       }
       return line
     })
+    if (rowsWithId !== 1 || !rowMatches) return { ok: false, reason: 'changed_since_read' }
 
     noteRoomWrite(recordDir, RATIFICATION_ROOM, workFilePath(recordDir, workId))
-    if (rowFound) noteRoomWrite(recordDir, RATIFICATION_ROOM, indexPath)
+    noteRoomWrite(recordDir, RATIFICATION_ROOM, indexPath)
     fs.writeFileSync(workFilePath(recordDir, workId), fileText, 'utf8')
-    if (rowFound) {
-      const tmp = `${indexPath}.tmp-${process.pid}`
-      fs.writeFileSync(tmp, nextLines.join('\n'), 'utf8')
-      fs.renameSync(tmp, indexPath)
-    }
+    const tmp = `${indexPath}.tmp-${process.pid}`
+    fs.writeFileSync(tmp, nextLines.join('\n'), 'utf8')
+    fs.renameSync(tmp, indexPath)
   } finally {
     lock.release()
   }
@@ -198,6 +221,8 @@ export function afterWorkMade(recordDir: string, workId: string): void {
     await new Promise((resolve) => setImmediate(resolve))
     const work = readMadeWork(recordDir, workId)
     if (!work || work.ratified !== false) return
+    // The yes is bound to this copy: if the words change while the reader reads, it is not written.
+    const digest = workDigest(work)
     let verdict: WorkReaderVerdict | null = null
     try {
       verdict = await reader({ ...work }, { recordDir, signal: new AbortController().signal })
@@ -207,16 +232,19 @@ export function afterWorkMade(recordDir: string, workId: string): void {
     const reason = typeof verdict?.reason === 'string' && /^[a-z_]{1,32}$/.test(verdict.reason) ? verdict.reason : undefined
     const base = { event: 'work_reader_verdict', reader: policy.reader, ...(reason ? { reason } : {}) }
     let outcome = verdict ? 'not_ratified' : 'reader_failed'
+    let refused: string | undefined
     if (verdict?.ok === true) {
-      const res = ratifyWork(recordDir, workId, `reader:${policy.reader}`, { ...base, verdict: 'ratified' })
+      const res = ratifyWork(recordDir, workId, `reader:${policy.reader}`, { ...base, verdict: 'ratified' }, digest)
       if (res.ok) {
         await res.commit
         return
       }
-      // The reader said yes but the house could not write it (index busy): the work stays unratified.
+      // The reader said yes but the house did not write it (index busy, or the words changed since the
+      // reader read them): the work stays unratified.
       outcome = 'approved_not_written'
+      refused = res.reason
     }
-    appendReceipt(recordDir, { ...base, workId, verdict: outcome }, RATIFICATION_ROOM)
+    appendReceipt(recordDir, { ...base, workId, verdict: outcome, ...(refused ? { refused } : {}) }, RATIFICATION_ROOM)
     await commitRoomMemory(recordDir, RATIFICATION_ROOM, 'work reader verdict')
   })().catch((err: unknown) => {
     const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
