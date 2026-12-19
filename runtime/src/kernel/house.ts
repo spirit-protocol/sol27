@@ -213,6 +213,28 @@ function isSafeText(v: string): boolean {
   return !/[\u0000-\u001f\u007f]/.test(v)
 }
 
+/**
+ * A URL in house.json may carry no credentials: no user or password, no query string, no fragment.
+ * house.json is readable by others and each change is copied into install-log.jsonl.
+ */
+function urlProblem(name: string, value: unknown): string | null {
+  const plain = `${name} must be an http or https URL`
+  if (typeof value !== 'string' || !/^https?:\/\/[^\s,]+$/.test(value)) return plain
+  let u: URL
+  try {
+    u = new URL(value)
+  } catch {
+    return plain
+  }
+  if (u.username || u.password || value.includes('@') || value.includes('?') || value.includes('#')) {
+    return (
+      `${name} may not carry a user, password, query string or fragment; ` +
+      'a key for the local model belongs in secrets.env as SOL27_LOCAL_API_KEY'
+    )
+  }
+  return null
+}
+
 /** Why `value` is not a good value for `fact`, or null when it is. Never echoes the value. */
 export function factProblem(fact: HostFact, value: unknown): string | null {
   const name = fact.field
@@ -246,11 +268,12 @@ export function factProblem(fact: HostFact, value: unknown): string | null {
       }
       return null
     case 'url':
-      return typeof value === 'string' && /^https?:\/\/[^\s,]+$/.test(value) ? null : `${name} must be an http or https URL`
+      return urlProblem(name, value)
     case 'word':
-      return typeof value === 'string' && /^[A-Za-z0-9._:\/@+\-]{1,200}$/.test(value)
+      // No @: a word may not take the user@host shape of a credential.
+      return typeof value === 'string' && /^[A-Za-z0-9._:\/+\-]{1,200}$/.test(value)
         ? null
-        : `${name} must be one word (letters, digits and . _ : / @ + -)`
+        : `${name} must be one word (letters, digits and . _ : / + -)`
     case 'timezone':
       return typeof value === 'string' && isValidTimeZoneName(value)
         ? null
@@ -593,9 +616,25 @@ export function setHouseFact(houseDir: string, field: string, value: FactValue |
   }
   if (!placed && next !== null) out[field] = next
   validateHouseJson(out, current.dir)
+  if (next !== null && holdsASecretValue(dir, next)) {
+    throw new HouseError(`the value for ${field} holds a value from ${SECRETS_FILE}; secrets never go in ${HOUSE_FILE}`)
+  }
   writeFileAtomic(houseJsonPath(dir), serializeHouse(out), 0o644)
   const log = appendHouseLog(dir, { event: 'setting', field, old, new: next, by: who })
   return { field, old, new: next, log }
+}
+
+/** True when `value` contains any secret value (8 characters or more) present in secrets.env. */
+function holdsASecretValue(houseDir: string, value: FactValue): boolean {
+  let secrets: Map<string, string>
+  try {
+    secrets = readSecrets(houseDir)
+  } catch {
+    return false // an unreadable secrets.env is reported where it is read
+  }
+  const text = Array.isArray(value) ? value.join('\n') : String(value)
+  for (const v of secrets.values()) if (v.length >= 8 && text.includes(v)) return true
+  return false
 }
 
 // ── secrets.env ─────────────────────────────────────────────────────────────

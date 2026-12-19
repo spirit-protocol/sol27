@@ -560,3 +560,54 @@ test('isMainModule: without import.meta.main (Node before 24.2) it compares real
   assert.equal(res.status, 0, res.stderr)
   assert.deepEqual(JSON.parse(res.stdout), { fallback: true, other: false, told: [true, false] })
 })
+
+// ── H1 ──
+test('no host fact can carry a credential: URLs with a user, query or fragment are refused, and so is a secret value', (t) => {
+  const dir = newHouse(t)
+  const home = path.dirname(dir)
+  const file = path.join(dir, 'house.json')
+  const log = path.join(dir, 'install-log.jsonl')
+  const before = fs.readFileSync(file, 'utf8')
+  const tokenish = 'tok-planted-in-url-6620'
+  for (const url of [
+    `http://user:${tokenish}@127.0.0.1:8089`,
+    `http://${tokenish}@127.0.0.1:8089`,
+    `http://127.0.0.1:8089/v1?key=${tokenish}`,
+    `http://127.0.0.1:8089/v1#${tokenish}`,
+  ]) {
+    const res = runCli(['set', 'localModelUrl', url, '--by=keeper', `--house=${dir}`], home)
+    assert.equal(res.status, 2, url)
+    assert.match(res.stderr, /belongs in secrets\.env as SOL27_LOCAL_API_KEY/)
+    assert.ok(!(res.stdout + res.stderr).includes(tokenish), 'the refusal echoed the value')
+    assert.throws(() => setHouseFact(dir, 'localModelUrl', url, 'keeper'), (e) => !e.message.includes(tokenish))
+  }
+  // Also refused when written into house.json by hand.
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(before), localModelUrl: `http://u:${tokenish}@h:1` }))
+  assert.throws(() => readHouse(dir), (e) => /SOL27_LOCAL_API_KEY/.test(e.message) && !e.message.includes(tokenish))
+  fs.writeFileSync(file, before)
+
+  // A word may not take the user@host shape; an origin may not carry a user or a path.
+  assert.throws(() => setHouseFact(dir, 'localModel', `me@${tokenish}`, 'keeper'))
+  assert.throws(() => setHouseFact(dir, 'corsOrigins', `https://u:${tokenish}@a.org`, 'keeper'))
+  assert.throws(() => setHouseFact(dir, 'corsOrigins', `https://a.org/?k=${tokenish}`, 'keeper'))
+
+  // Any value holding a secret from secrets.env is refused, for every kind that takes free text.
+  const secret = 'local-model-key-77881'
+  writeSecrets(dir, `SOL27_LOCAL_API_KEY=${secret}\n`)
+  for (const [field, value] of [
+    ['localModel', secret],
+    ['instance', `box-${secret}`],
+    ['record', `/srv/${secret}/record`],
+    ['localModelUrl', `http://${secret}.local:8089`],
+  ]) {
+    assert.throws(
+      () => setHouseFact(dir, field, value, 'keeper'),
+      (e) => /holds a value from secrets\.env/.test(e.message) && !e.message.includes(secret),
+      field
+    )
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), before)
+  assert.equal(fs.readFileSync(log, 'utf8'), '', 'a refused value was logged')
+  // A clean local URL is fine.
+  setHouseFact(dir, 'localModelUrl', 'http://127.0.0.1:8089/v1', 'keeper')
+})
