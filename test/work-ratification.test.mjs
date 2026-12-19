@@ -401,3 +401,34 @@ test('a writer that cannot get the works index lock in time writes nothing and s
   assert.equal(JSON.parse(fs.readFileSync(path.join(recordDir, 'works', 'new', `${workId}.json`), 'utf8')).ratified, false)
   fs.rmSync(lockPath)
 })
+
+test('public recall never rests on the index alone: an index without the ratified flag still keeps the work out', async (t) => {
+  const being = setup(t, 'ratifyoldindex')
+  const { recordDir } = being
+  const workId = await makePublicWork(recordDir)
+  await commitStudio(recordDir)
+  const { DatabaseSync } = await import('node:sqlite')
+  const { INDEX_SCHEMA_VERSION } = await import('../runtime/src/kernel/index.ts')
+  const stranger = () => scopeForAgentRoom('stranger', loadAgentManifest(recordDir))
+  const publicWorkHits = (opts) => scopedRecall(stranger(), opts, recordDir).hits.filter((h) => h.shelf === 'works')
+
+  for (const version of [0, INDEX_SCHEMA_VERSION]) {
+    closeSharedDb(recordDir)
+    reindex(recordDir)
+    closeSharedDb(recordDir)
+    // The shape an older runtime left: no ratified flag on the work's row (and, first, an older version).
+    const db = new DatabaseSync(path.join(recordDir, '.cache', 'brain.db'))
+    db.exec("UPDATE items SET meta_json = json_remove(meta_json, '$.ratified') WHERE shelf = 'works'")
+    db.exec(`PRAGMA user_version = ${version}`)
+    const stripped = db.prepare('SELECT meta_json FROM items WHERE id = ?').get(`work:${workId}`)
+    assert.equal(JSON.parse(stripped.meta_json).ratified, undefined)
+    db.close()
+    assert.deepEqual(publicWorkHits({ query: 'cormorants breakwater' }), [], `full-text recall, index version ${version}`)
+    assert.deepEqual(publicWorkHits({ workIds: [workId] }), [], `lookup by id, index version ${version}`)
+    assert.deepEqual(publicWorkHits({ sourceId: `work:${workId}` }), [], `lookup by source id, index version ${version}`)
+    assert.deepEqual(publicWorkHits({ shelves: ['works'] }), [], `browse, index version ${version}`)
+  }
+  // A private room still finds it.
+  const priv = scopedRecall(scopeForAgentRoom('studio', loadAgentManifest(recordDir)), { workIds: [workId] }, recordDir).hits
+  assert.equal(priv.length, 1)
+})

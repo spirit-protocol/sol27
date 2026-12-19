@@ -358,6 +358,7 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
 
   const db = openDb(recordDir, tmpPath)
   db.exec(SCHEMA_SQL)
+  db.exec(`PRAGMA user_version = ${INDEX_SCHEMA_VERSION}`)
 
   const counts = { works: 0, rulings: 0, claims: 0, memory: 0, journal: 0, rooms: 0 }
   const agent = loadAgentManifest(recordDir)
@@ -881,9 +882,30 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
   }
 }
 
+/**
+ * The index's shape. An index built by a runtime with another version (one that did not carry, say,
+ * the `ratified` flag of made works) is rebuilt before it is used.
+ */
+export const INDEX_SCHEMA_VERSION = 2
+
+function indexVersionOf(db: DatabaseSync): number {
+  try {
+    return Number((db.prepare('PRAGMA user_version').get() as { user_version?: number }).user_version ?? 0)
+  } catch {
+    return -1
+  }
+}
+
 export function ensureIndexed(recordDir = RECORD_DIR): DatabaseSync {
   const resolvedDir = path.resolve(recordDir)
   const p = dbPathFor(recordDir)
+  if (fs.existsSync(p) && !activeReindexDirs.has(resolvedDir)) {
+    const version = indexVersionOf(getSharedDb(recordDir))
+    if (version !== INDEX_SCHEMA_VERSION) {
+      console.warn(`[sol27-index] brain.db at ${p} has index version ${version}, not ${INDEX_SCHEMA_VERSION}; rebuilding`)
+      reindex(recordDir)
+    }
+  }
   if (!fs.existsSync(p)) {
     const prevFail = lastReindexFailure.get(resolvedDir)
     if (prevFail && Date.now() - prevFail.at < REINDEX_FAILURE_COOLDOWN_MS) {
@@ -1067,14 +1089,34 @@ export function scopedRecall(
   const hits: RecallHit[] = []
   const seen = new Set<string>()
 
+  // Read lazily, once per call: the source of truth for whether a work may be shown in public.
+  let workRows: Map<string, Record<string, unknown>> | null = null
+  const currentWorkRows = (): Map<string, Record<string, unknown>> => {
+    if (workRows) return workRows
+    workRows = new Map()
+    let rows: Array<Record<string, unknown>> = []
+    try {
+      rows = readJsonl<Record<string, unknown>>(path.join(recordDir, 'works', 'works.jsonl'))
+    } catch {
+      rows = [] // unreadable: no work is shown in public
+    }
+    for (const w of rows) if (w && typeof w === 'object' && w.id !== undefined) workRows.set(String(w.id), w)
+    return workRows
+  }
   const pushRow = (r: Record<string, unknown>, fullBody = false) => {
     const id = String(r.id)
     if (seen.has(id)) return
     seen.add(id)
     const rawBody = String(r.body ?? '')
     const meta = r.meta_json ? (JSON.parse(String(r.meta_json)) as Record<string, unknown>) : null
-    // A made work is not public until it is ratified, whatever its telling.
-    if (scope.visibility === 'public' && String(r.shelf) === 'works' && isUnratifiedWork(meta)) return
+    // A made work is not public until it is ratified, whatever its telling. The index's flag is not
+    // trusted alone: the work's current row in `works/works.jsonl` decides.
+    if (scope.visibility === 'public' && String(r.shelf) === 'works') {
+      if (isUnratifiedWork(meta)) return
+      const workId = typeof meta?.work_id === 'string' ? meta.work_id : id.replace(/^work:/, '')
+      const current = currentWorkRows().get(workId)
+      if (!current || isUnratifiedWork(current)) return
+    }
     const ftsSnip = typeof r.fts_snippet === 'string' && r.fts_snippet.trim() ? r.fts_snippet.trim() : null
     const safeFull = fullBody ? clipLargeFileExcerpt(rawBody) : null
     const snippet = safeFull
