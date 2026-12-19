@@ -42,6 +42,38 @@ export const PARAPHRASE_PATTERNS: readonly RegExp[] = [
 ]
 
 /**
+ * True when `text` would trip the `no-paraphrase` check. The verifier and the write-time refusals
+ * (the rhythm switch, `make_work`) all use this one test, so they cannot drift apart.
+ */
+export function tripsParaphraseCheck(text: string): boolean {
+  return PARAPHRASE_PATTERNS.some((re) => re.test(text))
+}
+
+/**
+ * True when a `works/works.jsonl` row would trip the check: the verifier reads its title, subtitle
+ * and source, decoded and joined by a space (so a line break inside a title counts as a break).
+ */
+export function worksRowTripsParaphraseCheck(row: Record<string, unknown>): boolean {
+  return tripsParaphraseCheck([row.title, row.subtitle, row.source].filter(Boolean).join(' '))
+}
+
+/**
+ * For a write-time refusal of JSON the record keeps: true when its serialized text trips the check
+ * (what the verifier scans in a whole file) or any decoded string in it does (a `\n` in the text
+ * stands for a line break once decoded, which a reader of the decoded value sees).
+ */
+export function jsonTripsParaphraseCheck(serialized: string, value: unknown): boolean {
+  if (tripsParaphraseCheck(serialized)) return true
+  const walk = (v: unknown): boolean => {
+    if (typeof v === 'string') return tripsParaphraseCheck(v)
+    if (Array.isArray(v)) return v.some(walk)
+    if (v && typeof v === 'object') return Object.values(v as Record<string, unknown>).some(walk)
+    return false
+  }
+  return walk(value)
+}
+
+/**
  * Narrow exemption for `venues/<id>-facts.md` from `no-paraphrase` ONLY (nothing wider: not
  * `venues/*.md` in general, not `self/`, not nested subpaths). These files carry a venue's and
  * third parties' own words verbatim (e.g. a quoted review or external public note), which is the
@@ -385,6 +417,20 @@ function walkRecordFiles(dir: string, base = dir): string[] {
   return out
 }
 
+/**
+ * True when the record-relative path `rel` is one the format hashes into MANIFEST.json, i.e. part
+ * of the record kept in Git. False for the excluded paths above (drafts, uploads, public rolling
+ * transcripts, telemetry receipts, `.cache/`, `MANIFEST.json` itself) and for unsafe paths.
+ */
+export function isManifestTrackedPath(rel: string): boolean {
+  if (!rel || rel.startsWith('/') || rel.includes('\\')) return false
+  const parts = rel.split('/')
+  if (parts.some((p) => p === '' || p === '.' || p === '..' || IGNORED_TOP_NAMES.has(p) || p.startsWith('._'))) {
+    return false
+  }
+  return !IGNORED_REL_RE.test(rel)
+}
+
 export function hashRecordFiles(recordDir: string): Record<string, string> {
   const files: Record<string, string> = Object.create(null)
   for (const rel of walkRecordFiles(recordDir)) {
@@ -666,8 +712,7 @@ export function verifySpiritRecord(opts: {
     if (rel === 'works/works.jsonl') {
       // Check metadata fields of works.jsonl, exempting the agent's own work `text` / `body`
       for (const row of worksJsonl) {
-        const metaText = [row.title, row.subtitle, row.source].filter(Boolean).join(' ')
-        if (PARAPHRASE_PATTERNS.some((re) => re.test(metaText))) {
+        if (worksRowTripsParaphraseCheck(row as Record<string, unknown>)) {
           paraphraseHits.push(`${rel}#${String(row.id ?? '')}`)
           break
         }
@@ -677,7 +722,7 @@ export function verifySpiritRecord(opts: {
     const textToScan = verbatimHeaderMap.has(rel)
       ? (verbatimHeaderMap.get(rel) as string)
       : fs.readFileSync(path.join(recordDir, rel), 'utf8')
-    if (PARAPHRASE_PATTERNS.some((re) => re.test(textToScan))) {
+    if (tripsParaphraseCheck(textToScan)) {
       paraphraseHits.push(rel)
     }
   }

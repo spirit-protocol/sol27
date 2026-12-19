@@ -4,31 +4,41 @@
  *
  * Zero external dependencies, manifest-driven, fail-closed:
  *   - Sticky sheltered-gestation gate (`403 sheltered_gestation` on public doors while gestating)
- *   - Liveness: `GET /health`, `GET /healthz`
+ *   - Liveness: `GET /health`, `GET /healthz`; with the admin bearer, `/health` adds the record's state
+ *     (`kernel/record-health.ts`: counts, times, true/false; it reports and never gates)
  *   - Identity proofs (gated during gestation): `GET /.well-known/spirit-mind.json`, `GET /api/spirit-index/passport.json`
  *   - Public doors (rate-limited, gated during gestation): `GET /api/public/opener`, `POST /api/public/chat`
  *   - Private doors (steward room-key or admin bearer auth): `POST /api/owner/chat`, `GET /api/manifest`
+ *   - Graceful stop on SIGTERM/SIGINT (`stopBrainServer`, grace from `SOL27_STOP_GRACE_SEC`)
+ *   - Practice rhythm clock (`kernel/practice-rhythm.ts`): off unless the record's keeper turned it on
  */
+import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadEnv, RECORD_DIR } from './kernel/config.ts'
 import { ProviderCircuitBreaker } from './kernel/failover.ts'
+import { drainGitQueues } from './kernel/git-queue.ts'
 import {
   isAllowedWhileSheltered,
   isShelteredGestation,
   SHELTERED_GESTATION_ERROR,
 } from './kernel/gestation.ts'
+import { mayNameModel } from './kernel/compose.ts'
+import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
+import { createPracticeRhythm } from './kernel/practice-rhythm.ts'
+import { createRecordHealth, type RecordHealthOptions } from './kernel/record-health.ts'
 import {
   getStudioRoomIds,
   loadAgentManifest,
   loadVenueConfig,
   type AgentManifest,
 } from './kernel/protocol.ts'
-import { getGitHead } from './kernel/tools.ts'
+import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
 import { runTurn } from './kernel/turn.ts'
+import { createWorkReaderWork } from './kernel/work-ratification.ts'
 import {
   corsHeadersFor,
   DailyPublicBudget,
@@ -51,6 +61,68 @@ export interface BrainServiceOptions {
   publicDailyMaxTokens?: number
   speakImpl?: typeof speak
   breaker?: ProviderCircuitBreaker
+  /** Freshness and check of the record state that an authenticated `/health` reports. */
+  recordHealth?: RecordHealthOptions
+}
+
+/** Default grace period for a stop: long enough for a chat turn with several tool rounds. */
+export const DEFAULT_STOP_GRACE_SEC = 150
+
+/** Seconds a client is told to wait (`Retry-After`) when it reaches a stopping brain. */
+const STOPPING_RETRY_AFTER_SEC = 5
+
+/**
+ * Time the record commit queue always gets after the requests phase ends (finished or cut), on top
+ * of whatever is left of the grace period, so a turn ending near the deadline does not lose its commit.
+ * Worst-case stop time is therefore the grace period plus this floor.
+ */
+export const COMMIT_DRAIN_FLOOR_MS = 5_000
+
+export interface BrainStopOptions {
+  /**
+   * Time allowed for requests in flight and queued record commits (default `DEFAULT_STOP_GRACE_SEC`).
+   * Commits always get at least `COMMIT_DRAIN_FLOOR_MS` more after the requests phase ends.
+   */
+  graceMs?: number
+}
+
+export interface BrainStopResult {
+  /** True when every request in flight finished and the record commit queue drained in time. */
+  clean: boolean
+  /** Requests still in flight at the deadline whose connections were closed. */
+  cutRequests: number
+  /** True when no record commit was still queued when the stop finished. */
+  commitsDrained: boolean
+  /** Background runs (such as a practice rhythm turn) still in flight at the deadline and aborted. */
+  cutRuns: number
+}
+
+/**
+ * Work the brain runs outside a request (the practice rhythm). A stop halts it so nothing new
+ * starts, waits for it within the grace period like a request in flight, and cuts it at the deadline.
+ */
+export interface BrainBackgroundWork {
+  halt(): void
+  idle(): Promise<void>
+  /** Abort what is in flight; returns how many runs were cut. */
+  cut(): number
+}
+
+interface BrainLifecycle {
+  recordDir: string
+  stopping: boolean
+  inFlight: Set<http.ServerResponse>
+  onIdle: (() => void) | null
+  stop: Promise<BrainStopResult> | null
+  work: Set<BrainBackgroundWork>
+}
+
+const lifecycles = new WeakMap<http.Server, BrainLifecycle>()
+
+/** The error's name and message only: never the stack or any attached detail. */
+function logRequestError(err: unknown): void {
+  const line = err instanceof Error ? `${err.name}: ${err.message}` : 'non-error thrown'
+  console.error(`[sol27-open-runtime] request error: ${line.split('\n')[0].slice(0, 300)}`)
 }
 
 export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
@@ -72,8 +144,43 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
     path.join(recordDir, '.cache', 'public-daily-budget.json')
   )
   let lastShelteredDecision: boolean | null = null
+  const life: BrainLifecycle = {
+    recordDir,
+    stopping: false,
+    inFlight: new Set(),
+    onIdle: null,
+    stop: null,
+    work: new Set(),
+  }
+  // The record mirror for an authenticated `/health`. A stop halts it (killing a check in flight).
+  const recordHealth = createRecordHealth(recordDir, opts.recordHealth)
+  life.work.add(recordHealth)
+  // A second reader of made works runs in the background; a stop waits for it, then cuts it.
+  life.work.add(createWorkReaderWork(recordDir))
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer((req, res) => {
+    // A request is admitted only if it arrived before a stop began; admitted requests run to the end.
+    const admitted = !life.stopping
+    if (admitted) {
+      life.inFlight.add(res)
+    } else {
+      // Whatever the answer (503, or a gate refusal), close the connection after it.
+      res.setHeader('Connection', 'close')
+    }
+    // In flight until the handler (and the turn it awaits) has finished, not until the socket closes:
+    // a client that disconnects mid-turn must not let a stop look clean before the turn's commit.
+    void handle(req, res, admitted)
+      .catch((err: unknown) => {
+        logRequestError(err)
+      })
+      .finally(() => {
+        if (!admitted) return
+        life.inFlight.delete(res)
+        if (life.stopping && life.inFlight.size === 0) life.onIdle?.()
+      })
+  })
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse, admitted: boolean): Promise<void> {
     const url = new URL(req.url || '/', 'http://localhost')
     const pathname = url.pathname
 
@@ -109,22 +216,43 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         return
       }
 
+      // Stopping: refuse new work clearly (`/healthz` stays constant; `/health` reports the stop).
+      if (!admitted && !(req.method === 'GET' && pathname === '/healthz')) {
+        const stoppingHeaders = {
+          ...cors,
+          'Retry-After': String(STOPPING_RETRY_AFTER_SEC),
+          Connection: 'close',
+        }
+        if (req.method === 'GET' && pathname === '/health') {
+          const body: Record<string, unknown> = {
+            ok: false,
+            service: 'sol27-open-runtime',
+            stopping: true,
+            uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+          }
+          if (verifyAdminAuth(req)) body.record = recordHealth.report()
+          sendJson(res, 503, body, stoppingHeaders)
+          return
+        }
+        sendJson(res, 503, { error: 'stopping', retryAfterSec: STOPPING_RETRY_AFTER_SEC }, stoppingHeaders)
+        return
+      }
+
       // Liveness probes
       if (req.method === 'GET' && pathname === '/healthz') {
         sendJson(res, 200, { ok: true, service: 'sol27-open-runtime' }, cors)
         return
       }
       if (req.method === 'GET' && pathname === '/health') {
-        sendJson(
-          res,
-          200,
-          {
-            ok: true,
-            service: 'sol27-open-runtime',
-            uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
-          },
-          cors
-        )
+        const body: Record<string, unknown> = {
+          ok: true,
+          service: 'sol27-open-runtime',
+          uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+        }
+        // Admin only, and a mirror: the record's state never changes the status. A wrong or missing
+        // token gets the plain answer above, so existing probes keep working.
+        if (verifyAdminAuth(req)) body.record = recordHealth.report()
+        sendJson(res, 200, body, cors)
         return
       }
 
@@ -209,6 +337,16 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         )
         const totalTokens = (result.usage?.inputTokens ?? 0) + (result.usage?.outputTokens ?? 0)
         publicDailyBudget.recordTokens(totalTokens)
+        // A model name the record marks private is not named at the public door.
+        const named = (id: string | null | undefined) => typeof id === 'string' && mayNameModel(id, true, recordDir)
+        const publicSwap = result.swap
+          ? {
+              reason: result.swap.reason,
+              ...(named(result.swap.asked) && named(result.swap.spoke)
+                ? { asked: result.swap.asked, spoke: result.swap.spoke }
+                : {}),
+            }
+          : null
         sendJson(
           res,
           200,
@@ -216,7 +354,9 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             ok: true,
             room: 'stranger',
             reply: result.reply,
-            modelId: result.modelId,
+            silent: result.silent,
+            modelId: named(result.modelId) ? result.modelId : null,
+            swap: publicSwap,
             durationMs: result.durationMs,
           },
           cors
@@ -291,7 +431,9 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             ok: true,
             room: requestedRoom,
             reply: result.reply,
+            silent: result.silent,
             modelId: result.modelId,
+            swap: result.swap,
             persisted: result.persisted,
             durationMs: result.durationMs,
           },
@@ -302,10 +444,90 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
 
       sendJson(res, 404, { error: 'not_found' }, cors)
     } catch (err) {
-      console.error('[sol27-open-runtime] request error:', err)
-      sendJson(res, 500, { error: 'internal_error' }, cors)
+      logRequestError(err)
+      if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal_error' }, cors)
     }
+  }
+  lifecycles.set(server, life)
+  return server
+}
+
+/**
+ * Count `work` as in flight for `server`'s graceful stop. Attaching to a server that is already
+ * stopping halts the work at once.
+ */
+export function attachBrainWork(server: http.Server, work: BrainBackgroundWork): void {
+  const life = lifecycles.get(server)
+  if (!life) throw new Error('attachBrainWork: server was not made by createBrainServer')
+  life.work.add(work)
+  if (life.stopping) work.halt()
+}
+
+/** Resolve `true` if `p` settles before `deadline` (epoch ms), else `false`. */
+function settlesBefore(p: Promise<unknown>, deadline: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const expired = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()))
   })
+  return Promise.race([p.then(() => true), expired]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * Stop a brain server without cutting a request in flight.
+ *
+ * Stops accepting connections, answers any new request with `503` + `Retry-After` +
+ * `Connection: close`, closes idle kept-alive connections, lets admitted requests finish, waits
+ * for queued record commits (at least `COMMIT_DRAIN_FLOOR_MS` after the requests phase), then closes the record's index database. Requests still running at
+ * the deadline are cut (their connections closed) and the result says so. Calling it again
+ * returns the same promise.
+ */
+export function stopBrainServer(server: http.Server, opts: BrainStopOptions = {}): Promise<BrainStopResult> {
+  const life = lifecycles.get(server)
+  if (!life) return Promise.reject(new Error('stopBrainServer: server was not made by createBrainServer'))
+  if (life.stop) return life.stop
+  const graceMs = Math.max(0, opts.graceMs ?? DEFAULT_STOP_GRACE_SEC * 1000)
+  life.stop = runStop(server, life, Date.now() + graceMs)
+  return life.stop
+}
+
+async function runStop(server: http.Server, life: BrainLifecycle, deadline: number): Promise<BrainStopResult> {
+  life.stopping = true
+  for (const w of life.work) w.halt()
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+  // Admitted requests close their connection once answered, so kept-alive sockets do not linger.
+  for (const res of life.inFlight) {
+    if (!res.headersSent) res.setHeader('Connection', 'close')
+  }
+  server.closeIdleConnections()
+
+  const idle = new Promise<void>((resolve) => {
+    life.onIdle = resolve
+    if (life.inFlight.size === 0) resolve()
+  })
+  const workIdle = Promise.all([...life.work].map((w) => w.idle()))
+  const requestsFinished = await settlesBefore(Promise.all([idle, workIdle]), deadline)
+  const cutRequests = requestsFinished ? 0 : life.inFlight.size
+  let cutRuns = 0
+  if (!requestsFinished) {
+    for (const res of life.inFlight) res.destroy()
+    for (const w of life.work) cutRuns += w.cut()
+  }
+
+  const commitDeadline = Math.max(deadline, Date.now() + COMMIT_DRAIN_FLOOR_MS)
+  // A cut run writes no outcome; give it the commit window to let go of its lock and queue its commit.
+  if (cutRuns > 0) await settlesBefore(workIdle, commitDeadline)
+  const commitsDrained = await settlesBefore(drainGitQueues(life.recordDir), commitDeadline)
+  closeSharedDb(life.recordDir)
+  server.closeAllConnections()
+  await closed
+
+  return { clean: cutRequests === 0 && cutRuns === 0 && commitsDrained, cutRequests, commitsDrained, cutRuns }
+}
+
+/** Parse `SOL27_STOP_GRACE_SEC` (non-negative seconds); anything else falls back to the default. */
+export function stopGraceSecFromEnv(raw: string | undefined): number {
+  const n = Number((raw ?? '').trim())
+  return (raw ?? '').trim() !== '' && Number.isFinite(n) && n >= 0 ? n : DEFAULT_STOP_GRACE_SEC
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -313,8 +535,60 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const host = (process.env.SOL27_BRAIN_HOST || '127.0.0.1').trim()
   const port = Number(process.env.SOL27_BRAIN_PORT || process.env.PORT || 2727)
   const recordDir = path.resolve(process.env.SOL27_RECORD_DIR || RECORD_DIR)
-  const server = createBrainServer({ recordDir, defaultTrial: process.argv.includes('--trial') })
+  const graceSec = stopGraceSecFromEnv(process.env.SOL27_STOP_GRACE_SEC)
+  const trial = process.argv.includes('--trial')
+  const server = createBrainServer({ recordDir, defaultTrial: trial })
+  // Commit what an earlier process wrote and noted but never committed (a trial brain writes nothing).
+  if (!trial) void commitLeftoverRoomMemory(recordDir)
+  // The practice rhythm: a once-a-minute clock that does nothing unless the record turns it on.
+  // A trial brain writes nothing, so it runs no practice turns.
+  const rhythm = trial ? null : createPracticeRhythm({ recordDir })
+  if (rhythm) attachBrainWork(server, rhythm)
   server.listen(port, host, () => {
-    console.log(`[sol27-open-runtime] listening on http://${host}:${port} (record=${recordDir})`)
+    const addr = server.address()
+    const boundPort = addr && typeof addr === 'object' ? addr.port : port
+    console.log(`[sol27-open-runtime] listening on http://${host}:${boundPort} (record=${recordDir})`)
+    rhythm?.start()
   })
+
+  // Let stdout/stderr flush; a turn cut at the deadline may still hold the event loop, so force exit shortly after.
+  const exitSoon = (code: number) => {
+    process.exitCode = code
+    setTimeout(() => process.exit(code), 500).unref()
+  }
+  let stopSignal: string | null = null
+  const onSignal = (signal: NodeJS.Signals) => {
+    if (stopSignal) {
+      // Synchronous write: stderr may be a pipe, where an async write would be lost on exit.
+      try {
+        fs.writeSync(2, `[sol27-open-runtime] second ${signal} during stop: exiting now without waiting\n`)
+      } catch {
+        // Nothing more to do if stderr is gone
+      }
+      process.exit(2)
+    }
+    stopSignal = signal
+    console.log(`[sol27-open-runtime] ${signal}: stopping; letting requests in flight finish (grace ${graceSec}s)`)
+    stopBrainServer(server, { graceMs: graceSec * 1000 }).then(
+      (result) => {
+        if (result.clean) {
+          console.log('[sol27-open-runtime] stopped cleanly')
+          exitSoon(0)
+          return
+        }
+        console.error(
+          `[sol27-open-runtime] stop was forced after ${graceSec}s: cut ${result.cutRequests} request(s) in flight; ` +
+            (result.cutRuns > 0 ? `cut ${result.cutRuns} practice run(s), to run again at the next start; ` : '') +
+            `record commits ${result.commitsDrained ? 'drained' : 'still queued'}`
+        )
+        exitSoon(1)
+      },
+      (err) => {
+        console.error('[sol27-open-runtime] stop failed:', err)
+        exitSoon(1)
+      }
+    )
+  }
+  process.on('SIGTERM', onSignal)
+  process.on('SIGINT', onSignal)
 }

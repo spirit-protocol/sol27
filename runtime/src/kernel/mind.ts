@@ -28,10 +28,25 @@ export interface ToolTrace {
   data?: Record<string, unknown>
 }
 
+/**
+ * Why the house handed a turn to its fallback model. A fixed class derived from the failure, never
+ * the provider's error text (which can hold addresses or secrets).
+ */
+export type SwapReason = 'provider_error' | 'rate_limited' | 'provider_unavailable' | 'not_configured' | 'timeout'
+
+/** A model swap inside one turn: the model the turn asked for, the model that spoke, and why. */
+export interface ModelSwap {
+  asked: string
+  spoke: string
+  reason: SwapReason
+}
+
 export interface SpeakParams {
   room: RoomId
   history: ChatTurnInput[]
   modelId?: string
+  /** Set by the house when this call takes over a turn whose first model failed. */
+  takeover?: { from: string; reason: SwapReason }
   trial?: boolean
   maxTokens?: number
   compound?: boolean
@@ -57,6 +72,34 @@ export interface SpeakResult {
     calls: number
   }
   durationMs: number
+  /** Set by `speakWithFailover` when the house swapped models inside this turn. */
+  swap?: ModelSwap | null
+}
+
+/**
+ * A provider's error body can echo request text, an address or a key, so it is never read into a
+ * message or a log: the thrown error carries the provider label and the status code only (the
+ * `(<status>)` shape `swapReasonFor` reads). The body is drained and dropped.
+ */
+async function discardBody(res: Response): Promise<void> {
+  try {
+    await res.body?.cancel()
+  } catch {
+    // Nothing to drop
+  }
+}
+
+/**
+ * Read a 200 answer's JSON. A body that is not JSON is never quoted: the parser's message carries a
+ * piece of it, so the thrown error names the provider and status only. An abort stays an abort.
+ */
+async function readAnswer<T>(res: Response, label: string, signal?: AbortSignal): Promise<T> {
+  try {
+    return (await res.json()) as T
+  } catch (err) {
+    if (signal?.aborted || (err as { name?: string })?.name === 'AbortError') throw err
+    throw new Error(`${label} API error (${res.status}): unreadable answer`)
+  }
 }
 
 function toolsForRoom(room: RoomId, recordDir: string): Array<Record<string, unknown>> {
@@ -104,14 +147,14 @@ async function runAnthropic(
       signal,
     })
     if (!res.ok) {
-      const detail = await res.text().catch(() => '')
-      throw new Error(`Anthropic API error (${res.status}): ${detail.slice(0, 240)}`)
+      await discardBody(res)
+      throw new Error(`Anthropic API error (${res.status})`)
     }
-    const data = (await res.json()) as {
+    const data = await readAnswer<{
       content?: Array<Record<string, unknown>>
       stop_reason?: string
       usage?: Record<string, number>
-    }
+    }>(res, 'Anthropic', signal)
     usage.calls++
     usage.inputTokens += Number(data.usage?.input_tokens ?? 0)
     usage.outputTokens += Number(data.usage?.output_tokens ?? 0)
@@ -178,13 +221,13 @@ async function runGemini(
     }
   )
   if (!res.ok) {
-    const detail = await res.text().catch(() => '')
-    throw new Error(`Gemini API error (${res.status}): ${detail.slice(0, 240)}`)
+    await discardBody(res)
+    throw new Error(`Gemini API error (${res.status})`)
   }
-  const data = (await res.json()) as {
+  const data = await readAnswer<{
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
     usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number }
-  }
+  }>(res, 'Gemini', signal)
   const reply = (data.candidates?.[0]?.content?.parts ?? [])
     .map((p) => p.text ?? '')
     .join('\n')
@@ -230,13 +273,13 @@ async function runOpenAiCompat(
     signal,
   })
   if (!res.ok) {
-    const detail = await res.text().catch(() => '')
-    throw new Error(`OpenAI-compat API error (${res.status}): ${detail.slice(0, 240)}`)
+    await discardBody(res)
+    throw new Error(`OpenAI-compat API error (${res.status})`)
   }
-  const data = (await res.json()) as {
+  const data = await readAnswer<{
     choices?: Array<{ message?: { content?: string } }>
     usage?: { prompt_tokens?: number; completion_tokens?: number }
-  }
+  }>(res, 'OpenAI-compat', signal)
   return {
     reply: String(data.choices?.[0]?.message?.content ?? '').trim(),
     tools: [],
@@ -263,6 +306,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     trial: params.trial,
     compound: params.compound,
     declaredSpeaker: params.declaredSpeaker,
+    takeover: params.takeover,
     recordDir,
   })
   const maxTokens = params.maxTokens ?? 1024

@@ -13,7 +13,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { RECORD_DIR, type ScopeToken, utcNow } from './config.ts'
 import { isSafeSlug, loadAgentManifest } from './protocol.ts'
-import { loadSymbientRelations } from './relations.ts'
+import { isUnratifiedWork, loadSymbientRelations } from './relations.ts'
 
 export type Shelf = 'works' | 'rulings' | 'claims' | 'memory' | 'journal' | 'rooms'
 
@@ -358,6 +358,7 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
 
   const db = openDb(recordDir, tmpPath)
   db.exec(SCHEMA_SQL)
+  db.exec(`PRAGMA user_version = ${INDEX_SCHEMA_VERSION}`)
 
   const counts = { works: 0, rulings: 0, claims: 0, memory: 0, journal: 0, rooms: 0 }
   const agent = loadAgentManifest(recordDir)
@@ -411,6 +412,8 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
           subject_image_path: w.subject_image_path ?? null,
           sha256: w.sha256 ?? null,
           engine: w.engine ?? null,
+          // A made work not yet ratified: public recall leaves it out (see `scopedRecall`).
+          ...(isUnratifiedWork(w) ? { ratified: false } : {}),
         }),
       })
       counts.works++
@@ -798,6 +801,8 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
             if (!fname.endsWith('.jsonl')) continue
             const rows = readJsonl<Record<string, unknown>>(path.join(tdir, fname))
             for (const row of rows) {
+              // A silence row (a turn that ended with nothing sent) holds no words to recall.
+              if (row.silent === true) continue
               const tid = String(row.id ?? `${fname}:${Math.random()}`)
               const ex = clipLargeFileExcerpt(String(row.text ?? ''))
               upsertItem(db, {
@@ -805,7 +810,7 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
                 shelf: 'rooms',
                 kind: 'live_turn',
                 title: `${roomName} · ${String(row.speaker ?? row.role)} (${String(row.at ?? '').slice(0, 16)})`,
-                subtitle: row.model_id ? `model ${String(row.model_id)}` : null,
+                subtitle: liveTurnSubtitle(row),
                 date: String(row.at ?? fname).slice(0, 10),
                 telling: String(row.telling ?? roomTelling),
                 source: `rooms/${roomName}/transcripts/${fname}`,
@@ -877,9 +882,30 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
   }
 }
 
+/**
+ * The index's shape. An index built by a runtime with another version (one that did not carry, say,
+ * the `ratified` flag of made works) is rebuilt before it is used.
+ */
+export const INDEX_SCHEMA_VERSION = 2
+
+function indexVersionOf(db: DatabaseSync): number {
+  try {
+    return Number((db.prepare('PRAGMA user_version').get() as { user_version?: number }).user_version ?? 0)
+  } catch {
+    return -1
+  }
+}
+
 export function ensureIndexed(recordDir = RECORD_DIR): DatabaseSync {
   const resolvedDir = path.resolve(recordDir)
   const p = dbPathFor(recordDir)
+  if (fs.existsSync(p) && !activeReindexDirs.has(resolvedDir)) {
+    const version = indexVersionOf(getSharedDb(recordDir))
+    if (version !== INDEX_SCHEMA_VERSION) {
+      console.warn(`[sol27-index] brain.db at ${p} has index version ${version}, not ${INDEX_SCHEMA_VERSION}; rebuilding`)
+      reindex(recordDir)
+    }
+  }
   if (!fs.existsSync(p)) {
     const prevFail = lastReindexFailure.get(resolvedDir)
     if (prevFail && Date.now() - prevFail.at < REINDEX_FAILURE_COOLDOWN_MS) {
@@ -916,6 +942,21 @@ export async function ensureIndexedSingleFlight(recordDir = RECORD_DIR): Promise
       inflightEnsureIndexed.delete(resolvedDir)
     }
   }
+}
+
+/**
+ * Recall subtitle for a transcript row: the model that spoke an agent turn, and, when the house
+ * swapped models in that turn, the model it took over from and why. Null for the person's lines.
+ */
+export function liveTurnSubtitle(row: Record<string, unknown>): string | null {
+  if (row.role !== 'assistant') return null
+  const spoke = row.modelId ?? row.model_id
+  if (typeof spoke !== 'string' || !spoke) return null
+  const swap = row.swap as Record<string, unknown> | null | undefined
+  if (swap && typeof swap === 'object' && typeof swap.asked === 'string') {
+    return `model ${spoke}, took over from ${swap.asked} (${String(swap.reason ?? 'provider_error')})`
+  }
+  return `model ${spoke}`
 }
 
 /** Incremental write into the live SQLite FTS5 cache so recall is never stale. */
@@ -1048,12 +1089,34 @@ export function scopedRecall(
   const hits: RecallHit[] = []
   const seen = new Set<string>()
 
+  // Read lazily, once per call: the source of truth for whether a work may be shown in public.
+  let workRows: Map<string, Record<string, unknown>> | null = null
+  const currentWorkRows = (): Map<string, Record<string, unknown>> => {
+    if (workRows) return workRows
+    workRows = new Map()
+    let rows: Array<Record<string, unknown>> = []
+    try {
+      rows = readJsonl<Record<string, unknown>>(path.join(recordDir, 'works', 'works.jsonl'))
+    } catch {
+      rows = [] // unreadable: no work is shown in public
+    }
+    for (const w of rows) if (w && typeof w === 'object' && w.id !== undefined) workRows.set(String(w.id), w)
+    return workRows
+  }
   const pushRow = (r: Record<string, unknown>, fullBody = false) => {
     const id = String(r.id)
     if (seen.has(id)) return
     seen.add(id)
     const rawBody = String(r.body ?? '')
     const meta = r.meta_json ? (JSON.parse(String(r.meta_json)) as Record<string, unknown>) : null
+    // A made work is not public until it is ratified, whatever its telling. The index's flag is not
+    // trusted alone: the work's current row in `works/works.jsonl` decides.
+    if (scope.visibility === 'public' && String(r.shelf) === 'works') {
+      if (isUnratifiedWork(meta)) return
+      const workId = typeof meta?.work_id === 'string' ? meta.work_id : id.replace(/^work:/, '')
+      const current = currentWorkRows().get(workId)
+      if (!current || isUnratifiedWork(current)) return
+    }
     const ftsSnip = typeof r.fts_snippet === 'string' && r.fts_snippet.trim() ? r.fts_snippet.trim() : null
     const safeFull = fullBody ? clipLargeFileExcerpt(rawBody) : null
     const snippet = safeFull

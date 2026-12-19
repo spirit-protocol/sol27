@@ -37,6 +37,8 @@
     "init-agent": "node runtime/scripts/init-agent.ts",
     "spirit-record": "node runtime/scripts/spirit-record.ts",
     "brain": "node runtime/src/brain-service.ts",
+    "rhythm": "node runtime/scripts/practice-rhythm.ts",
+    "work": "node runtime/scripts/work.ts",
     "chat": "node runtime/src/doors/cli.ts",
     "mcp:runtime": "node runtime/src/doors/mcp-server.ts",
     "test": "node --test test/*.test.mjs"

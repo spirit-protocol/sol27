@@ -7,22 +7,32 @@
  *   - `make_work`        (commit text/audio/dataset/specification/note/etc. work to works/new/ + works.jsonl)
  *   - `propose_page_edit`(append staged page edit proposal for steward review)
  *   - `appendTranscriptTurn`, `appendReceipt`, `gitCommitRecord`, `getGitHead`, `getGitCommitDiff`
+ *   - `commitRoomMemory`  (one end-of-turn commit of what a private room's turn wrote)
+ *   - `commitLeftoverRoomMemory` (once per record per process: commit what dead processes noted and never committed)
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
-import { gitCommitRecordAsync } from './git-queue.ts'
-import { indexItemIncremental, scopedRecall, type Shelf } from './index.ts'
+import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
+import { enqueueGitOp } from './git-queue.ts'
+import { indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
 import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
 import {
+  defaultGitAuthorForAgent,
   getGitCommitDiff as getGitCommitDiffIo,
   getGitHead as getGitHeadIo,
   gitCommitRecord as gitCommitRecordIo,
 } from './record-io.ts'
 import { normalizeWorkModality } from './relations.ts'
+import { isManifestTrackedPath, jsonTripsParaphraseCheck, sha256Hex, tripsParaphraseCheck, worksRowTripsParaphraseCheck } from './spirit-record.ts'
 import { logStamp } from './stamp.ts'
 import { TOOL_DEFINITIONS } from './tool-schemas.ts'
+import { afterWorkMade } from './work-ratification.ts'
 
 export { TOOL_DEFINITIONS }
 export const getGitHead = getGitHeadIo
@@ -45,13 +55,547 @@ export interface ToolOutcome {
 
 export function appendReceipt(
   recordDir: string,
-  entry: Record<string, unknown>
-): void {
+  entry: Record<string, unknown>,
+  /** When given, the receipt file is noted for this room's commit before the line is written. */
+  room?: string
+): string {
   const dir = path.join(recordDir, 'receipts')
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, `${todayIso()}.jsonl`)
+  if (room !== undefined) noteRoomWrite(recordDir, room, file)
   const stamped = { ...logStamp('tool'), ...entry }
-  fs.appendFileSync(file, `${JSON.stringify(stamped)}\n`, 'utf8')
+  appendJsonlLine(file, JSON.stringify(stamped))
+  return file
+}
+
+// ── Works made inside one watched call ──────────────────────────────────────────────────────────
+// The watcher travels with the async context of `fn`, so a turn running at the same time in another
+// request (another context) never reports its works to this watcher.
+const workWatch = new AsyncLocalStorage<(workId: string) => void>()
+
+/**
+ * Run `fn`, calling `onWork(workId)` each time `make_work` inside it (and only inside it) has written
+ * a work to disk. Used by the practice rhythm to tie a work to the attempt that made it.
+ */
+export function watchMadeWorks<T>(onWork: (workId: string) => void, fn: () => Promise<T>): Promise<T> {
+  return workWatch.run(onWork, fn)
+}
+
+// ── Per-room record writes awaiting the end-of-turn commit ──────────────────────────────────────
+// Keyed by resolved record dir + room, so a commit for one room never picks up another room's files.
+const pendingRoomWrites = new Map<string, Set<string>>()
+
+function roomWritesKey(recordDir: string, room: string): string {
+  return `${path.resolve(recordDir)}\u0000${room}`
+}
+
+// ── The write-ahead journal of those writes ─────────────────────────────────────────────────────
+// What this process has written to a record and not yet committed is also kept on disk, so a commit
+// that fails or a process that exits loses nothing: the next start commits exactly those paths
+// (`commitLeftoverRoomMemory`). One file per process under `.cache/` (outside the manifest), so a
+// process only ever rewrites its own file and never clears another process's not-yet-committed
+// entries, and appends need no lock. Line 1 names the owner; each further line is `{room, rel}`.
+export const MEMORY_JOURNAL_DIR = '.cache/pending-memory-writes'
+
+let journalToken = crypto.randomUUID()
+/** Per record: the `room\0rel` entries this process's journal file holds now. */
+const journaled = new Map<string, Set<string>>()
+/** Per record: paths taken by commits that are queued or running, by commit id. */
+const inCommit = new Map<string, Map<number, { room: string; paths: string[] }>>()
+let nextCommitId = 1
+const gitRecords = new Map<string, boolean>()
+
+function isGitRecord(recordDir: string): boolean {
+  const key = path.resolve(recordDir)
+  let yes = gitRecords.get(key)
+  if (yes === undefined) {
+    yes = fs.existsSync(path.join(recordDir, '.git'))
+    gitRecords.set(key, yes)
+  }
+  return yes
+}
+
+function journalPath(recordDir: string): string {
+  return path.join(recordDir, MEMORY_JOURNAL_DIR, `${process.pid}-${journalToken}.jsonl`)
+}
+
+function journalOwnerLine(): string {
+  return `${JSON.stringify({ owner: { pid: process.pid, host: os.hostname(), token: journalToken } })}\n`
+}
+
+function journalWarn(err: unknown): void {
+  const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
+  process.stderr.write(`[record] pending-write journal not updated: ${detail}\n`)
+}
+
+/** TEST-ONLY: runs before each write to this process's journal; throwing stands in for a failed write. */
+export const memoryJournalTestHooks: { beforeWrite?: (file: string) => void } = {}
+
+/** A journal file whose owner line cannot be read is left alone until it is older than this. */
+const JOURNAL_UNREADABLE_OWNER_GRACE_MS = 60_000
+
+/**
+ * Add `{room, rel}` to this process's journal. The file is created whole (owner line and first entry
+ * written to a temporary file, then linked into place), so a sweeper never sees a journal without its
+ * owner. Returns whether the entry is on disk.
+ */
+function journalAppend(recordDir: string, room: string, rel: string): boolean {
+  if (!isGitRecord(recordDir)) return true // nothing will ever commit it
+  const key = path.resolve(recordDir)
+  let held = journaled.get(key)
+  if (!held) {
+    held = new Set()
+    journaled.set(key, held)
+  }
+  const entry = `${room}\u0000${rel}`
+  if (held.has(entry)) return true
+  try {
+    const file = journalPath(recordDir)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const line = `${JSON.stringify({ room, rel })}\n`
+    memoryJournalTestHooks.beforeWrite?.(file)
+    if (fs.existsSync(file)) {
+      fs.appendFileSync(file, line, 'utf8')
+    } else {
+      const tmp = `${file}.new-${crypto.randomUUID().slice(0, 8)}`
+      try {
+        fs.writeFileSync(tmp, journalOwnerLine() + line, { encoding: 'utf8', flag: 'wx' })
+        fs.linkSync(tmp, file)
+      } finally {
+        fs.rmSync(tmp, { force: true })
+      }
+    }
+    held.add(entry)
+    return true
+  } catch (err) {
+    journalWarn(err)
+    return false
+  }
+}
+
+/** Rewrite this process's journal file for `recordDir` to what is still pending or being committed. */
+function journalRewrite(recordDir: string): void {
+  if (!isGitRecord(recordDir)) return
+  const key = path.resolve(recordDir)
+  const want = new Set<string>()
+  for (const [k, set] of pendingRoomWrites) {
+    const [dir, room] = k.split('\u0000')
+    if (dir === key) for (const rel of set) want.add(`${room}\u0000${rel}`)
+  }
+  for (const c of inCommit.get(key)?.values() ?? []) for (const rel of c.paths) want.add(`${c.room}\u0000${rel}`)
+  const file = journalPath(recordDir)
+  try {
+    if (want.size === 0) {
+      fs.rmSync(file, { force: true })
+    } else {
+      const tmp = `${file}.tmp`
+      const lines = [...want].sort().map((e) => {
+        const [room, rel] = e.split('\u0000')
+        return `${JSON.stringify({ room, rel })}\n`
+      })
+      fs.writeFileSync(tmp, journalOwnerLine() + lines.join(''), 'utf8')
+      fs.renameSync(tmp, file)
+    }
+    journaled.set(key, want)
+  } catch (err) {
+    journalWarn(err)
+  }
+}
+
+/** Note a pending write in memory and in the journal; returns whether the journal holds it. */
+function addPendingRoomWrite(recordDir: string, room: string, rel: string): boolean {
+  if (!isManifestTrackedPath(rel)) return true // never committed, so nothing to keep
+  const key = roomWritesKey(recordDir, room)
+  let set = pendingRoomWrites.get(key)
+  if (!set) {
+    set = new Set()
+    pendingRoomWrites.set(key, set)
+  }
+  set.add(rel)
+  return journalAppend(recordDir, room, rel)
+}
+
+/**
+ * Mark `absFile` (inside `recordDir`) as written for `room`, so the room's next `commitRoomMemory`
+ * carries it. Paths the format excludes from MANIFEST.json are ignored. Call it before writing the
+ * file where possible: the path is then in the on-disk journal even if the process dies mid-write
+ * (a commit skips a path that does not exist).
+ */
+export function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
+  const rel = path.relative(path.resolve(recordDir), path.resolve(absFile)).split(path.sep).join('/')
+  void addPendingRoomWrite(recordDir, room, rel)
+}
+
+/**
+ * TEST-ONLY: forget everything this process holds in memory about pending writes (as if it had died
+ * and a new process started on the same machine). Files on disk, journal files included, are left.
+ */
+export function simulateProcessRestartForTests(): void {
+  pendingRoomWrites.clear()
+  journaled.clear()
+  inCommit.clear()
+  gitRecords.clear()
+  leftoverSweptRecords.clear()
+  journalToken = crypto.randomUUID()
+}
+
+const execFileAsync = promisify(execFile)
+
+async function gitOut(
+  recordDir: string,
+  args: string[],
+  env?: Record<string, string>,
+  input?: Buffer,
+  maxBuffer = 16 * 1024 * 1024
+): Promise<string> {
+  const pending = execFileAsync('git', args, {
+    cwd: recordDir,
+    encoding: 'utf8',
+    maxBuffer,
+    env: env ? { ...process.env, ...env } : process.env,
+  })
+  pending.child.stdin?.end(input ?? undefined)
+  const { stdout } = await pending
+  return stdout.trim()
+}
+
+function authorEnv(recordDir: string): Record<string, string> {
+  const m = defaultGitAuthorForAgent(recordDir).match(/^(.*?)\s*<([^>]*)>\s*$/)
+  if (!m) return {}
+  const name = m[1] || 'agent'
+  // Committer too: a restored clone has no repository-local identity, and a commit must not depend on the machine's.
+  return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: m[2], GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: m[2] }
+}
+
+/**
+ * TEST-ONLY injection points for the memory commit. Unset in production. `afterSnapshot` runs after
+ * the files' bytes are read and stored as blobs; `beforeUpdateRef` runs just before HEAD moves.
+ */
+export const memoryCommitTestHooks: {
+  afterSnapshot?: (recordDir: string) => void | Promise<void>
+  beforeUpdateRef?: (recordDir: string) => void | Promise<void>
+  /** Runs just after HEAD moved, before the working tree is set; throwing here stands in for a crash. */
+  afterUpdateRef?: (recordDir: string) => void | Promise<void>
+  /** Output limit for reading HEAD's MANIFEST.json (to force a read failure). */
+  manifestMaxBuffer?: number
+  /** How long to wait for the cross-process commit lock. */
+  lockWaitMs?: number
+} = {}
+
+/** Output limit for reading a committed MANIFEST.json: room for a very large record. */
+const MANIFEST_READ_MAX_BUFFER = 512 * 1024 * 1024
+
+/**
+ * Runs inside the record's git queue. Reads each path's bytes once, stores them as blobs, and derives
+ * MANIFEST.json from HEAD's committed manifest plus the SHA-256 of exactly those bytes. The tree is
+ * built in a temporary index from HEAD (the real index and other staged files are never used), and
+ * HEAD moves by compare-and-swap. Only after HEAD has moved is the working-tree MANIFEST.json set to
+ * the committed one and the real index entries of these paths reset to the new commit.
+ *
+ * If the tree would not change (these bytes are already committed: a retry after a process died
+ * between moving HEAD and setting the working tree), nothing is committed, but the working tree is
+ * still set to HEAD's manifest and the index entries refreshed, so the record verifies again.
+ */
+async function commitMemorySnapshot(recordDir: string, paths: string[], subject: string): Promise<string | null> {
+  const head = await gitOut(recordDir, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  const entries: Array<{ rel: string; blob: string; bytes: Buffer }> = []
+  for (const rel of paths) {
+    const abs = path.join(recordDir, rel)
+    if (!fs.existsSync(abs) || !fs.lstatSync(abs).isFile()) continue
+    const bytes = fs.readFileSync(abs)
+    const blob = await gitOut(recordDir, ['hash-object', '-w', '--no-filters', '--stdin'], undefined, bytes)
+    entries.push({ rel, blob, bytes })
+  }
+  if (entries.length === 0) return null
+  await memoryCommitTestHooks.afterSnapshot?.(recordDir)
+
+  let manifestBytes: Buffer | null = null
+  // Presence is decided by listing that one path, which cannot be mistaken for a failed read. A
+  // record without a committed manifest commits the files alone; a manifest that is present but
+  // cannot be read or parsed fails the commit (the paths stay pending), never lands without it.
+  const hasManifest = (await gitOut(recordDir, ['ls-tree', '--name-only', head, '--', 'MANIFEST.json'])) === 'MANIFEST.json'
+  if (hasManifest) {
+    const prevManifest = await gitOut(
+      recordDir,
+      ['cat-file', 'blob', `${head}:MANIFEST.json`],
+      undefined,
+      undefined,
+      memoryCommitTestHooks.manifestMaxBuffer ?? MANIFEST_READ_MAX_BUFFER
+    )
+    const manifest = JSON.parse(prevManifest) as Record<string, unknown>
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('committed MANIFEST.json is not an object')
+    const files = (manifest.files && typeof manifest.files === 'object' ? manifest.files : {}) as Record<string, string>
+    for (const e of entries) files[e.rel] = sha256Hex(e.bytes)
+    manifest.files = files
+    const works = entries.find((e) => e.rel === 'works/works.jsonl')
+    if (works && manifest.counts && typeof manifest.counts === 'object') {
+      const counts = manifest.counts as Record<string, number>
+      const rows = works.bytes.toString('utf8').split(/\r?\n/).filter((l) => l.trim()).length
+      counts.works = Math.max(rows, Number(counts.verbatim_work_files) || 0)
+    }
+    manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+    const blob = await gitOut(recordDir, ['hash-object', '-w', '--no-filters', '--stdin'], undefined, manifestBytes)
+    entries.push({ rel: 'MANIFEST.json', blob, bytes: manifestBytes })
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'record-memory-index-'))
+  let commit: string
+  try {
+    const indexEnv = { GIT_INDEX_FILE: path.join(tmpDir, 'index') }
+    await gitOut(recordDir, ['read-tree', head], indexEnv)
+    await gitOut(
+      recordDir,
+      ['update-index', '--add', ...entries.flatMap((e) => ['--cacheinfo', `100644,${e.blob},${e.rel}`])],
+      indexEnv
+    )
+    const tree = await gitOut(recordDir, ['write-tree'], indexEnv)
+    if (tree === (await gitOut(recordDir, ['rev-parse', `${head}^{tree}`]))) {
+      // Same tree, so `manifestBytes` is HEAD's committed manifest byte for byte.
+      await settleWorkingTree(recordDir, head, entries, manifestBytes)
+      return null
+    }
+    commit = await gitOut(recordDir, ['commit-tree', tree, '-p', head, '-m', subject], authorEnv(recordDir))
+    await memoryCommitTestHooks.beforeUpdateRef?.(recordDir)
+    try {
+      await gitOut(recordDir, ['update-ref', '-m', `commit: ${subject}`, 'HEAD', commit, head])
+    } catch (err) {
+      // The compare-and-swap lost: HEAD moved under us (a commit made by hand). Say so, so the caller
+      // can rebuild the snapshot on the new HEAD.
+      const now = await gitOut(recordDir, ['rev-parse', '--verify', 'HEAD^{commit}']).catch(() => head)
+      if (now !== head) throw Object.assign(new Error('HEAD moved during the memory commit'), { headMoved: true })
+      throw err
+    }
+    await memoryCommitTestHooks.afterUpdateRef?.(recordDir)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+  await settleWorkingTree(recordDir, commit, entries, manifestBytes)
+  return commit.slice(0, 7)
+}
+
+/**
+ * After HEAD holds `commit`: set the working-tree MANIFEST.json to the committed one (whole, by a
+ * temporary file and a rename, so a reader never sees half of it) and reset the real index entries
+ * of these paths to `commit`.
+ */
+async function settleWorkingTree(
+  recordDir: string,
+  commit: string,
+  entries: Array<{ rel: string }>,
+  manifestBytes: Buffer | null
+): Promise<void> {
+  if (manifestBytes) {
+    const cacheDir = path.join(recordDir, '.cache')
+    fs.mkdirSync(cacheDir, { recursive: true })
+    const tmp = path.join(cacheDir, `MANIFEST.json.tmp-${process.pid}-${crypto.randomUUID().slice(0, 8)}`)
+    try {
+      fs.writeFileSync(tmp, manifestBytes)
+      fs.renameSync(tmp, path.join(recordDir, 'MANIFEST.json'))
+    } finally {
+      fs.rmSync(tmp, { force: true })
+    }
+  }
+  try {
+    await gitOut(recordDir, ['reset', '-q', commit, '--', ...entries.map((e) => e.rel)])
+  } catch {
+    // Index refresh only; the commit itself has landed.
+  }
+}
+
+/**
+ * Append one line to a JSON-lines file. If the file's last line has no newline (a hand edit, or a
+ * write cut short), a newline goes first, so the new line is never joined onto it.
+ */
+export function appendJsonlLine(file: string, line: string): void {
+  let lead = ''
+  try {
+    const fd = fs.openSync(file, 'r')
+    try {
+      const size = fs.fstatSync(fd).size
+      const last = Buffer.alloc(1)
+      if (size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a) lead = '\n'
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    // no file yet
+  }
+  fs.appendFileSync(file, `${lead}${line}\n`, 'utf8')
+}
+
+/** The works index lock (`works/works.jsonl` is appended to by `make_work` and rewritten by a ratification). */
+export const WORKS_INDEX_LOCK = '.cache/works-index.lock'
+/** How long a writer of the works index waits (synchronously) for another process's write. */
+const WORKS_INDEX_LOCK_WAIT_MS = 3_000
+
+/** TEST-ONLY: runs inside the works index lock, between the writer's read or first write and its last. */
+export const worksIndexTestHooks: { insideLock?: (who: string) => void; lockWaitMs?: number } = {}
+
+/** Take the works index lock with a short bounded synchronous wait, or null. */
+export function acquireWorksIndexLock(recordDir: string): HeldLock | null {
+  return acquireFileLockSync(path.join(recordDir, WORKS_INDEX_LOCK), worksIndexTestHooks.lockWaitMs ?? WORKS_INDEX_LOCK_WAIT_MS)
+}
+
+/** The cross-process memory commit lock, outside the manifest (`.cache/`). */
+export const MEMORY_COMMIT_LOCK = '.cache/memory-commit.lock'
+/** How long a memory commit waits for another process's commit to the same record. */
+const MEMORY_COMMIT_LOCK_WAIT_MS = 10_000
+/** Snapshots rebuilt on a new HEAD after a lost compare-and-swap, before the commit fails. */
+const MEMORY_COMMIT_SWAP_RETRIES = 3
+
+/**
+ * `commitMemorySnapshot` under the record's cross-process commit lock, held from reading HEAD to the
+ * final index refresh, so two processes (brain, rhythm command, chat, MCP door) never interleave a
+ * memory commit. If the lock cannot be had in time the commit fails (its paths stay pending). A lost
+ * compare-and-swap (a hand-made commit) rebuilds the snapshot on the new HEAD a few times.
+ */
+async function commitMemorySnapshotLocked(recordDir: string, paths: string[], subject: string): Promise<string | null> {
+  const lock = await acquireFileLock(
+    path.join(recordDir, MEMORY_COMMIT_LOCK),
+    memoryCommitTestHooks.lockWaitMs ?? MEMORY_COMMIT_LOCK_WAIT_MS
+  )
+  if (!lock) throw new Error('another process held the record\'s memory commit lock for too long')
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await commitMemorySnapshot(recordDir, paths, subject)
+      } catch (err) {
+        if ((err as { headMoved?: boolean }).headMoved && attempt < MEMORY_COMMIT_SWAP_RETRIES) continue
+        throw err
+      }
+    }
+  } finally {
+    lock.release()
+  }
+}
+
+/**
+ * Commit what turns in `room` wrote into the record (transcript lines, notes, made works, and the
+ * shared record files those tools appended to) as one commit, with a manifest that matches exactly
+ * the bytes in that commit (see `commitMemorySnapshot`). Fire-and-forget: never throws and never
+ * rejects. A failure is counted by the git queue (`gitQueueStats`), reported as one stderr line, and
+ * its paths are kept pending so the room's next commit carries them. A record directory that is not
+ * a Git repository is left exactly as before. The message holds only the room id and a fixed label.
+ */
+export function commitRoomMemory(
+  recordDir: string,
+  room: string,
+  label = 'private-room turn'
+): Promise<string | null> {
+  const key = roomWritesKey(recordDir, room)
+  const written = pendingRoomWrites.get(key)
+  pendingRoomWrites.delete(key)
+  if (!written || written.size === 0) return Promise.resolve(null)
+  if (!fs.existsSync(path.join(recordDir, '.git'))) return Promise.resolve(null)
+  const paths = [...written].sort()
+  // Until this commit settles its paths stay in the journal; afterwards only what is pending again.
+  const recordKey = path.resolve(recordDir)
+  const id = nextCommitId++
+  let mine = inCommit.get(recordKey)
+  if (!mine) {
+    mine = new Map()
+    inCommit.set(recordKey, mine)
+  }
+  mine.set(id, { room, paths })
+  const settle = () => {
+    inCommit.get(recordKey)?.delete(id)
+    journalRewrite(recordDir)
+  }
+  return enqueueGitOp(recordDir, () => commitMemorySnapshotLocked(recordDir, paths, `memory(${room}): ${label}`)).then(
+    (sha) => {
+      settle()
+      return sha
+    },
+    (err: unknown) => {
+      for (const rel of paths) void addPendingRoomWrite(recordDir, room, rel)
+      settle()
+      const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
+      process.stderr.write(`[record] memory commit failed for room "${room}": ${detail}\n`)
+      return null
+    }
+  )
+}
+
+const leftoverSweptRecords = new Set<string>()
+
+/** Whether a journal file's owner may still commit it itself (alive here, or on another host). */
+function journalOwnerIsLive(owner: { pid?: unknown; host?: unknown; token?: unknown } | null): boolean {
+  if (!owner || typeof owner.pid !== 'number') return false
+  if (owner.host !== os.hostname()) return true // cannot check another machine's processes
+  if (owner.pid === process.pid) return owner.token === journalToken // same pid, earlier life = dead
+  return pidAlive(owner.pid)
+}
+
+/**
+ * Once per record per process: commit exactly the paths that processes which have since died (or
+ * this process in an earlier life) wrote and noted in the journal but never committed, one commit
+ * per room, and nothing else: a file left in the record by hand is never picked up. Covers every
+ * path the runtime notes (rooms, works, the works index, receipts, `practice/`). A live process's
+ * journal is left to that process. A dead process's entries move into this process's own journal
+ * before its file is removed, and the file is removed only if every entry reached this process's
+ * journal, so a failed commit or a failed journal write here still loses nothing. A journal whose
+ * owner line cannot be read is left alone until it is a minute old (it may still be being written).
+ */
+export function commitLeftoverRoomMemory(recordDir: string): Promise<Array<string | null>> {
+  const key = path.resolve(recordDir)
+  if (leftoverSweptRecords.has(key)) return Promise.resolve([])
+  leftoverSweptRecords.add(key)
+  if (!isGitRecord(recordDir)) return Promise.resolve([])
+  const dir = path.join(recordDir, MEMORY_JOURNAL_DIR)
+  const rooms = new Set<string>()
+  try {
+    const own = path.basename(journalPath(recordDir))
+    const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl') && n !== own).sort() : []
+    for (const name of names) {
+      const file = path.join(dir, name)
+      let lines: string[]
+      let mtimeMs: number
+      try {
+        mtimeMs = fs.statSync(file).mtimeMs
+        lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim())
+      } catch {
+        continue // removed by another sweeper
+      }
+      let owner: { pid?: unknown; host?: unknown; token?: unknown } | null = null
+      try {
+        owner = (JSON.parse(lines[0] ?? '') as { owner?: typeof owner }).owner ?? null
+      } catch {
+        owner = null
+      }
+      if (!owner || typeof owner.pid !== 'number') {
+        if (Date.now() - mtimeMs <= JOURNAL_UNREADABLE_OWNER_GRACE_MS) continue
+      } else if (journalOwnerIsLive(owner)) {
+        continue
+      }
+      // Read again now that the owner is known to be gone: it may have added entries between the
+      // first read and its death, and a dead process adds no more.
+      try {
+        lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim())
+      } catch {
+        continue // removed by another sweeper
+      }
+      let allKept = true
+      for (const line of lines.slice(1)) {
+        let row: { room?: unknown; rel?: unknown }
+        try {
+          row = JSON.parse(line) as typeof row
+        } catch {
+          continue // a torn last line: its file was never written either
+        }
+        const room = typeof row.room === 'string' ? row.room : ''
+        const rel = typeof row.rel === 'string' ? row.rel : ''
+        if (!/^[A-Za-z0-9._-]+$/.test(room) || !rel || rel.startsWith('/') || rel.split('/').includes('..')) continue
+        if (!addPendingRoomWrite(recordDir, room, rel)) allKept = false
+        rooms.add(room)
+      }
+      // Removed only once every entry is in this process's journal; otherwise a later start retries.
+      if (allKept) fs.rmSync(file, { force: true })
+    }
+  } catch (err) {
+    const detail = (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 200)
+    process.stderr.write(`[record] leftover memory check failed: ${detail}\n`)
+  }
+  return Promise.all([...rooms].sort().map((room) => commitRoomMemory(recordDir, room, 'leftovers from an unclean stop')))
 }
 
 export function appendTranscriptTurn(opts: {
@@ -60,8 +604,15 @@ export function appendTranscriptTurn(opts: {
   scope: ScopeToken
   role: 'user' | 'assistant'
   text: string
+  /**
+   * The turn ended with nothing sent: the row is a silence (`silent: true`, `text: null`), `text` is
+   * ignored, and nothing is indexed for recall.
+   */
+  silent?: boolean
   speaker?: string | null
   modelId?: string
+  /** The house swapped models inside this turn: which was asked, which spoke, and a reason class. */
+  swap?: { asked: string; spoke: string; reason: string } | null
 }): { file: string } {
   const dir = path.join(opts.recordDir, 'rooms', opts.room, 'transcripts')
   fs.mkdirSync(dir, { recursive: true })
@@ -74,9 +625,13 @@ export function appendTranscriptTurn(opts: {
     room: opts.room,
     telling: opts.scope.defaultWriteTelling,
     modelId: opts.modelId ?? null,
-    text: opts.text,
+    ...(opts.swap ? { swap: { asked: opts.swap.asked, spoke: opts.swap.spoke, reason: opts.swap.reason } } : {}),
+    ...(opts.silent ? { silent: true, text: null } : { text: opts.text }),
   }
-  fs.appendFileSync(file, `${JSON.stringify(row)}\n`, 'utf8')
+  noteRoomWrite(opts.recordDir, opts.room, file)
+  appendJsonlLine(file, JSON.stringify(row))
+  // A silence holds no words, so there is nothing to recall.
+  if (opts.silent) return { file }
   try {
     indexItemIncremental(
       {
@@ -84,7 +639,7 @@ export function appendTranscriptTurn(opts: {
         shelf: 'rooms',
         kind: 'live_turn',
         title: `${opts.room} (${day})`,
-        subtitle: null,
+        subtitle: liveTurnSubtitle(row),
         date: day,
         telling: opts.scope.defaultWriteTelling,
         source: `rooms/${opts.room}/transcripts/${day}.jsonl`,
@@ -149,7 +704,8 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
     written_by: 'self',
     text,
   }
-  fs.appendFileSync(noteFile, `${JSON.stringify(row)}\n`, 'utf8')
+  noteRoomWrite(ctx.recordDir, ctx.room, noteFile)
+  appendJsonlLine(noteFile, JSON.stringify(row))
   try {
     indexItemIncremental(
       {
@@ -168,7 +724,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
   } catch {
     // Non-fatal
   }
-  appendReceipt(ctx.recordDir, { tool: 'remember', room: ctx.room, id, telling })
+  appendReceipt(ctx.recordDir, { tool: 'remember', room: ctx.room, id, telling }, ctx.room)
   return { ok: true, summary: `Saved note ${id} (telling: ${telling}).`, data: { id, telling } }
 }
 
@@ -194,7 +750,6 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'work'
   const workId = `${agent.agentId}-${day}-${slug}-${crypto.randomUUID().slice(0, 6)}`
   const newDir = path.join(ctx.recordDir, 'works', 'new')
-  fs.mkdirSync(newDir, { recursive: true })
   const workRecord = {
     id: workId,
     title,
@@ -207,16 +762,44 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
     text,
     createdAt: utcNow(),
   }
-  fs.writeFileSync(path.join(newDir, `${workId}.json`), `${JSON.stringify(workRecord, null, 2)}\n`, 'utf8')
-  fs.appendFileSync(path.join(ctx.recordDir, 'works', 'works.jsonl'), `${JSON.stringify(workRecord)}\n`, 'utf8')
-  appendReceipt(ctx.recordDir, { tool: 'make_work', room: ctx.room, workId, modality, telling })
-  void gitCommitRecordAsync(
-    ctx.recordDir,
-    ['works/works.jsonl', `works/new/${workId}.json`],
-    `work(${modality}): ${title.slice(0, 60)}`
-  ).catch(() => {
-    // Non-git temp record is fine
-  })
+  const workFile = path.join(newDir, `${workId}.json`)
+  const worksIndex = path.join(ctx.recordDir, 'works', 'works.jsonl')
+  const stored = `${JSON.stringify(workRecord, null, 2)}\n`
+  // The record's own check refuses third-person summaries in a work file (scanned as written) and in
+  // the index row's title (read decoded); such a work would make every clone fail to verify, so it
+  // is refused before anything is written.
+  if (tripsParaphraseCheck(stored) || worksRowTripsParaphraseCheck(workRecord)) {
+    return {
+      ok: false,
+      summary: 'make_work refused: the title or text uses a third-person phrase the record does not accept (such as "the author"). Reword it and try again.',
+    }
+  }
+  // The works index is also rewritten whole by a ratification (another process, perhaps): append
+  // only under its lock, so neither write loses the other's row.
+  const indexLock = acquireWorksIndexLock(ctx.recordDir)
+  if (!indexLock) {
+    return { ok: false, summary: 'make_work could not write just now: the works index is busy. Nothing was written; try again.' }
+  }
+  try {
+    // Committed with the rest of the turn by `commitRoomMemory` (one commit per turn).
+    noteRoomWrite(ctx.recordDir, ctx.room, workFile)
+    noteRoomWrite(ctx.recordDir, ctx.room, worksIndex)
+    fs.mkdirSync(newDir, { recursive: true })
+    fs.writeFileSync(workFile, stored, 'utf8')
+    worksIndexTestHooks.insideLock?.('make_work')
+    appendJsonlLine(worksIndex, JSON.stringify(workRecord))
+  } finally {
+    indexLock.release()
+  }
+  try {
+    workWatch.getStore()?.(workId)
+  } catch {
+    // A watcher's failure never fails the tool.
+  }
+  appendReceipt(ctx.recordDir, { tool: 'make_work', room: ctx.room, workId, modality, telling }, ctx.room)
+  // Made works stay out of public surfaces until ratified; a second reader, if the record names one,
+  // runs in the background.
+  afterWorkMade(ctx.recordDir, workId)
   return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).`, data: { workId, modality, telling } }
 }
 
@@ -232,15 +815,22 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
     return { ok: true, summary: '[trial] page edit proposal dry-run accepted', data: { trial: true } }
   }
   const dir = path.join(ctx.recordDir, 'self')
-  fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, 'page-proposals.jsonl')
   const id = `prop-${todayIso()}-${crypto.randomUUID().slice(0, 8)}`
-  fs.appendFileSync(
-    file,
-    `${JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })}\n`,
-    'utf8'
-  )
-  appendReceipt(ctx.recordDir, { tool: 'propose_page_edit', room: ctx.room, id })
+  const line = JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })
+  // `self/` is scanned by the record's own check, which refuses third-person summaries; such a line
+  // would make every clone fail to verify, so it is refused before anything is written (its decoded
+  // fields too, as a reader of the proposal sees them).
+  if (jsonTripsParaphraseCheck(line, { summary, rationale, proposal })) {
+    return {
+      ok: false,
+      summary: 'propose_page_edit refused: the proposal uses a third-person phrase the record does not accept (such as "the author"). Reword it and try again.',
+    }
+  }
+  fs.mkdirSync(dir, { recursive: true })
+  noteRoomWrite(ctx.recordDir, ctx.room, file)
+  appendJsonlLine(file, line)
+  appendReceipt(ctx.recordDir, { tool: 'propose_page_edit', room: ctx.room, id }, ctx.room)
   return { ok: true, summary: `Logged page edit proposal ${id} for steward ratification.`, data: { id } }
 }
 

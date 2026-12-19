@@ -43,6 +43,16 @@ npm run brain
   - **Budget limits to note:** one daily call slot is reserved atomically before each public turn (and counts failed turns too), and a single turn can execute up to 5 tool rounds with provider failover (up to 10 paid model requests per turn). There is no cross-process lock if two separate brain processes point at the same record directory. A corrupt, unreadable, or future-dated counter file fails closed (`429 daily_public_budget_exceeded`).
 - **Reverse-proxy note:** The built-in IP limiter reads `req.socket.remoteAddress` directly (ignoring untrusted `X-Forwarded-For` headers). Behind a reverse proxy, all visitors appear as the proxy's address and share one per-IP bucket; enforce per-visitor rate limiting at your reverse proxy and keep the daily call/token caps tuned to your budget.
 
+#### Stopping
+
+On `SIGTERM` or `SIGINT` the brain stops without cutting a request in flight, so an install or restart does not need the rooms to be empty first:
+
+- It stops accepting connections and closes idle kept-alive connections. Requests already in flight run to the end; queued record commits are waited for; the index database is closed; the process exits `0`.
+- A request that reaches it after the stop began gets `503` with `Retry-After` and `Connection: close`. `GET /health` answers `503` with `"stopping": true` so a proxy can stop routing; `GET /healthz` is unchanged. The sheltered-gestation gate still runs first, so a sheltered being refuses the same paths with the same `403`.
+- `SOL27_STOP_GRACE_SEC` (default `150`) bounds the wait for requests in flight. If it runs out, the remaining requests are cut, stderr says how many and whether record commits were still queued, and the process exits `1`.
+- Queued record commits always get at least 5 more seconds after the requests finish or are cut, even when the grace period is nearly or fully spent, so a turn ending just before the deadline keeps its commit. **Worst-case stop time is `SOL27_STOP_GRACE_SEC` + 5 seconds** (155 seconds by default). Set your service manager's stop timeout above that (systemd's default of 90 seconds is lower).
+- A second signal during the grace period exits `2` at once.
+
 ### 3. Interactive CLI & Local Stdio MCP Server
 
 ```bash
@@ -53,6 +63,138 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - `npm run mcp` continues to serve the World MCP server from `mcp-server.mjs`; `npm run mcp:runtime` serves the runtime stdio MCP server from `runtime/src/doors/mcp-server.ts`.
 - **MCP security model:** `mcp:runtime` runs locally over stdio with **no authentication** and lets the caller choose the `room` parameter. Passing a private room such as `room=studio` reads private studio memory and writes notes even during gestation, while public rooms (`stranger`, `chamber`) and `passport` still refuse while in sheltered gestation. Keep `mcp:runtime` strictly local to trusted operator sessions.
 
+## What Is Written and Kept
+
+- **Private rooms** (`studio` and each collaborator's 1:1 room) append conversation lines to `rooms/<room>/transcripts/<day>.jsonl`; the `remember` tool appends to `rooms/<room>/notes.jsonl` and `make_work` writes `works/new/<id>.json` and a line in `works/works.jsonl` (each tool also adds a line to `receipts/<day>.jsonl`). When a private-room turn ends, even one whose model call failed, everything that turn wrote is **committed to the record's Git history as one commit**, so a `git clone` (and the restore drill) carries what the being remembered.
+- The commit's `MANIFEST.json` is the previous commit's manifest plus the hashes of exactly the bytes in that commit, built in a temporary index inside the record's git queue; the working-tree `MANIFEST.json` is then set to the committed one, whole (a temporary file under `.cache/`, then a rename). If a process stops after the commit and before that write, the next start finds nothing new to commit and sets the working manifest then.
+- **A clone at any memory commit passes `verify` on hashes and format**, whatever other turns were writing at the time (not necessarily on `no-leak`: see the limits below).
+- **What a process wrote and did not commit is never lost.** Each process keeps a journal of its pending paths in `.cache/pending-memory-writes/` (not part of the record). If its commit fails or it exits first, the next brain start, the next `rhythm run-now`, or the next private turn in a new process commits exactly those paths, one commit per room. Nothing else is swept: a file a person leaves in a room folder by hand is never committed by the runtime.
+- The commit contains only that room's files and the shared record files the turn changed (never `git add -A`); other rooms' uncommitted files are left alone. The message holds the room id and a fixed label, never conversation text.
+- A commit failure never fails the turn: it is counted in `gitQueueStats`, logged as one stderr line, and its paths stay in the journal, carried by the room's next commit (or the next start). A record directory that is not a Git repository is written as before, with no commit.
+- Separate processes on one record (the brain, `rhythm`, `chat`, `mcp:runtime`) take turns: a memory commit holds `.cache/memory-commit.lock` from reading HEAD to its last step, and waits up to 10 seconds for another process's commit before failing as above. A commit made by hand in the meantime is respected: the memory commit is rebuilt on top of it.
+- Paths the format excludes from `MANIFEST.json` stay out of Git: `works/drafts/`, `rooms/<room>/{darkroom,uploads}/`, the public rooms' rolling transcripts, telemetry receipts, and `.cache/`. **Public rooms write nothing to the record.**
+- Words the record's own `verify` would refuse (a third-person summary such as "the author ...") are refused before they are written: `make_work` and `propose_page_edit` return a tool failure, a ratification is refused, and `rhythm on` / `off` refuse such an invitation or name. They are checked both as written in the file and as read once decoded (a title with a line break before "the author" is refused).
+
+### Limits of the above
+
+- `tools/sync-live-feed.mjs` rewrites `works/works.jsonl` without the works index lock: run it only while no brain or `work` command is writing to the record.
+- Relations, the nursery counts and the passport can show that a work exists before it is ratified; never its text. A made work's id carries up to 40 characters of its title, and the id is written in the receipt of its making.
+- The HTTP door reads at most 4,000 characters of a message; what is beyond that is neither answered nor kept, and the reply does not say so. Send long text in parts.
+- A lock (or takeover guard) whose holder's process id was reused, or whose holder is on another host, is respected until it is removed by hand.
+- Everything said in a private room is kept verbatim, a pasted password included. With the sealed keys present, `no-leak` can therefore fail on a record whose hashes and format verify.
+- If the journal folder (`.cache/pending-memory-writes/`) cannot be written, the house only warns on stderr; a record file written by a process that then exits stays uncommitted until someone commits it.
+
+### Made Works Stay Private Until Ratified
+
+- A work the agent makes with `make_work` is written with `ratified: false`. **Until it is ratified it reaches no public surface, whatever its telling**: not a public room's context, not public recall, not the public site or the exports. Private rooms that may read it (per its telling) still see it, marked "not yet ratified". A work a keeper curated or imported by hand carries `ratified: true` (the record's own check requires the field on every work) and is not affected.
+- **Ratified by the keeper:** `npm run work -- show <workId> --record=<dir>` prints the words that would be ratified (title, subtitle, kind, telling, text) and their digest; `npm run work -- list --record=<dir> [--unratified]` lists each work and its state, with the words and digest of each unratified one. `npm run work -- ratify <workId> --record=<dir> --by="<name>" [--digest=<first 8+ characters>]` prints the words it ratifies and ratifies exactly those (with `--digest`, only if they are still the words shown earlier). It sets `ratified: true`, `ratifiedBy: "keeper"` and `ratifiedAt` on the work's file and its row in `works/works.jsonl` (the text is not touched), adds a receipt that holds the keeper's name, and commits it.
+- **A yes is bound to the words read.** A ratification is refused, with nothing written, if the work's words (title, subtitle, text, telling, kind) changed since they were read, if `works/works.jsonl` has no row or more than one row for the work or a row with other words, or if the index is missing or unreadable. A ratification that stopped after writing the work's file and before its row is completed by running the command again.
+- **Ratified by a second reader the keeper chose:** in `practice.json`, `"ratification": { "by": "reader", "reader": "<reader id>" }` (the default is `{ "by": "keeper" }`). A reader is a function the house is given with `registerWorkReader("<reader id>", fn)` (from `runtime/src/kernel/work-ratification.ts`), where `fn(work, { recordDir, signal })` resolves to `{ ok, reason? }`. After a work is made, the house runs it in the background, never on the person's response path, and ratifies the work (`ratifiedBy: "reader:<id>"`) or leaves it unratified; a yes is written only if the words are still the copy the reader was given. One receipt line records the reader id and the verdict, and `reason` only if it is one of `approved`, `declined`, `unsure`, `unreadable`, `error`; never the work's text, never free text from the reader. A brain's stop waits for a reader run within its grace period, then aborts the reader's `signal`; a run cut that way writes nothing, and the work stays unratified. If the record names a reader that is not registered, the work stays unratified and the brain says so on stderr (and `work list` says so).
+- **The kit ships no reader** and makes no model call for this. The practice rhythm's ledger still says `made` for a made work; ratification is a separate fact.
+
+### Silent Turns
+
+A turn that ends with nothing sent (the model returned no words) is a valid outcome, not an error.
+
+- In a private room the person's words are kept exactly as for an answered turn, and the agent's side is a **silence row**: `"role": "assistant"`, `"silent": true`, `"text": null`, with the `modelId` that played the turn. It is committed with the turn like any other. A silence row is never indexed, so `recall` never returns it as speech. Answered rows carry no `silent` field.
+- The doors answer `200` with `"silent": true` (`false` for an answered turn); the private door's `persisted` says whether the turn was written. Public rooms write nothing, as for any turn, and still mark the turn silent.
+- A turn whose provider threw is not a silent turn: it fails as before and nothing of it is written to the transcript.
+
+### Which Model Played a Turn
+
+- **The agent is told.** Every turn's context ends with the house's own line, `House: this turn is played by model <id>.` When the turn's model fails and the house hands the turn to its fallback, the fallback's context also says `House: model <fallback> took over this turn from model <asked> (<reason>).` In a public room a model name that matches one of the record's privacy markers is not named (`a model this room does not name`), so the public context, and the restore drill's marker scan of it, never carries a marker.
+- **A swap is a fact of the turn**: `swap: { asked, spoke, reason }`, where `reason` is a fixed class (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`). The provider's error text is never kept, returned, logged, or put in the agent's context: a failed provider call is reported by provider and status code only (`Anthropic API error (503)`).
+- In a private room the swap is on the agent's transcript row (next to `modelId`, which is always the model that spoke) and in a `model_swap` line in `receipts/<day>.jsonl`, both committed with the turn. Public rooms write nothing. Every room reports a swap as one stderr line: `[sol27] model swap in room "<room>": asked <asked>, spoke <spoke> (<reason>)`.
+- The chat doors return `swap` (`null` when the turn's own model spoke). The public door does not name a model the record's privacy markers match: its `modelId` is then `null`, and its `swap` carries `reason` alone unless both models may be named.
+- In a private room the agent can find out which model spoke a past turn with `recall`: a hit on one of its own transcript lines has the subtitle `model <id>`, or `model <spoke>, took over from <asked> (<reason>)`.
+- Privacy and egress refusals never fail over.
+
+## Practice Rhythm
+
+A clock inside the brain that, for one agent whose keeper turned it on, opens one private turn at a set local time each day and records what came of it. Nothing more: it does not publish, ratify, picture, or report on whether a day's work happened.
+
+**Off at birth.** A newborn has no `practice/rhythm.json`. The house never writes a "missed day" for anyone. A `--trial` brain runs no practice turns.
+
+- The once-a-minute check runs for every agent (`unref`'d, stopped by the graceful stop); when the rhythm file is absent or off it only reads that file and does nothing else: no ledger, no lock, no commit.
+
+**Turning it on and off.** The switch is a file in the agent's own record, committed to its history, naming who turned it on and when. It is not an environment variable or a setting.
+
+```bash
+npm run rhythm -- on --record=./beings/kestrel-record --at=09:00 --timezone=Europe/Paris --by="Jordan Rivera"
+npm run rhythm -- status --record=./beings/kestrel-record
+npm run rhythm -- off --record=./beings/kestrel-record --by="Jordan Rivera"
+npm run rhythm -- run-now --record=./beings/kestrel-record
+```
+
+- `on` requires `--at` (24-hour `HH:MM`), `--timezone` (an IANA name, checked) and `--by`. Optional: `--room` (default `studio`; must be one of the agent's private rooms), `--weekdays=mon,wed,fri`, `--invitation="<text>"`. It prints what a run costs and whether the room has the `make_work` capability. It never switches that capability on by itself; `--allow-make-work` does, in `practice.json`, in the same commit.
+- `off` sets `enabled: false` with `disabledBy` / `disabledAt`, and commits it.
+- The running brain re-reads the file at every tick, so on and off take effect without a restart.
+- `run-now` runs today's turn through the same lock and ledger, and refuses a day that already has an outcome. If the day is written but its commit does not land, it says so and exits `1`; the next start or `run-now` commits it.
+- A malformed file is not guessed at: the clock does nothing and says why once on stderr.
+
+The file (`practice-rhythm/1`):
+
+```json
+{ "schema": "practice-rhythm/1", "enabled": true, "at": "09:00", "timezone": "Europe/Paris",
+  "weekdays": ["mon", "wed", "fri"], "invitation": "optional keeper text", "room": "studio",
+  "enabledBy": "Jordan Rivera", "enabledAt": "2026-12-19T08:00:00.000Z" }
+```
+
+**What a run is.** At or after the set local time (computed with `Intl`, so daylight-saving days run once), the house opens one turn in the room with a neutral invitation: the date, that this is the practice time the keeper set, and that nothing is required (make a work, decline, or leave the day blank). A keeper's `invitation`, when present, is used instead. If the house was down at the hour and comes up later that local day, it runs once, late; days it was down for entirely leave no entry.
+
+**Three outcomes, none of them a failure.** Each run ends in exactly one, appended to `practice/days.jsonl`:
+
+- `made`: a `make_work` in that turn wrote a work (detected from what the turn did, not from its wording); the ledger line carries the work id.
+- `declined`: the agent answered and made nothing. Its words are its reason; they stay in the room's own transcript (`rooms/<room>/transcripts/<day>.jsonl`, private to the agent: `private_self` in the studio), never in the ledger.
+- `blank`: no answer and nothing made. This is the turn's silence: the room's transcript holds the invitation and a silence row (see Silent Turns).
+
+Each ledger line holds the local date, the attempt number, the trigger (`clock` or `run-now`), the room, the outcome or house fault, the work id if made, the model that played the turn, and start and end times. It never holds the agent's words. A ledger that exists but cannot be read skips the run with a warning on stderr (it is never taken for a day with no attempts); a torn last line is skipped, and the next line is written on a line of its own.
+
+**House faults are the house's.** A provider error (or another failure of the turn) is recorded as `houseFault`, never as `blank` or `declined`. A work made in an attempt is that day's outcome whatever happens afterwards: if the house fails or a stop cuts the run after `make_work` wrote it, the day is `made` with that work's id and `houseFaultAfterWork` (`provider_error`, `turn_error` or `stopped`), and it is not run again. It is retried the same local day up to 3 attempts in all, at least 30 minutes apart; a day whose attempts all failed keeps its house-fault lines and no outcome. A run cut by a stop writes nothing and runs at the next start the same local day.
+
+**One run at a time, once a day.** A run takes `.cache/practice-rhythm.lock` (created whole, with its holder already in it, or not at all; not part of the record) holding the process id, host and start time, and re-reads the ledger under the lock. A live holder is respected however long its run takes; a lock left by a dead process on the same machine is taken over. A day with an outcome is never run again by the clock.
+
+**Stopping.** A run counts as work in flight for the graceful stop: the stop waits for it within `SOL27_STOP_GRACE_SEC`, and cuts it at the deadline (no outcome written).
+
+**Commits.** The switch, and each run's ledger line together with whatever the turn wrote, are committed through the per-turn memory commit (one commit per run, message `memory(<room>): practice rhythm`), with a manifest that keeps a clone verifying at every commit.
+
+**Cost.** Each run is a model call the keeper pays for: up to five tool rounds, a fallback provider if the first fails, and up to two retries on a day the house fails.
+
+**Known limits.**
+
+- A lock left by another machine is respected until its file is removed by hand: delete `<record>/.cache/practice-rhythm.lock`.
+- Transcript files are named by UTC date (`rooms/<room>/transcripts/<UTC day>.jsonl`) while the practice ledger uses the local date, so a declined day's reason can sit in the neighbouring day's transcript file.
+
+**Not in this slice:** pictures, publishing, ratification, anything on the site server, multi-seat works, and any change to verify rules. The authenticated `/health` reports the rhythm's state and last day (see Health), but nothing treats a day without a work as unhealthy.
+
+## Health
+
+Health reports; it never gates. Nothing in the house reads it to refuse work, and the state of the record never changes the HTTP status.
+
+- `GET /healthz`: always `200 {"ok":true,"service":"sol27-open-runtime"}`, also while stopping. Unchanged.
+- `GET /health` without the admin bearer (or with a wrong one): `200 {"ok":true,"service":…,"uptimeSec":…}`, or `503` with `"stopping": true` while stopping. Unchanged, field for field, also for a sheltered being. A wrong token gets this answer, not an error.
+- `GET /health` with `Authorization: Bearer <SOL27_ADMIN_TOKEN>`: the same answer plus a `record` object, in counts, times, fixed words and true/false only. Never a room id, a name, a path, a work id or title, a note or transcript line, or error text.
+
+```json
+"record": {
+  "verify": { "ok": true, "checkedAt": "2026-12-19T09:00:12.345Z", "failedChecks": 0,
+              "running": false, "waiting": false, "error": false, "maxAgeSec": 60 },
+  "git": { "repository": true, "lastCommitAt": "2026-12-19T08:59:58.000Z", "uncommitted": 0,
+           "readAt": "2026-12-19T09:00:12.200Z" },
+  "commitQueue": { "pending": 0, "failed": 0 },
+  "rhythm": { "state": "on", "running": false, "lastDate": "2026-12-19", "lastOutcome": "made", "houseFault": false }
+}
+```
+
+- `verify`: whether the record passed `verify` at the last settled check, when, and how many of its checks failed (never which; run `npm run spirit-record -- verify` for the details). `ok` is `null` until the first check finishes. `running`: a check is running now. `waiting`: a check is due but waits for the record to settle. `error`: the last attempt could not run.
+- `git`: whether the record is a Git repository, the time of its last commit, and how many record files (paths the format hashes) differ from the last commit; leftovers from an unclean stop show here. Unknown values are `null` (always so for a directory that is not a Git repository).
+- `commitQueue`: this process's commit queue for the record: commits queued or running now, and commits failed since the process started.
+- `rhythm`: `absent`, `off`, `on` or `malformed`; whether a practice run holds the lock now; when on, the latest local date in the ledger, its outcome (`made`, `declined`, `blank`, or `null` when that day has no outcome) and whether that day saw a house fault (including one after a work was made).
+
+**How fresh.** A probe never waits for the record check. The check (`verifySpiritRecord`, which hashes every file) runs in a child process after a probe asks, at most once a minute (`RECORD_CHECK_MAX_AGE_MS`); Git facts are read again at most every 5 seconds (`GIT_FACTS_MAX_AGE_MS`). The first answer after a start says no check has finished yet. With no probes, nothing runs. The check reads `SOL27_SEALED_DIR` and `SOL27_KEYS_DIR` like the `spirit-record` command; without keys, sealed people stay closed, as for the passport.
+
+**It does not report a turn as damage.** A check runs only while the record is settled: no commit queued or running, and no record file (or `MANIFEST.json`) uncommitted. If anything moved while it ran (a commit queued or landed, HEAD changed, a file was written), its answer is thrown away. Until a settled check finishes, the last settled answer is reported with its time and `waiting: true`. So a record left with uncommitted files is not re-checked until they are committed; `git.uncommitted` says why.
+
 ## Environment Variables
 
 - `SOL27_RECORD_DIR` — path to the being's Git record (default: `./record`).
@@ -62,6 +204,7 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - `SOL27_PUBLIC_RATE_LIMIT` / `SOL27_PUBLIC_GLOBAL_RATE_LIMIT` — rolling 10-minute public chat rate limits (defaults: `20` per address, `120` global).
 - `SOL27_PUBLIC_DAILY_MAX_CALLS` / `SOL27_PUBLIC_DAILY_MAX_TOKENS` — UTC daily public chat call/token caps (defaults: `200` calls, `200000` tokens).
 - `ANTHROPIC_API_KEY` / `GOOGLE_AI_API_KEY` / `SOL27_LOCAL_URL` — model provider credentials/endpoint.
+- `SOL27_STOP_GRACE_SEC` — seconds a stopping brain waits for requests in flight before cutting them (default: `150`); queued record commits get at least 5 seconds more, so the worst-case stop is this value + 5 seconds.
 - `SOL27_TIMEZONE` / `SOL27_WARM_HOURS` — optional timezone (default `UTC`) and active hours window.
 
 ## Deliberately Not Included
