@@ -639,7 +639,7 @@ async function installLocked(
 
   if (deps.restart === null) {
     appendHouseLog(dir, { event: 'installed_unchecked', from, to: commit, by, checks })
-    out('Not restarted (--no-restart). The keeper must restart the brain now. With no service manager, stop the old one and run:')
+    out('Not restarted (--no-restart). The keeper must restart the brain now. With no service manager, stop the old one if one is running, then run:')
     out(`  ${brainStartCommand(dir)}`)
     out('Then, from a checkout of the kit:')
     out(`  npm run house -- check --house=${dir}`)
@@ -789,7 +789,7 @@ export async function rollbackRelease(houseDir: string, opts: { by: string }, de
     pointLink(dir, CURRENT_LINK, prev)
     if (deps.restart === null) {
       appendHouseLog(dir, { event: 'rolled_back_unchecked', from: cur, to: prev, by })
-      out('Not restarted (--no-restart). The keeper must restart the brain now. With no service manager, stop the old one and run:')
+      out('Not restarted (--no-restart). The keeper must restart the brain now. With no service manager, stop the old one if one is running, then run:')
       out(`  ${brainStartCommand(dir)}`)
       out('Then, from a checkout of the kit:')
       out(`  npm run house -- check --house=${dir}`)
