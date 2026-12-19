@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+/**
+ * House CLI (`npm run house -- <command> --house=<dir>`).
+ *
+ *   init    [--record=<path>]           lay out a new house (never creates a record)
+ *   set     <field> <value> --by=<name>  change one host fact in house.json (--unset removes one)
+ *   status                              layout, code links, host facts, secret NAMES, missing secrets
+ *   unit                                print a systemd service file; installs nothing
+ *
+ * Secrets are never printed. `secrets.env` is written by the keeper by hand.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import {
+  CURRENT_LINK,
+  HOST_FACTS,
+  HOUSE_ENV,
+  HOUSE_FILE,
+  HouseError,
+  houseDirFromArgs,
+  initHouse,
+  INSTALL_LOG_FILE,
+  missingSecrets,
+  PREVIOUS_LINK,
+  readHouse,
+  readSecrets,
+  RELEASES_DIR,
+  SECRETS_FILE,
+  setHouseFact,
+  systemdUnit,
+  withoutHouseArgs,
+} from '../src/kernel/house.ts'
+
+type Out = { out: (s: string) => void; err: (s: string) => void }
+
+const defaultIo: Out = {
+  out: (s) => process.stdout.write(`${s}\n`),
+  err: (s) => process.stderr.write(`${s}\n`),
+}
+
+const USAGE =
+  'Usage: npm run house -- <init|set|status|unit> --house=<dir>\n' +
+  '  init    [--record=<path>]\n' +
+  '  set     <field> <value> --by=<name>    (or: set <field> --unset --by=<name>)\n' +
+  '  status\n' +
+  '  unit\n' +
+  `Fields: ${HOST_FACTS.map((f) => f.field).join(', ')}`
+
+function getOpt(argv: readonly string[], flag: string): string | undefined {
+  const prefix = `${flag}=`
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg.startsWith(prefix)) return arg.slice(prefix.length)
+    if (arg === flag && argv[i + 1] !== undefined && !argv[i + 1].startsWith('--')) return argv[i + 1]
+  }
+  return undefined
+}
+
+/** Positional words, skipping `--flag=value` and `--flag value` pairs for the flags this CLI takes. */
+function positionals(argv: readonly string[]): string[] {
+  const valued = new Set(['--record', '--by'])
+  const out: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a.startsWith('--')) {
+      if (valued.has(a) && argv[i + 1] !== undefined) i++
+      continue
+    }
+    out.push(a)
+  }
+  return out
+}
+
+function modeOf(p: string): string | null {
+  try {
+    return (fs.statSync(p).mode & 0o777).toString(8).padStart(3, '0')
+  } catch {
+    return null
+  }
+}
+
+function showValue(v: unknown): string {
+  return Array.isArray(v) ? v.join(', ') : String(v)
+}
+
+function status(dir: string, io: Out): number {
+  const house = readHouse(dir)
+  io.out(`House: ${house.dir}`)
+  io.out('Layout:')
+  for (const [name, want] of [
+    [`${RELEASES_DIR}/`, null],
+    ['sealed/', '700'],
+    ['keys/', '700'],
+    [SECRETS_FILE, '600'],
+    [HOUSE_FILE, null],
+    [INSTALL_LOG_FILE, null],
+  ] as const) {
+    const m = modeOf(path.join(house.dir, name))
+    io.out(`  ${name.padEnd(20)} ${m === null ? 'missing' : `mode ${m}${want && m !== want ? ` (should be ${want})` : ''}`}`)
+  }
+  let releases: string[] = []
+  try {
+    releases = fs.readdirSync(path.join(house.dir, RELEASES_DIR)).sort()
+  } catch {
+    // reported above as missing
+  }
+  io.out(`  releases installed: ${releases.length === 0 ? 'none' : releases.join(', ')}`)
+  io.out(`  ${CURRENT_LINK}  -> ${house.current ?? '(none)'}`)
+  io.out(`  ${PREVIOUS_LINK} -> ${house.previous ?? '(none)'}`)
+
+  io.out(`Host facts (${HOUSE_FILE}):`)
+  for (const fact of HOST_FACTS) {
+    const v = house.facts[fact.field]
+    io.out(`  ${fact.field.padEnd(22)} ${v === undefined ? '(not set: runtime default)' : showValue(v)}`)
+  }
+
+  io.out(`Secrets (${SECRETS_FILE}, names only):`)
+  let secretsOk = true
+  try {
+    const names = [...readSecrets(house.dir).keys()].sort()
+    io.out(`  present: ${names.length === 0 ? 'none' : names.join(', ')}`)
+  } catch (err) {
+    secretsOk = false
+    io.out(`  refused: ${err instanceof HouseError ? err.message : 'could not be read'}`)
+  }
+
+  const recordDir = house.paths.record
+  const hasRecord = fs.existsSync(path.join(recordDir, 'agent.json'))
+  const isRepo = fs.existsSync(path.join(recordDir, '.git'))
+  io.out(
+    `Record: ${recordDir} ${hasRecord ? `(present${isRepo ? ', a Git repository' : ', not a Git repository'})` : '(none there yet)'}`
+  )
+  if (hasRecord && secretsOk) {
+    try {
+      const missing = missingSecrets(house.dir)
+      if (missing.length === 0) io.out('  needed secrets: all present')
+      for (const need of missing) {
+        const alt = need.anyOf.filter((n) => n !== need.name)
+        io.out(`  missing: ${need.name}${alt.length ? ` (or ${alt.join(' or ')})` : ''}, for ${need.why}`)
+      }
+    } catch (err) {
+      io.out(`  needed secrets: could not be worked out (${err instanceof HouseError ? err.message : 'the record could not be read'})`)
+    }
+  } else if (!hasRecord) {
+    io.out('  needed secrets: unknown until a record is there')
+  }
+  return 0
+}
+
+export async function runHouseCli(argv: readonly string[], io: Out = defaultIo): Promise<number> {
+  let dir: string | null
+  try {
+    dir = houseDirFromArgs(argv)
+  } catch (err) {
+    io.err(err instanceof Error ? err.message : String(err))
+    return 2
+  }
+  const rest = withoutHouseArgs(argv)
+  const words = positionals(rest)
+  const cmd = words[0]
+  if (!cmd || !['init', 'set', 'status', 'unit'].includes(cmd)) {
+    io.err(USAGE)
+    return 2
+  }
+  if (!dir) {
+    io.err(`${cmd} needs --house=<dir> (or ${HOUSE_ENV})`)
+    return 2
+  }
+  try {
+    if (cmd === 'init') {
+      const record = getOpt(rest, '--record')
+      const res = initHouse(dir, record !== undefined ? { record } : {})
+      io.out(`House laid out at ${res.dir}: ${res.created.join(', ')}.`)
+      io.out(`Next: put secrets in ${path.join(res.dir, SECRETS_FILE)} by hand (keep mode 0600); the record goes at ${readHouse(res.dir).paths.record}.`)
+      return 0
+    }
+    if (cmd === 'set') {
+      const field = words[1]
+      const unset = rest.includes('--unset')
+      const raw = words[2]
+      const by = getOpt(rest, '--by')
+      if (!field || (!unset && raw === undefined) || (unset && raw !== undefined)) {
+        io.err('set needs <field> <value> (or <field> --unset) and --by=<name>')
+        return 2
+      }
+      if (!by || !by.trim()) {
+        io.err('set refused: say who is making the change with --by=<name>')
+        return 2
+      }
+      const res = setHouseFact(dir, field, unset ? null : raw, by)
+      const fmt = (v: unknown) => (v === null ? '(not set)' : showValue(v))
+      io.out(`${res.field}: ${fmt(res.old)} -> ${fmt(res.new)} (by ${res.log.by}, logged in ${INSTALL_LOG_FILE}).`)
+      if (field === 'stopGraceSec' && typeof res.new === 'number') {
+        io.out(
+          `The service file's stop timeout must now be at least ${res.new + 5} seconds (TimeoutStopSec=${res.new + 5}); print a new one with: npm run house -- unit --house=${path.resolve(dir)}`
+        )
+      }
+      io.out('A running brain reads host facts at start; restart it for the change to take effect.')
+      return 0
+    }
+    if (cmd === 'status') return status(dir, io)
+    // unit
+    io.out(systemdUnit(dir).trimEnd())
+    return 0
+  } catch (err) {
+    if (err instanceof HouseError) {
+      io.err(err.message)
+      return 2
+    }
+    throw err
+  }
+}
+
+if (import.meta.main) {
+  runHouseCli(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch((err) => {
+      console.error(err instanceof Error ? err.message : String(err))
+      process.exitCode = 1
+    })
+}

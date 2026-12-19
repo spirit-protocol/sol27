@@ -177,6 +177,46 @@ Health reports; it never gates. Nothing in the house reads it to refuse work, an
 
 **It does not report a turn as damage.** A check runs only while the record is settled: no commit queued or running, and no record file (or `MANIFEST.json`) uncommitted. If anything moved while it ran (a commit queued or landed, HEAD changed, a file was written), its answer is thrown away. Until a settled check finishes, the last settled answer is reported with its time and `waiting: true`. So a record left with uncommitted files is not re-checked until they are committed; `git.uncommitted` says why.
 
+## A House on a Host
+
+An agent that runs for years on one host has its code installed many times. A house keeps its settings apart from that code. Two rules:
+
+- **An install replaces code and nothing else.** No installed release folder is ever a place for a setting; a `.env.local` or `house.json` inside one is never read.
+- **In a house the environment carries no settings.** A process started in a house refuses to run if its environment holds any host fact or secret name, so no service file or shell can become a fourth place.
+
+```
+<house>/
+  releases/<commit>/   the kit's code, one folder per installed version
+  current  -> releases/<commit>    the service runs from here
+  previous -> releases/<commit>
+  record/              the agent's record, by default (house.json may point elsewhere)
+  sealed/  keys/       mode 0700
+  secrets.env          mode 0600
+  house.json
+  install-log.jsonl    one JSON line per event on this house
+```
+
+Settings live in three places:
+
+| Kind | Examples | Where it lives | Who writes it |
+|---|---|---|---|
+| Secrets | provider keys, room keys, admin token | `secrets.env`, mode 0600 | the keeper, by hand |
+| The agent's own switches | rhythm on or off, capabilities, rooms, models | the record, committed | the keeper or the agent, through the record |
+| Host facts | port, record path, stop grace, allowed origins | `house.json` | `npm run house -- set`, one field at a time |
+
+`runtime/src/kernel/house.ts` holds the table of every environment name the runtime reads and its place (a host fact, a secret, or not for a house); a test fails when a new name has no place. `secrets.env` takes only secret names (`NAME=value` lines); `house.json` takes only its listed fields, and paths in it may be relative to the house.
+
+Commands (`--house=<dir>`, or `SOL27_HOUSE`, on each):
+
+```bash
+npm run house -- init --house=/srv/agent [--record=<path>]   # lay out a house; never creates a record
+npm run house -- set port 8080 --by="keeper" --house=/srv/agent   # change one host fact; logged in install-log.jsonl
+npm run house -- status --house=/srv/agent   # layout, current/previous, host facts, secret NAMES, missing secrets
+npm run house -- unit --house=/srv/agent     # print a systemd service file (installs nothing)
+```
+
+The brain, the chat and MCP doors, and `npm run rhythm` all take `--house=<dir>` (or `SOL27_HOUSE`): they then read `house.json` and `secrets.env` and no `.env.local`. Without it they behave as before. The service file carries only the house path; its stop timeout is the stop grace plus five seconds, so after `set stopGraceSec` print it again. A running brain reads host facts at start, so restart it after a change.
+
 ## Environment Variables
 
 - `SOL27_RECORD_DIR` — path to the being's Git record (default: `./record`).

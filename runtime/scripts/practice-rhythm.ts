@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { RECORD_DIR } from '../src/kernel/config.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
+import { HouseError, startSettings, withoutHouseArgs } from '../src/kernel/house.ts'
 import { closeSharedDb } from '../src/kernel/index.ts'
 import {
   createPracticeRhythm,
@@ -274,7 +275,16 @@ export async function runPracticeRhythmCli(argv: string[], io: Out = defaultIo):
 }
 
 if (import.meta.main) {
-  runPracticeRhythmCli(process.argv.slice(2))
+  // In a house (`--house=<dir>` or `SOL27_HOUSE`): the record and keys come from the house.
+  // Outside one, nothing changes: this script never read `.env.local`.
+  try {
+    startSettings(process.argv.slice(2), { dotenv: false })
+  } catch (err) {
+    if (!(err instanceof HouseError)) throw err
+    console.error(err.message)
+    process.exit(2)
+  }
+  runPracticeRhythmCli(withoutHouseArgs(process.argv.slice(2)))
     .then((code) => {
       process.exitCode = code
     })
