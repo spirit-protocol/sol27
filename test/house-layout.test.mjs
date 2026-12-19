@@ -532,9 +532,16 @@ function relativeImports(file) {
 }
 
 // ── 10 ──
-test('the house code edits no cloud resource: no network module, no fetch', () => {
+test('the house code edits no cloud resource: no network module, no fetch, except the one loopback door', () => {
   const network = /from\s+['"](?:node:)?(?:http|https|net|tls|dgram|http2)['"]|import\(\s*['"](?:node:)?(?:http|https|net|tls|dgram|http2)['"]/
-  const roots = [path.join(RUNTIME, 'src/kernel/house.ts'), path.join(RUNTIME, 'scripts/house.ts')]
+  // The one module allowed a network import: the walk's client to the house's own brain. It may
+  // import node:http only, and connects to the fixed host 127.0.0.1 (house-install.test.mjs tests it).
+  const LOOPBACK = path.join(RUNTIME, 'src/kernel/house-loopback.ts')
+  const roots = [
+    path.join(RUNTIME, 'src/kernel/house.ts'),
+    path.join(RUNTIME, 'src/kernel/house-install.ts'),
+    path.join(RUNTIME, 'scripts/house.ts'),
+  ]
   const seen = new Set()
   const queue = [...roots]
   while (queue.length > 0) {
@@ -542,6 +549,14 @@ test('the house code edits no cloud resource: no network module, no fetch', () =
     if (seen.has(file)) continue
     seen.add(file)
     const text = fs.readFileSync(file, 'utf8')
+    if (file === LOOPBACK) {
+      const imports = [...text.matchAll(/^\s*import\s+[^'"]*?from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1])
+      assert.deepEqual(imports, ['node:http'], 'the loopback door imports node:http and nothing else')
+      assert.match(text, /export const LOOPBACK_HOST = '127\.0\.0\.1'/)
+      assert.match(text, /\{ host: LOOPBACK_HOST,/, 'the loopback door connects to LOOPBACK_HOST only')
+      assert.ok(!/\bfetch\s*\(/.test(text), 'the loopback door calls fetch(')
+      continue
+    }
     assert.doesNotMatch(text, network, `${path.relative(REPO_ROOT, file)} imports a network module`)
     assert.ok(!/\bfetch\s*\(/.test(text), `${path.relative(REPO_ROOT, file)} calls fetch(`)
     queue.push(...relativeImports(file))

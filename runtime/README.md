@@ -235,6 +235,7 @@ npm run house -- init --house=/srv/agent [--record=<path>]   # lay out a house; 
 npm run house -- set port 8080 --by="keeper" --house=/srv/agent   # change one host fact; logged in install-log.jsonl
 npm run house -- status --house=/srv/agent   # layout, current/previous, host facts, secret NAMES, missing secrets
 npm run house -- unit --house=/srv/agent     # print a systemd service file (installs nothing)
+npm run house -- install <checkout> --commit=<ref> --by="keeper" --house=/srv/agent --unit=<name>   # see "Installing a release"
 ```
 
 The brain, the chat and MCP doors, and `npm run rhythm` all take `--house=<dir>` (or `SOL27_HOUSE`): they then read `house.json` and `secrets.env` and no `.env.local`. Without it they behave as before. The service file carries only the house path; its stop timeout is the stop grace plus five seconds, so after `set stopGraceSec` print it again. A running brain reads host facts at start, so restart it after a change.
@@ -248,6 +249,86 @@ What a keeper needs to know:
 - Two `set` commands at once take turns (`.house.lock`); one that cannot get its turn in a few seconds changes nothing and says to try again.
 - Child processes the runtime starts (git, the record check) inherit the house's environment, secrets included.
 - An `init` that is stopped halfway leaves a partial folder that `init` then refuses; remove the folder and run `init` again (it never held a record).
+
+### Installing a release
+
+An install is one command that checks before, checks after, and puts the old code back by itself if the new code does not come up. Three rules, each proved by a test in `test/house-install.test.mjs`:
+
+1. **An install replaces code and nothing else.** `house.json`, `secrets.env` and the record are never written by an install or a rollback. They write only `releases/`, the `current` and `previous` links, `install-log.jsonl` and the `.house.lock` lock.
+2. **Code goes back, memory never does.** A rollback restores the previous code. Whatever the agent wrote to its record while the failed code ran stays.
+3. **It edits no cloud resource.** The only network call is to the house's own brain on `127.0.0.1` (`runtime/src/kernel/house-loopback.ts`, which refuses any other host). The only programs it starts are `git`, `tar`, `node` and, when asked, `systemctl`.
+
+```bash
+# install the code at a commit, branch or tag of a local checkout of this kit (nothing is fetched)
+npm run house -- install /path/to/kit-checkout --commit=<ref> --by="keeper" --house=/srv/agent --unit=sol27-brain.service
+npm run house -- install /path/to/kit-checkout --commit=<ref> --by="keeper" --house=/srv/agent --no-restart
+
+# swap current and previous, restart, walk
+npm run house -- rollback --by="keeper" --house=/srv/agent --unit=sol27-brain.service
+
+# the walk alone, against whatever current is (after --no-restart and a restart by hand)
+npm run house -- check --house=/srv/agent
+```
+
+`install` and `rollback` need exactly one of `--unit=<name>` (runs `systemctl restart <name>`; the name may hold letters, digits and `@ . _ -` only) or `--no-restart` (the keeper restarts the brain, then runs `check`). `--wait=<seconds>` (default 60) is how long each phase of the walk waits. Exit codes: `0` done, `1` rolled back (the old code answers again), `2` refused (nothing was changed), `3` a person is needed (a first install failed its walk, a rollback failed its own walk, or the command stopped on an error it did not expect; it says which and where `current` points). An unexpected error is never reported as a rollback.
+
+**Checks before** (any failure refuses, and nothing has changed, not even the log):
+
+- `house_lock`: the house lock is free, and is held for the whole install, so no `set`, rollback, check or second install runs meanwhile.
+- `source`: the source is a Git checkout (its top folder).
+- `commit`: `--commit` resolves to one full 40-character commit id. An install of the commit that is already current is refused.
+- `tree`: the tree at that commit holds `runtime/src/brain-service.ts` and a `package.json`.
+- `node_version`: this Node is at least the major version the release's `engines.node` asks for.
+- `record`: the record is there with a readable `agent.json`.
+- `secrets`: `secrets.env` holds every secret the record needs (missing ones are named; no value is ever shown).
+- `admin_token`: `secrets.env` holds a usable `SOL27_ADMIN_TOKEN`; the walk needs it to ask `/health`.
+- `backup`: **not built.** It always reports `not checked (no backup command is built yet)` and never refuses. It is a slot for a later change; nothing is backed up today.
+- `release_laid_out`: `git archive` of the commit is unpacked into a temporary folder inside `releases/`, a completion marker is written, and the folder is renamed to `releases/<commit>/`. A completed folder is reused; a half-made one is removed and remade.
+- `release_reads_house`: the new release's own `house -- status` reads this house (as a child; no secret in its arguments).
+
+Then the install takes a fingerprint of `house.json`, `secrets.env` and the record's HEAD, and asks the running brain (if one answers) for its record check.
+
+**The switch:** `install_started` is logged; `previous` is pointed at the old release, then `current` at the new one. Each link is replaced whole (made under a temporary name and renamed over), so a process killed between the two leaves both on the old release, which is harmless. Then the brain is restarted.
+
+**The walk** (each step waits up to `--wait`): `/healthz` answers; the authenticated `/health` answers, is not stopping, and reports the new release (its `release` field is the `releases/<commit>/` folder the running code sits in; without it an old brain that was never restarted would pass); if the record check was ok before, it is ok now; `house.json` and `secrets.env` are byte-for-byte as before; the record's HEAD before is HEAD now or an ancestor of it.
+
+**If the walk or the restart fails, the install rolls back by itself:** `current` goes back to the old release, the brain is restarted, and the same walk runs for the old release. On a first install there is no old release, so `current` stays on the new one and the command says a person is needed. Old releases are kept; nothing is deleted.
+
+**What each line in `install-log.jsonl` means** (each carries `at`; reasons come from a closed list, never from an error's text):
+
+| Event | Means |
+|---|---|
+| `setting` | `set` changed one host fact (field, old, new, by). |
+| `install_started` | An install is about to switch the links (from, to, by). If it is the last line and no install is running, the install was cut short; `status` warns. |
+| `installed` | The new release passed the walk (from, to, by, and every check as ok or not checked). |
+| `installed_unchecked` | Installed with `--no-restart`; nothing has proved it answers until `check` passes. |
+| `install_rolled_back` | The new release failed the walk and the old one answers again (from, to, by, reason). |
+| `install_failed_first` | A first install failed the walk; `current` stays on it; a person is needed. |
+| `rollback_failed` | Going back failed its own walk; the line says which release `current` points to; a person is needed. |
+| `rolled_back` | `rollback` swapped the links and the release it went back to passed the walk. |
+| `rolled_back_unchecked` | `rollback --no-restart`; run `check` after restarting. |
+| `checked` / `check_failed` | `check` walked against `current` and it passed / failed (with a reason). |
+
+Reasons: `restart_failed`, `no_answer`, `not_authenticated`, `stopping`, `wrong_release`, `record_not_ok`, `settings_changed`, `record_went_back`, `walk_error`.
+
+`status` also shows which release `current` and `previous` point to and the last install-log event.
+
+**Limits** (not built, or not safe to build here):
+
+- **No backup.** The `backup` check is a slot that always says `not checked`.
+- The walk always asks `127.0.0.1` on the house's port. A brain bound only to another address cannot be reached, so every install would roll back.
+- After a rolled-back install, `current` and `previous` both point at the old release, so `rollback` refuses until the next install. The failed release folder stays in `releases/` for a look.
+- Nothing removes old releases; remove by hand the folders neither link points at.
+- Memory never goes back, so an old release must be able to read what a newer one wrote to the record. Nothing checks that.
+- The source commit is trusted as it is: no tag or signature is verified.
+- `engines.node` is read simply (`>=24`, `^24`, `24.x`); anything else is refused as unreadable.
+- `check` has no "before": it does not compare settings or the record's HEAD and does not require the record check.
+- An install requires the record check after only when a brain answered before it with the record check ok. On a first install, or with the brain down, it is not required.
+- A failing install can take up to three `--wait` periods before it rolls back, and the rollback's walk as long again.
+- The restart is `systemctl` or nothing; no other service manager. If the rollback's own walk fails, nothing tries a third time.
+- The programs it starts get only `PATH`, `HOME`, `LANG` and four Git settings that stop Git from fetching or asking (`GIT_NO_LAZY_FETCH`, `GIT_ALLOW_PROTOCOL=file`, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`); nothing else from the caller's shell reaches them. Git's own settings in the keeper's home folder (such as `safe.directory`, or a filter program named there) still apply. A checkout with objects missing is refused, not filled in. The fingerprint's `git` calls on the record get the same environment but are not routed through a test's stand-in process starter.
+- **The walk sends the admin token to whatever answers on `127.0.0.1` at the house's port.** If the brain is down and another program on the same machine has taken that port, that program receives the token. Keep the port the house's own, and change the token if it ever happens. A walk that proves the brain without sending the token is not built.
+- A `set` that arrives during an install waits a few seconds for the lock, then refuses and changes nothing.
 
 ## Known Limits
 
