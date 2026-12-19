@@ -12,7 +12,7 @@ import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { runRestoreDrill } from '../runtime/src/kernel/passport.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { buildRecordManifest, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
-import { memoryCommitTestHooks, noteRoomWrite, runTool, simulateProcessRestartForTests } from '../runtime/src/kernel/tools.ts'
+import { commitLeftoverRoomMemory, memoryCommitTestHooks, noteRoomWrite, runTool, simulateProcessRestartForTests } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
@@ -295,6 +295,40 @@ test('(c) a failed commit does not fail the turn, is visible, leaves no stale ma
   const { cloneDir, shas } = verifyEveryCommitSince(t, recordDir, base, { sealedDir, keysDir }, baseline)
   assert.equal(shas.length, 1)
   assert.ok(fs.readFileSync(path.join(cloneDir, 'rooms', 'studio', 'notes.jsonl'), 'utf8').includes(NOTE_WORDS))
+})
+
+test('a process that died after HEAD moved but before the working manifest was set: the next start sets it, and the tree verifies', async (t) => {
+  const { recordDir, sealedDir, keysDir, baseline, base } = setupBeing(t, 'sol27-memory-torn-', 'tornmemo')
+  memoryCommitTestHooks.afterUpdateRef = () => {
+    throw new Error('stand-in for a crash just after HEAD moved')
+  }
+  t.after(() => delete memoryCommitTestHooks.afterUpdateRef)
+  const quiet = process.stderr.write.bind(process.stderr)
+  process.stderr.write = () => true
+  t.after(() => (process.stderr.write = quiet))
+  await turn(recordDir, 'studio', { remember: NOTE_WORDS })
+  await waitForGitQueue(recordDir)
+  process.stderr.write = quiet
+  delete memoryCommitTestHooks.afterUpdateRef
+
+  const landed = head(recordDir)
+  assert.notEqual(landed, base, 'the commit landed')
+  const committedManifest = git(recordDir, ['show', 'HEAD:MANIFEST.json'])
+  assert.notEqual(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), committedManifest, 'the working manifest is the old one')
+  assert.equal(verifySpiritRecord({ recordDir, sealedDir, keysDir }).ok, false, 'the working tree does not verify in this state')
+
+  // A new process starts on the same record and sweeps what the dead one left pending.
+  simulateProcessRestartForTests()
+  const results = await commitLeftoverRoomMemory(recordDir)
+  await waitForGitQueue(recordDir)
+  assert.ok(results.every((r) => r === null), 'nothing new to commit')
+  assert.equal(head(recordDir), landed, 'no second commit')
+  assert.equal(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8'), committedManifest)
+  const res = verifySpiritRecord({ recordDir, sealedDir, keysDir })
+  assert.deepEqual(checkSummary(res), checkSummary(baseline), JSON.stringify(res.checks))
+  assert.deepEqual(dirtyPaths(recordDir), [])
+  // No temporary manifest is left behind.
+  assert.deepEqual(fs.readdirSync(path.join(recordDir, '.cache')).filter((f) => f.startsWith('MANIFEST.json.tmp-')), [])
 })
 
 test('a committed manifest that cannot be read fails the commit instead of landing without it', async (t) => {

@@ -249,6 +249,8 @@ function authorEnv(recordDir: string): Record<string, string> {
 export const memoryCommitTestHooks: {
   afterSnapshot?: (recordDir: string) => void | Promise<void>
   beforeUpdateRef?: (recordDir: string) => void | Promise<void>
+  /** Runs just after HEAD moved, before the working tree is set; throwing here stands in for a crash. */
+  afterUpdateRef?: (recordDir: string) => void | Promise<void>
   /** Output limit for reading HEAD's MANIFEST.json (to force a read failure). */
   manifestMaxBuffer?: number
   /** How long to wait for the cross-process commit lock. */
@@ -264,6 +266,10 @@ const MANIFEST_READ_MAX_BUFFER = 512 * 1024 * 1024
  * built in a temporary index from HEAD (the real index and other staged files are never used), and
  * HEAD moves by compare-and-swap. Only after HEAD has moved is the working-tree MANIFEST.json set to
  * the committed one and the real index entries of these paths reset to the new commit.
+ *
+ * If the tree would not change (these bytes are already committed: a retry after a process died
+ * between moving HEAD and setting the working tree), nothing is committed, but the working tree is
+ * still set to HEAD's manifest and the index entries refreshed, so the record verifies again.
  */
 async function commitMemorySnapshot(recordDir: string, paths: string[], subject: string): Promise<string | null> {
   const head = await gitOut(recordDir, ['rev-parse', '--verify', 'HEAD^{commit}'])
@@ -318,7 +324,11 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
       indexEnv
     )
     const tree = await gitOut(recordDir, ['write-tree'], indexEnv)
-    if (tree === (await gitOut(recordDir, ['rev-parse', `${head}^{tree}`]))) return null
+    if (tree === (await gitOut(recordDir, ['rev-parse', `${head}^{tree}`]))) {
+      // Same tree, so `manifestBytes` is HEAD's committed manifest byte for byte.
+      await settleWorkingTree(recordDir, head, entries, manifestBytes)
+      return null
+    }
     commit = await gitOut(recordDir, ['commit-tree', tree, '-p', head, '-m', subject], authorEnv(recordDir))
     await memoryCommitTestHooks.beforeUpdateRef?.(recordDir)
     try {
@@ -330,16 +340,41 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
       if (now !== head) throw Object.assign(new Error('HEAD moved during the memory commit'), { headMoved: true })
       throw err
     }
+    await memoryCommitTestHooks.afterUpdateRef?.(recordDir)
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
-  if (manifestBytes) fs.writeFileSync(path.join(recordDir, 'MANIFEST.json'), manifestBytes)
+  await settleWorkingTree(recordDir, commit, entries, manifestBytes)
+  return commit.slice(0, 7)
+}
+
+/**
+ * After HEAD holds `commit`: set the working-tree MANIFEST.json to the committed one (whole, by a
+ * temporary file and a rename, so a reader never sees half of it) and reset the real index entries
+ * of these paths to `commit`.
+ */
+async function settleWorkingTree(
+  recordDir: string,
+  commit: string,
+  entries: Array<{ rel: string }>,
+  manifestBytes: Buffer | null
+): Promise<void> {
+  if (manifestBytes) {
+    const cacheDir = path.join(recordDir, '.cache')
+    fs.mkdirSync(cacheDir, { recursive: true })
+    const tmp = path.join(cacheDir, `MANIFEST.json.tmp-${process.pid}-${crypto.randomUUID().slice(0, 8)}`)
+    try {
+      fs.writeFileSync(tmp, manifestBytes)
+      fs.renameSync(tmp, path.join(recordDir, 'MANIFEST.json'))
+    } finally {
+      fs.rmSync(tmp, { force: true })
+    }
+  }
   try {
     await gitOut(recordDir, ['reset', '-q', commit, '--', ...entries.map((e) => e.rel)])
   } catch {
     // Index refresh only; the commit itself has landed.
   }
-  return commit.slice(0, 7)
 }
 
 /** The works index lock (`works/works.jsonl` is appended to by `make_work` and rewritten by a ratification). */
