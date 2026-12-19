@@ -313,9 +313,11 @@ Commands (`--house=<dir>`, or `SOL27_HOUSE`, on each):
 ```bash
 npm run house -- init --house=/srv/agent [--record=<path>]   # lay out a house; never creates a record
 npm run house -- set port 8080 --by="keeper" --house=/srv/agent   # change one host fact; logged in install-log.jsonl
-npm run house -- status --house=/srv/agent   # layout, current/previous, host facts, secret NAMES, missing secrets
-npm run house -- unit --house=/srv/agent     # print a systemd service file (installs nothing)
+npm run house -- status --house=/srv/agent   # layout, current/previous, host facts, secret NAMES, missing secrets, backup state
+npm run house -- unit --house=/srv/agent [--backup]   # print a systemd service (or backup service + timer); installs nothing
 npm run house -- install <checkout> --commit=<ref> --by="keeper" --house=/srv/agent --unit=<name>   # see "Installing a release"
+npm run house -- backup --house=/srv/agent [--to=<dir>] [--keep=14] --by="keeper"   # see "Backing up and restoring"
+npm run house -- restore --from=<set dir> --house=/srv/agent-new --by="keeper"      # see "Backing up and restoring"
 ```
 
 The brain, the chat and MCP doors, and `npm run rhythm` all take `--house=<dir>` (or `SOL27_HOUSE`): they then read `house.json` and `secrets.env` and no `.env.local`. Without it they behave as before. The service file carries only the house path; its stop timeout is the stop grace plus five seconds, so after `set stopGraceSec` print it again. A running brain reads host facts at start, so restart it after a change.
@@ -362,7 +364,7 @@ npm run house -- check --house=/srv/agent
 - `record`: the record is there with a readable `agent.json`.
 - `secrets`: `secrets.env` holds every secret the record needs (missing ones are named; no value is ever shown).
 - `admin_token`: `secrets.env` holds a usable `SOL27_ADMIN_TOKEN`; the walk needs it to ask `/health`.
-- `backup`: **not built.** It always reports `not checked (no backup command is built yet)` and never refuses. It is a slot for a later change; nothing is backed up today.
+- `backup`: when `backupDir` is unset, reports `not checked (backupDir is not set)` and does not refuse. When `backupDir` is set, reads `LATEST` and its `backup.json` and passes only when the set is proven, its file hashes still match, its `recordHead` is the record's HEAD or an ancestor of it, and `provedAt` is within `backupMaxAgeHours` (default `26`); otherwise refuses before anything changes and names the backup command to run. The install never makes a backup itself.
 - `release_laid_out`: `git archive` of the commit is unpacked into a temporary folder inside `releases/`, a completion marker is written, and the folder is renamed to `releases/<commit>/`. A completed folder is reused; a half-made one is removed and remade.
 - `release_reads_house`: the new release's own `house -- status` reads this house (as a child; no secret in its arguments).
 
@@ -395,7 +397,7 @@ Reasons: `restart_failed`, `no_answer`, `not_authenticated`, `stopping`, `wrong_
 
 **Limits** (not built, or not safe to build here):
 
-- **No backup.** The `backup` check is a slot that always says `not checked`.
+- When `backupDir` is unset in `house.json`, the install's `backup` check stays `not checked` and does not gate the install.
 - The walk always asks `127.0.0.1` on the house's port. A brain bound only to another address cannot be reached, so every install would roll back.
 - After a rolled-back install, `current` and `previous` both point at the old release, so `rollback` refuses until the next install. The failed release folder stays in `releases/` for a look.
 - Nothing removes old releases; remove by hand the folders neither link points at.
@@ -409,6 +411,75 @@ Reasons: `restart_failed`, `no_answer`, `not_authenticated`, `stopping`, `wrong_
 - The programs it starts get only `PATH`, `HOME`, `LANG` and four Git settings that stop Git from fetching or asking (`GIT_NO_LAZY_FETCH`, `GIT_ALLOW_PROTOCOL=file`, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`); nothing else from the caller's shell reaches them. Git's own settings in the keeper's home folder (such as `safe.directory`, or a filter program named there) still apply. A checkout with objects missing is refused, not filled in. The fingerprint's `git` calls on the record get the same environment but are not routed through a test's stand-in process starter.
 - **The walk sends the admin token to whatever answers on `127.0.0.1` at the house's port.** If the brain is down and another program on the same machine has taken that port, that program receives the token. Keep the port the house's own, and change the token if it ever happens. A walk that proves the brain without sending the token is not built.
 - A `set` that arrives during an install waits a few seconds for the lock, then refuses and changes nothing.
+
+### Backing up and restoring
+
+A backup nobody has restored is a hope, not a backup. Every backup proves itself by being restored and checked on the spot before it counts. Four rules, each proved by a test in `test/house-backup.test.mjs`:
+
+1. **A backup counts only after it was restored and checked.** The command restores what it just wrote into a scratch folder and checks it. Only then is `backup.json` written and the set marked proven.
+2. **A backup holds memory, never keys.** The record and the sealed folder go in; `secrets.env` and `keys/` never do. The keeper holds those elsewhere.
+3. **A restore builds a new house and never writes over a living one.** Memory never goes back.
+4. **It edits no cloud resource.** No network call at all. The only programs it starts are `git` and `tar`. Copying a set to another machine is the keeper's own tool and is not built here.
+
+```bash
+# optional: set the house's backup folder and freshness window (hours, default 26)
+npm run house -- set backupDir /mnt/backups --by="keeper" --house=/srv/agent
+npm run house -- set backupMaxAgeHours 26 --by="keeper" --house=/srv/agent
+
+# make a restore-proven backup (--to overrides backupDir; --keep defaults to 14)
+npm run house -- backup --house=/srv/agent [--to=/mnt/backups] [--keep=14] --by="keeper"
+
+# restore a proven set into a brand-new house folder (never starts a brain or installs code)
+npm run house -- restore --from=/mnt/backups/<agentId>/<set> --house=/srv/agent-new --by="keeper"
+
+# inspect backup state and print a nightly systemd service and timer (prints text only; installs nothing)
+npm run house -- status --house=/srv/agent
+npm run house -- unit --backup --house=/srv/agent
+```
+
+`backupDir` is refused if it points inside (or holds) the house's `record`, `sealed`, `keys`, `releases`, `current` or `previous` folders, including through symlinks. With `backupDir` unset, `backup` requires `--to=<dir>` and the install's backup check stays `not checked`.
+
+**What a set holds (and does not hold).** Each proven set lives at `<backupDir>/<agentId>/<UTC time>-<first 7 of record HEAD>/` (folders mode `0700`, files mode `0600`) and holds exactly four files:
+
+- `record.bundle`: `git bundle create` of `HEAD` and every ref of the record (committed history only).
+- `sealed.tar`: the `sealed/` folder.
+- `house.json`: a copy of the host facts.
+- `backup.json` (`house-backup/1`): written last, only after the drill passed (`agentId`, `madeAt`, `provedAt`, `recordHead`, `recordBranch`, sha256 and byte sizes of `record.bundle` and `sealed.tar`, sealed file count, uncommitted record path count, kit release, fixed check names/booleans, `by`). Never a word from the record, never a file path, never a secret.
+
+Beside the sets sits `LATEST`, a small mode-`0600` text file holding the newest proven set's folder name (written whole under a temporary name and renamed, not a symlink). A set never holds `secrets.env`, `keys/`, `releases/`, or uncommitted record files.
+
+**The drill.** Under `.house.lock`, `backup` first cleans any half-made sets left by a cut run (dot-prefixed leftovers or set folders without `backup.json`), writes into a dot-prefixed temporary folder, then clones `record.bundle` and unpacks `sealed.tar` into a scratch folder inside it and checks:
+
+- the clone's HEAD equals the record's HEAD at the moment of the bundle;
+- `git fsck --full` on the clone passes;
+- every file in the unpacked `sealed/` matches the live `sealed/` sha256 taken both before and after packing (no missing, extra, changed or symlinked file);
+- `verifySpiritRecord` on the restored record and sealed folder (without keys) matches the live record check made just before (when uncommitted record paths exist, the clean restored commit may pass checks that failed only on uncommitted working-tree changes, but may never regress any passing check).
+
+The scratch folder is removed, `backup.json` is written, the folder is renamed to its final name, `LATEST` is updated, `backup_proved` is logged, and proven sets beyond `--keep` (default `14`) are removed (the newest proven set is never removed, and nothing is removed when a run fails). Exit codes: `0` proven, `2` refused (nothing changed), `3` a person is needed (the drill failed and the half-made set was removed with `LATEST` unchanged, or the command stopped on an unexpected error via `stopped`).
+
+**Restore.** `restore` refuses (exit `2`, nothing changed) if the target `--house` exists and holds anything, if `<set dir>` has no valid `backup.json`, or if the sha256 or byte size of `record.bundle` or `sealed.tar` does not match the manifest. Otherwise it runs `initHouse`, clones `record.bundle` into `record/` on its original branch, unpacks `sealed.tar` into `sealed/`, writes `house.json` with its path facts pointing into the new house, runs the drill checks on the result, logs `restored`, and prints what the keeper must still bring: `secrets.env` (listing missing secret names, never values), `keys/`, and `house install`.
+
+**The install's check.** When `backupDir` is set, `house install` reads `LATEST` and its `backup.json`, re-hashes `record.bundle` and `sealed.tar`, checks that `recordHead` is the record's HEAD or an ancestor of it, and checks that `provedAt` is within `backupMaxAgeHours` (default `26`). Any failure refuses the install before anything changes and names the backup command to run.
+
+**What each new line in `install-log.jsonl` means:**
+
+| Event | Means |
+|---|---|
+| `backup_proved` | A backup passed its restore drill (`set`, `recordHead`, `sizes`, `by`). |
+| `backup_failed` | A backup or its drill failed (`reason`, `by`); the half-made set was removed and `LATEST` did not move. |
+| `restored` | Written into a newly restored house after its checks passed (`set`, `recordHead`, `by`). |
+
+Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_failed`, `clone_failed`, `head_mismatch`, `fsck_failed`, `untar_failed`, `sealed_hash_mismatch`, `verify_mismatch`, `backup_error`.
+
+**Limits** (not built, or not safe to build here):
+
+- **Sets are not encrypted.** `record.bundle` and `house.json` are plaintext; files inside `sealed.tar` are already AES-256-GCM encrypted per person (their keys are kept outside the backup). Modes `0700`/`0600` limit only other local users on the host.
+- **An off-machine copy is not built.** `backup` makes no network call and edits no cloud resource; copying proven sets to another disk or machine is the keeper's own tool.
+- **A same-disk copy does not survive the disk.** When `backupDir` is on the same filesystem device (`stat.dev`) as the house or its record, `backup` and `status` warn plainly.
+- **Uncommitted record files are not in the backup.** `record.bundle` carries committed Git history only; `backup.json` and the command output report the count of uncommitted tracked paths (never their names or contents).
+- **Sealed folder writes are not locked.** `sealPersonRecord` and `withdrawPersonRecord` write `sealed/people/*.enc` and `sealed/people/ledger.jsonl` directly without `.house.lock`. A write that lands while `tar` is running is caught by the before/after sha256 check in the drill and fails the backup cleanly, but a file already left half-written by a crashed writer before `backup` starts is copied as it sits.
+- **No timer is installed or enabled.** `unit --backup` prints a systemd service and timer as text only.
+- **Restore brings memory, not keys, secrets or code.** The keeper must supply `secrets.env`, `keys/` and run `house install` before starting a brain.
 
 ## Known Limits
 
