@@ -776,3 +776,43 @@ test('in a house, nothing starts unless the record is there with a readable agen
   assert.equal(ok.status, 0, ok.stderr)
   assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present/)
 })
+
+// ── H7 ──
+test('in a house, --record/--sealed/--keys are refused; secrets shorter than the doors accept do not count', (t) => {
+  const dir = newHouse(t)
+  const home = path.dirname(dir)
+  placeRecord(path.join(dir, 'record'))
+  const otherRecord = path.join(home, 'other-record')
+  placeRecord(otherRecord)
+
+  for (const [label, argv] of [
+    ['chat door', [path.join(RUNTIME, 'src/doors/cli.ts'), `--record=${otherRecord}`]],
+    ['rhythm', [path.join(RUNTIME, 'scripts/practice-rhythm.ts'), 'status', '--record', otherRecord]],
+    ['rhythm --keys', [path.join(RUNTIME, 'scripts/practice-rhythm.ts'), 'status', `--keys=${home}`]],
+  ]) {
+    const res = spawnSync(process.execPath, [...argv, `--house=${dir}`], { encoding: 'utf8', env: cleanEnv(home), cwd: home, input: '' })
+    assert.equal(res.status, 2, `${label}: ${res.stderr}`)
+    assert.match(res.stderr, /Refusing --(record|keys) in a house/, label)
+    assert.doesNotMatch(res.stdout, /CLARA|Practice rhythm for/, `${label} ran on the other record`)
+  }
+  // Outside a house, --record works as before.
+  const plain = spawnSync(process.execPath, [path.join(RUNTIME, 'scripts/practice-rhythm.ts'), 'status', `--record=${otherRecord}`], {
+    encoding: 'utf8',
+    env: cleanEnv(home),
+    cwd: home,
+  })
+  assert.equal(plain.status, 0, plain.stderr)
+
+  // An admin token under 16 characters, or a room key under 8, is not enough.
+  const shortAdmin = 'adm-15-chars-xx'
+  writeSecrets(dir, `ANTHROPIC_API_KEY=a\nSOL27_ADMIN_TOKEN=${shortAdmin}\n`)
+  assert.deepEqual(missingSecrets(dir).map((n) => n.name), ['SOL27_ROOM_KEY_STUDIO'])
+  writeSecrets(dir, 'ANTHROPIC_API_KEY=a\nSOL27_ROOM_KEY_STUDIO=  7chars  \n')
+  assert.deepEqual(missingSecrets(dir).map((n) => n.name), ['SOL27_ROOM_KEY_STUDIO'])
+  const status = runCli(['status', `--house=${dir}`], home)
+  assert.match(status.stdout, /too short to be used: SOL27_ROOM_KEY_STUDIO \(the doors need at least 8 characters\)/)
+  assert.match(status.stdout, /missing: SOL27_ROOM_KEY_STUDIO/)
+  assert.ok(!status.stdout.includes('7chars'))
+  writeSecrets(dir, `ANTHROPIC_API_KEY=a\nSOL27_ADMIN_TOKEN=${shortAdmin}x\n`)
+  assert.deepEqual(missingSecrets(dir), [])
+})

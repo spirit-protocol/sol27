@@ -25,6 +25,8 @@ import {
   PREVIOUS_LINK,
   readHouse,
   readSecrets,
+  secretMinLength,
+  secretUsable,
   recordProblem,
   RELEASES_DIR,
   SECRETS_FILE,
@@ -119,8 +121,14 @@ function status(dir: string, io: Out): number {
   io.out(`Secrets (${SECRETS_FILE}, names only):`)
   let secretsOk = true
   try {
-    const names = [...readSecrets(house.dir).keys()].sort()
+    const secrets = readSecrets(house.dir)
+    const names = [...secrets.keys()].sort()
     io.out(`  present: ${names.length === 0 ? 'none' : names.join(', ')}`)
+    for (const name of names) {
+      if (!secretUsable(name, secrets.get(name) as string)) {
+        io.out(`  too short to be used: ${name} (the doors need at least ${secretMinLength(name)} characters)`)
+      }
+    }
   } catch (err) {
     secretsOk = false
     io.out(`  refused: ${err instanceof HouseError ? err.message : 'could not be read'}`)

@@ -33,7 +33,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { getModelSpec, loadEnv } from './config.ts'
+import { ADMIN_TOKEN_MIN_LENGTH, getModelSpec, loadEnv, ROOM_KEY_MIN_LENGTH } from './config.ts'
 import { acquireFileLockSync } from './file-lock.ts'
 import { getStudioRoomIds, loadAgentManifest } from './protocol.ts'
 import { isManifestTrackedPath } from './spirit-record.ts'
@@ -798,8 +798,20 @@ export function requiredSecretNames(recordDir: string): SecretNeed[] {
 export function missingSecrets(houseDir: string): SecretNeed[] {
   const house = readHouse(houseDir)
   const present = readSecrets(house.dir)
-  const usable = (name: string) => (present.get(name) ?? '').trim() !== ''
+  const usable = (name: string) => present.has(name) && secretUsable(name, present.get(name) as string)
   return requiredSecretNames(house.paths.record).filter((need) => !need.anyOf.some(usable))
+}
+
+/** The shortest value the doors accept for `name` (1 for a provider key). */
+export function secretMinLength(name: string): number {
+  if (name === 'SOL27_ADMIN_TOKEN') return ADMIN_TOKEN_MIN_LENGTH
+  if (name === 'SOL27_STUDIO_KEY' || name.startsWith(ROOM_KEY_PREFIX)) return ROOM_KEY_MIN_LENGTH
+  return 1
+}
+
+/** Whether the doors would accept `value` for `name` (trimmed, as they read it). */
+export function secretUsable(name: string, value: string): boolean {
+  return value.trim().length >= secretMinLength(name)
 }
 
 // ── Entering a house ────────────────────────────────────────────────────────
@@ -910,6 +922,9 @@ export function recordProblem(recordDir: string): string | null {
   return null
 }
 
+/** Command-line flags that would point a process in a house at another record. */
+export const HOUSE_PATH_FLAGS: readonly string[] = Object.freeze(['--record', '--sealed', '--keys'])
+
 export type StartSettings = { mode: 'house'; house: HouseView; set: string[] } | { mode: 'plain' }
 
 /**
@@ -924,6 +939,14 @@ export function startSettings(
 ): StartSettings {
   const dir = houseDirFromArgs(argv)
   if (dir) {
+    const flags = argv.filter((a) => HOUSE_PATH_FLAGS.some((f) => a === f || a.startsWith(`${f}=`)))
+    if (flags.length > 0) {
+      const names = [...new Set(flags.map((a) => a.split('=')[0]))].join(', ')
+      throw new HouseError(
+        `Refusing ${names} in a house: the house's record, sealed and keys folders are in ${HOUSE_FILE} ` +
+          '(change them with npm run house -- set); this house\'s keys are not used on another record'
+      )
+    }
     const house = readHouse(dir)
     if (opts.requireRecord !== false) {
       const problem = recordProblem(house.paths.record)

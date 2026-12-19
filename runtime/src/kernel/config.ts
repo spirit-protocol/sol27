@@ -121,6 +121,11 @@ export const ROOMS: Record<BuiltinRoomId, RoomSpec> = {
   },
 }
 
+/** The doors refuse an admin token shorter than this (`SOL27_ADMIN_TOKEN`). */
+export const ADMIN_TOKEN_MIN_LENGTH = 16
+/** The doors refuse a room key shorter than this (`SOL27_ROOM_KEY_<ROOM>`, `SOL27_STUDIO_KEY`). */
+export const ROOM_KEY_MIN_LENGTH = 8
+
 export function isCompoundMode(): boolean {
   return process.env.SOL27_COMPOUND === '1'
 }
