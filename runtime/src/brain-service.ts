@@ -38,6 +38,7 @@ import {
 } from './kernel/protocol.ts'
 import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
 import { runTurn } from './kernel/turn.ts'
+import { createWorkReaderWork } from './kernel/work-ratification.ts'
 import {
   corsHeadersFor,
   DailyPublicBudget,
@@ -154,6 +155,8 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   // The record mirror for an authenticated `/health`. A stop halts it (killing a check in flight).
   const recordHealth = createRecordHealth(recordDir, opts.recordHealth)
   life.work.add(recordHealth)
+  // A second reader of made works runs in the background; a stop waits for it, then cuts it.
+  life.work.add(createWorkReaderWork(recordDir))
 
   const server = http.createServer((req, res) => {
     // A request is admitted only if it arrived before a stop began; admitted requests run to the end.

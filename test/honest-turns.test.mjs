@@ -15,7 +15,7 @@ import { closeSharedDb, ensureIndexed, reindex } from '../runtime/src/kernel/ind
 import { speak } from '../runtime/src/kernel/mind.ts'
 import { loadAgentManifest, matchRecordPrivacyMarkers, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
-import { runTool } from '../runtime/src/kernel/tools.ts'
+import { MEMORY_JOURNAL_DIR, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
@@ -458,10 +458,26 @@ test('a swap in a private room: transcript row, receipt and response carry asked
   const { speakImpl, calls } = swappingStandIn()
   const server = createBrainServer({ recordDir, speakImpl })
   const url = await listen(server)
+  // When the swap receipt's line is written, its file must already be in the pending-write journal
+  // (so a process that dies right after the write still commits it at the next start).
+  const receiptRel = `receipts/${new Date().toISOString().slice(0, 10)}.jsonl`
+  const journalHolds = () => {
+    const dir = path.join(recordDir, MEMORY_JOURNAL_DIR)
+    return fs.existsSync(dir) && fs.readdirSync(dir).some((n) => fs.readFileSync(path.join(dir, n), 'utf8').includes(JSON.stringify(receiptRel)))
+  }
+  const swapWrites = []
+  const originalAppend = fs.appendFileSync
+  fs.appendFileSync = (file, data, ...rest) => {
+    if (String(file).endsWith(receiptRel) && String(data).includes('"model_swap"')) swapWrites.push(journalHolds())
+    return originalAppend(file, data, ...rest)
+  }
+  t.after(() => (fs.appendFileSync = originalAppend))
 
   const res = await postJson(`${url}/api/owner/chat`, { room: 'studio', message: USER_WORDS, modelId: PRIMARY }, {
     authorization: `Bearer ${STUDIO_KEY}`,
   })
+  fs.appendFileSync = originalAppend
+  assert.deepEqual(swapWrites, [true], 'the swap receipt is noted before its line is written')
   assert.equal(res.status, 200)
   assert.equal(res.json.reply, REPLY_WORDS)
   assert.equal(res.json.silent, false)
@@ -696,6 +712,29 @@ test('a provider error body is in no thrown message and nothing in the record, f
   await drainGitQueues(recordDir)
   assert.equal(recordText(recordDir).includes(PLANTED_SECRET), false)
   assert.equal(allRecordHistory(recordDir).includes(PLANTED_SECRET), false)
+})
+
+test('a 200 answer that is not JSON is an error naming the provider and status, never quoting the body', async (t) => {
+  const { recordDir } = freshBeing(t, 'badanswer')
+  const fetchImpl = async () => new Response(`not json: ${PROVIDER_ERROR_BODY}`, { status: 200, headers: { 'content-type': 'application/json' } })
+  const cases = [
+    { modelId: 'claude-opus-5-5', env: { ANTHROPIC_API_KEY: 'test-placeholder-not-a-key' }, label: 'Anthropic' },
+    { modelId: 'gemini-4-neon', env: { GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }, label: 'Gemini' },
+    { modelId: 'local-stand-in', env: { SOL27_LOCAL_URL: 'http://127.0.0.1:9' }, label: 'OpenAI-compat' },
+  ]
+  for (const c of cases) {
+    withEnv(t, { ...NO_KEYS, ...c.env })
+    const stderr = captureStderr(t)
+    await assert.rejects(turn(recordDir, 'studio', speak, { modelId: c.modelId, fetchImpl }), (err) => {
+      assert.equal(err.message, `${c.label} API error (200): unreadable answer`)
+      assert.equal(String(err.stack).includes(PLANTED_SECRET), false)
+      return true
+    })
+    assert.equal(stderr.join('').includes(PLANTED_SECRET), false)
+    withEnv(t, NO_KEYS)
+  }
+  await drainGitQueues(recordDir)
+  assert.equal(recordText(recordDir).includes(PLANTED_SECRET), false)
 })
 
 test('the brain logs a provider failure by name and status only: the error body is not on its stderr', async (t) => {

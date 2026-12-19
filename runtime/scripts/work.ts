@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 /**
- * Made works CLI (`npm run work -- <ratify|list> --record=<dir>`).
+ * Made works CLI (`npm run work -- <ratify|show|list> --record=<dir>`).
  *
- *   ratify <workId> --by="<keeper>"   ratify a made work so it may reach public surfaces (per its telling)
- *   list [--unratified]               list the record's works and whether each is ratified
+ *   ratify <workId> --by="<keeper>" [--digest=<hex>]
+ *                                     show the words, then ratify exactly those words so the work may
+ *                                     reach public surfaces (per its telling); with --digest (as printed
+ *                                     by show or list), only if the words are still the ones shown then
+ *   show <workId>                     print the words that would be ratified, and their digest
+ *   list [--unratified]               list the record's works; an unratified one with its words
  *
  * A made work (`make_work`) is written with `ratified: false` and stays out of every public surface
  * until it is ratified. A work curated or imported by hand (no `ratified` field) is not affected.
@@ -17,6 +21,8 @@ import {
   isWorkReaderRegistered,
   ratificationPolicy,
   ratifyWork,
+  readMadeWork,
+  workDigest,
 } from '../src/kernel/work-ratification.ts'
 
 function getOpt(argv: string[], flag: string): string | undefined {
@@ -30,9 +36,28 @@ function getOpt(argv: string[], flag: string): string | undefined {
 }
 
 const USAGE =
-  'Usage: work.ts <ratify|list> --record=<dir>\n' +
-  '  ratify <workId> --by="<keeper>"\n' +
+  'Usage: work.ts <ratify|show|list> --record=<dir>\n' +
+  '  ratify <workId> --by="<keeper>" [--digest=<hex>]\n' +
+  '  show   <workId>\n' +
   '  list   [--unratified]'
+
+/** Show control characters (other than newline and tab) instead of letting them act on the terminal. */
+function visible(s: string): string {
+  return s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+/** The words a ratification covers, as the keeper reads them (title and subtitle quoted, so a line break shows). */
+function wordsLines(work: Record<string, unknown>): string[] {
+  const str = (v: unknown) => (v === undefined || v === null ? '' : String(v))
+  const lines = [`  title:    ${JSON.stringify(str(work.title))}`]
+  if (work.subtitle !== undefined && work.subtitle !== null) lines.push(`  subtitle: ${JSON.stringify(str(work.subtitle))}`)
+  lines.push(`  kind:     ${str(work.kind)} (${str(work.modality)})`)
+  lines.push(`  telling:  ${str(work.telling) || 'private_self'}`)
+  lines.push('  text:')
+  for (const line of visible(str(work.text)).split('\n')) lines.push(`    | ${line}`)
+  lines.push(`  digest:   ${workDigest(work)}`)
+  return lines
+}
 
 type Out = { out: (s: string) => void; err: (s: string) => void }
 
@@ -65,7 +90,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
   const cmd = argv[0]
   const rest = argv.slice(1)
   const recordDir = path.resolve(getOpt(rest, '--record') ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
-  if (!cmd || !['ratify', 'list'].includes(cmd)) {
+  if (!cmd || !['ratify', 'show', 'list'].includes(cmd)) {
     io.err(USAGE)
     return 2
   }
@@ -92,7 +117,21 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
             ? `ratified by ${String(r.ratifiedBy ?? 'unknown')}`
             : 'curated'
       io.out(`${String(r.id)}  ${String(r.telling ?? 'private_self')}  ${status}`)
+      if (r.ratified === false) for (const line of wordsLines(r)) io.out(line)
     }
+    return 0
+  }
+
+  if (cmd === 'show') {
+    const workId = rest[0] && !rest[0].startsWith('--') ? rest[0] : undefined
+    const work = workId ? readMadeWork(recordDir, workId) : null
+    if (!workId || !work) {
+      io.err(workId ? `No made work "${workId}" in this record.` : 'show requires a work id')
+      return 2
+    }
+    const status = work.ratified === false ? 'unratified' : work.ratified === true ? 'ratified' : 'curated'
+    io.out(`${workId}  ${status}`)
+    for (const line of wordsLines(work)) io.out(line)
     return 0
   }
 
@@ -103,7 +142,22 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
     io.err('ratify requires a work id and --by="<keeper>"')
     return 2
   }
-  const res = ratifyWork(recordDir, workId, by, { event: 'work_ratified', by: 'keeper' })
+  const shown = readMadeWork(recordDir, workId)
+  if (!shown) {
+    io.err(`Refused: no made work "${workId}" in this record.`)
+    return 2
+  }
+  // The keeper ratifies the words printed here, and only those.
+  io.out(`Ratifying ${workId}:`)
+  for (const line of wordsLines(shown)) io.out(line)
+  const digest = workDigest(shown)
+  const expected = getOpt(rest, '--digest')?.trim().toLowerCase()
+  if (expected !== undefined && (expected.length < 8 || !digest.startsWith(expected))) {
+    io.err(`Refused: the work's words are not the ones with digest ${expected} (they changed since they were shown, or the digest is shorter than 8 characters); nothing was written.`)
+    return 1
+  }
+  // The work and its row say "keeper"; the keeper's name is kept in the receipt only.
+  const res = ratifyWork(recordDir, workId, 'keeper', { event: 'work_ratified', by: 'keeper', keeper: by }, digest)
   if (!res.ok) {
     const why: Record<string, string> = {
       unknown_work: `no made work "${workId}" in this record`,
@@ -111,6 +165,8 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
       not_a_made_work: `"${workId}" was not made by the agent (it has no ratified field); it is public per its telling already`,
       refused_words: 'the record does not accept third-person phrases such as "the author"; use another name',
       busy: 'the works index is busy (another process is writing it); nothing was written, try again',
+      index_unreadable: 'works/works.jsonl is missing or cannot be read; nothing was written',
+      changed_since_read: `the words of "${workId}" changed while they were shown, or its row in works/works.jsonl is missing, doubled or differs from its file; nothing was written`,
     }
     io.err(`Refused: ${why[res.reason]}.`)
     return res.reason === 'unknown_work' ? 2 : 1

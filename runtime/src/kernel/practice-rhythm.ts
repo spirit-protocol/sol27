@@ -22,7 +22,7 @@ import { ProviderCircuitBreaker } from './failover.ts'
 import { inspectFileLock, tryAcquireFileLock, type HeldLock } from './file-lock.ts'
 import { speak } from './mind.ts'
 import { getStudioRoomIds, loadAgentManifest, roomHasCapability, scopeForAgentRoom } from './protocol.ts'
-import { commitRoomMemory, noteRoomWrite, watchMadeWorks } from './tools.ts'
+import { appendJsonlLine, commitRoomMemory, noteRoomWrite, watchMadeWorks } from './tools.ts'
 import { runTurn } from './turn.ts'
 
 export const RHYTHM_SCHEMA = 'practice-rhythm/1'
@@ -219,12 +219,27 @@ function atMinutes(at: string): number {
 }
 
 /** Read every well-formed ledger line (lines that do not parse are skipped). */
-export function readDays(recordDir: string): PracticeDayEntry[] {
+/** The day ledger exists but cannot be read (as opposed to absent, or with a torn last line). */
+export class PracticeLedgerUnreadable extends Error {
+  constructor(detail: string) {
+    super(`${DAYS_FILE} exists but cannot be read (${detail})`)
+    this.name = 'PracticeLedgerUnreadable'
+  }
+}
+
+/**
+ * The day ledger's entries. A missing ledger is empty and a torn line is skipped. A ledger that
+ * exists but cannot be read is empty too, unless `strict`, when it throws `PracticeLedgerUnreadable`
+ * (the scheduler must not take an unreadable ledger for a day with no attempts).
+ */
+export function readDays(recordDir: string, opts: { strict?: boolean } = {}): PracticeDayEntry[] {
   let text: string
   try {
     text = fs.readFileSync(path.join(recordDir, DAYS_FILE), 'utf8')
-  } catch {
-    return []
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || !opts.strict) return []
+    throw new PracticeLedgerUnreadable(code ?? 'read failed')
   }
   const out: PracticeDayEntry[] = []
   for (const line of text.split(/\r?\n/)) {
@@ -247,8 +262,8 @@ export interface DaySummary {
   lastEndedAtMs: number | null
 }
 
-export function summarizeDay(recordDir: string, date: string): DaySummary {
-  const entries = readDays(recordDir).filter((e) => e.date === date)
+export function summarizeDay(recordDir: string, date: string, opts: { strict?: boolean } = {}): DaySummary {
+  const entries = readDays(recordDir, opts).filter((e) => e.date === date)
   const outcome = entries.find((e) => typeof e.outcome === 'string') ?? null
   const ends = entries.map((e) => Date.parse(e.endedAt)).filter((n) => Number.isFinite(n))
   return { date, entries, outcome, attempts: entries.length, lastEndedAtMs: ends.length ? Math.max(...ends) : null }
@@ -404,7 +419,8 @@ export class PracticeRhythm {
     const local = localMoment(now, rhythm.timezone)
     if (rhythm.weekdays && !rhythm.weekdays.includes(local.weekday)) return { action: 'none', reason: 'not-a-practice-day' }
     if (local.minutes < atMinutes(rhythm.at)) return { action: 'none', reason: 'before-time' }
-    const day = summarizeDay(this.recordDir, local.date)
+    const day = this.readDay(local.date)
+    if (!day) return { action: 'none', reason: 'ledger-unreadable' }
     const gate = this.clockGate(day, now)
     if (gate) return { action: 'none', reason: gate }
     return this.runGuarded(rhythm, now, local.date, 'clock')
@@ -417,8 +433,21 @@ export class PracticeRhythm {
     if (st.state !== 'on') return { action: 'none', reason: st.state }
     if (this.active) return { action: 'none', reason: 'running' }
     const date = localMoment(now, st.rhythm.timezone).date
-    if (summarizeDay(this.recordDir, date).outcome) return { action: 'none', reason: 'has-outcome' }
+    const day = this.readDay(date)
+    if (!day) return { action: 'none', reason: 'ledger-unreadable' }
+    if (day.outcome) return { action: 'none', reason: 'has-outcome' }
     return this.runGuarded(st.rhythm, now, date, 'run-now')
+  }
+
+  /** The day's summary, or null (with a warning) when the ledger exists but cannot be read. */
+  private readDay(date: string): DaySummary | null {
+    try {
+      return summarizeDay(this.recordDir, date, { strict: true })
+    } catch (err) {
+      if (!(err instanceof PracticeLedgerUnreadable)) throw err
+      this.log(`${err.message}; skipping this run until it can be read`, 'warn')
+      return null
+    }
   }
 
   private clockGate(day: DaySummary, now: Date): string | null {
@@ -448,7 +477,8 @@ export class PracticeRhythm {
     this.active = run
     try {
       // Another process may have finished this day while we waited for nothing: re-read under the lock.
-      const day = summarizeDay(this.recordDir, date)
+      const day = this.readDay(date)
+      if (!day) return { action: 'none', reason: 'ledger-unreadable' }
       if (day.outcome) return { action: 'none', reason: 'has-outcome' }
       if (trigger === 'clock') {
         const gate = this.clockGate(day, now)
@@ -567,7 +597,7 @@ export class PracticeRhythm {
     const daysPath = path.join(recordDir, DAYS_FILE)
     noteRoomWrite(recordDir, room, daysPath)
     fs.mkdirSync(path.dirname(daysPath), { recursive: true })
-    fs.appendFileSync(daysPath, `${line}\n`, 'utf8')
+    appendJsonlLine(daysPath, line)
     // A hand-edited switch is carried into history with the day it governed.
     noteRoomWrite(recordDir, room, path.join(recordDir, RHYTHM_FILE))
     const commit = await commitRoomMemory(recordDir, room, 'practice rhythm')

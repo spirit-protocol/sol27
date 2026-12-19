@@ -10,7 +10,7 @@ import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, ProviderCircuitBreaker, sharedBreaker, speakWithFailover, swapReasonFor } from './failover.ts'
 import { speak, type ChatTurnInput, type ModelSwap, type SpeakResult } from './mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
-import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory, noteRoomWrite } from './tools.ts'
+import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
 
 export interface RunTurnOptions {
   room: RoomId
@@ -142,11 +142,7 @@ export async function runTurn(
       })
       // The swap is also a fact of the turn in the record's receipts, committed with the turn.
       if (swap) {
-        noteRoomWrite(
-          recordDir,
-          opts.room,
-          appendReceipt(recordDir, { event: 'model_swap', room: opts.room, asked: swap.asked, spoke: swap.spoke, reason: swap.reason })
-        )
+        appendReceipt(recordDir, { event: 'model_swap', room: opts.room, asked: swap.asked, spoke: swap.spoke, reason: swap.reason }, opts.room)
       }
       persisted = true
     }
