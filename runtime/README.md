@@ -240,6 +240,8 @@ An answer that is not the JSON asked for is a house fault for that room: nothing
 - The person's lines are matched to a note by the note's UTC day, as transcript files are named; a line from late the evening before, in another time zone, may not be given.
 - A lock left by another machine is respected until its file is removed by hand: delete `<record>/.cache/dreaming.lock`.
 - The authenticated `/health` does not report dreaming yet; use `npm run dream -- status`.
+- What a person says in a private room can end up in that room's own filed memory, through the notes the agent writes there, and that memory is loaded into every later turn in that room. It stays in that room, each row is at most 600 characters, and the model that files it has no tools. Nothing here reads a filed row for an attempt to steer the agent; a keeper can read `rooms/<room>/memory.jsonl` at any time.
+- The "found empty today" memory is held by the running brain only. After a restart later in the day, a note written since the night is dreamed at the next check and not held for the next night.
 
 ## Health
 
