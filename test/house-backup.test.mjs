@@ -827,12 +827,12 @@ test('a backup removes only its own whole sets, refuses a folder with a LATEST i
   assert.deepEqual(fs.readdirSync(foreignAgent), [BACKUP_LATEST_FILE])
 
   // While another backup (from any house) holds the folder, this one refuses and changes nothing.
-  const held = tryAcquireFileLock(path.join(agentDir, '.backup.lock'))
+  const held = tryAcquireFileLock(path.join(agentDir, '.sol27-backup.lock'))
   assert.ok(held)
-  const before = fs.readdirSync(agentDir).filter((n) => n !== '.backup.lock').sort()
+  const before = fs.readdirSync(agentDir).filter((n) => n !== '.sol27-backup.lock').sort()
   const busy = await backupHouse(dir, { by: 'keeper' }, { out: () => {} })
   assert.equal(busy.code, 2)
-  assert.deepEqual(fs.readdirSync(agentDir).filter((n) => n !== '.backup.lock').sort(), before)
+  assert.deepEqual(fs.readdirSync(agentDir).filter((n) => n !== '.sol27-backup.lock').sort(), before)
   held.release()
   assert.equal((await backupHouse(dir, { by: 'keeper' }, { out: () => {} })).code, 0)
 })
@@ -846,7 +846,7 @@ test('a key or the secrets under a second name in sealed/ never enter a set; an 
   assert.equal(refused.code, 2, lines.join('\n'))
   assertNoLeaks(lines.join('\n'), 'refusal')
   const agentDirs = fs.existsSync(backups) ? fs.readdirSync(backups) : []
-  for (const a of agentDirs) assert.deepEqual(fs.readdirSync(path.join(backups, a)).filter((n) => !n.startsWith('.backup.lock')), [])
+  for (const a of agentDirs) assert.deepEqual(fs.readdirSync(path.join(backups, a)).filter((n) => !n.startsWith('.sol27-backup.lock')), [])
   fs.rmSync(path.join(dir, 'sealed', 'people', 'looks-ordinary.enc'))
 
   // agent.json's id changed in the working tree and never committed: the committed copy is another agent's.
@@ -899,4 +899,56 @@ test('restore: the new house is closed to others, carries no old backup folder, 
   assert.equal(r5.code, 2)
   assert.equal(fs.existsSync(path.join(root, 'restored-two')), false)
   assert.ok(backups)
+})
+
+// ── From the second outside read ──
+test('memory never goes back in the backup folder; a folder under a set file name is not a set; a restore keeps a setting made meanwhile and stays out of the backup folder', async (t) => {
+  const { root, dir, record, backups } = makeHouse(t, { setBackupDir: true })
+  commitPrivateLine(record, path.join(dir, 'sealed'), 'a line that makes the history longer')
+  const first = await backupHouse(dir, { by: 'keeper' }, { out: () => {} })
+  assert.equal(first.code, 0)
+  const agentDir = path.dirname(first.setDir)
+
+  // The record goes back one commit (as a house restored from an older set would be): refused, nothing touched.
+  git(record, ['reset', '--quiet', '--hard', 'HEAD~1'])
+  const before = fs.readdirSync(agentDir).sort()
+  const lines = []
+  const older = await backupHouse(dir, { by: 'keeper', keep: 1 }, { out: (l) => lines.push(l) })
+  assert.equal(older.code, 2, lines.join('\n'))
+  assert.match(lines.join('\n'), /history this record does not hold/)
+  assert.deepEqual(fs.readdirSync(agentDir).sort(), before)
+  assert.equal(fs.readFileSync(path.join(agentDir, BACKUP_LATEST_FILE), 'utf8').trim(), first.set)
+  git(record, ['reset', '--quiet', '--hard', first.manifest.recordHead])
+
+  // A folder of the keeper's under the name of a set file: that folder is not a set of ours and is never pruned.
+  const odd = path.join(agentDir, '2020-01-03T00-00-00-000Z-ccccccc')
+  fs.cpSync(first.setDir, odd, { recursive: true })
+  fs.rmSync(path.join(odd, SEALED_TAR_FILE))
+  fs.mkdirSync(path.join(odd, SEALED_TAR_FILE))
+  fs.writeFileSync(path.join(odd, SEALED_TAR_FILE, 'keepers-file.txt'), 'kept')
+  const second = await backupHouse(dir, { by: 'keeper', keep: 1 }, { out: () => {} })
+  assert.equal(second.code, 0)
+  assert.equal(fs.readFileSync(path.join(odd, SEALED_TAR_FILE, 'keepers-file.txt'), 'utf8'), 'kept')
+
+  // A restore beside the agent's folder, still inside the backup folder: refused, nothing made.
+  const inRoot = path.join(backups, 'new-house')
+  const r1 = await restoreHouse(inRoot, { from: second.setDir, by: 'keeper' }, { out: () => {} })
+  assert.equal(r1.code, 2)
+  assert.equal(fs.existsSync(inRoot), false)
+
+  // A setting made on the new house while its record is being cloned is still there at the end.
+  const newDir = path.join(root, 'restored')
+  let setMeanwhile = false
+  const run = (program, args, opts) => {
+    if (!setMeanwhile && program === 'git' && args.includes('clone')) {
+      setMeanwhile = true
+      setHouseFact(newDir, 'stopGraceSec', 7, 'keeper')
+    }
+    return defaultProcessStarter(program, args, opts)
+  }
+  const out = []
+  const r2 = await restoreHouse(newDir, { from: second.setDir, by: 'keeper' }, { run, out: (l) => out.push(l) })
+  assert.equal(r2.code, 0, out.join('\n'))
+  assert.equal(setMeanwhile, true)
+  assert.equal(readHouse(newDir).facts.stopGraceSec, 7)
 })

@@ -62,7 +62,7 @@ const TMP_SET_RE = /^\.tmp-\d+-[0-9a-f]{8}$/
 /** The name a proven set is given: UTC time to the millisecond, then the first 7 of the record's HEAD. */
 const SET_NAME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{7}$/
 /** One backup at a time writes to an agent's backup folder, whichever house it runs from. */
-const BACKUP_DIR_LOCK_FILE = '.backup.lock'
+const BACKUP_DIR_LOCK_FILE = '.sol27-backup.lock'
 
 /** The only programs backup and restore ever start. */
 export const BACKUP_PROGRAMS = Object.freeze(['git', 'tar'] as const)
@@ -559,6 +559,8 @@ function isOwnProvenSet(full: string, name: string, agentId: string): BackupMani
     return null
   }
   if (names.length !== SET_INVENTORY.length || names.some((n, k) => n !== SET_INVENTORY[k])) return null
+  // Four plain files: a folder or a link under one of the names is not a set of ours.
+  if (!names.every((n) => isRegularFile(path.join(full, n)))) return null
   return manifest
 }
 
@@ -741,6 +743,25 @@ async function backupLocked(
     return refuse(`sealed folder is missing at ${house.paths.sealed}`)
   }
 
+  // The secrets file and the keys folder may not really live inside sealed/ (through a link): they would be packed.
+  const realOrNull = (p: string): string | null => {
+    try {
+      return fs.realpathSync(p)
+    } catch {
+      return null
+    }
+  }
+  const sealedReal = realOrNull(house.paths.sealed)
+  for (const [what, p] of [
+    [SECRETS_FILE, path.join(dir, SECRETS_FILE)],
+    ['keys', house.paths.keys],
+  ] as const) {
+    const real = realOrNull(p)
+    if (sealedReal !== null && real !== null && isInside(real, sealedReal)) {
+      return refuse(`${what} really sits inside the sealed folder (through a link); it would be packed into the backup`)
+    }
+  }
+
   // Check or create backup folder and agent backup folder with mode 0700.
   const bErr = ensureBackupRoot(backupDir)
   if (bErr) return refuse(bErr)
@@ -765,8 +786,29 @@ async function backupLocked(
         named = ''
       }
     }
-    if (!SET_NAME_RE.test(named)) {
-      return refuse(`${agentBackupDir} holds a ${BACKUP_LATEST_FILE} that this tool did not write; it is not used as a backup folder`)
+    const latestManifest = SET_NAME_RE.test(named) ? isOwnProvenSet(path.join(agentBackupDir, named), named, agentId) : null
+    if (!latestManifest) {
+      return refuse(
+        `${agentBackupDir} holds a ${BACKUP_LATEST_FILE} that this tool did not write, or that names no whole proven set of this agent; ` +
+          'it is not used as a backup folder (if these are this agent\'s backups, mend or move them by hand)'
+      )
+    }
+    // Memory never goes back: a record that does not hold the newest backup's history is not backed up over it.
+    if (latestManifest.recordHead !== initialHead) {
+      const anc = await runProgram(run, 'git', [
+        '-C',
+        house.paths.record,
+        'merge-base',
+        '--is-ancestor',
+        latestManifest.recordHead,
+        initialHead,
+      ])
+      if (anc.code !== 0) {
+        return refuse(
+          `the newest backup in ${agentBackupDir} is of a history this record does not hold (HEAD ${latestManifest.recordHead.slice(0, 7)}); ` +
+            'an older or different history is not put over it. Use another backup folder, or move those sets aside by hand'
+        )
+      }
     }
   }
 
@@ -867,13 +909,14 @@ async function backupLocked(
       if (cloneRes.code !== 0) return failBackup('clone_failed')
 
       // The copy must be this agent's: an identity changed in the working tree and never committed is not in it.
-      let restoredAgentId = ''
+      // Read from the committed agent.json itself: a missing file or a missing id is not a match.
+      let restoredAgentId: unknown = null
       try {
-        restoredAgentId = loadAgentManifest(scratchRecord).agentId
+        restoredAgentId = (JSON.parse(fs.readFileSync(path.join(scratchRecord, 'agent.json'), 'utf8')) as { agentId?: unknown }).agentId
       } catch {
-        restoredAgentId = ''
+        restoredAgentId = null
       }
-      if (restoredAgentId !== agentId) return failBackup('verify_mismatch')
+      if (typeof restoredAgentId !== 'string' || restoredAgentId !== agentId) return failBackup('verify_mismatch')
 
       const cloneHeadRes = await runProgram(run, 'git', ['-C', scratchRecord, 'rev-parse', '--verify', '--quiet', 'HEAD'])
       if (cloneHeadRes.code !== 0 || cloneHeadRes.stdout.trim() !== recordHead) return failBackup('head_mismatch')
@@ -1100,6 +1143,10 @@ async function restoreInner(
   if (isInside(newDir, setDir) || isInside(setDir, newDir) || isInside(newReal, setParentReal) || isInside(setReal, newReal)) {
     return refuse('the target house folder and the backup folder must not be inside each other')
   }
+  // A set still in its place (its folder holds LATEST) sits two levels below the backup folder itself.
+  if (fs.existsSync(path.join(setParentReal, BACKUP_LATEST_FILE)) && isInside(newReal, path.dirname(setParentReal))) {
+    return refuse(`${newDir} is inside the backup folder (${path.dirname(setParentReal)}); restore builds the new house somewhere else`)
+  }
 
   const manifest = readManifestFile(setDir)
   if (!manifest) return refuse(`backup set ${setDir} has no valid ${BACKUP_MANIFEST_FILE}`)
@@ -1148,6 +1195,8 @@ async function restoreInner(
   fs.mkdirSync(newDir, { recursive: true, mode: 0o700 })
   fs.chmodSync(newDir, 0o700)
   initHouse(newDir)
+  // house.json is written now, before the long steps: a `set` made on the new house meanwhile is kept.
+  writeFileAtomic(path.join(newDir, HOUSE_FILE), `${JSON.stringify(restoredHouseObj, null, 2)}\n`, 0o644)
 
   // 2. Clone the bundle into record/ on the branch HEAD was on.
   const recordDest = path.join(newDir, 'record')
@@ -1159,9 +1208,6 @@ async function restoreInner(
   const untarRes = await runProgram(run, 'tar', ['-x', '-f', tarPath, '-C', sealedDest])
   if (untarRes.code !== 0) return failRestore('untar_failed')
   fs.chmodSync(sealedDest, 0o700)
-
-  // 4. Write house.json from the set with path facts pointing into the new house.
-  writeFileAtomic(path.join(newDir, HOUSE_FILE), `${JSON.stringify(restoredHouseObj, null, 2)}\n`, 0o644)
 
   // 5. Run the same checks as the drill on the restored house.
   const headRes = await runProgram(run, 'git', ['-C', recordDest, 'rev-parse', '--verify', '--quiet', 'HEAD'])
