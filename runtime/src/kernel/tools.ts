@@ -64,7 +64,7 @@ export function appendReceipt(
   const file = path.join(dir, `${todayIso()}.jsonl`)
   if (room !== undefined) noteRoomWrite(recordDir, room, file)
   const stamped = { ...logStamp('tool'), ...entry }
-  fs.appendFileSync(file, `${JSON.stringify(stamped)}\n`, 'utf8')
+  appendJsonlLine(file, JSON.stringify(stamped))
   return file
 }
 
@@ -567,6 +567,13 @@ export function commitLeftoverRoomMemory(recordDir: string): Promise<Array<strin
       } else if (journalOwnerIsLive(owner)) {
         continue
       }
+      // Read again now that the owner is known to be gone: it may have added entries between the
+      // first read and its death, and a dead process adds no more.
+      try {
+        lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim())
+      } catch {
+        continue // removed by another sweeper
+      }
       let allKept = true
       for (const line of lines.slice(1)) {
         let row: { room?: unknown; rel?: unknown }
@@ -622,7 +629,7 @@ export function appendTranscriptTurn(opts: {
     ...(opts.silent ? { silent: true, text: null } : { text: opts.text }),
   }
   noteRoomWrite(opts.recordDir, opts.room, file)
-  fs.appendFileSync(file, `${JSON.stringify(row)}\n`, 'utf8')
+  appendJsonlLine(file, JSON.stringify(row))
   // A silence holds no words, so there is nothing to recall.
   if (opts.silent) return { file }
   try {
@@ -698,7 +705,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
     text,
   }
   noteRoomWrite(ctx.recordDir, ctx.room, noteFile)
-  fs.appendFileSync(noteFile, `${JSON.stringify(row)}\n`, 'utf8')
+  appendJsonlLine(noteFile, JSON.stringify(row))
   try {
     indexItemIncremental(
       {
@@ -810,7 +817,7 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
   const dir = path.join(ctx.recordDir, 'self')
   const file = path.join(dir, 'page-proposals.jsonl')
   const id = `prop-${todayIso()}-${crypto.randomUUID().slice(0, 8)}`
-  const line = `${JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })}\n`
+  const line = JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })
   // `self/` is scanned by the record's own check, which refuses third-person summaries; such a line
   // would make every clone fail to verify, so it is refused before anything is written (its decoded
   // fields too, as a reader of the proposal sees them).
@@ -822,7 +829,7 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
   }
   fs.mkdirSync(dir, { recursive: true })
   noteRoomWrite(ctx.recordDir, ctx.room, file)
-  fs.appendFileSync(file, line, 'utf8')
+  appendJsonlLine(file, line)
   appendReceipt(ctx.recordDir, { tool: 'propose_page_edit', room: ctx.room, id }, ctx.room)
   return { ok: true, summary: `Logged page edit proposal ${id} for steward ratification.`, data: { id } }
 }

@@ -78,7 +78,8 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 ### Limits of the above
 
 - `tools/sync-live-feed.mjs` rewrites `works/works.jsonl` without the works index lock: run it only while no brain or `work` command is writing to the record.
-- Relations, the nursery counts and the passport can show that a work exists before it is ratified; never its text.
+- Relations, the nursery counts and the passport can show that a work exists before it is ratified; never its text. A made work's id carries up to 40 characters of its title, and the id is written in the receipt of its making.
+- The HTTP door reads at most 4,000 characters of a message; what is beyond that is neither answered nor kept, and the reply does not say so. Send long text in parts.
 - A lock (or takeover guard) whose holder's process id was reused, or whose holder is on another host, is respected until it is removed by hand.
 - Everything said in a private room is kept verbatim, a pasted password included. With the sealed keys present, `no-leak` can therefore fail on a record whose hashes and format verify.
 - If the journal folder (`.cache/pending-memory-writes/`) cannot be written, the house only warns on stderr; a record file written by a process that then exits stays uncommitted until someone commits it.
