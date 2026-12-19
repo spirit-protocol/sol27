@@ -613,6 +613,11 @@ export function appendTranscriptTurn(opts: {
   modelId?: string
   /** The house swapped models inside this turn: which was asked, which spoke, and a reason class. */
   swap?: { asked: string; spoke: string; reason: string } | null
+  /**
+   * The house failed this turn before the agent answered: a fixed class word on the person's row
+   * (never error text). The row keeps its words and is recalled like any other.
+   */
+  houseFault?: string | null
 }): { file: string } {
   const dir = path.join(opts.recordDir, 'rooms', opts.room, 'transcripts')
   fs.mkdirSync(dir, { recursive: true })
@@ -626,6 +631,7 @@ export function appendTranscriptTurn(opts: {
     telling: opts.scope.defaultWriteTelling,
     modelId: opts.modelId ?? null,
     ...(opts.swap ? { swap: { asked: opts.swap.asked, spoke: opts.swap.spoke, reason: opts.swap.reason } } : {}),
+    ...(opts.houseFault ? { houseFault: opts.houseFault } : {}),
     ...(opts.silent ? { silent: true, text: null } : { text: opts.text }),
   }
   noteRoomWrite(opts.recordDir, opts.room, file)

@@ -438,6 +438,39 @@ test('provider failure: house fault recorded, bounded spaced retries, never blan
   assert.equal((await s2.at('2026-12-15T09:31:00Z')).reason, 'has-outcome')
 })
 
+function roomRows(recordDir, room = 'studio') {
+  const dir = path.join(recordDir, 'rooms', room, 'transcripts')
+  if (!fs.existsSync(dir)) return []
+  return fs
+    .readdirSync(dir)
+    .sort()
+    .flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)))
+}
+
+test('a faulted run: the invitation line is kept with the house fault, committed with the run\'s ledger line, nothing left uncommitted', async (t) => {
+  const being = freshBeing(t)
+  const { recordDir } = being
+  await turnOn(recordDir)
+  const base = head(recordDir)
+  const { speakImpl, calls } = standIn('throw')
+  const { at } = scheduler(recordDir, speakImpl)
+
+  const res = await at('2026-12-14T08:00:00Z')
+  assert.equal(res.entry.houseFault, 'provider_error')
+  // The run's line in the room: the keeper's invitation, marked as a house fault; no line for the agent.
+  const rows = roomRows(recordDir)
+  assert.deepEqual(rows.map((r) => [r.role, r.speaker, r.text, r.houseFault, 'silent' in r]), [
+    ['user', 'practice-rhythm', calls[0].invitation, 'provider_error', false],
+  ])
+  // One commit holds both the ledger line and the transcript line; nothing is left behind.
+  assert.equal(git(recordDir, ['rev-list', '--count', `${base}..HEAD`]).trim(), '1')
+  const files = filesIn(recordDir, 'HEAD')
+  assert.ok(files.includes(DAYS_FILE), files.join(', '))
+  assert.ok(files.some((f) => f.startsWith('rooms/studio/transcripts/')), files.join(', '))
+  assert.equal(git(recordDir, ['status', '--porcelain', '--untracked-files=all', '--', 'rooms', 'practice', 'receipts']), '')
+  verifyEveryCommitSince(t, being, base)
+})
+
 test('house down at the hour, up later the same day: runs once, late; down across whole days: no entries for them', async (t) => {
   const { recordDir } = freshBeing(t)
   await turnOn(recordDir)
@@ -764,6 +797,10 @@ test('a stop that cuts a run after make_work: the day is made, and nothing runs 
   assert.equal(res.entry.workId, calls[0].workId)
   assert.equal(res.entry.houseFaultAfterWork, 'stopped')
   assert.equal(fs.existsSync(path.join(recordDir, LOCK_FILE)), false)
+  // The cut turn's invitation line is kept, marked `stopped`, and committed once the turn settled.
+  await drainGitQueues(recordDir)
+  assert.deepEqual(roomRows(recordDir).map((r) => [r.role, r.houseFault]), [['user', 'stopped']])
+  assert.equal(git(recordDir, ['status', '--porcelain', '--untracked-files=all', '--', 'rooms', 'practice']), '')
 
   // The next start the same local day runs nothing.
   const again = standIn('make')

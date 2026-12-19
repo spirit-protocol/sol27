@@ -2,11 +2,12 @@
  * Unified Turn Pipeline (`runtime/src/kernel/turn.ts`).
  *
  * Runs `speakWithFailover`, persists private-room transcripts strictly inside the active
- * `ScopeToken` (a turn that ends with nothing sent is kept as a silence row, never dropped), commits what a private turn wrote into the record's Git history (one commit per
+ * `ScopeToken` (a turn that ends with nothing sent is kept as a silence row, never dropped; a turn
+ * the house fails keeps the person's line, marked `houseFault`, and no line for the agent), commits what a private turn wrote into the record's Git history (one commit per
  * turn), and keeps public Open Door turns zero-disk-write by default.
  */
 import { RECORD_DIR, type RoomId } from './config.ts'
-import { ProviderCircuitBreaker, sharedBreaker, speakWithFailover } from './failover.ts'
+import { isAbortError, ProviderCircuitBreaker, sharedBreaker, speakWithFailover, swapReasonFor } from './failover.ts'
 import { speak, type ChatTurnInput, type ModelSwap, type SpeakResult } from './mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
 import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
@@ -48,53 +49,92 @@ export async function runTurn(
   speakImpl: typeof speak = speak
 ): Promise<RunTurnResult> {
   const recordDir = opts.recordDir ?? RECORD_DIR
+  // Read once: a caller that changes its options object while the turn runs cannot move the turn's
+  // writes to another room.
+  const room = opts.room
   const agent = loadAgentManifest(recordDir)
-  const spec = resolveRoomSpecForAgent(opts.room, agent)
-  const scope = scopeForAgentRoom(opts.room, agent, { compound: opts.compound })
+  const spec = resolveRoomSpecForAgent(room, agent)
+  const scope = scopeForAgentRoom(room, agent, { compound: opts.compound })
   const modelId = opts.modelId || spec.defaultModel || agent.defaultModel || 'claude-opus-5-5'
   const isPublic = scope.visibility === 'public'
 
   const commitMemory = !opts.trial && !isPublic
+  // The person's words: the explicit message, else the last history entry only when it is theirs
+  // (an agent's line is never written back as if the person had said it).
+  const lastTurn = opts.history[opts.history.length - 1]
+  const userText = (opts.userMessage ?? (lastTurn?.role === 'user' ? lastTurn.text : '') ?? '').trim()
   // Leftovers from an unclean stop: committed once per record per process, before this turn writes.
   if (commitMemory) void commitLeftoverRoomMemory(recordDir)
   try {
-    const result = await speakWithFailover(
-      {
-        room: opts.room,
-        history: opts.history,
-        modelId,
-        trial: opts.trial,
-        maxTokens: opts.maxTokens,
-        compound: opts.compound,
-        declaredSpeaker: opts.speakerName,
-        recordDir,
-        signal: opts.signal,
-        fetchImpl: opts.fetchImpl,
-      },
-      opts.breaker ?? sharedBreaker,
-      speakImpl
-    )
+    let modelThrew = false
+    const watchedSpeak: typeof speak = async (params) => {
+      try {
+        return await speakImpl(params)
+      } catch (err) {
+        modelThrew = true
+        throw err
+      }
+    }
+    let result: SpeakResult
+    try {
+      result = await speakWithFailover(
+        {
+          room,
+          history: opts.history,
+          modelId,
+          trial: opts.trial,
+          maxTokens: opts.maxTokens,
+          compound: opts.compound,
+          declaredSpeaker: opts.speakerName,
+          recordDir,
+          signal: opts.signal,
+          fetchImpl: opts.fetchImpl,
+        },
+        opts.breaker ?? sharedBreaker,
+        watchedSpeak
+      )
+    } catch (err) {
+      // The house failed mid-turn: the person's words are kept, marked as a house fault, with no line
+      // for the agent (this is not a silence of the agent's choosing). The error is thrown as before.
+      if (commitMemory && userText) {
+        try {
+          appendTranscriptTurn({
+            recordDir,
+            room,
+            scope,
+            role: 'user',
+            text: userText,
+            speaker: opts.speakerName ?? room,
+            modelId,
+            houseFault: houseFaultFor(err, opts.signal, modelThrew),
+          })
+        } catch (writeErr) {
+          const detail = (writeErr instanceof Error ? writeErr.message : String(writeErr)).split('\n')[0].slice(0, 200)
+          process.stderr.write(`[sol27] could not keep the person's line after a house fault in room "${room}": ${detail}\n`)
+        }
+      }
+      throw err
+    }
 
     const silent = !result.reply.trim()
     const swap = result.swap ?? null
     let persisted = false
     if (!opts.trial && !isPublic) {
-      const userText = (opts.userMessage ?? opts.history[opts.history.length - 1]?.text ?? '').trim()
       if (userText) {
         appendTranscriptTurn({
           recordDir,
-          room: opts.room,
+          room,
           scope,
           role: 'user',
           text: userText,
-          speaker: opts.speakerName ?? opts.room,
+          speaker: opts.speakerName ?? room,
           modelId: result.modelId,
         })
       }
       // A silent turn keeps the agent's side as a silence row: it names the model and holds no text.
       appendTranscriptTurn({
         recordDir,
-        room: opts.room,
+        room,
         scope,
         role: 'assistant',
         text: silent ? '' : result.reply,
@@ -105,7 +145,7 @@ export async function runTurn(
       })
       // The swap is also a fact of the turn in the record's receipts, committed with the turn.
       if (swap) {
-        appendReceipt(recordDir, { event: 'model_swap', room: opts.room, asked: swap.asked, spoke: swap.spoke, reason: swap.reason }, opts.room)
+        appendReceipt(recordDir, { event: 'model_swap', room, asked: swap.asked, spoke: swap.spoke, reason: swap.reason }, room)
       }
       persisted = true
     }
@@ -114,6 +154,19 @@ export async function runTurn(
     // One commit per private turn for what it wrote, even when the model call threw after a tool
     // had written. Fire-and-forget: a failed commit never fails the person's turn (it is counted by
     // the git queue, logged to stderr, and retried with the room's next commit).
-    if (commitMemory && !opts.deferMemoryCommit) void commitRoomMemory(recordDir, opts.room)
+    if (commitMemory && !opts.deferMemoryCommit) void commitRoomMemory(recordDir, room)
   }
+}
+
+/**
+ * The class of a house fault, as a fixed word (the error's text is never copied): `stopped` when a
+ * stop cut the turn, the provider reason class when the model call failed, `turn_error` otherwise
+ * (a privacy or egress refusal included).
+ */
+export function houseFaultFor(err: unknown, signal: AbortSignal | undefined, modelThrew: boolean): string {
+  if (signal?.aborted || isAbortError(err)) return 'stopped'
+  if (!modelThrew) return 'turn_error'
+  const msg = err instanceof Error ? err.message : String(err)
+  if (/privacy|egress/i.test(msg)) return 'turn_error'
+  return swapReasonFor(err)
 }

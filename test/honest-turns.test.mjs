@@ -267,25 +267,147 @@ test('public silent turn: nothing is written to the record, the door still says 
   assert.equal(fs.existsSync(path.join(recordDir, 'rooms', 'stranger', 'transcripts')), false)
 })
 
-test('a thrown provider is not a silent turn: it still fails and writes no silence', async (t) => {
+test('a thrown provider is not a silent turn: it still fails, writes no silence, and keeps the person\'s words', async (t) => {
   withEnv(t, NO_KEYS)
   const { recordDir } = freshBeing(t, 'quiett')
   const { speakImpl, calls } = standIn(() => ({ throw: 'stand-in provider outage' }))
   await assert.rejects(turn(recordDir, 'studio', speakImpl), /stand-in provider outage/)
   await drainGitQueues(recordDir)
   assert.equal(calls.length, 1, 'no fallback is configured')
-  assert.equal(transcriptRows(recordDir).some((r) => r.silent === true), false)
-  assert.deepEqual(transcriptRows(recordDir), [], 'nothing of the failed turn is in the transcript (unchanged behaviour)')
+  assert.equal(transcriptRows(recordDir).some((r) => r.silent === true || 'silent' in r), false)
+  assert.deepEqual(transcriptRows(recordDir).map((r) => [r.role, r.text, r.houseFault]), [['user', USER_WORDS, 'provider_error']])
 
-  // An answered turn is unchanged: words, no silent flag.
+  // An answered turn is unchanged: words, no silent flag, no house fault.
   const answered = await turn(recordDir, 'studio', standIn().speakImpl)
   assert.equal(answered.silent, false)
   assert.equal(answered.persisted, true)
   const rows = transcriptRows(recordDir)
-  assert.deepEqual(rows.map((r) => [r.role, r.text, 'silent' in r]), [
-    ['user', USER_WORDS, false],
-    ['assistant', REPLY_WORDS, false],
+  assert.deepEqual(rows.map((r) => [r.role, r.text, 'silent' in r, 'houseFault' in r]), [
+    ['user', USER_WORDS, false, true],
+    ['user', USER_WORDS, false, false],
+    ['assistant', REPLY_WORDS, false, false],
   ])
+})
+
+// ── Change 1b: a turn the house fails keeps the person's words ──────────────────────────────────
+
+const OUTAGE_TEXT = 'Anthropic API error (503): upstream 10.20.30.40 said token=private-abc123 is invalid'
+const OUTAGE_PROBES = ['10.20.30.40', 'private-abc123', 'upstream', 'invalid', 'Anthropic API error']
+
+test('a house fault in a private room: the error still propagates; the person\'s line is kept, marked, committed, recallable; no agent row', async (t) => {
+  withEnv(t, NO_KEYS)
+  const being = freshBeing(t, 'faultp')
+  const { recordDir } = being
+  const { speakImpl, calls } = standIn(() => ({ throw: OUTAGE_TEXT }))
+  await assert.rejects(turn(recordDir, 'studio', speakImpl, { modelId: 'claude-opus-5-5' }), (err) => err.message === OUTAGE_TEXT)
+  assert.equal(calls.length, 1)
+  await drainGitQueues(recordDir)
+
+  const rows = transcriptRows(recordDir)
+  assert.equal(rows.length, 1, 'no line for the agent')
+  const [row] = rows
+  assert.equal(row.role, 'user')
+  assert.equal(row.text, USER_WORDS)
+  assert.equal(row.houseFault, 'provider_unavailable', 'the class is the fixed word for a 5xx')
+  assert.equal(row.modelId, 'claude-opus-5-5', 'the model the turn asked')
+  assert.equal('silent' in row, false, 'never a silence of the agent\'s choosing')
+  assert.equal(rows.some((r) => r.role === 'assistant'), false)
+
+  // Committed by the turn's own commit; a clone verifies there and holds the line.
+  const sha = head(recordDir)
+  assert.equal(git(recordDir, ['rev-parse', 'HEAD~1']).trim(), being.base, 'one commit for the turn')
+  assert.deepEqual(filesIn(recordDir, sha), ['MANIFEST.json', `rooms/studio/transcripts/${today()}.jsonl`])
+  assert.equal(git(recordDir, ['status', '--porcelain', '--', 'rooms']), '')
+  const cloneDir = verifyCloneAt(t, being, sha)
+  assert.deepEqual(transcriptRows(cloneDir), rows)
+
+  // No error text anywhere in the record or its history.
+  const everything = [recordText(recordDir), git(recordDir, ['log', '-p', '--format=%B', `${being.base}..HEAD`])].join('\n')
+  for (const probe of OUTAGE_PROBES) assert.equal(everything.includes(probe), false, `"${probe}" leaked`)
+
+  // The words are recallable, from the live index and after a rebuild.
+  const agent = loadAgentManifest(recordDir)
+  const ctx = { room: 'studio', scope: scopeForAgentRoom('studio', agent), modelId: 'x', trial: false, recordDir }
+  for (const pass of ['incremental', 'rebuilt']) {
+    if (pass === 'rebuilt') reindex(recordDir)
+    const out = await runTool('recall', { query: 'heron culvert' }, ctx)
+    const hits = out.data.hits.filter((h) => h.kind === 'live_turn')
+    assert.equal(hits.length, 1, pass)
+    assert.equal(hits[0].snippet, USER_WORDS, pass)
+  }
+})
+
+test('a house fault in a public room or a trial: nothing is written', async (t) => {
+  withEnv(t, NO_KEYS)
+  const { recordDir } = freshBeing(t, 'faultq')
+  graduate(recordDir)
+  const status = () => git(recordDir, ['status', '--porcelain', '--untracked-files=all']).split('\n').filter((l) => l && !l.slice(3).startsWith('.cache/'))
+  const before = status()
+  const headBefore = head(recordDir)
+  const { speakImpl } = standIn(() => ({ throw: OUTAGE_TEXT }))
+  await assert.rejects(turn(recordDir, 'stranger', speakImpl), (err) => err.message === OUTAGE_TEXT)
+  await assert.rejects(turn(recordDir, 'studio', speakImpl, { trial: true }), (err) => err.message === OUTAGE_TEXT)
+  await drainGitQueues(recordDir)
+  assert.equal(head(recordDir), headBefore, 'no commit')
+  assert.deepEqual(status(), before, 'no file written to the record')
+  assert.equal(fs.existsSync(path.join(recordDir, 'rooms', 'stranger', 'transcripts')), false)
+  assert.deepEqual(transcriptRows(recordDir), [])
+})
+
+test('a house fault with no words from the person writes nothing', async (t) => {
+  withEnv(t, NO_KEYS)
+  const { recordDir } = freshBeing(t, 'faulte')
+  const headBefore = head(recordDir)
+  const { speakImpl } = standIn(() => ({ throw: OUTAGE_TEXT }))
+  await assert.rejects(turn(recordDir, 'studio', speakImpl, { history: [{ role: 'user', text: '   ' }], userMessage: '' }))
+  await drainGitQueues(recordDir)
+  assert.deepEqual(transcriptRows(recordDir), [])
+  assert.equal(head(recordDir), headBefore)
+})
+
+/** A stand-in that waits until the turn's signal is aborted, then rejects with the abort. */
+function hangingStandIn() {
+  const calls = []
+  const speakImpl = (params) => {
+    calls.push({ modelId: params.modelId })
+    return new Promise((_, reject) => {
+      const cut = () => reject(params.signal.reason)
+      if (params.signal?.aborted) return cut()
+      params.signal?.addEventListener('abort', cut, { once: true })
+    })
+  }
+  return { speakImpl, calls }
+}
+
+test('a turn cut by a stop keeps the person\'s words with class "stopped"', async (t) => {
+  withEnv(t, NO_KEYS)
+  const { recordDir } = freshBeing(t, 'faults')
+  const { speakImpl } = hangingStandIn()
+  const controller = new AbortController()
+  const running = turn(recordDir, 'studio', speakImpl, { signal: controller.signal })
+  setTimeout(() => controller.abort(), 20)
+  await assert.rejects(running, (err) => err.name === 'AbortError')
+  await drainGitQueues(recordDir)
+  assert.deepEqual(transcriptRows(recordDir).map((r) => [r.role, r.text, r.houseFault, 'silent' in r]), [['user', USER_WORDS, 'stopped', false]])
+  assert.equal(git(recordDir, ['status', '--porcelain', '--', 'rooms']), '')
+})
+
+test('a turn cut by a stop does not fail over and counts nothing against the provider', async (t) => {
+  withEnv(t, { ...NO_KEYS, GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' })
+  const { recordDir } = freshBeing(t, 'faultf')
+  const breaker = new ProviderCircuitBreaker(1) // one counted failure would open the provider
+  for (const when of ['during', 'before']) {
+    const { speakImpl, calls } = hangingStandIn()
+    const controller = new AbortController()
+    if (when === 'before') controller.abort()
+    const running = turn(recordDir, 'studio', speakImpl, { modelId: 'claude-opus-5-5', signal: controller.signal, breaker })
+    if (when === 'during') setTimeout(() => controller.abort(), 20)
+    await assert.rejects(running, (err) => err.name === 'AbortError')
+    assert.deepEqual(calls.map((c) => c.modelId), ['claude-opus-5-5'], `${when}: the fallback was never called`)
+    assert.equal(breaker.isOpen('anthropic'), false, `${when}: no failure counted against the provider`)
+  }
+  await drainGitQueues(recordDir)
+  assert.deepEqual(transcriptRows(recordDir).map((r) => r.houseFault), ['stopped', 'stopped'])
 })
 
 // ── Change 2: the house tells the truth about who played the turn ───────────────────────────────
@@ -541,16 +663,22 @@ test('recall in a private room shows which model spoke a past turn, and when the
   assert.equal(people.every((r) => r.subtitle === null), true)
 })
 
-test('a privacy or egress refusal still does not fail over', async (t) => {
+test('a privacy or egress refusal still does not fail over; in a private room the person\'s words are kept as turn_error', async (t) => {
   withEnv(t, FALLBACK_KEYS)
   const { recordDir } = freshBeing(t, 'swapx')
-  for (const message of ['Public egress blocked by record privacy markers: marker_1', 'privacy fence refused this room']) {
+  const messages = ['Public egress blocked by record privacy markers: marker_1', 'privacy fence refused this room']
+  for (const message of messages) {
     const { speakImpl, calls } = standIn(() => ({ throw: message }))
     await assert.rejects(turn(recordDir, 'studio', speakImpl, { modelId: PRIMARY }), (err) => err.message === message)
     assert.deepEqual(calls.map((c) => c.modelId), [PRIMARY], 'no fallback call')
   }
   await drainGitQueues(recordDir)
-  assert.deepEqual(transcriptRows(recordDir), [])
+  const rows = transcriptRows(recordDir)
+  assert.deepEqual(rows.map((r) => [r.role, r.text, r.houseFault]), [
+    ['user', USER_WORDS, 'turn_error'],
+    ['user', USER_WORDS, 'turn_error'],
+  ])
+  for (const probe of ['marker_1', 'fence', 'egress']) assert.equal(JSON.stringify(rows).includes(probe), false)
 })
 
 // ── Provider error bodies never reach a message, a log or the record ────────────────────────────
