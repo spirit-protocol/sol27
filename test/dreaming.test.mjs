@@ -375,6 +375,12 @@ test('the private room loads its memory; a public room does not; public recall f
   assert.equal(direct.length, 0)
 })
 
+/** UTC ISO timestamp `days` calendar days after `ymd` (`YYYY-MM-DD`) at `time` (`HH:MM:SS`). */
+function addDaysIso(ymd, days, time = '03:00:00') {
+  const [y, m, d] = ymd.split('-').map(Number)
+  return `${new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)}T${time}Z`
+}
+
 // ── 4 ──
 test('the same pile twice writes nothing the second time; an empty pile makes no model call', async (t) => {
   const { recordDir } = freshBeing(t)
@@ -384,6 +390,7 @@ test('the same pile twice writes nothing the second time; an empty pile makes no
   const first = await cli(['run-now', `--record=${recordDir}`], { dreamModel })
   assert.equal(first.code, 0, first.err)
   assert.equal(calls.length, 1)
+  const runDay = ledger(recordDir)[0].date
   const memBytes = fs.readFileSync(path.join(recordDir, 'rooms', ROOM, 'memory.jsonl'))
   const ledgerBytes = fs.readFileSync(path.join(recordDir, DREAMS_FILE))
   const sha = head(recordDir)
@@ -396,20 +403,20 @@ test('the same pile twice writes nothing the second time; an empty pile makes no
   assert.deepEqual(fs.readFileSync(path.join(recordDir, DREAMS_FILE)), ledgerBytes)
   assert.equal(head(recordDir), sha)
 
-  // The clock, on later nights, does nothing and calls nothing either.
+  // The clock, on later nights counted from the run day, does nothing and calls nothing either.
   const { at } = dreamer(recordDir, dreamModel)
-  assert.equal((await at('2026-12-21T03:00:00Z')).reason, 'nothing-to-dream')
+  assert.equal((await at(addDaysIso(runDay, 1, '03:00:00'))).reason, 'nothing-to-dream')
   // Found empty, the rooms are not looked at again that night.
-  assert.equal((await at('2026-12-21T03:01:00Z')).reason, 'done-today')
+  assert.equal((await at(addDaysIso(runDay, 1, '03:01:00'))).reason, 'done-today')
   assert.equal(calls.length, 1)
   assert.equal(head(recordDir), sha)
 
   // A note written in the afternoon after an empty night waits for the next night.
   await writeNotes(recordDir, ROOM, [NOTE_B])
-  assert.equal((await at('2026-12-21T15:00:00Z')).reason, 'done-today')
+  assert.equal((await at(addDaysIso(runDay, 1, '15:00:00'))).reason, 'done-today')
   const { dreamModel: dm2, calls: calls2 } = standIn((data) => ({ rows: [], passed: noteIds(data), left: [] }))
   const next = dreamer(recordDir, dm2)
-  assert.equal((await next.at('2026-12-22T03:00:00Z')).action, 'ran')
+  assert.equal((await next.at(addDaysIso(runDay, 2, '03:00:00'))).action, 'ran')
   assert.equal(calls2.length, 1)
 })
 
