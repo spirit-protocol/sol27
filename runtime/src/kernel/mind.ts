@@ -4,6 +4,7 @@
  * Pure Node `fetch` implementation supporting:
  *   - Anthropic Messages API (`ANTHROPIC_API_KEY`, `claude-*`)
  *   - Google Gemini API (`GOOGLE_AI_API_KEY`, `gemini-*`)
+ *   - OpenAI API (`OPENAI_API_KEY`, `gpt-*`)
  *   - Local OpenAI-compatible servers (`SOL27_LOCAL_URL`, `local-*` / `qwen*` / `llama*` / `mistral*`)
  *
  * Enforces `ScopeToken` tool access and `scanPublicEgress` on public doors.
@@ -254,9 +255,12 @@ async function runOpenAiCompat(
   fetchImpl: typeof fetch,
   signal?: AbortSignal
 ): Promise<{ reply: string; tools: ToolTrace[]; usage: SpeakResult['usage'] }> {
-  const baseUrl = (process.env.SOL27_LOCAL_URL || LOCAL_MLX_URL).replace(/\/+$/, '')
-  const apiKey = (process.env.SOL27_LOCAL_API_KEY || '').trim()
-  const model = (process.env.SOL27_LOCAL_MODEL || LOCAL_MLX_MODEL || spec.id).trim()
+  const hosted = spec.provider === 'openai'
+  const label = hosted ? 'OpenAI' : 'OpenAI-compat'
+  const baseUrl = hosted ? 'https://api.openai.com' : (process.env.SOL27_LOCAL_URL || LOCAL_MLX_URL).replace(/\/+$/, '')
+  const apiKey = ((hosted ? process.env.OPENAI_API_KEY : process.env.SOL27_LOCAL_API_KEY) || '').trim()
+  if (hosted && !apiKey) throw new Error('OPENAI_API_KEY is not set.')
+  const model = hosted ? spec.id : (process.env.SOL27_LOCAL_MODEL || LOCAL_MLX_MODEL || spec.id).trim()
   const res = await fetchImpl(`${baseUrl}/v1/chat/completions`, {
     method: 'POST',
     headers: {
@@ -265,7 +269,7 @@ async function runOpenAiCompat(
     },
     body: JSON.stringify({
       model,
-      max_tokens: Math.min(maxTokens, spec.maxTokens),
+      [hosted ? 'max_completion_tokens' : 'max_tokens']: Math.min(maxTokens, spec.maxTokens),
       messages: [
         { role: 'system', content: system },
         ...history.map((h) => ({ role: h.role, content: h.text })),
@@ -275,12 +279,12 @@ async function runOpenAiCompat(
   })
   if (!res.ok) {
     await discardBody(res)
-    throw new Error(`OpenAI-compat API error (${res.status})`)
+    throw new Error(`${label} API error (${res.status})`)
   }
   const data = await readAnswer<{
     choices?: Array<{ message?: { content?: string } }>
     usage?: { prompt_tokens?: number; completion_tokens?: number }
-  }>(res, 'OpenAI-compat', signal)
+  }>(res, label, signal)
   return {
     reply: String(data.choices?.[0]?.message?.content ?? '').trim(),
     tools: [],

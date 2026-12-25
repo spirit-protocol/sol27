@@ -56,7 +56,7 @@ function withEnv(t, vars) {
 }
 
 /** No provider keys: a failed primary has no fallback to call. */
-const NO_KEYS = { ANTHROPIC_API_KEY: undefined, GOOGLE_AI_API_KEY: undefined, SOL27_LOCAL_URL: undefined }
+const NO_KEYS = { ANTHROPIC_API_KEY: undefined, GOOGLE_AI_API_KEY: undefined, OPENAI_API_KEY: undefined, SOL27_LOCAL_URL: undefined }
 
 function freshBeing(t, id) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-honest-turns-'))
@@ -690,12 +690,13 @@ function allRecordHistory(recordDir) {
   return git(recordDir, ['log', '--all', '-p', '--format=%H%n%B'])
 }
 
-test('a provider error body is in no thrown message and nothing in the record, for all three providers', async (t) => {
+test('a provider error body is in no thrown message and nothing in the record, for every provider', async (t) => {
   const { recordDir } = freshBeing(t, 'errbody')
   const fetchImpl = async () => new Response(PROVIDER_ERROR_BODY, { status: 500 })
   const cases = [
     { modelId: 'claude-opus-5-5', env: { ANTHROPIC_API_KEY: 'test-placeholder-not-a-key' }, label: 'Anthropic' },
     { modelId: 'gemini-4-neon', env: { GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }, label: 'Gemini' },
+    { modelId: 'gpt-6.3-astra', env: { OPENAI_API_KEY: 'test-placeholder-not-a-key' }, label: 'OpenAI' },
     { modelId: 'local-stand-in', env: { SOL27_LOCAL_URL: 'http://127.0.0.1:9' }, label: 'OpenAI-compat' },
   ]
   for (const c of cases) {
@@ -720,6 +721,7 @@ test('a 200 answer that is not JSON is an error naming the provider and status, 
   const cases = [
     { modelId: 'claude-opus-5-5', env: { ANTHROPIC_API_KEY: 'test-placeholder-not-a-key' }, label: 'Anthropic' },
     { modelId: 'gemini-4-neon', env: { GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }, label: 'Gemini' },
+    { modelId: 'gpt-6.3-astra', env: { OPENAI_API_KEY: 'test-placeholder-not-a-key' }, label: 'OpenAI' },
     { modelId: 'local-stand-in', env: { SOL27_LOCAL_URL: 'http://127.0.0.1:9' }, label: 'OpenAI-compat' },
   ]
   for (const c of cases) {

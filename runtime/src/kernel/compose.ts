@@ -21,7 +21,7 @@ import {
   resolveRoomSpecForAgent,
   scopeForAgentRoom,
 } from './protocol.ts'
-import { collectActiveRatifiedRulingRefs, evaluateWorkConsentGate, isUnratifiedWork } from './relations.ts'
+import { collectActiveRatifiedRulingRefs, evaluateWorkConsentGate, isActiveRatifiedRuling, isUnratifiedWork } from './relations.ts'
 import { readRoomMemory, roomMemoryBlock, RoomMemoryUnreadable } from './room-memory.ts'
 
 export interface ComposedManifestMeta {
@@ -79,6 +79,25 @@ function readJsonlSafe<T>(filePath: string): T[] {
     }
   }
   return out
+}
+
+/** A ruling's own words, under any of the names the ruling schema allows (`birth` writes `fact`). */
+function rulingWords(r: Record<string, unknown>): string {
+  const words = [r.text, r.statement, r.fact, r.decision, r.ruling, r.summary].find((v) => typeof v === 'string' && v.trim())
+  return String(words ?? '').trim()
+}
+
+/** Law as it stands now: no drafts, notes or superseded rows. A public room also needs it ratified and not marked private. */
+function isStandingLaw(r: Record<string, unknown>, isPublic: boolean): boolean {
+  if (!r || typeof r !== 'object' || !['active', 'standing'].includes(String(r.status ?? 'active'))) return false
+  if (r.standing === false || r.superseded_by || String(r.category ?? '').trim().toLowerCase() === 'note') return false
+  return !isPublic || (isActiveRatifiedRuling(r) && r.public !== false)
+}
+
+function lastHandoffNote(recordDir: string, room: string): string {
+  const notes = readJsonlSafe<Record<string, unknown>>(path.join(recordDir, 'rooms', room, 'notes.jsonl'))
+  const last = notes.filter((n) => n?.kind === 'handoff' && n.room === room && typeof n.text === 'string' && n.text.trim()).at(-1)
+  return last ? `Left by you, ${last.at ?? last.date}:\n${String(last.text).trim()}` : ''
 }
 
 export function scanPublicEgress(
@@ -183,20 +202,27 @@ export function composeContext(opts: {
   const rawRulings = readJsonlSafe<Record<string, unknown>>(path.join(recordDir, 'rulings', 'register.jsonl'))
   const allowedSet = new Set(scope.allowedTellings)
   const activeRulings = rawRulings.filter(
-    (r) => String(r.status ?? 'active') === 'active' && allowedSet.has(String(r.telling ?? 'private_self'))
+    (r) => isStandingLaw(r, isPublic) && allowedSet.has(String(r.telling ?? 'private_self'))
   )
   const lawRefs = activeRulings.map((r) => String(r.ref ?? r.id ?? '')).filter(Boolean)
   if (activeRulings.length > 0) {
-    const rLines = activeRulings.map((r) => `- [${r.ref ?? r.id}] ${String(r.text ?? r.statement ?? '').trim()}`)
+    const rLines = activeRulings.map((r) => `- [${r.ref ?? r.id}] ${rulingWords(r)}`)
     const rText = isPublic ? dropPrivateLinesForPublic(rLines.join('\n'), recordDir) : rLines.join('\n')
     if (rText.trim()) selfBlocks.push({ name: 'rulings', text: `## STANDING RULINGS\n${rText}` })
   }
 
   // 4. Scoped active claims
   try {
-    const claims = getActiveClaims(scope, recordDir).slice(0, 30)
+    // The index can be older than the file: a claim made private or taken out since then stays out.
+    const inFile = new Map(readJsonlSafe<Record<string, unknown>>(path.join(recordDir, 'claims', 'claims.jsonl')).map((c) => [String(c?.claim_id), c]))
+    const claims = getActiveClaims(scope, recordDir)
+      .filter((c) => {
+        const now = inFile.get(String(c.claim_id))
+        return now && allowedSet.has(String(now.telling ?? 'private_self'))
+      })
+      .slice(0, 30)
     if (claims.length > 0) {
-      const cLines = claims.map((c) => `- ${c.title}${c.snippet ? `: ${c.snippet}` : ''}`)
+      const cLines = claims.map((c) => `- ${c.subject} · ${c.attribute}: ${c.value}`)
       const cText = isPublic ? dropPrivateLinesForPublic(cLines.join('\n'), recordDir) : cLines.join('\n')
       if (cText.trim()) selfBlocks.push({ name: 'claims', text: `## ACTIVE CLAIMS\n${cText}` })
     }
@@ -215,7 +241,9 @@ export function composeContext(opts: {
   if (!isPublic) {
     const profile = readBlock(recordDir, `rooms/${opts.room}/profile.md`, unreadable)
     if (profile) roomBlocks.push({ name: 'room-profile', text: `## ROOM PROFILE (${opts.room})\n${profile}` })
-    const handoff = readBlock(recordDir, `rooms/${opts.room}/handoff.md`, unreadable)
+    // The note the being last left itself (`remember` with kind "handoff") comes before the file a keeper wrote.
+    const left = lastHandoffNote(recordDir, opts.room)
+    const handoff = left || readBlock(recordDir, `rooms/${opts.room}/handoff.md`, unreadable)
     if (handoff) roomBlocks.push({ name: 'handoff', text: `## HANDOFF\n${handoff}` })
     // 6b. The room's own filed memory (dreaming), live rows only, cut at a fixed size. Not ratified,
     // so it is never loaded in a public room, whatever a row's telling says.

@@ -692,6 +692,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
   }
   const text = String(input.text ?? input.note ?? '').trim()
   if (!text) return { ok: false, summary: 'remember requires non-empty text' }
+  const kind = input.kind === 'handoff' ? 'handoff' : 'journal'
   const telling = ctx.scope.defaultWriteTelling
   if (ctx.trial) {
     return { ok: true, summary: '[trial] remember dry-run accepted', data: { trial: true, telling } }
@@ -708,6 +709,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
     room: ctx.room,
     telling,
     written_by: 'self',
+    kind,
     text,
   }
   noteRoomWrite(ctx.recordDir, ctx.room, noteFile)
