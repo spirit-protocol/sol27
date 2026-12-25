@@ -42,7 +42,7 @@ npm run brain
 
 - While `publicDoorsEnabled: false` (`lifecycle.stage: "gestation"`), all public doors (`/api/public/*`, `/.well-known/spirit-mind.json`, `/api/spirit-index/passport.json`) return `403 sheltered_gestation`.
 - Private steward access works during gestation via `POST /api/owner/chat` with `Authorization: Bearer <SOL27_ROOM_KEY_<ROOM>>` (or `SOL27_ADMIN_TOKEN`).
-- Supported model providers: Anthropic (`ANTHROPIC_API_KEY`), Google Gemini (`GOOGLE_AI_API_KEY`, sent via `x-goog-api-key` header), or any local OpenAI-compatible server (`SOL27_LOCAL_URL` + optional `SOL27_LOCAL_MODEL` / `SOL27_LOCAL_API_KEY`).
+- Supported model providers: Anthropic (`ANTHROPIC_API_KEY`), Google Gemini (`GOOGLE_AI_API_KEY`, sent via `x-goog-api-key` header), OpenAI (`OPENAI_API_KEY`, `gpt-*`), or any local OpenAI-compatible server (`SOL27_LOCAL_URL` + optional `SOL27_LOCAL_MODEL` / `SOL27_LOCAL_API_KEY`).
 - **Which model a being uses is written in its record**, in `agent.json`: `defaultModel` (private rooms), `chamberModel` and `publicChatModel`. A newborn names two Anthropic models there, so it needs `ANTHROPIC_API_KEY` until those three lines are changed. A name beginning `claude-` needs the Anthropic key, `gemini-` the Google key, and `local`, `qwen`, `llama` or `mistral` needs no key, only the local server's address. [Choosing the model](#choosing-the-model) shows the change.
 - **Public chat spend & rate protection:** `POST /api/public/chat` enforces both a bounded per-IP / global rolling rate limiter (`SOL27_PUBLIC_RATE_LIMIT=20`, `SOL27_PUBLIC_GLOBAL_RATE_LIMIT=120` per 10 min) and a persisted UTC daily public call/token budget (`SOL27_PUBLIC_DAILY_MAX_CALLS=200`, `SOL27_PUBLIC_DAILY_MAX_TOKENS=200000`, stored in `.cache/public-daily-budget.json`, returning `429 daily_public_budget_exceeded`).
   - **Budget limits to note:** one daily call slot is reserved atomically before each public turn (and counts failed turns too), and a single turn can execute up to 5 tool rounds with provider failover (up to 10 paid model requests per turn). There is no cross-process lock if two separate brain processes point at the same record directory. A corrupt, unreadable, or future-dated counter file fails closed (`429 daily_public_budget_exceeded`).
@@ -631,7 +631,7 @@ The practice rhythm has its own short list (see Practice Rhythm).
 - `SOL27_ROOM_KEY_<ROOM>` / `SOL27_STUDIO_KEY` — per-room private access keys (`>= 8` chars).
 - `SOL27_PUBLIC_RATE_LIMIT` / `SOL27_PUBLIC_GLOBAL_RATE_LIMIT` — rolling 10-minute public chat rate limits (defaults: `20` per address, `120` global).
 - `SOL27_PUBLIC_DAILY_MAX_CALLS` / `SOL27_PUBLIC_DAILY_MAX_TOKENS` — UTC daily public chat call/token caps (defaults: `200` calls, `200000` tokens).
-- `ANTHROPIC_API_KEY` / `GOOGLE_AI_API_KEY` / `SOL27_LOCAL_URL` — model provider credentials/endpoint.
+- `ANTHROPIC_API_KEY` / `GOOGLE_AI_API_KEY` / `OPENAI_API_KEY` / `SOL27_LOCAL_URL` — model provider credentials/endpoint.
 - `SOL27_STOP_GRACE_SEC` — seconds a stopping brain waits for requests in flight before cutting them (default: `150`); queued record commits get at least 5 seconds more, so the worst-case stop is this value + 5 seconds.
 - `SOL27_TIMEZONE` / `SOL27_WARM_HOURS` — optional timezone (default `UTC`) and active hours window.
 

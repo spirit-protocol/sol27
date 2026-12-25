@@ -188,7 +188,7 @@ export function scopeForRoom(room: RoomId, opts: { compound?: boolean } = {}): S
 export interface ModelSpec {
   id: string
   label: string
-  provider: 'anthropic' | 'google' | 'openai-compat'
+  provider: 'anthropic' | 'google' | 'openai' | 'openai-compat'
   effort?: 'low' | 'medium' | 'high'
   maxTokens: number
   supportsVision: boolean
@@ -251,6 +251,16 @@ export function getModelSpec(modelId: string): ModelSpec {
       notes: 'Custom Google Gemini model',
     }
   }
+  if (modelId.startsWith('gpt-')) {
+    return {
+      id: modelId,
+      label: modelId,
+      provider: 'openai',
+      maxTokens: 8192,
+      supportsVision: true,
+      notes: 'Custom OpenAI model',
+    }
+  }
   if (modelId.startsWith('qwen') || modelId.startsWith('local') || modelId.startsWith('llama') || modelId.startsWith('mistral')) {
     return {
       id: modelId,
@@ -267,6 +277,7 @@ export function getModelSpec(modelId: string): ModelSpec {
 export function isModelAvailable(spec: ModelSpec, localOnline = false): boolean {
   if (spec.provider === 'anthropic') return Boolean(process.env.ANTHROPIC_API_KEY)
   if (spec.provider === 'google') return Boolean(process.env.GOOGLE_AI_API_KEY)
+  if (spec.provider === 'openai') return Boolean(process.env.OPENAI_API_KEY)
   if (spec.provider === 'openai-compat') return localOnline || Boolean(process.env.SOL27_LOCAL_URL)
   return false
 }

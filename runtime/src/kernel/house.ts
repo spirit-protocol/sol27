@@ -145,6 +145,7 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
 export const SECRET_NAMES: readonly string[] = Object.freeze([
   'ANTHROPIC_API_KEY',
   'GOOGLE_AI_API_KEY',
+  'OPENAI_API_KEY',
   'SOL27_LOCAL_API_KEY',
   'SOL27_ADMIN_TOKEN',
   'SOL27_STUDIO_KEY',
@@ -827,6 +828,7 @@ export function requiredSecretNames(recordDir: string): SecretNeed[] {
   const providerKey: Record<string, string | null> = {
     anthropic: 'ANTHROPIC_API_KEY',
     google: 'GOOGLE_AI_API_KEY',
+    openai: 'OPENAI_API_KEY',
     'openai-compat': null,
   }
   const models: Array<[string, string]> = [
