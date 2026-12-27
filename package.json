@@ -24,6 +24,7 @@
     "world": "node tools/world.mjs",
     "walk-packet": "node tools/export-agent-walk-packet.mjs",
     "mcp": "node mcp-server.mjs",
+    "life": "node runtime/life/life.mjs",
     "birth": "node runtime/scripts/birth.ts",
     "door": "node runtime/scripts/door.ts",
     "breed": "node runtime/scripts/breed-cohort.ts",

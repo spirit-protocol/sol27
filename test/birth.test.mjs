@@ -231,13 +231,14 @@ test('a birth that fails halfway takes everything back', (t) => {
 
 test('without options it asks; only a plain yes makes the being, in the default folder', (t) => {
   const dir = scratch(t)
-  const answers = (last) => ['reed', 'Reed Marsh', 'Tide tables.', 'Jordan Rivera', '', last, ''].join('\n')
+  const answers = (last) => ['reed', 'Reed Marsh', 'Tide tables.', 'Jordan Rivera', '', 'openai', last, ''].join('\n')
   const no = run('birth.ts', [], dir, answers('no'))
   assert.match(no.said, /Cancelled\. Nothing was created\./)
   assert.ok(!run('birth.ts', [], dir, 'reed\nReed Marsh\n').ok, 'an input that ends early makes nothing')
   assert.deepEqual(fs.readdirSync(dir), [])
   const yes = run('birth.ts', [], dir, answers('yes'))
   assert.ok(yes.ok, yes.said)
+  assert.match(yes.said, /in the line OPENAI_API_KEY=/)
   assertVerifies(path.join(dir, '.sol27', 'beings', 'reed'))
 })
 

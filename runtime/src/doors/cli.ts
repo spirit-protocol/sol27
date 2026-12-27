@@ -3,12 +3,12 @@
  * Interactive CLI Door (`runtime/src/doors/cli.ts`, `npm run chat`).
  *
  * Usage:
- *   SOL27_RECORD_DIR=/path/to/being-record npm run chat -- [--room=<id>] [--model=<id>] [--trial]
+ *   npm run chat -- --house=<home> [--room=<id>] [--model=<id>] [--trial]
  */
 import path from 'node:path'
 import readline from 'node:readline'
 import { isMainModule, RECORD_DIR } from '../kernel/config.ts'
-import { HouseError, startSettings } from '../kernel/house.ts'
+import { HouseError, shellWord, startSettings } from '../kernel/house.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from '../kernel/protocol.ts'
 import { HouseStopped } from '../kernel/stop.ts'
@@ -35,15 +35,21 @@ export function resolveCliRoom(argv: string[], recordDir = RECORD_DIR): string {
 async function main() {
   const argv = process.argv.slice(2)
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from the house; no `.env.local`.
-  await startSettings(argv)
+  const settings = await startSettings(argv)
   const recordDir = path.resolve(parseArg(argv, '--record', process.env.SOL27_RECORD_DIR || RECORD_DIR))
   const room = resolveCliRoom(argv, recordDir)
   const modelId = parseArg(argv, '--model', '').trim() || undefined
   const trial = argv.includes('--trial')
   const agent = loadAgentManifest(recordDir)
 
-  console.log(`[runtime-cli] ${agent.displayName} (${agent.agentId}) · room=${room} · trial=${trial}`)
-  console.log('Type a message and press Enter. Type /exit to quit.\n')
+  const toMend =
+    settings.mode === 'house'
+      ? ` Put it in ${settings.house.dir}/secrets.env and start this again, or choose a model of another maker with: npm run models -- --house=${shellWord(settings.house.dir)}`
+      : ''
+
+  const { personName, label } = resolveRoomSpecForAgent(room, agent)
+  console.log(`You are with ${agent.displayName}, ${personName ? `in its private room with ${personName}` : `in: ${label}`}${trial ? '. This is a trial: nothing is kept' : ''}.`)
+  console.log('Type a message and press Enter. Type /exit to leave.\n')
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
   // A private room remembers its own talk; a public room or a trial writes nothing, so it is kept here.
@@ -72,7 +78,7 @@ async function main() {
         console.log(`\n${res.reply}\n`)
       } catch (err) {
         if (err instanceof HouseStopped) console.log(`\n${err.message}\n`)
-        else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}\n`)
+        else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}${err instanceof Error && err.message.endsWith(' is not set.') ? toMend : ''}\n`)
       }
       promptNext()
     })
