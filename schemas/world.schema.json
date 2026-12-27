@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spiritprotocol.io/schemas/sol27/world.schema.json",
+  "title": "World (world/1)",
+  "description": "One walk through several agents' open places, made by tools/world.mjs from what each agent exported. It holds labels, order and links, and nothing else of theirs. See docs/world.md. The two definitions at the end are the only parts of an export World reads.",
+  "type": "object",
+  "required": ["schemaVersion", "title", "entrances", "walk"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "world/1" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "entrances": {
+      "description": "The agents' places, in the order they were given.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": ["agent", "name", "place", "revision", "rooms"],
+        "additionalProperties": false,
+        "properties": {
+          "agent": { "$ref": "#/$defs/agentId" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "place": {
+            "description": "Where the agent's own published place is: an address, or a path from this World's folder to a folder beside it.",
+            "type": "string",
+            "maxLength": 2000,
+            "pattern": "^(https?://[^\\s?#\"<>]+/|(\\.\\./)*([^\\s/:?#\"<>]+/)+)$"
+          },
+          "revision": { "$ref": "#/$defs/digest" },
+          "rooms": { "type": "integer", "minimum": 0, "maximum": 500 }
+        }
+      }
+    },
+    "walk": {
+      "description": "Every stop in order, through all the agents.",
+      "type": "array",
+      "maxItems": 50000,
+      "items": {
+        "type": "object",
+        "required": ["id", "agent", "room", "title", "what", "link", "data"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "description": "Always <agent>/<room>, so two agents may both have a reading-room.", "type": "string", "maxLength": 200 },
+          "agent": { "$ref": "#/$defs/agentId" },
+          "room": { "$ref": "#/$defs/roomId" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "what": { "description": "One line on what is in the room.", "type": "string", "maxLength": 160 },
+          "link": { "description": "The room in the agent's own place, for a person.", "type": "string", "maxLength": 2300 },
+          "data": { "description": "The same room as JSON, for another agent.", "type": "string", "maxLength": 2300 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "agentId": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "roomId": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*$" },
+    "digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "exportManifest": {
+      "description": "What World reads of an export's DEPLOY-MANIFEST.json.",
+      "type": "object",
+      "required": ["schemaVersion", "agent", "revision", "walkDigest", "privacyFence"],
+      "properties": {
+        "schemaVersion": { "const": "solworld.static-bundle/v1" },
+        "agent": {
+          "type": "object",
+          "required": ["id", "name"],
+          "properties": { "id": { "$ref": "#/$defs/agentId" }, "name": { "type": "string" } }
+        },
+        "revision": { "$ref": "#/$defs/digest" },
+        "walkDigest": { "$ref": "#/$defs/digest" },
+        "privacyFence": {
+          "type": "object",
+          "required": ["publicOnly"],
+          "properties": { "publicOnly": { "const": true } }
+        }
+      }
+    },
+    "exportWalk": {
+      "description": "What World reads of an export's api/walk-manifest.json.",
+      "type": "object",
+      "required": ["schemaVersion", "agent", "rooms"],
+      "properties": {
+        "schemaVersion": { "const": "cultural-agent.walk-manifest/v1" },
+        "agent": {
+          "type": "object",
+          "required": ["id"],
+          "properties": { "id": { "$ref": "#/$defs/agentId" } }
+        },
+        "rooms": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "required": ["id", "slug", "title", "kind", "itemCount"],
+            "properties": {
+              "id": { "$ref": "#/$defs/roomId" },
+              "slug": { "$ref": "#/$defs/roomId" },
+              "title": { "type": "string" },
+              "roomLabel": { "type": ["string", "null"] },
+              "kind": { "type": "string" },
+              "itemCount": { "type": "integer", "minimum": 0 },
+              "railHidden": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
