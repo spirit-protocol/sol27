@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runDreamCli } from '../runtime/scripts/dream.ts'
-import { attachBrainWork, createBrainServer, stopBrainServer } from '../runtime/src/brain-service.ts'
+import { attachBrainWork, createBrainServer, dreamOnceSwitchedOn, stopBrainServer } from '../runtime/src/brain-service.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
 import {
   createDreaming,
@@ -250,6 +250,27 @@ test('off at birth: no switch, no model call, nothing written; on without --by i
   assert.equal(run.code, 1)
   assert.match(run.err, /not turned on/)
   assert.equal(calls.length, 0)
+})
+
+test('a brain that runs already begins to dream once its keeper turns that on, and stops with the brain', async (t) => {
+  const { recordDir } = freshBeing(t)
+  const said = []
+  t.mock.method(process.stderr, 'write', (line) => said.push(String(line)))
+  const refused = () => said.filter((l) => l.includes(DREAMING_FILE)).length
+  const server = createBrainServer({ recordDir })
+  await dreamOnceSwitchedOn(server, recordDir, 10)
+  await sleep(50)
+  assert.equal(refused(), 0)
+  // A switch that cannot be read is said by the clock itself, so it shows that the clock is there.
+  fs.mkdirSync(path.join(recordDir, 'practice'), { recursive: true })
+  fs.writeFileSync(path.join(recordDir, DREAMING_FILE), '{ broken')
+  for (let n = 0; n < 300 && refused() === 0; n++) await sleep(10)
+  assert.equal(refused(), 1, 'one clock, not several')
+  await stopBrainServer(server, { graceMs: 1000 })
+  // There at the start, it is loaded before anything else is said; in a brain that stops already it begins nothing.
+  fs.writeFileSync(path.join(recordDir, DREAMING_FILE), '{ broken again')
+  await dreamOnceSwitchedOn(server, recordDir)
+  assert.equal(refused(), 1)
 })
 
 // ── 2 ──
