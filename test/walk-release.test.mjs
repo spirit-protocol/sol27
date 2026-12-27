@@ -225,6 +225,12 @@ test('the reading wall only hangs public standing decisions, in release order', 
   assert.equal(revision.entityId,'east')
   assert.equal(revision.supersededEntityId,'old')
   assert.deepEqual(wall.map(l=>l.text),['Read south','Read east'])
+  const excerpt = readingExcerpts => open({...root,readingIds:['south'],readingExcerpts}).getRecord().rec
+  const entry = excerpt({south:'south'}).places.find(p=>p.id==='reading-room').readingLayers.at(-1)
+  assert.equal(entry.text,'south')
+  assert.equal(entry.fullText,'Read south')
+  for (const fields of [{south:'South'}, {south:''}, {other:'Read other'}, {east:'Read east'}])
+    assert.throws(()=>excerpt(fields),/Invalid public release/)
   for (const readingIds of [['unknown'],['east','east'],['other'],['old']])
     assert.throws(()=>open({...root,readingIds}).getRecord(),/Invalid public release/)
 })

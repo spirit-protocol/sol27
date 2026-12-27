@@ -3006,11 +3006,14 @@ export function loadGitAgentRecord({
     const layers = release.readingIds.map(id => {
       const r = current.get(id)
       if (!r) throw new Error('Invalid public release: reading decision')
+      const excerpt = release.readingExcerpts && Object.hasOwn(release.readingExcerpts, id)
+        ? release.readingExcerpts[id] : r.ruling
+      if (!r.ruling.includes(excerpt)) throw new Error('Invalid public release: reading excerpt')
       return {
         id: `layer-${r.id}`, side: 'inside', entityKind: 'ruling', entityId: r.id,
         kind: r.overruled ? 'STEWARD OVERRIDE · RECORDED RULING' : 'STANDING RULING · PUBLIC LAW',
         title: r.title, sinceDate: r.date, date: r.date, source: `${r.date} · rulings/register.jsonl`,
-        text: r.ruling, fullText: r.ruling, written_by: r.written_by, byPersonId: r.byPersonId,
+        text: excerpt, fullText: r.ruling, written_by: r.written_by, byPersonId: r.byPersonId,
       }
     })
     for (const rev of selfRevisions) {

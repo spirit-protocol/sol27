@@ -23,7 +23,7 @@ export function readRelease(root) {
   try { raw = readFileSync(join(root, 'spatial/release.json'), 'utf8') }
   catch (err) { if (err.code === 'ENOENT') return null; throw err }
   const r = JSON.parse(raw)
-  fields(r, ['schema','telling','agentId','rows','people','images','pressRoles','samples','labels','rooms','walks','conversation','earlyEra','readingIds'])
+  fields(r, ['schema','telling','agentId','rows','people','images','pressRoles','samples','labels','rooms','walks','conversation','earlyEra','readingIds','readingExcerpts'])
   requireField(r.schema === 'public-walk/1' && r.telling === 'public' && typeof r.agentId === 'string' && r.agentId, 'declaration')
   const agent = JSON.parse(readFileSync(join(root, 'agent.json'), 'utf8'))
   requireField(r.agentId === slugify(agent.agentId ?? agent.id, ''), 'agent')
@@ -41,6 +41,11 @@ export function readRelease(root) {
   }
   if ('conversation' in r) requireField(r.conversation === 'link', 'conversation')
   if ('readingIds' in r) requireField(ids(r.readingIds).size <= 5, 'reading list')
+  if ('readingExcerpts' in r) {
+    fields(r.readingExcerpts, r.readingIds ?? [])
+    for (const value of Object.values(r.readingExcerpts))
+      requireField(typeof value === 'string' && value.trim(), 'reading excerpt')
+  }
   if ('rooms' in r) {
     requireField(Array.isArray(r.rooms) && r.rooms.length, 'rooms')
     ids(r.rooms.map(room => room.id))

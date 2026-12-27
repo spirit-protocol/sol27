@@ -69,3 +69,5 @@ the reading wall. The words come from the compiled decisions. Missing,
 superseded, repeated and nonpublic IDs are refused.
 In link mode the explicit `agent.json` encounterUrl also takes precedence
 on the pavilion door, leaving the historical exhibition entry intact.
+An optional `readingExcerpts` object maps a chosen decision ID to an exact
+substring of its public text. The open decision still contains the full text.
