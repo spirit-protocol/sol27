@@ -1,12 +1,14 @@
 {
   "format": "spirit-record/1.0",
+  "portable_memory_compat": "portable-memory/0.1",
+  "being": "CLARA VOSS",
   "agent_id": "clara-voss",
-  "display_name": "CLARA VOSS",
-  "generated_at": "2026-12-04T05:51:21.591Z",
+  "built_at": "2026-12-27T06:56:52.216Z",
   "synthetic": true,
-  "git_head": null,
+  "git_head": "uninitialized",
   "instance": {
     "number": 1,
+    "date": "2026-12-27",
     "description": "New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test."
   },
   "counts": {
@@ -17,15 +19,15 @@
     "superseded_rulings": 1,
     "retired_rulings": 0,
     "claims": 7,
-    "active_claims": 7,
+    "active_claims": 6,
     "external_attestations": 0,
-    "sealed_people": 0,
     "human_readings": 0,
-    "active_relations": 5
+    "active_relations": 5,
+    "sealed_people": 0
   },
   "works": [],
   "files": {
-    "CROSSING-MANIFEST.json": "59b48ee60096d7297724e33ae4ce1c1520c05ef2523b968f49e548361c359883",
+    "CROSSING-MANIFEST.json": "210f10b4c1859ba3eba7aba721ea88358234ac92d207a7b4d18c138c345ab8f0",
     "WILL.md": "f3921d348f7f253dc493176a4c367ea8cfdf2c7578b6a06e2880d52237ce5776",
     "agent.json": "930b17ebb439012b2a9a9e4775b6640da73d7dca8c808ab7a7280f45035fb649",
     "cas/sha256/08/08fb60a5bc6b1a02e3834f541c705242372562beb03bc4d79dbef3e5f0b4aa18.jpg": "08fb60a5bc6b1a02e3834f541c705242372562beb03bc4d79dbef3e5f0b4aa18",

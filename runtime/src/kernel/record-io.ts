@@ -108,6 +108,8 @@ function readGitHeadFast(recordDir: string): string | null {
  * anything comparing the two must compare by prefix.
  */
 export function getGitHeadFull(recordDir = RECORD_DIR): string {
+  // A record without its own repository has no commit; never take the one of a folder around it.
+  if (!fs.existsSync(path.join(recordDir, '.git'))) return 'uninitialized'
   try {
     const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: recordDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
     return /^[0-9a-f]{40}$/i.test(sha) ? sha.toLowerCase() : 'uninitialized'

@@ -1,5 +1,7 @@
 # Cohort Breeding Loop Specification (`sol27.cohort/v1`)
 
+> **Breeding is off.** `npm run breed` refuses and writes nothing, and no command takes or fulfils an order. The code this page describes stays in `runtime/src/kernel/cohort*.ts` with its tests. To make one agent, run `npm run birth`.
+
 > Breed many sovereign beings under identical fixed controls, measure **stranger dollars settled minus compute burn**, retire non-viable siblings with history intact, and mutate winners into Generation N+1.
 
 ## 1. Core Principle: Neutral Protocol, Measured Viability
@@ -16,15 +18,14 @@ The Spirit Protocol (`sol27`) is an open, domain-neutral record and economic sel
 ```
 cohorts/cohort-01.json (sol27.cohort/v1)
         │
-        ▼  npm run breed -- --manifest cohorts/cohort-01.json --out ./work/cohort-01
+        ▼  breedCohort()  (`npm run breed` is off)
 1. BATCH SPAWN (runtime/src/kernel/cohort.ts)
    • Validates manifest against schemas/cohort.schema.json (zero secrets, unique agentIds)
-   • Conceives N isolated sibling records via conceiveBeing() (keeping default single-being
-     slow-birth gate untouched; staged batch passes gestationCheckDirs: [])
+   • Writes N isolated sibling records with the one birth writer (kernel/birth.ts)
    • Writes schema-valid commerce/offers.json (sol27.commerce-offers/v1),
      empty commerce/episodes.jsonl, and commerce/cohort-member.json
    • Optional --open-doors writes a superseding launch ruling + sets operatingState: "live"
-   • Re-seals MANIFEST.json, verifies spirit-record/1.0 (10/10), runs record/validate.mjs --strict
+   • Re-seals MANIFEST.json, verifies spirit-record/1.0, runs record/validate.mjs --strict
    • Writes cohort-state.json + optional Nursery export (tools/export-nursery.mjs)
    • Sheltered Nursery previews require explicit --allow-gestation-preview and stay private
         │
@@ -73,23 +74,12 @@ cohorts/cohort-01.json (sol27.cohort/v1)
 
 ## 5. Commands
 
-```bash
-# Spawn Cohort #1 in sheltered gestation (safe default; public doors closed)
-npm run breed -- --manifest cohorts/cohort-01.json --out ./work/cohort-01
+These work on a cohort folder that already exists:
 
-# Expect an empty catalog and no individual pages while the doors are closed
+```bash
+# Distribution packs. A sibling whose doors are closed gets no page.
 npm run cohort:distribute -- --cohort-dir ./work/cohort-01 --out ./dist/cohort-01
 
-# Separate local example with open doors. Example checkout remains preview-only.
-npm run breed -- --manifest cohorts/cohort-01.json --out ./work/rehearsal --open-doors --export-nursery ./dist/nursery
-npm run cohort:distribute -- --cohort-dir ./work/rehearsal --out ./dist/rehearsal
-
-# Serve local multi-being shadow storefront (checkout, SSRF-safe intake, fulfillment queue, live scoreboard)
-npm run cohort:serve -- --cohort-dir ./work/rehearsal --port 2790
-
-# Process queued fulfillment jobs into Markdown + HTML deliverables & order_delivered episodes
-npm run cohort:fulfill -- --cohort-dir ./work/rehearsal
-
-# Evaluate stranger revenue, retire zero-stranger siblings (archiving intact), and propose Gen 2
-npm run cohort:eval -- --cohort-dir ./work/rehearsal --apply-retirements --propose-next ./work/cohort-02.json
+# Fitness, retirement (the archive stays intact) and a proposed next manifest
+npm run cohort:eval -- --cohort-dir ./work/cohort-01 --apply-retirements --propose-next ./work/cohort-02.json
 ```

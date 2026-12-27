@@ -4,7 +4,7 @@
  *
  * Examples:
  *   node runtime/scripts/spirit-record.ts verify   --house=/path/to/house   (record, sealed and keys come from its house.json)
- *   node runtime/scripts/spirit-record.ts manifest --record=/path/to/agent-record --sealed=/path/to/agent-sealed
+ *   node runtime/scripts/spirit-record.ts manifest /path/to/agent-record   (npm run seal; writes MANIFEST.json; --commit commits it)
  *   node runtime/scripts/spirit-record.ts verify   --record=/path/to/agent-record --sealed=/path/to/agent-sealed --keys=/path/to/agent-keys
  *   node runtime/scripts/spirit-record.ts drill    --record=/path/to/agent-record --sealed=/path/to/agent-sealed --keys=/path/to/agent-keys
  *   node runtime/scripts/spirit-record.ts withdraw --record=/path/to/agent-record --sealed=/path/to/agent-sealed --keys=/path/to/agent-keys --person=p_demo
@@ -63,7 +63,7 @@ export async function runSpiritRecordCli(argv: string[]): Promise<number> {
   const rest = argv.slice(1)
   const recordDir = housePaths
     ? housePaths.record
-    : path.resolve(getOpt(rest, '--record') ?? getOpt(rest, '--out') ?? RECORD_DIR)
+    : path.resolve(getOpt(rest, '--record') ?? getOpt(rest, '--out') ?? (rest[0] && !rest[0].startsWith('--') ? rest[0] : RECORD_DIR))
   const sealedRaw = housePaths ? housePaths.sealed : (getOpt(rest, '--sealed') ?? process.env.SOL27_SEALED_DIR)
   const keysRaw = housePaths ? housePaths.keys : (getOpt(rest, '--keys') ?? process.env.SOL27_KEYS_DIR)
   const sealedDir = sealedRaw ? path.resolve(sealedRaw) : undefined

@@ -29,7 +29,7 @@ import {
   gitCommitRecord as gitCommitRecordIo,
 } from './record-io.ts'
 import { normalizeWorkModality } from './relations.ts'
-import { isManifestTrackedPath, jsonTripsParaphraseCheck, sha256Hex, tripsParaphraseCheck, worksRowTripsParaphraseCheck } from './spirit-record.ts'
+import { countRecordFacts, isCountedPath, isManifestTrackedPath, jsonTripsParaphraseCheck, sha256Hex, tripsParaphraseCheck, worksRowTripsParaphraseCheck } from './spirit-record.ts'
 import { logStamp } from './stamp.ts'
 import { TOOL_DEFINITIONS } from './tool-schemas.ts'
 import { afterWorkMade } from './work-ratification.ts'
@@ -285,9 +285,29 @@ export const memoryCommitTestHooks: {
 /** Output limit for reading a committed MANIFEST.json: room for a very large record. */
 const MANIFEST_READ_MAX_BUFFER = 512 * 1024 * 1024
 
+/** Read these files as commit `head` holds them into `into`, with one git process. */
+async function readCommittedFiles(recordDir: string, head: string, rels: string[], into: Map<string, Buffer>): Promise<void> {
+  if (rels.length === 0) return
+  const pending = execFileAsync('git', ['cat-file', '--batch'], {
+    cwd: recordDir,
+    encoding: 'buffer',
+    maxBuffer: MANIFEST_READ_MAX_BUFFER,
+  })
+  pending.child.stdin?.end(rels.map((rel) => `${head}:${rel}\n`).join(''))
+  const { stdout } = await pending
+  let at = 0
+  for (const rel of rels) {
+    const eol = stdout.indexOf(0x0a, at)
+    const size = /^[0-9a-f]+ blob (\d+)$/.exec(stdout.toString('utf8', at, eol))?.[1]
+    if (size !== undefined) into.set(rel, stdout.subarray(eol + 1, eol + 1 + Number(size)))
+    at = size === undefined ? eol + 1 : eol + 1 + Number(size) + 1
+  }
+}
+
 /**
  * Runs inside the record's git queue. Reads each path's bytes once, stores them as blobs, and derives
- * MANIFEST.json from HEAD's committed manifest plus the SHA-256 of exactly those bytes. The tree is
+ * MANIFEST.json from HEAD's committed manifest plus the SHA-256 of exactly those bytes, counting again
+ * (as the seal does) when one of them is a file the counts are read from. The tree is
  * built in a temporary index from HEAD (the real index and other staged files are never used), and
  * HEAD moves by compare-and-swap. Only after HEAD has moved is the working-tree MANIFEST.json set to
  * the committed one and the real index entries of these paths reset to the new commit.
@@ -327,11 +347,17 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
     const files = (manifest.files && typeof manifest.files === 'object' ? manifest.files : {}) as Record<string, string>
     for (const e of entries) files[e.rel] = sha256Hex(e.bytes)
     manifest.files = files
-    const works = entries.find((e) => e.rel === 'works/works.jsonl')
-    if (works && manifest.counts && typeof manifest.counts === 'object') {
-      const counts = manifest.counts as Record<string, number>
-      const rows = works.bytes.toString('utf8').split(/\r?\n/).filter((l) => l.trim()).length
-      counts.works = Math.max(rows, Number(counts.verbatim_work_files) || 0)
+    if (entries.some((e) => isCountedPath(e.rel))) {
+      const held = new Map(entries.map((e) => [e.rel, e.bytes]))
+      await readCommittedFiles(recordDir, head, Object.keys(files).filter((rel) => isCountedPath(rel) && !held.has(rel)), held)
+      try {
+        const { counts, works } = countRecordFacts(Object.keys(files), (rel) => held.get(rel)?.toString('utf8') ?? '')
+        manifest.counts = { ...(manifest.counts as Record<string, number>), ...counts }
+        manifest.works = works
+      } catch {
+        // A file that cannot be read as the format says must not stop these words from being kept: the
+        // counts stay as they were, and the verifier names the broken file.
+      }
     }
     manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
     const blob = await gitOut(recordDir, ['hash-object', '-w', '--no-filters', '--stdin'], undefined, manifestBytes)

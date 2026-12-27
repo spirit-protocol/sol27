@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { exportStaticBundle } from '../tools/export-static-bundle.mjs'
 import { buildWorld, checkWorld } from '../tools/world.mjs'
-import { makeReed, setDoors } from './helpers/reed-marsh.mjs'
+import { closeDoor } from '../runtime/src/kernel/door.ts'
+import { makeReed } from './helpers/reed-marsh.mjs'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
 stayOffline()
@@ -89,8 +90,8 @@ test('two agents stand in one walk, each room under its own agent, from folders 
   const [a, b] = [fromFolders, fromHttp].map((out) => readJson(join(out, 'world.json')))
   assert.deepEqual(b.walk.map((s) => s.id), a.walk.map((s) => s.id))
   assert.deepEqual(b.entrances.map((e) => e.place), [`${base}/clara/`, `${base}/reed/`])
-  // Both have a reading room and a practice hall; neither hides the other.
-  for (const id of ['clara-voss/reading-room', 'reed-marsh/reading-room', 'clara-voss/practice-hall', 'reed-marsh/practice-hall']) {
+  // Both have a reading room; neither hides the other.
+  for (const id of ['clara-voss/reading-room', 'reed-marsh/reading-room']) {
     assert.equal(a.walk.filter((s) => s.id === id).length, 1, id)
   }
   assert.deepEqual([...new Set(a.walk.map((s) => s.agent))], ['clara-voss', 'reed-marsh'], 'the walk goes through one agent and on into the next')
@@ -178,7 +179,7 @@ test('pointed at a private folder, World says so in one sentence and writes noth
 test('a sheltered preview gets no entrance', async (t) => {
   const record = fresh('record')
   cpSync(reed.recordDir, record, { recursive: true })
-  setDoors(record, false)
+  await closeDoor({ recordDir: record })
   const preview = join(tmp, 'places', 'reed-preview')
   await exportStaticBundle({ recordDir: record, outDir: preview, skipThumbs: true, allowGestationPreview: true })
   t.after(() => rmSync(preview, { recursive: true }))
@@ -286,7 +287,7 @@ test('hostile strings in an export stay words, and its addresses are never follo
       cardLink: 'javascript:alert(3)',
       href: evil,
     })
-    walk.rooms[1].title = '\u200b \u0007'
+    walk.rooms.push({ ...walk.rooms[0], id: 'second-room', slug: 'second-room', title: '\u200b \u0007' })
   })
   const out = fresh('world')
   const { world } = await buildWorld({ out, title: '<b>World</b>', exports: [hostile, clara] })

@@ -24,7 +24,6 @@ import {
 import { runCohortFulfillment } from '../runtime/src/kernel/cohort-fulfillment-runner.ts'
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { startCohortCommerceServer } from '../runtime/src/doors/cohort-commerce-router.ts'
-import { MAX_CONCURRENT_GESTATION } from '../runtime/scripts/conceive-being.ts'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const COHORT_01_PATH = path.join(REPO_ROOT, 'cohorts', 'cohort-01.json')
@@ -40,7 +39,6 @@ test('cohort-01.json validates cleanly as a neutral public reference manifest su
   assert.equal(manifest.cohortId, 'cohort-01')
   assert.equal(manifest.generation, 1)
   assert.equal(manifest.siblings.length, 4)
-  assert.equal(MAX_CONCURRENT_GESTATION, 1, 'default single-being slow-birth gate remains 1')
 
   const disclosed = manifest.siblings.filter((s) => s.regulatedNotice)
   const utility = manifest.siblings.filter((s) => !s.regulatedNotice)
@@ -399,7 +397,9 @@ test('default breed and distribute leave sheltered records out of every public l
   const cohortDir = path.join(tmp, 'work')
   const outDir = path.join(tmp, 'dist')
   const cli = (script, ...args) => execFileSync(process.execPath, [path.join(REPO_ROOT, 'runtime/scripts', script), ...args])
-  cli('breed-cohort.ts', '--manifest', COHORT_01_PATH, '--out', cohortDir)
+  assert.throws(() => cli('breed-cohort.ts', '--manifest', COHORT_01_PATH, '--out', cohortDir), /Breeding is off/)
+  assert.equal(fs.existsSync(cohortDir), false, 'the command makes nothing')
+  breedCohort({ manifestPath: COHORT_01_PATH, outDir: cohortDir })
   cli('emit-distribution.ts', '--cohort-dir', cohortDir, '--out', outDir)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(outDir, 'catalog.json'))).siblings, [])
   assert.equal(fs.existsSync(path.join(outDir, 'siblings')), false)
@@ -761,13 +761,8 @@ test('fulfillment runner writes to opsDir outside recordDir, refuses symlinks, e
     assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
     assert.ok(html.includes('Informational public-record summary only'))
 
-    // Idempotent second run via CLI produces 0 duplicate deliveries
-    const cliOut = execFileSync(
-      process.execPath,
-      [path.join(REPO_ROOT, 'runtime', 'scripts', 'fulfill-cohort.ts'), '--cohort-dir', cohortDir, '--json'],
-      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-    )
-    const run2 = JSON.parse(cliOut)
+    // Idempotent second run produces 0 duplicate deliveries
+    const run2 = await runCohortFulfillment({ cohortDir })
     assert.equal(run2.processed.length, 0)
     assert.equal(run2.skippedAlreadyDelivered, 1)
     assert.equal(summarizeFulfillmentQueue(recDir, opsDir).delivered, 1)
@@ -776,7 +771,7 @@ test('fulfillment runner writes to opsDir outside recordDir, refuses symlinks, e
   }
 })
 
-test('CLI scripts (breed, cohort:distribute, cohort:eval --force) execute end-to-end', () => {
+test('CLI scripts (cohort:distribute, cohort:eval --force) execute end-to-end', () => {
   const tmp = makeTempDir('sol27-cohort-cli-')
   try {
     const base = JSON.parse(fs.readFileSync(COHORT_01_PATH, 'utf8'))
@@ -788,11 +783,7 @@ test('CLI scripts (breed, cohort:distribute, cohort:eval --force) execute end-to
     const distDir = path.join(tmp, 'dist')
     const nextPath = path.join(tmp, 'c2.json')
 
-    execFileSync(
-      process.execPath,
-      [path.join(REPO_ROOT, 'runtime', 'scripts', 'breed-cohort.ts'), '--manifest', mPath, '--out', workDir, '--open-doors'],
-      { cwd: REPO_ROOT, stdio: 'pipe' }
-    )
+    breedCohort({ manifestPath: mPath, outDir: workDir, openDoors: true })
     execFileSync(
       process.execPath,
       [path.join(REPO_ROOT, 'runtime', 'scripts', 'emit-distribution.ts'), '--cohort-dir', workDir, '--out', distDir],

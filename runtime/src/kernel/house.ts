@@ -162,7 +162,6 @@ export interface NotForAHouse {
 }
 
 export const NOT_FOR_A_HOUSE: readonly NotForAHouse[] = Object.freeze([
-  { env: 'SOL27_STARTER_ROOT', reason: 'birth script only: where the starter validator lives' },
   { env: 'SOL27_AFFILIATED_HASHES_FILE', reason: 'cohort evaluate and serve scripts only' },
   { env: 'SOL27_ROOM', reason: 'written into generated cohort MCP configs; no runtime code reads it' },
   {

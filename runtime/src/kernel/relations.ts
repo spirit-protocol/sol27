@@ -318,12 +318,19 @@ export function loadSymbientRelations(
   opts: { scope?: ScopeToken; activeOnly?: boolean } = {}
 ): SymbientRelation[] {
   const filePath = resolveRelationsFilePath(recordDir)
-  if (!filePath) return []
+  return filePath ? parseSymbientRelations(fs.readFileSync(filePath, 'utf8'), opts) : []
+}
+
+/** The same reading, from the text of a relations file (the manifest counts bytes that are not on disk yet). */
+export function parseSymbientRelations(
+  text: string,
+  opts: { scope?: ScopeToken; activeOnly?: boolean } = {}
+): SymbientRelation[] {
   const activeOnly = opts.activeOnly ?? true
   const allowedTellings = opts.scope ? new Set(opts.scope.allowedTellings) : null
 
   const rows: SymbientRelation[] = []
-  for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+  for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed) continue
     rows.push(normalizeRelationRow(JSON.parse(trimmed) as Record<string, unknown>))

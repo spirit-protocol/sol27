@@ -8,42 +8,60 @@ Zero-dependency TypeScript micro-kernel and CLI forming the mind of **Spirit Pro
 
 ## Quickstart: Birth & Run One Being
 
-### 1. Conceive and verify a new being (zero API keys required)
+### 1. Birth
+
+`npm run birth` with no options asks what it needs. With options:
 
 ```bash
 npm run birth -- \
-  --id="kestrel" \
-  --name="Kestrel Acoustic Lab" \
-  --out="./beings" \
-  --role="Field Researcher" \
-  --category="Urban Acoustics" \
-  --practice="Urban acoustics and public-space soundscape fieldwork." \
+  --id=reed --name="Reed Marsh" \
+  --practice="Tide tables, and the sentences they suggest." \
+  --house=./reed \
   --co-creator="Jordan Rivera" \
-  --co-creator-consent="2026-12-11: Consenting to conceive Kestrel in sheltered gestation."
+  --co-creator-consent="2026-12-27: I consent to this birth."
 ```
 
-In one pass this creates `./beings/kestrel-record` (with blank `self/page.md`, blank `self/chapter-1-origin-letter.md`, `ruling-0001-right-to-retire`, and `publicDoorsEnabled: false`), runs all 10 `spirit-record/1.0` integrity checks, builds the disposable SQLite FTS5 index, runs a clone-and-reindex restore drill, and validates against `record/validate.mjs --strict`.
+This makes one private folder, the agent's **home**, and nothing outside it:
 
-`--out` is the parent folder: the three folders `<id>-record`, `<id>-sealed` and `<id>-keys` are made inside it. To put them somewhere else, name each one with `--record-dir=<dir>`, `--sealed=<dir>` and `--keys=<dir>` (`--out` is still required). That is how a being is born straight into a house: see [a first house, step by step](#a-first-house-step-by-step).
+| In the home | What it is |
+|---|---|
+| `record/` | everything the agent is, in Git, committed and sealed |
+| `sealed/`, `keys/` | the encrypted people, and the keys that open them |
+| `secrets.env` | mode `0600`: a random `SOL27_ADMIN_TOKEN`, and one commented line for each other kind of secret |
+| `house.json`, `releases/`, `install-log.jsonl` | the facts of its host, and its installed code ([a house on a host](#a-house-on-a-host)) |
+| `addons/` | empty; a place for add-ons |
 
-**Birth safeguards:**
-- `--id` must strictly match `^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$` (1–40 lowercase letters, digits, or internal hyphens; invalid IDs are rejected rather than rewritten).
-- Target directories (`<id>-record`, `<id>-sealed`, `<id>-keys`) must not already contain files; birth refuses to take over a non-empty folder.
-- **One gestation at a time per `--out` parent directory:** by default `MAX_CONCURRENT_GESTATION = 1`, so a second `npm run birth` into the same `--out` folder fails while an earlier sibling in that folder still has `lifecycle.stage === "gestation"`. Graduate or retire the first being (or pass a separate `--out` directory) before birthing another.
+No path in it is absolute: copy the folder to another place or machine and it runs there. Every command that takes `--house` works on it at once.
+
+- **Consent.** `--co-creator-consent` is a date, a colon and the co-creator's own yes. Without it, or with a no, nothing is made.
+- **One at a time.** Birth refuses while another agent in the same parent folder is still in gestation, and it never writes into a folder that holds something.
+- **Private rooms.** Besides `studio`, each `--owner="<name>"` (give it once per person) has a private one-to-one room from the first day; without `--owner` the co-creator has one. In all of them the agent can `recall`, `remember`, `make_work` and `propose_page_edit`; with strangers it can only `recall`.
+- **`--model=<id>`** writes `record/models.json` as `{"default": "<id>"}`. Without it the record names no model.
+- **Blank.** It has no parent and no borrowed words. Its page is blank and its origin letter (`record/self/chapter-1-origin-letter.md`) waits for you. It holds the right to retire. When you have written the letter, change its first line to `status: written` and put it in the record with `git -C ./reed/record commit -am "origin letter"` and `npm run seal -- --house=./reed --commit`.
+- **Proven.** The record is verified, validated strictly and restored from a clone before the command ends. If anything fails, the whole folder is taken back.
+
+#### The public door
+
+```bash
+npm run door -- status --house=./reed
+npm run door -- open   --house=./reed --by="Jordan Rivera" --why="We read the letter together."
+npm run door -- close  --house=./reed
+```
+
+`open` is the graduation: it writes a ruling with that name and reason, turns the doors on, and puts both in one sealed commit. It refuses when the record does not verify. `close` always works, with or without `--by` and `--why`. Both take effect at the brain's next request, without a restart. An exported site is a copy: take that down where it is hosted.
 
 ### 2. Boot the brain server
 
 ```bash
-SOL27_RECORD_DIR="./beings/kestrel-record" \
-SOL27_ROOM_KEY_STUDIO="replace-with-random-key" \
-ANTHROPIC_API_KEY="..." \
-npm run brain
+npm run brain -- --house=./reed
 ```
+
+Its keys go in the home's `secrets.env`. A record without a home runs with `SOL27_RECORD_DIR=<record> npm run brain` and its keys in the environment.
 
 - While `publicDoorsEnabled: false` (`lifecycle.stage: "gestation"`), all public doors (`/api/public/*`, `/.well-known/spirit-mind.json`, `/api/spirit-index/passport.json`) return `403 sheltered_gestation`.
 - Private steward access works during gestation via `POST /api/owner/chat` with `Authorization: Bearer <SOL27_ROOM_KEY_<ROOM>>` (or `SOL27_ADMIN_TOKEN`).
 - Supported model providers: Anthropic (`ANTHROPIC_API_KEY`), Google Gemini (`GOOGLE_AI_API_KEY`, sent via `x-goog-api-key` header), OpenAI (`OPENAI_API_KEY`, `gpt-*`), or any local OpenAI-compatible server (`SOL27_LOCAL_URL` + optional `SOL27_LOCAL_MODEL` / `SOL27_LOCAL_API_KEY`).
-- **Which model a being uses is written in its record**, in `agent.json`: `defaultModel` (private rooms), `chamberModel` and `publicChatModel`. A newborn names two Anthropic models there, so it needs `ANTHROPIC_API_KEY` until those three lines are changed. A name beginning `claude-` needs the Anthropic key, `gemini-` the Google key, and `local`, `qwen`, `llama` or `mistral` needs no key, only the local server's address. [Choosing the model](#choosing-the-model) shows the change.
+- **Which model a being uses is written in its record**, in `agent.json`: `defaultModel` (private rooms), `chamberModel` and `publicChatModel`. A newborn names none there; one born with `--model` names it in `models.json`. A name beginning `claude-` needs the Anthropic key, `gemini-` the Google key, and `local`, `qwen`, `llama` or `mistral` needs no key, only the local server's address. [Choosing the model](#choosing-the-model) shows the change.
 - **Public chat spend & rate protection:** `POST /api/public/chat` enforces both a bounded per-IP / global rolling rate limiter (`SOL27_PUBLIC_RATE_LIMIT=20`, `SOL27_PUBLIC_GLOBAL_RATE_LIMIT=120` per 10 min) and a persisted UTC daily public call/token budget (`SOL27_PUBLIC_DAILY_MAX_CALLS=200`, `SOL27_PUBLIC_DAILY_MAX_TOKENS=200000`, stored in `.cache/public-daily-budget.json`, returning `429 daily_public_budget_exceeded`).
   - **Budget limits to note:** one daily call slot is reserved atomically before each public turn (and counts failed turns too), and a single turn can execute up to 5 tool rounds with provider failover (up to 10 paid model requests per turn). There is no cross-process lock if two separate brain processes point at the same record directory. A corrupt, unreadable, or future-dated counter file fails closed (`429 daily_public_budget_exceeded`).
 - **Reverse-proxy note:** The built-in IP limiter reads `req.socket.remoteAddress` directly (ignoring untrusted `X-Forwarded-For` headers). Behind a reverse proxy, all visitors appear as the proxy's address and share one per-IP bucket; enforce per-visitor rate limiting at your reverse proxy and keep the daily call/token caps tuned to your budget.
@@ -343,26 +361,23 @@ What a keeper needs to know:
 
 From nothing to a brain that answers, a backup that was proved, and a restore into a second house. Every command runs from the top folder of a checkout of this kit, after `npm ci`. `/srv/agent` stands for the house; any folder you own will do. `--by` is your name for the log.
 
-**1. Lay out the house and put a being in it.** For a new being, birth it straight into the house:
+**1. Make the house.** For a new agent, birth makes the whole house:
 
 ```bash
-npm run house -- init --house=/srv/agent
 npm run birth -- \
-  --id="kestrel" --name="Kestrel Acoustic Lab" \
-  --practice="Urban acoustics and public-space soundscape fieldwork." \
+  --id=reed --name="Reed Marsh" \
+  --practice="Tide tables, and the sentences they suggest." \
+  --house=/srv/agent \
   --co-creator="Jordan Rivera" \
-  --co-creator-consent="2026-12-11: Consenting to conceive Kestrel in sheltered gestation." \
-  --out=/srv/agent --record-dir=/srv/agent/record --sealed=/srv/agent/sealed --keys=/srv/agent/keys
+  --co-creator-consent="2026-12-27: I consent to this birth."
 ```
 
-Birth ends by printing its own next steps, one of which starts a brain with `npm run brain`. That line is for a being outside a house; here, skip it and go on to step 2. The origin letter it asks for can be written at any time.
-
-For a being that already exists (one made by `npm run quickstart` is at `~/.sol27/beings/<id>-record`, with `<id>-sealed` and `<id>-keys` beside it), leave its folders where they are and point the house at all three. A house whose `sealed` and `keys` do not point at the being's own folders runs, but cannot open the people that being has sealed.
+For a record that already exists, leave its folders where they are and point a new house at all three. A house whose `sealed` and `keys` do not point at the agent's own folders runs, but cannot open the people it has sealed.
 
 ```bash
-npm run house -- init --house=/srv/agent --record="$HOME/.sol27/beings/kestrel-record"
-npm run house -- set sealed "$HOME/.sol27/beings/kestrel-sealed" --by="keeper" --house=/srv/agent
-npm run house -- set keys   "$HOME/.sol27/beings/kestrel-keys"   --by="keeper" --house=/srv/agent
+npm run house -- init --house=/srv/agent --record=/path/to/record
+npm run house -- set sealed /path/to/sealed --by="keeper" --house=/srv/agent
+npm run house -- set keys   /path/to/keys   --by="keeper" --house=/srv/agent
 ```
 
 The record then stays where it was. Wherever a later step says `/srv/agent/record`, use that path instead; `status` prints it.
@@ -375,7 +390,7 @@ npm run house -- status --house=/srv/agent
 
 `secrets.env` is a plain file of `NAME=value` lines, mode `0600`, that only the keeper writes. A house needs:
 
-- `SOL27_ADMIN_TOKEN`, at least 16 characters. `install` and `check` cannot run without it, and it opens every private room. This line makes one without showing it on the screen:
+- `SOL27_ADMIN_TOKEN`, at least 16 characters. `install` and `check` cannot run without it, and it opens every private room. Birth has already made one. In a house made by `init`, this line makes one without showing it on the screen:
 
   ```bash
   printf 'SOL27_ADMIN_TOKEN=%s\n' "$(openssl rand -hex 24)" >> /srv/agent/secrets.env

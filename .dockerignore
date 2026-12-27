@@ -23,12 +23,11 @@ var/
 viewing-room*.local.json
 !cloud-data/**
 
-# Local dev / capture / CLI scaffolding scripts (not required in container runtime)
+# Local dev / capture / export scripts (not required in container runtime)
 README.md
 SPEC.md
 record/*.json
 tools/export-agent-walk-packet.mjs
 tools/export-cloud-snapshot.mjs
 tools/export-static-bundle.mjs
-tools/scaffold-agent.mjs
 tools/deploy-aws-static.sh

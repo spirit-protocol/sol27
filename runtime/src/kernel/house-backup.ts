@@ -1234,9 +1234,8 @@ async function restoreInner(
     allowPublicKeyless: true,
   })
   if (manifest.verifyChecks.length > 0) {
-    const matches =
-      restoredVerify.checks.length === manifest.verifyChecks.length &&
-      restoredVerify.checks.every((c, i) => c.name === manifest.verifyChecks[i].name && c.ok === manifest.verifyChecks[i].ok)
+    // By name: a set made before a check existed must still restore.
+    const matches = manifest.verifyChecks.every((was) => restoredVerify.checks.some((c) => c.name === was.name && c.ok === was.ok))
     if (!matches) return failRestore('verify_mismatch')
   } else if (!restoredVerify.ok) {
     return failRestore('verify_mismatch')
