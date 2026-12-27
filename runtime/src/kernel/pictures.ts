@@ -6,10 +6,11 @@
  * (`shown.ts`), and becomes a work when `make_work` is given its file.
  */
 import { isAbortError } from './failover.ts'
-import { SHAPES, type DrawRequest } from './makers/draw.ts'
+import { mostUsed, SHAPES } from './makers/draw.ts'
 import { MakerError, type Picture } from './makers/index.ts'
 import { modelFor } from './models.ts'
-import { costOf, isSpent, spend } from './money.ts'
+import { costOf, isSpent } from './money.ts'
+import { counted } from './paid.ts'
 import { fromRoom, isItsOwn, keepShown, MOST_AT_ONCE, openShown } from './shown.ts'
 import { appendReceipt, type ToolContext, type ToolOutcome } from './tools.ts'
 
@@ -37,9 +38,9 @@ export async function makePicture(input: Record<string, unknown>, ctx: ToolConte
   try {
     const painter = modelFor(ctx.recordDir, 'picture')
     const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(ctx.signal ? [ctx.signal] : [])])
-    const request: DrawRequest = { model: painter.model, prompt, from, shape, signal, fetchImpl: ctx.fetchImpl ?? globalThis.fetch }
-    const { data, usage } = await painter.maker.draw!(request)
-    spend(ctx.recordDir, costOf(painter, usage))
+    const data = await counted(ctx.recordDir, painter, costOf(painter, mostUsed(from.length)), ctx.fetchImpl ?? globalThis.fetch, (paying) =>
+      painter.maker.draw!({ model: painter.model, prompt, from, shape, signal, ...paying })
+    )
     const made = openShown([{ name: prompt.slice(0, 80), data }], true)
     if (typeof made === 'string') return no(`A picture was made and could not be kept: ${made}`)
     keepShown(ctx.recordDir, ctx.room, made)

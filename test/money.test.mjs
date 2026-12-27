@@ -10,6 +10,7 @@ import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { getModel } from '../runtime/src/kernel/makers/index.ts'
 import { speak } from '../runtime/src/kernel/mind.ts'
 import { costOf, dayOfMoney, isSpent, spend } from '../runtime/src/kernel/money.ts'
+import { counted } from '../runtime/src/kernel/paid.ts'
 import { createPracticeRhythm } from '../runtime/src/kernel/practice-rhythm.ts'
 import { HouseStopped } from '../runtime/src/kernel/stop.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
@@ -103,6 +104,39 @@ test('strangers are answered until half the day is spent, its people until the e
   assert.deepEqual(await createPracticeRhythm({ recordDir }).tick(), { action: 'none', reason: 'stopped' })
   assert.deepEqual(await createDreaming({ recordDir }).tick(), { action: 'none', reason: 'stopped' })
   assert.equal(asked.length, 2, 'no maker was called')
+})
+
+test('a picture or a search that was paid for is counted when nothing usable came of it, and one that was not paid for is not', async (t) => {
+  const { recordDir } = home(t, '100')
+  for (const k of ['OPENAI_API_KEY', 'GOOGLE_AI_API_KEY']) process.env[k] = 'made-up'
+  t.after(() => ['OPENAI_API_KEY', 'GOOGLE_AI_API_KEY'].forEach((k) => delete process.env[k]))
+  const FULL = 1
+  const costs = async (model, answers, signal) => {
+    const before = dayOfMoney(recordDir).spent
+    const by = getModel(model)
+    const fetchImpl = async () => {
+      const next = answers.shift()
+      if (next instanceof Error) throw next
+      return typeof next === 'number' ? new Response('{}', { status: next }) : new Response(typeof next === 'string' ? next : JSON.stringify(next))
+    }
+    const ask = { model: by.model, prompt: 'A jetty', question: 'A jetty?', from: [], shape: 'square', signal }
+    await assert.rejects(counted(recordDir, by, FULL, fetchImpl, (paying) => (by.maker.draw && by.model.draws ? by.maker.draw : by.maker.search)({ ...ask, ...paying })))
+    return Number((dayOfMoney(recordDir).spent - before).toFixed(6))
+  }
+  const [flare, banana, haiku, luna] = ['gpt-image-2.6-flare', 'gemini-nano-banana-3', 'claude-haiku-5-5', 'gpt-6-luna']
+  assert.equal(await costs(flare, [{ data: [], usage: { input_tokens: 0, output_tokens: 1_000 } }]), 0.03, 'at what the maker says')
+  assert.equal(await costs(banana, [{ candidates: [{ finishReason: 'IMAGE_SAFETY' }], usageMetadata: { candidatesTokenCount: 1_000 } }]), 0.03)
+  assert.equal(await costs(banana, [{ promptFeedback: {} }]), FULL, 'it does not say')
+  assert.equal(await costs(flare, ['not an answer']), FULL)
+  assert.equal(await costs(flare, [400]), FULL, 'a refusal')
+  for (const status of [401, 429, 500, 503]) assert.equal(await costs(flare, [status]), 0, `${status}`)
+  assert.equal(await costs(flare, [new TypeError('fetch failed')]), 0, 'it was never reached')
+  assert.equal(await costs(flare, [new Error('given up')], AbortSignal.abort()), FULL, 'the maker may be at it still')
+
+  const usage = { input_tokens: 0, output_tokens: 1_000_000, server_tool_use: { web_search_requests: 2 } }
+  assert.equal(await costs(haiku, [{ stop_reason: 'refusal', usage }]), 0.52, 'with its searches')
+  assert.equal(await costs(haiku, [{ stop_reason: 'pause_turn', content: [], usage }, 'not an answer']), 0.52 + FULL, 'each answer by itself')
+  assert.equal(await costs(luna, [{ output: [{ type: 'web_search_call' }], usage: { output_tokens: 1_000_000 } }]), 0.51)
 })
 
 test('what is counted: the cache at its own price, an unknown model as the dearest, a local one as nothing, a torn count as spent', (t) => {

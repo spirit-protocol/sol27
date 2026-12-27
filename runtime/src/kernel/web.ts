@@ -10,7 +10,9 @@ import { fetchBounded, validateOrigin } from '../../../tools/safe-fetch.mjs'
 import { isAbortError } from './failover.ts'
 import { MakerError } from './makers/index.ts'
 import { modelFor } from './models.ts'
-import { costOf, isSpent, spend } from './money.ts'
+import { MOST_FEES, MOST_USED } from './makers/search.ts'
+import { costOf, isSpent } from './money.ts'
+import { counted } from './paid.ts'
 import { forModel, openShown } from './shown.ts'
 import { appendReceipt, type ToolContext, type ToolOutcome } from './tools.ts'
 
@@ -60,8 +62,9 @@ export async function searchWeb(input: Record<string, unknown>, ctx: ToolContext
   try {
     const searcher = modelFor(ctx.recordDir, 'search')
     const signal = AbortSignal.any([AbortSignal.timeout(SEARCH_MS), ...(ctx.signal ? [ctx.signal] : [])])
-    const { text, links, usage, fees } = await searcher.maker.search!({ model: searcher.model, question, signal, fetchImpl: ctx.fetchImpl ?? globalThis.fetch })
-    spend(ctx.recordDir, costOf(searcher, usage) + fees)
+    const { text, links } = await counted(ctx.recordDir, searcher, costOf(searcher, MOST_USED) + MOST_FEES, ctx.fetchImpl ?? globalThis.fetch, (paying) =>
+      searcher.maker.search!({ model: searcher.model, question, signal, ...paying })
+    )
     appendReceipt(ctx.recordDir, { tool: 'search_web', room: ctx.room, modelId: searcher.model.id }, ctx.room)
     for (const { url } of links) known(ctx).add(plain(url) ?? url)
     return { ok: true, outside: true, summary: [text, ...(links.length > 0 ? ['', 'Found at:', ...links.map((l) => `- ${l.title}: ${l.url}`)] : [])].join('\n') }

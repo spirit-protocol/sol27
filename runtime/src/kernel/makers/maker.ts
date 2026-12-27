@@ -42,7 +42,7 @@ export interface Maker {
   /** One round: one request, one answer. Throws a `MakerError`, or the caller's own abort. */
   ask(request: AskRequest): Promise<Answer>
   /** One picture, for a model that `draws` (`draw.ts`). Throws like `ask`. */
-  draw?(request: import('./draw.ts').DrawRequest): Promise<import('./draw.ts').Drawing>
+  draw?(request: import('./draw.ts').DrawRequest): Promise<string>
   /** One question, answered from the web (`search.ts`). Throws like `ask`. */
   search?(request: import('./search.ts').SearchRequest): Promise<import('./search.ts').Found>
 }
