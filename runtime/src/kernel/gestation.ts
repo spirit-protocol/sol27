@@ -57,5 +57,5 @@ export function isAllowedWhileSheltered(method: string | undefined, pathname: st
 export const SHELTERED_GESTATION_ERROR = {
   ok: false,
   error: 'sheltered_gestation',
-  message: 'Sheltered gestation: public doors are closed.',
+  message: 'The public door of this agent is closed. Only its owner can open it.',
 } as const
