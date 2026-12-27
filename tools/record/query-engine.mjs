@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { keptFor } from '../../record/telling.mjs'
 import { validateRecord } from '../../record/validate.mjs'
 import { createMediaResolver } from '../media-resolver.mjs'
 import { createGenerationsIndex } from '../generations-index.mjs'
@@ -1676,7 +1677,7 @@ export function createSpatialRecordSource({
           .split('\n')
           .map((l) => l.trim())
           .filter(Boolean)
-          .map((l) => { try { return JSON.parse(l) } catch { return null } })
+          .map((l) => { try { return keptFor(JSON.parse(l)) } catch { return null } })
           .filter(Boolean)
       } catch {
         return []
@@ -1692,7 +1693,7 @@ export function createSpatialRecordSource({
           const s = line.trim()
           if (!s) continue
           try {
-            const row = JSON.parse(s)
+            const row = keptFor(JSON.parse(s))
             const t = String(row.telling ?? '').trim()
             if (PRIVATE_SCOPE_RE.test(t) || t !== 'public') continue
             if (row.visibility === 'stewards' || row.visibility === 'stewards-review') continue

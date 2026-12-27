@@ -285,6 +285,7 @@ function fakeRelease(houseDir, name, poison) {
   fs.mkdirSync(rel, { recursive: true })
   // Never copy a developer's own .env.local (it may be a link to their real settings).
   fs.cpSync(RUNTIME, path.join(rel, 'runtime'), { recursive: true, filter: (src) => path.basename(src) !== '.env.local' })
+  fs.cpSync(path.join(RUNTIME, '..', 'record'), path.join(rel, 'record'), { recursive: true })
   const envLocal = `SOL27_BRAIN_PORT=1\nSOL27_TIMEZONE=${poison}\nANTHROPIC_API_KEY=${poison}\n`
   fs.writeFileSync(path.join(rel, '.env.local'), envLocal)
   fs.writeFileSync(path.join(rel, 'runtime', '.env.local'), envLocal)
@@ -816,7 +817,9 @@ test('in a house, nothing starts unless the record is there with a readable agen
     cwd: home,
   })
   assert.equal(ok.status, 0, ok.stderr)
-  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present/)
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present[^]*public door: open/)
+  fs.writeFileSync(path.join(recordDir, 'agent.json'), JSON.stringify({ agentId: 'reed', publicDoorsEnabled: false }))
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /public door: closed/)
 })
 
 // ── H7 ──

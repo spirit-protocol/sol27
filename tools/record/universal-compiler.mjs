@@ -10,6 +10,7 @@
 //       * privacy/markers.json + LOCAL_FS_PATH_RE -> NFKC-normalized, ReDoS-guarded, ALWAYS active
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
+import { keptFor } from '../../record/telling.mjs'
 import { validateRecord } from '../../record/validate.mjs'
 import { createMediaResolver } from '../media-resolver.mjs'
 import {
@@ -702,6 +703,8 @@ export function loadGitAgentRecord({
   for (const ex of rawExhList) {
     const slug = slugify(ex.slug ?? ex.id ?? ex.title)
     if (!slug || exhIds.has(slug)) continue
+    // Kept for one person, or the agent's own: not for stewards either.
+    const keptBack = PRIVATE_SCOPE_RE.test(String(keptFor(ex).telling ?? '').trim())
     const explicitlyPublicUnembargoed =
       ex.public === true &&
       !isTruthyFlag(ex.embargo) &&
@@ -712,8 +715,9 @@ export function loadGitAgentRecord({
       String(ex.telling ?? '').trim() !== 'stewards'
     const isStringEmbargo = isTruthyFlag(ex.embargo) || isTruthyFlag(ex.unannounced) || isFalsyFlag(ex.public)
     if (
-      !includeStewards &&
-      (isStringEmbargo || isEmbargoedExhibition(ex, slug, explicitlyPublicUnembargoed ? null : embargoHorizon))
+      keptBack ||
+      (!includeStewards &&
+        (isStringEmbargo || isEmbargoedExhibition(ex, slug, explicitlyPublicUnembargoed ? null : embargoHorizon)))
     ) {
       heldExhibitionSlugs.add(slug)
       heldEmbargoedShows++

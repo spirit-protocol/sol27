@@ -43,7 +43,9 @@ import {
   unitRestarter,
   type HouseToolDeps,
 } from '../src/kernel/house-install.ts'
+import { isShelteredGestation } from '../src/kernel/gestation.ts'
 import { loopbackGet } from '../src/kernel/house-loopback.ts'
+import { loadAgentManifest } from '../src/kernel/protocol.ts'
 import {
   CURRENT_LINK,
   HOST_FACTS,
@@ -202,6 +204,7 @@ function status(dir: string, io: Out): number {
   const isRepo = fs.existsSync(path.join(recordDir, '.git'))
   if (hasRecord) io.out(`Record: ${recordDir} (present${isRepo ? ', a Git repository' : ', not a Git repository'})`)
   else io.out(`Record: ${problem}. Nothing in this house will start until it is there.`)
+  if (hasRecord) io.out(`  public door: ${isShelteredGestation(loadAgentManifest(recordDir)) ? 'closed' : 'open; whoever reaches the brain is answered (npm run door -- close)'}`)
   if (hasRecord && secretsOk) {
     try {
       const missing = missingSecrets(house.dir)

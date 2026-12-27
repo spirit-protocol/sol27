@@ -106,6 +106,31 @@ test('a claim made private since the last indexing, or holding an OpenAI key, ne
   assert.equal(wake(recordDir, 'stranger').includes('faces the harbour'), false)
 })
 
+test('a being that wakes with a long record has its open claims and its newest, and is told there are more', (t) => {
+  const recordDir = being(t, 'wakelong')
+  const row = (id, day, status = 'settled') => ({ claim_id: id, subject: 'tide', attribute: id, value: 'seen', status, telling: 'public', ts_recorded: `2027-01-${day}T09:00:00Z` })
+  const days = Array.from({ length: 28 }, (_, i) => String(i + 1).padStart(2, '0'))
+  const claims = [row('zz-open', '01', 'open'), row('aa-oldest', '01'), ...days.map((d) => row(`m-${d}`, d)), row('zz-newest', '31')]
+  fs.appendFileSync(path.join(recordDir, 'claims', 'claims.jsonl'), claims.map((c) => `${JSON.stringify(c)}\n`).join(''))
+  for (const room of ['studio', 'stranger']) {
+    const prompt = wake(recordDir, room)
+    assert.ok(prompt.includes('30 of 32'), room)
+    assert.ok(prompt.indexOf('zz-open: seen') < prompt.indexOf('zz-newest: seen') && prompt.includes('zz-open: seen'), room)
+    assert.equal(prompt.includes('aa-oldest'), false, room)
+  }
+})
+
+test('a being wakes with its own notes on its voice and its refusals; a stranger has them only when they are ratified as public', (t) => {
+  const recordDir = being(t, 'wakenotes')
+  const write = (name, text) => fs.writeFileSync(path.join(recordDir, 'self', name), text)
+  write('voice.md', 'Short sentences, and no weather.\n')
+  write('refusal.md', 'I sign nothing I did not make.\n')
+  for (const room of ['studio', 'jordan']) for (const words of ['no weather', 'I sign nothing']) assert.ok(wake(recordDir, room).includes(words), room)
+  for (const words of ['no weather', 'I sign nothing']) assert.equal(wake(recordDir, 'stranger').includes(words), false)
+  write('refusal.md', '---\nratified: true\ntelling: public\n---\nI sign nothing I did not make.\n')
+  assert.ok(wake(recordDir, 'stranger').includes('I sign nothing'))
+})
+
 test('a being can think with a GPT model', async (t) => {
   t.after(() => delete process.env.OPENAI_API_KEY)
   const asked = []

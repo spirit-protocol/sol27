@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { keptFor } from '../../../record/telling.mjs'
 import type { ScopeToken } from './config.ts'
 
 export const WORK_MODALITIES = [
@@ -357,7 +358,7 @@ export function parseSymbientRelations(
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed) continue
-    rows.push(normalizeRelationRow(JSON.parse(trimmed) as Record<string, unknown>))
+    rows.push(normalizeRelationRow(keptFor(JSON.parse(trimmed)) as Record<string, unknown>))
   }
 
   const supersededIds = new Set(rows.map((r) => r.supersedes).filter((x): x is string => Boolean(x)))
@@ -419,6 +420,7 @@ export function loadAgentExhibitions(
           : []
     return list
       .filter((e) => e && typeof e.slug === 'string')
+      .map((e) => keptFor(e) as Record<string, unknown>)
       .map((e) => {
         const isPublic = e.public !== false
         const telling = typeof e.telling === 'string' && e.telling.trim() ? e.telling.trim() : isPublic ? 'public' : 'stewards'

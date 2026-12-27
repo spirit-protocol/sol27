@@ -411,6 +411,13 @@ npm run house -- set keys   /path/to/keys   --by="keeper" --house=/srv/agent
 
 The record then stays where it was. Wherever a later step says `/srv/agent/record`, use that path instead; `status` prints it.
 
+Before you wake an agent that lived somewhere else:
+
+- **Its public door is open** unless its `agent.json` says otherwise, and nothing about its old home comes with it: a pause there is not a pause here. `status` says how the door stands; `npm run door -- close --house=/srv/agent` shuts it, and `npm run stop` keeps it asleep.
+- **What it wakes with** is `self/page.md`, `self/voice.md`, `self/refusal.md`, `self/settled.md`, its standing rulings, 30 of its claims (the open ones first, then the newest), its three newest works, its venue's page, and the room's own profile, notes and talk. The rest of `works/`, `claims/` and `rulings/` it can look up. Other files of an older program stay in the record and are not read, so move what it needs into one of these.
+- **Its tools are the ones listed here.** A capability in its `practice.json` that this program does not have does nothing.
+- **It keeps its memory in Git.** A record that is not a Git repository is used, and nothing it writes is committed.
+
 **2. Write the secrets.** `status` says which secret names this record needs; it never prints a value.
 
 ```bash
