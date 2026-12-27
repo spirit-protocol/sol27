@@ -399,7 +399,7 @@ function readList(out) {
 
 /** A line of the list, as what `buildWorld` reads: folders are named from the World's own folder. */
 const fromLine = (out, line) => (isAddress(line) ? line : resolve(out, line))
-const toLine = (out, given) => (isAddress(given) ? given : relative(out, realTarget(resolve(given))).split(sep).join('/') || '.')
+const toLine = (out, given) => (isAddress(given) ? given.replace(/(\/index\.html)?\/*$/, '/') : relative(out, realTarget(resolve(given))).split(sep).join('/') || '.')
 
 /** Every place that stands in the folder itself. */
 const placesIn = (out) => (existsSync(out) ? readdirSync(out).filter((name) => !name.startsWith('.') && existsSync(join(out, name, MANIFEST.path))).sort() : [])
@@ -433,6 +433,12 @@ async function main(argv) {
   const out = realTarget(resolve(args.out ?? PLACES))
   if (args.check) {
     const results = await checkWorld({ out })
+    const now = readList(out)?.places.map((line) => toLine(out, fromLine(out, line)))
+    const then = readWorld(out).entrances.map(({ agent, place }) => ({ agent, line: toLine(out, isAddress(place) ? place : join(out, ...place.split('/').map(decodeURIComponent))) }))
+    if (now) {
+      for (const { agent, line } of then) if (!now.includes(line)) Object.assign(results.find((r) => r.agent === agent), { state: 'taken out', why: 'It is no longer in the list.' })
+      for (const line of now) if (!then.some((e) => e.line === line)) results.push({ agent: shown(line), state: 'new', why: 'It is in the list, and not in the World yet.' })
+    }
     for (const r of results) console.log(`${r.agent}: ${r.state}${r.why ? `. ${r.why}` : ''}`)
     if (results.every((r) => r.state === 'same')) return 0
     console.log('Run npm run world again to take this in.')
@@ -462,6 +468,9 @@ async function main(argv) {
   console.log(`${world.title}: one walk through ${count(world.entrances.length, 'agent')} and ${count(world.walk.length, 'room')}, in ${within}`)
   console.log(`Who is in it: ${join(within, LIST)}, one place a line. Add a line to join, take it out to leave, and run npm run world again.`)
   const apart = entered.filter((x) => x.folder && relative(out, x.folder).startsWith('..')).map((x) => x.agent)
+  // Whoever is no longer in the list, or not yet, still has a folder here, and it would go online with the rest.
+  const beside = placesIn(out).filter((name) => !entered.some((x) => x.folder === join(out, name)))
+  if (beside.length) console.log(`Not in this World, but in the same folder, so everyone could still open it there: ${beside.join(', ')}. Take ${beside.length === 1 ? 'that folder' : 'those folders'} out of ${within}, or add a line for ${beside.length === 1 ? 'it' : 'them'}.`)
   console.log(apart.length
     ? `${apart.join(', ')} stand${apart.length === 1 ? 's' : ''} in another folder: publish the folders together, or list the address where each is served.`
     : `To show it to everyone, put the folder ${within} on any web host.`)
