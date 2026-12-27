@@ -5,9 +5,21 @@
  * the person's line (written before any model is called), then one line for what came of it: the
  * agent's words, the agent's silence, or a house fault (`role: "house"`, a fixed class, no words).
  * Older rows have no `turnId`, and an older house fault sits on the person's own line; both still read.
+ *
+ * Private rooms only: `recentTalk` refuses a public room.
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import type { ChatTurnInput } from './mind.ts'
+import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
+
+/** Speakers whose `role: "user"` lines are the house's own, not the person's. */
+export const HOUSE_SPEAKERS: ReadonlySet<string> = new Set(['practice-rhythm'])
+
+/** How much of a room's recent talk a turn loads: turns, characters in all, characters of one line. */
+export const RECENT_TURNS = 16
+export const RECENT_CHARS = 24_000
+export const RECENT_LINE_CHARS = 4_000
 
 export interface RoomTurn {
   turnId: string | null
@@ -88,4 +100,65 @@ export function findTurn(recordDir: string, room: string, turnId: string): RoomT
     if (text.includes(mark)) rows.unshift(...parseRows(text).filter((r) => r.turnId === turnId))
   }
   return groupTurns(rows)[0] ?? null
+}
+
+/** One line per side in turn, beginning with the person's: what every maker's chat accepts. */
+export function alternating(lines: readonly ChatTurnInput[]): ChatTurnInput[] {
+  const out: ChatTurnInput[] = []
+  for (const line of lines) {
+    const last = out.at(-1)
+    if (last?.role === line.role) last.text += `\n\n${line.text}`
+    else if (last || line.role === 'user') out.push({ ...line })
+  }
+  return out
+}
+
+const cut = (text: string) =>
+  text.length > RECENT_LINE_CHARS ? `${text.slice(0, RECENT_LINE_CHARS)} [House: cut here; the whole line is in the transcript.]` : text
+
+function turnLines(turn: RoomTurn): ChatTurnInput[] {
+  const lines: ChatTurnInput[] = []
+  if (turn.words) {
+    const fromHouse = turn.speaker !== null && HOUSE_SPEAKERS.has(turn.speaker)
+    lines.push({ role: 'user', text: `${fromHouse ? '[House: the practice invitation.] ' : ''}${cut(turn.words)}` })
+  }
+  if (turn.answer) {
+    lines.push({ role: 'assistant', text: cut(turn.answer) })
+  } else {
+    const fault = turn.fault && /^[a-z_]{1,40}$/.test(turn.fault) ? ` (${turn.fault})` : ''
+    const note = turn.silent
+      ? 'you sent nothing back.'
+      : turn.fault
+        ? `this was not answered; the house failed${fault}.`
+        : 'no answer to this is on record.'
+    lines.push({ role: 'user', text: `[House: ${note}]` })
+  }
+  return lines
+}
+
+/**
+ * The room's own recent talk, oldest first, for a turn whose caller sent no history. Bounded by
+ * turns and characters. A line nobody answered, a silence and a house fault are each shown as what
+ * they are. `exceptTurn` is the turn being answered now, whose words the caller adds itself.
+ */
+export function recentTalk(recordDir: string, room: string, exceptTurn?: string): ChatTurnInput[] {
+  if (scopeForAgentRoom(room, loadAgentManifest(recordDir)).visibility !== 'private') {
+    throw new Error('A public room keeps no talk to read')
+  }
+  let rows: Row[] = []
+  let turns: RoomTurn[] = []
+  for (const file of transcriptFiles(recordDir, room)) {
+    rows = [...parseRows(fs.readFileSync(file, 'utf8')), ...rows]
+    turns = groupTurns(rows).filter((t) => !exceptTurn || t.turnId !== exceptTurn)
+    if (turns.length >= RECENT_TURNS) break
+  }
+  const talk: ChatTurnInput[] = []
+  let chars = 0
+  for (const turn of turns.slice(-RECENT_TURNS).reverse()) {
+    const lines = turnLines(turn)
+    chars += lines.reduce((n, l) => n + l.text.length, 0)
+    if (chars > RECENT_CHARS) break
+    talk.unshift(...lines)
+  }
+  return talk
 }

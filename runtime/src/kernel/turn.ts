@@ -14,12 +14,16 @@ import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, ProviderCircuitBreaker, sharedBreaker, speakWithFailover, swapReasonFor } from './failover.ts'
 import { speak, type ChatTurnInput, type ModelSwap, type SpeakResult } from './mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
-import { findTurn } from './room-talk.ts'
+import { alternating, findTurn, recentTalk } from './room-talk.ts'
 import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
 
 export interface RunTurnOptions {
   room: RoomId
-  history: ChatTurnInput[]
+  /**
+   * What was said before, ending with the person's new line. Leave it out (with `userMessage`) and a
+   * private room remembers itself: the turn loads that room's own recent talk (`recentTalk`).
+   */
+  history?: ChatTurnInput[]
   userMessage?: string
   speakerName?: string | null
   /**
@@ -84,7 +88,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
   const keeps = !opts.trial && scope.visibility === 'private'
   // The person's words: the explicit message, else the last history entry only when it is theirs
   // (an agent's line is never written back as if the person had said it).
-  const lastTurn = opts.history.at(-1)
+  const lastTurn = opts.history?.at(-1)
   const userText = (opts.userMessage ?? (lastTurn?.role === 'user' ? lastTurn.text : '') ?? '').trim()
 
   const turnId = opts.turnId ?? `turn-${crypto.randomUUID()}`
@@ -136,10 +140,11 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
     }
     let result: SpeakResult
     try {
+      const earlier = opts.history || scope.visibility === 'public' ? [] : recentTalk(recordDir, room, turnId)
       result = await speakWithFailover(
         {
           room,
-          history: opts.history,
+          history: opts.history ?? alternating([...earlier, { role: 'user', text: userText }]),
           modelId,
           trial: opts.trial,
           maxTokens: opts.maxTokens,

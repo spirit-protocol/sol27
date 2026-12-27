@@ -421,6 +421,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           sendJson(res, 400, { error: 'message is required' }, cors)
           return
         }
+        // With no history sent, the room's own transcript is read instead (see `runTurn`).
         const prior = Array.isArray(parsed.body.history)
           ? (parsed.body.history as Array<{ role?: string; text?: string }>)
               .filter((h) => (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
@@ -430,7 +431,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         const result = await runTurn(
           {
             room: requestedRoom,
-            history: [...prior, { role: 'user', text: message }],
+            history: prior.length > 0 ? [...prior, { role: 'user', text: message }] : undefined,
             userMessage: message,
             turnId: typeof parsed.body.turnId === 'string' ? parsed.body.turnId : undefined,
             modelId: typeof parsed.body.modelId === 'string' ? parsed.body.modelId : undefined,

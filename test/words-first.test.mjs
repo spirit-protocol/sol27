@@ -11,6 +11,7 @@ import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
+import { recentTalk, RECENT_CHARS, RECENT_TURNS } from '../runtime/src/kernel/room-talk.ts'
 import { MEMORY_JOURNAL_DIR, memoryJournalTestHooks } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
@@ -152,6 +153,9 @@ test('a brain killed while the model hangs has the words on disk; the next start
   assert.equal((await res.json()).reply, 'I have both.')
   await until('the turn commit', () => committed(recordDir).length === 3)
   assert.equal(committed(recordDir).filter((r) => r.text === WORDS).length, 1, 'kept once')
+  // The model was shown the lost line, as the line nobody answered.
+  const shown = model.seen.at(-1).messages.filter((m) => m.role !== 'system')
+  assert.deepEqual(shown, [{ role: 'user', content: `${WORDS}\n\n[House: no answer to this is on record.]\n\nThis is the second message.` }])
 })
 
 test('the words are flushed to disk and in the journal before the model is called; the answer shares their turnId', async (t) => {
@@ -243,4 +247,61 @@ test('sending the same turnId again never stores the words twice, and answers on
   await assert.rejects(say(recordDir, speakImpl, { turnId: 'x\ny' }), { code: 'bad_turn_id' })
   assert.equal(transcript(recordDir).length, 3)
   assert.equal(calls.length, 2)
+})
+
+/** Write a day's transcript by hand, as an older or a longer-running house left it. */
+function writeDay(recordDir, room, day, rows) {
+  const dir = path.join(recordDir, 'rooms', room, 'transcripts')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, `${day}.jsonl`), rows.map((r) => `${JSON.stringify({ room, telling: 'private_self', ...r })}\n`).join(''))
+}
+
+test('with no history sent, a private room remembers its own talk, and only its own', async (t) => {
+  const recordDir = being(t)
+  const { speakImpl, calls } = standIn((n) => (n === 2 ? '' : n === 3 ? Promise.reject(new Error('Provider error (503)')) : `Answer ${n}.`))
+  const ask = (message, room = 'studio') => say(recordDir, speakImpl, { room, history: undefined, userMessage: message })
+  await ask('One.')
+  await ask('Two.')
+  await assert.rejects(ask('Three.'))
+  await ask('Only for Clara.', 'clara')
+  await ask('Four.')
+  assert.deepEqual(calls[0].history, [{ role: 'user', text: 'One.' }])
+  assert.deepEqual(calls[3].history, [{ role: 'user', text: 'Only for Clara.' }], 'another room starts with nothing')
+  assert.deepEqual(calls[4].history, [
+    { role: 'user', text: 'One.' },
+    { role: 'assistant', text: 'Answer 1.' },
+    { role: 'user', text: 'Two.\n\n[House: you sent nothing back.]\n\nThree.\n\n[House: this was not answered; the house failed (provider_unavailable).]\n\nFour.' },
+  ])
+  // A caller that sends its own history is taken at its word.
+  await say(recordDir, speakImpl, { history: [{ role: 'user', text: 'Mine.' }], userMessage: 'Mine.' })
+  assert.deepEqual(calls[5].history, [{ role: 'user', text: 'Mine.' }])
+})
+
+test('rows an older house wrote still read; a long history is cut to a fixed size; a public room is refused', (t) => {
+  const recordDir = being(t)
+  writeDay(recordDir, 'studio', '2026-12-01', [
+    { role: 'user', speaker: 'studio', text: 'Old question.' },
+    { role: 'assistant', speaker: 'reedmarsh', text: 'Old answer.', modelId: 'm' },
+    { role: 'user', speaker: 'studio', text: 'Old fault.', houseFault: 'provider_error' },
+    { role: 'user', speaker: 'practice-rhythm', text: 'It is your practice time.' },
+    { role: 'assistant', speaker: 'reedmarsh', silent: true, text: null },
+  ])
+  assert.deepEqual(recentTalk(recordDir, 'studio').map((l) => `${l.role}: ${l.text}`), [
+    'user: Old question.',
+    'assistant: Old answer.',
+    'user: Old fault.',
+    'user: [House: this was not answered; the house failed (provider_error).]',
+    'user: [House: the practice invitation.] It is your practice time.',
+    'user: [House: you sent nothing back.]',
+  ])
+  writeDay(recordDir, 'studio', '2026-12-02', Array.from({ length: 40 }, (_, i) => [
+    { turnId: `turn-${i}-abcd`, role: 'user', text: `Question ${i}.` },
+    { turnId: `turn-${i}-abcd`, role: 'assistant', text: `Answer ${i}.` },
+  ]).flat())
+  const talk = recentTalk(recordDir, 'studio')
+  assert.equal(talk.length, RECENT_TURNS * 2)
+  assert.equal(talk.at(-1).text, 'Answer 39.')
+  writeDay(recordDir, 'studio', '2026-12-03', Array.from({ length: 12 }, (_, i) => ({ turnId: `long-${i}-abcd`, role: 'user', text: 'w'.repeat(9_000) })))
+  assert.ok(recentTalk(recordDir, 'studio').reduce((n, l) => n + l.text.length, 0) <= RECENT_CHARS)
+  assert.throws(() => recentTalk(recordDir, 'stranger'), /public room/)
 })

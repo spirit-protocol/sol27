@@ -38,6 +38,7 @@ import {
   type PassedRow,
   type RoomMemoryRow,
 } from './room-memory.ts'
+import { HOUSE_SPEAKERS } from './room-talk.ts'
 import { jsonTripsParaphraseCheck } from './spirit-record.ts'
 import { appendJsonlLine, appendReceipt, commitRoomMemory, noteRoomWrite } from './tools.ts'
 
@@ -75,9 +76,6 @@ export const MIN_SECRET_LENGTH = 8
 export const DREAM_MAX_TOKENS = 4096
 /** Interval of the brain's clock. */
 export const DEFAULT_TICK_INTERVAL_MS = 60_000
-
-/** The speaker word the practice rhythm writes on its invitation: the house's line, not the person's. */
-const HOUSE_SPEAKERS = new Set(['practice-rhythm'])
 
 export interface DreamingFile {
   schema: typeof DREAMING_SCHEMA
