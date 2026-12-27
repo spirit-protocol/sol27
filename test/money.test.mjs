@@ -70,8 +70,8 @@ test('a turn that has begun is finished without more tools; the next is saved an
   assert.deepEqual(talk(recordDir).map((r) => r.text ?? r.houseFault), ['Is it open?', 'It is.', 'And tomorrow?', 'stopped'])
 })
 
-test('the clock waits, and a stranger hears that it rests', async (t) => {
-  const { recordDir } = home(t)
+test('strangers are answered until half the day is spent, its people until the end of it; then the clock waits too', async (t) => {
+  const { recordDir, asked, maker } = home(t)
   const agentFile = path.join(recordDir, 'agent.json')
   const agent = JSON.parse(fs.readFileSync(agentFile, 'utf8'))
   fs.writeFileSync(agentFile, JSON.stringify({ ...agent, publicDoorsEnabled: true, operatingState: 'active', lifecycle: { ...agent.lifecycle, stage: 'active', publicDoorsEnabled: true } }))
@@ -79,17 +79,30 @@ test('the clock waits, and a stranger hears that it rests', async (t) => {
   const on = { enabled: true, at: '00:00', timezone: 'UTC', enabledBy: 'Clara Voss', enabledAt: '2026-12-26T10:00:00.000Z' }
   fs.writeFileSync(path.join(recordDir, 'practice', 'rhythm.json'), JSON.stringify({ schema: 'practice-rhythm/1', room: 'studio', ...on }))
   fs.writeFileSync(path.join(recordDir, 'practice', 'dreaming.json'), JSON.stringify({ schema: 'dreaming/1', ...on }))
-  spend(recordDir, 0.6)
-  spend(recordDir, 0.4)
-  assert.deepEqual(await createPracticeRhythm({ recordDir }).tick(), { action: 'none', reason: 'stopped' })
-  assert.deepEqual(await createDreaming({ recordDir }).tick(), { action: 'none', reason: 'stopped' })
 
-  const server = createBrainServer({ recordDir, speakImpl: (p) => speak({ ...p, fetchImpl: async () => assert.fail('a maker was called') }) })
+  const answers = maker(says('Hello.', 0), says('It is.', 0))
+  const server = createBrainServer({ recordDir, speakImpl: (p) => speak({ ...p, fetchImpl: answers }) })
   await new Promise((done) => server.listen(0, '127.0.0.1', done))
   t.after(() => server.close())
-  const res = await fetch(`http://127.0.0.1:${server.address().port}/api/public/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'Hello?' }) })
-  assert.equal(res.status, 503)
-  assert.equal((await res.json()).error, 'resting')
+  const stranger = async () => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/public/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'Hello?' }) })
+    return [res.status, (await res.json()).error]
+  }
+  const owner = () => runTurn({ room: 'studio', userMessage: 'Is it open?', modelId: 'claude-opus-5-5', recordDir, fetchImpl: answers })
+  spend(recordDir, 0.49)
+  assert.deepEqual(await stranger(), [200, undefined])
+  // Half of the day is gone: strangers wait for the next one, its own people do not.
+  spend(recordDir, 0.01)
+  assert.deepEqual(await stranger(), [503, 'resting'])
+  assert.equal((await owner()).reply, 'It is.')
+  assert.equal(asked.length, 2)
+
+  spend(recordDir, 0.5)
+  assert.deepEqual(await stranger(), [503, 'resting'])
+  await assert.rejects(owner(), HouseStopped)
+  assert.deepEqual(await createPracticeRhythm({ recordDir }).tick(), { action: 'none', reason: 'stopped' })
+  assert.deepEqual(await createDreaming({ recordDir }).tick(), { action: 'none', reason: 'stopped' })
+  assert.equal(asked.length, 2, 'no maker was called')
 })
 
 test('what is counted: the cache at its own price, an unknown model as the dearest, a local one as nothing, a torn count as spent', (t) => {

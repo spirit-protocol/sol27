@@ -170,7 +170,7 @@ This is not the graceful stop of the brain process (see "Stopping" above), which
 
 ## A Ceiling on a Day's Money
 
-`npm run house -- set dailyMaxDollars 5 --by="keeper" --house=<home>`, and a restart. From then on every answer of every model is counted at its listed price, whoever asked: a person, a stranger, the clock. When the day's sum (UTC) reaches the ceiling, private words are saved and nobody answers, the public door says the agent is resting, and rhythm and dreaming wait. `house -- status` shows the sum.
+`npm run house -- set dailyMaxDollars 5 --by="keeper" --house=<home>`, and a restart. From then on every answer of every model is counted at its listed price, whoever asked: a person, a stranger, the clock. Strangers are answered until the day has cost half of the ceiling; its own people can use all of it. When the day's sum (UTC) reaches the ceiling, private words are saved and nobody answers, the public door says the agent is resting, and rhythm and dreaming wait. `house -- status` shows the sum.
 
 - A turn that has begun is finished: it gets no more tools and says its last words. So a day can end a little above the ceiling.
 - It is this program's own count, not the maker's bill. A call that failed or was cut is not in it, nor is what an add-on or a tool pays for elsewhere. A model without a listed price counts as the dearest one in the list; a local model is free.
