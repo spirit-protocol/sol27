@@ -56,3 +56,18 @@ Freeze the input record and media together. Rebuild the export and reopen the
 source after changes. Check the manifest, search and lineage on that export.
 A release cannot attach new media or authorize private material. The original
 record and the release instructions themselves never belong in the served folder.
+
+An optional `earlyEra` object such as `{"id":"kilns","label":"Early kilns"}`
+names the early archive in queries, counts, filters and the room. It does
+not change image checks. Public labels can carry sitterCredit, sitterCountry,
+additive people roles, agentPosition and stewardRuling. An exhibition's
+installation label takes workId and caption and can only reuse a selected
+work's existing media pointer. Keep each independent decision in its source.
+
+Use optional `readingIds` to order up to five standing public decisions on
+the reading wall. The words come from the compiled decisions. Missing,
+superseded, repeated and nonpublic IDs are refused.
+In link mode the explicit `agent.json` encounterUrl also takes precedence
+on the pavilion door, leaving the historical exhibition entry intact.
+An optional `readingExcerpts` object maps a chosen decision ID to an exact
+substring of its public text. The open decision still contains the full text.

@@ -300,8 +300,8 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
 
       // (c) Primary Artist / Curatorial Note (above the fold)
       if (entity.wallCaption) visitorBody += `<p>${esc(entity.wallCaption)}</p>`
-      if (entity.note?.value) {
-        visitorBody += `<blockquote class="sw-visitor-note">${esc(entity.note.value)}</blockquote>`
+      if (entity.note?.value || entity.curatorNote?.value) {
+        visitorBody += `<blockquote class="sw-visitor-note">${esc(entity.note?.value || entity.curatorNote.value)}</blockquote>`
       } else if (!entity.wallCaption && entity.artistSentence === null) {
         visitorBody += `<p class="sw-visitor-muted">Presented without wall text, by the artist’s choice.</p>`
       }
@@ -485,6 +485,15 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         <div class="sw-claim-head"><span class="sw-k">${standingTag}${entity.date ? ` · ${esc(formatDateHuman(entity.date))}` : ''}</span></div>
         <div class="sw-v">${renderMarkdownSafe(entity.ruling ?? '', entity.title)}</div>
       </div>`
+      const earlier = (store.raw.rulings ?? []).filter(r => r.id !== id && (
+        r.supersededBy === id || (entity.ref && r.supersededBy === entity.ref) ||
+        (r.ref && entity.supersedesRefs?.includes(r.ref))))
+      for (const r of earlier) {
+        visitorBody += `<div class="sw-claim"><span class="sw-k">Supersedes </span><button type="button" class="sw-link" data-kind="ruling" data-id="${esc(r.id)}">${esc(r.title)}</button></div>`
+      }
+      for (const [label, value] of [['Steward',entity.stewardRuling], [store.raw.agent.name,entity.agentPosition]]) {
+        if (value) visitorBody += `<div class="sw-claim"><div class="sw-claim-head">${esc(label)}</div><div class="sw-v">${esc(value)}</div></div>`
+      }
       registrarBody += `<div class="sw-claim"><div class="sw-meta">By: ${esc(store.personName(entity.byPersonId))} · Source: ${esc(entity.source?.label)}</div></div>`
       registrarBody += renderCorrections(store, id, asOfDate)
     } else if (kind === 'person') {
@@ -507,6 +516,9 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         ${pBio ? `<div class="sw-note">${esc(pBio)}</div>` : ''}
         ${pUrl ? `<div class="sw-meta"><a href="${esc(pUrl)}" target="_blank" rel="noopener noreferrer">${esc(pUrl)} ↗</a></div>` : ''}</div>`
       const personWitness = matchWitnessForIds(store.raw.witness, 'relationshipIds', [entity.id, relMatch?.id])
+      for (const w of store.raw.witness ?? []) {
+        if (entity.witnessIds?.includes(w.id) && !personWitness.includes(w)) personWitness.push(w)
+      }
       if (personWitness.length) visitorBody += renderWitnessList(personWitness, 'Press & Essays')
       if (entity.source?.label) registrarBody += `<div class="sw-claim"><div class="sw-meta">Source: ${esc(entity.source.label)}</div></div>`
     } else if (kind === 'exhibition') {

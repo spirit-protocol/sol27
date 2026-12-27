@@ -6,17 +6,18 @@
  * as if its `telling` said that it stays with ada, whatever its `telling` or `public` do say. Two people, or a name that
  * is no room's, and it reads as nobody's: no room and no public place gets it.
  */
-const NAMES = /^(?:stays_?with|confided(?:_?to)?)$/i
+const NAMES = /^\s*(?:stays_?with|confided(?:_?(?:to|by))?)\s*$/i
 const NAMED = /^(?:stays_with|confided):/i
 export const NOBODY = 'stays_with:?'
 
 const isRow = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** What its naming fields hold, also in an object inside it. */
+const whoIn = (row) => Object.entries(row).flatMap(([k, v]) => (NAMES.test(k) ? v : isRow(v) ? whoIn(v) : []))
+
 export function keptFor(row) {
   if (!isRow(row)) return row
-  const fields = Object.keys(row).filter((k) => NAMES.test(k))
-  if (fields.length === 0) return row
-  const named = fields.flatMap((k) => row[k]).filter((v) => v !== null && v !== undefined && v !== false && v !== '')
+  const named = whoIn(row).filter((v) => v !== null && v !== undefined && v !== false && v !== '')
   if (named.length === 0) return row
   const said = String(row.telling ?? '').trim()
   if (NAMED.test(said)) named.push(said)
@@ -31,12 +32,13 @@ export function keptForInFrontMatter(text) {
   const row = {}
   const lines = front.split(/\r?\n/)
   for (const [i, line] of lines.entries()) {
-    const [, key, value] = /^([A-Za-z_]+):\s*(.*?)\s*$/.exec(line) ?? []
-    if (!key || !(NAMES.test(key) || key === 'telling')) continue
+    const [, key, value] = /^\s*([A-Za-z_]+)\s*:\s*(.*?)\s*$/.exec(line) ?? []
+    if (!key || !(NAMES.test(key) || /^telling\s*:/.test(line))) continue
     // A list on the lines below: more than this reads, so nobody's.
-    if (value === '') row[key] = /^\s*-/.test(lines[i + 1] ?? '') ? '?' : null
-    else row[key] = /^(?:false|null|~|\[\s*\])$/.test(value) ? null : value.replace(/^\[(.*)\]$/, '$1').replace(/["']/g, '')
+    const said = value === '' ? (/^\s*-/.test(lines[i + 1] ?? '') ? '?' : null)
+      : /^(?:false|null|~|\[\s*\])$/.test(value) ? null : value.replace(/^\[(.*)\]$/, '$1').replace(/["']/g, '')
+    row[key] = [row[key], said].filter(Boolean).join(',') || null
   }
   const kept = keptFor(row)
-  return kept === row ? null : kept.telling
+  return kept !== row ? kept.telling : NAMED.test(row.telling ?? '') ? row.telling : null
 }

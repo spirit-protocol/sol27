@@ -12,7 +12,7 @@
 #     -v /path/to/public-record:/data/record:ro \
 #     sol27-starter:latest
 
-FROM node:22-slim
+FROM node:24-slim
 
 ARG INSTALL_SHARP=0
 

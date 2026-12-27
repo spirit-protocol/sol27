@@ -63,7 +63,7 @@ function makePromptPlaque(sample, monthCount, skin, accent, scope) {
   }, scope)
 }
 
-function makeMonthPlaque(m, skin, accent, scope) {
+function makeMonthPlaque(m, skin, accent, scope, early) {
   return makeCanvasTexture(640, 300, (ctx, w, h) => {
     ctx.fillStyle = '#14161b'
     ctx.fillRect(0, 0, w, h)
@@ -88,7 +88,7 @@ function makeMonthPlaque(m, skin, accent, scope) {
     ctx.fillStyle = '#b4b8c0'
     ctx.font = `17px ${skin.fontMono}`
     const breakdown = [
-      m.early ? `Early Archive ${m.early.toLocaleString()}` : '',
+      m[early.id] ? `${early.label} ${m[early.id].toLocaleString()}` : '',
       m.studio ? `Studio ${m.studio.toLocaleString()}` : '',
       m.chat ? `Chat ${m.chat.toLocaleString()}` : '',
       m.manifesto ? `Manifesto ${m.manifesto}` : '',
@@ -99,8 +99,8 @@ function makeMonthPlaque(m, skin, accent, scope) {
     ctx.font = `16px ${skin.fontMono}`
     const promptNote = m.withPrompt
       ? `${m.withPrompt.toLocaleString()} with preserved prompts`
-      : (m.early && !m.studio && !m.chat
-        ? 'Early Archive · Studio outputs'
+      : (m[early.id] && !m.studio && !m.chat
+        ? early.label + ' · Studio outputs'
         : 'Studio output — prompt not in public archive.')
     ctx.fillText(fitCanvasLine(ctx, promptNote, maxW), 26, 204)
 
@@ -130,6 +130,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   const prevRoom = opts?.prevRoom ?? placeDef?._doorways?.prevRoom ?? null
   const nextRoom = opts?.nextRoom ?? placeDef?._doorways?.nextRoom ?? null
 
+  const early = genSummary?.earlyEra ?? {id:'early',label:'Early Archive'}
   const rec = store.raw
   const skin = rec.skin
   const pal = skin.room
@@ -298,7 +299,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
     ctx.fillText(
       fitCanvasLine(
         ctx,
-        `Studio ${(eras.studio ?? 0).toLocaleString()} · Chat ${(eras.chat ?? 0).toLocaleString()} · Early Archive ${(eras.early ?? 0).toLocaleString()} · Manifesto ${eras.manifesto ?? 0}`,
+        `Studio ${(eras.studio ?? 0).toLocaleString()} · Chat ${(eras.chat ?? 0).toLocaleString()} · ${early.label} ${(eras[early.id] ?? 0).toLocaleString()} · Manifesto ${eras.manifesto ?? 0}`,
         maxW,
       ),
       w / 2,
@@ -441,7 +442,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
     const accent = m.withPrompt > 0 ? pal.plan : '#b0a695'
     const plaque = new THREE.Mesh(
       new THREE.PlaneGeometry(1.38, 0.66),
-      new THREE.MeshBasicMaterial({ map: makeMonthPlaque(m, skin, accent, scope), toneMapped: false }),
+      new THREE.MeshBasicMaterial({ map: makeMonthPlaque(m, skin, accent, scope, early), toneMapped: false }),
     )
     plaque.position.set(0, -0.44, 0.025)
     g.add(f0, f1, plaque)

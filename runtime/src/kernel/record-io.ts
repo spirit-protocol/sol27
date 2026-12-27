@@ -104,29 +104,6 @@ export function getGitHead(recordDir = RECORD_DIR): string {
   }
 }
 
-export function getGitLog(
-  recordDir = RECORD_DIR,
-  limit = 25
-): Array<{ sha: string; date: string; subject: string; body: string }> {
-  try {
-    const raw = execFileSync(
-      'git',
-      ['log', `-n`, String(limit), '--pretty=format:%h%x1f%ai%x1f%s%x1f%b%x1e'],
-      { cwd: recordDir, encoding: 'utf8' }
-    )
-    return raw
-      .split('\x1e')
-      .map((chunk) => chunk.trim())
-      .filter(Boolean)
-      .map((chunk) => {
-        const [sha, date, subject, body] = chunk.split('\x1f')
-        return { sha: sha ?? '', date: date ?? '', subject: subject ?? '', body: (body ?? '').trim() }
-      })
-  } catch {
-    return []
-  }
-}
-
 export function getGitCommitDiff(recordDir = RECORD_DIR, sha = 'HEAD'): string {
   try {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9^~.-]*$/.test(sha)) return 'Invalid commit ref'

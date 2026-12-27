@@ -119,6 +119,7 @@ export function createGenerationsIndex({
   publicOnly = false,
 } = {}) {
   if (release) publicOnly = true
+  const early = release?.earlyEra?.id ?? 'early'
   const hostSet = new Set([
     ...DEFAULT_IMG_ALLOW_HOSTS,
     ...allowHosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean),
@@ -254,7 +255,7 @@ export function createGenerationsIndex({
         // Social mirrors belong to the separately published post, never to the image set.
         if (r.kind !== 'image') continue
         const archiveClass = publicArchiveClass(r.class)
-        const era = normalizeEra(archiveClass)
+        const era = archiveClass === 'early' ? early : normalizeEra(archiveClass)
         if (era === 'other' || era === 'social') continue
 
         if (isHeld(r) || (release?.images && (!release.images.has(String(r.id)) || isCrossingOrExcludedWork(r) ||
@@ -287,7 +288,7 @@ export function createGenerationsIndex({
         const entry = {
           id,
           era,
-          rawClass: archiveClass ?? era,
+          rawClass: era === early ? early : archiveClass ?? era,
           date,
           month,
           room: sanitizeRoomField(r.room),
@@ -553,8 +554,8 @@ export function createGenerationsIndex({
     if (summaryCache) return summaryCache
     if (!indexPath) return { available: false, total: 0 }
 
-    const eraCounts = { studio: 0, chat: 0, early: 0, manifesto: 0 }
-    const promptCounts = { studio: 0, chat: 0, early: 0, manifesto: 0 }
+    const eraCounts = { studio: 0, chat: 0, [early]: 0, manifesto: 0 }
+    const promptCounts = { studio: 0, chat: 0, [early]: 0, manifesto: 0 }
     const monthMap = new Map()
     const engineCounts = new Map()
     const styleBuckets = new Map()
@@ -580,7 +581,7 @@ export function createGenerationsIndex({
           withPrompt: 0,
           studio: 0,
           chat: 0,
-          early: 0,
+          [early]: 0,
           manifesto: 0,
           samples: [],
           promptedSamples: [],
@@ -638,6 +639,7 @@ export function createGenerationsIndex({
       available: true,
       total: items.length,
       withPrompt: Object.values(promptCounts).reduce((a, b) => a + b, 0) + motionWithPrompt,
+      ...(release?.earlyEra ? {earlyEra:release.earlyEra} : {}),
       eraCounts,
       promptCounts,
       modalities: {
@@ -662,7 +664,7 @@ export function createGenerationsIndex({
     ensureLoaded()
     const cleanMod = String(modality ?? 'images').toLowerCase()
     const cleanQ = String(q ?? '').trim().toLowerCase()
-    const cleanEra = String(publicArchiveClass(era) ?? 'all').toLowerCase()
+    const cleanEra = String(publicArchiveClass(era) === 'early' ? early : publicArchiveClass(era) ?? 'all').toLowerCase()
     const cleanMonth = String(month ?? '').trim()
     const safeLimit = Math.max(1, Math.min(24, Number(limit) || 24))
     const safePage = Math.max(1, Number(page) || 1)
@@ -780,14 +782,14 @@ export function createGenerationsIndex({
     ensureLoaded()
     const entry = byId.get(String(id ?? ''))
     if (!entry) return false
-    return entry.era === 'chat' || entry.era === 'studio' || entry.era === 'early'
+    return entry.era === 'chat' || entry.era === 'studio' || entry.era === early
   }
 
   async function fetchImageById(id, { width = null } = {}) {
     ensureLoaded()
     const entry = byId.get(String(id ?? ''))
     if (!entry) return { ok: false, status: 404, error: 'generation image not found' }
-    const isBulkArchive = entry.era === 'chat' || entry.era === 'studio' || entry.era === 'early'
+    const isBulkArchive = entry.era === 'chat' || entry.era === 'studio' || entry.era === early
     const reqWidth = Number.isFinite(Number(width)) && Number(width) > 0 ? Number(width) : null
     const effectiveWidth = isBulkArchive ? (reqWidth ? Math.min(reqWidth, 512) : 512) : reqWidth
     const cacheKey = effectiveWidth ? `${entry.id}:w${effectiveWidth}` : entry.id

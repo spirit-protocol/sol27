@@ -103,7 +103,7 @@ npm run mcp:runtime -- --house=./reed
 
 - `tools/sync-live-feed.mjs` rewrites `works/works.jsonl` without the works index lock: run it only while no brain or `work` command is writing to the record.
 - Relations, the nursery counts and the passport can show that a work exists before it is ratified; never its text. A made work's id carries up to 40 characters of its title, and the id is written in the receipt of its making.
-- The HTTP door reads at most 4,000 characters of a message; what is beyond that is neither answered nor kept, and the reply does not say so. Send long text in parts.
+- At the public door only the first 4,000 characters of a message are read. In a private room a message is kept whole and answered whole; in later turns the model is shown the first 4,000 characters of it, and told where it was cut.
 - A lock (or takeover guard) whose holder's process id was reused, or whose holder is on another host, is respected until it is removed by hand.
 - Everything said in a private room is kept verbatim, a pasted password included. With the sealed keys present, `no-leak` can therefore fail on a record whose hashes and format verify.
 - If the journal folder (`.cache/pending-memory-writes/`) cannot be written, the house only warns on stderr; a record file written by a process that then exits stays uncommitted until someone commits it.
@@ -415,8 +415,9 @@ The record then stays where it was. Wherever a later step says `/srv/agent/recor
 
 Before you wake an agent that lived somewhere else:
 
-- **Its public door is open** unless its `agent.json` says otherwise, and nothing about its old home comes with it: a pause there is not a pause here. `status` says how the door stands; `npm run door -- close --house=/srv/agent` shuts it, and `npm run stop` keeps it asleep.
-- **What it wakes with** is `self/page.md`, `self/voice.md`, `self/refusal.md`, `self/settled.md`, its standing rulings, 30 of its claims (the open ones first, then the newest), its three newest works, its venue's page, and the room's own profile, notes and talk. The rest of `works/`, `claims/` and `rulings/` it can look up. Other files of an older program stay in the record and are not read, so move what it needs into one of these.
+- **It arrives with its public door closed**, unless its `agent.json` says `publicDoorsEnabled: true`, and with no daily work. But nothing about its old home comes with it: a pause there is not a pause here. If it was asleep, run `npm run stop` before anything else.
+- **Seal it once**, `npm run seal -- --house=/srv/agent --commit`: this program checks counts that older ones did not write. Its door will not open until it verifies.
+- **What it wakes with** is `self/page.md`, `self/voice.md`, `self/refusal.md`, `self/settled.md`, its standing rulings, 30 of its claims (the open ones first, then the newest), its three newest works, its venue's page, and the room's own profile, notes and talk. The rest of `works/`, `claims/` and `rulings/` it can look up. Other files of an older program stay in the record and are not read; `status` names those in `self/`. Move what it needs into one of these.
 - **Its tools are the ones listed here.** A capability in its `practice.json` that this program does not have does nothing.
 - **It keeps its memory in Git.** A record that is not a Git repository is used, and nothing it writes is committed.
 
@@ -451,7 +452,7 @@ npm run house -- install . --commit=HEAD --by="keeper" --house=/srv/agent --no-r
 node /srv/agent/current/runtime/src/brain-service.ts --house=/srv/agent
 ```
 
-Do not start a house's brain with `npm run brain` from the checkout: that runs the checkout's code, not the installed release, and `check` will not pass. Then:
+Once a release is installed, do not start this brain with `npm run brain` from the checkout: that runs the checkout's code, not the installed release, and `check` will not pass. Then:
 
 ```bash
 npm run house -- check --house=/srv/agent        # ends with "<commit> answers as it should."
@@ -706,7 +707,7 @@ The practice rhythm has its own short list (see Practice Rhythm).
 - `SOL27_PUBLIC_DAILY_MAX_CALLS` / `SOL27_PUBLIC_DAILY_MAX_TOKENS` — UTC daily public chat call/token caps (defaults: `200` calls, `200000` tokens).
 - `ANTHROPIC_API_KEY` / `GOOGLE_AI_API_KEY` / `OPENAI_API_KEY` / `SOL27_LOCAL_URL` — model provider credentials/endpoint.
 - `SOL27_STOP_GRACE_SEC` — seconds a stopping brain waits for requests in flight before cutting them (default: `150`); queued record commits get at least 5 seconds more, so the worst-case stop is this value + 5 seconds.
-- `SOL27_TIMEZONE` / `SOL27_WARM_HOURS` — optional timezone (default `UTC`) and active hours window.
+- `SOL27_TIMEZONE` — optional time zone that dreaming is switched on with (default `UTC`).
 
 ## Deliberately Not Included
 

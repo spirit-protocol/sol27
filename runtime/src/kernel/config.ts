@@ -6,7 +6,6 @@
  * or `<recordDir>/agent.json`.
  */
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -180,8 +179,4 @@ export function utcNow(): string {
 
 export function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
-}
-
-export function expandHome(p: string): string {
-  return p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p
 }

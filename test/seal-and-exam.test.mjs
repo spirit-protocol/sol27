@@ -1,11 +1,12 @@
 // The seal has one writer and one way of counting, the verifier counts again, and `npm run exam`
 // passes this repository's commands and fails a program that gets the facts wrong.
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { acquireFileLockSync } from '../runtime/src/kernel/file-lock.ts'
 import { closeSharedDb, reindex } from '../runtime/src/kernel/index.ts'
 import {
   buildRecordManifest,
@@ -14,7 +15,7 @@ import {
   verifySpiritRecord,
   withdrawPersonRecord,
 } from '../runtime/src/kernel/spirit-record.ts'
-import { commitRoomMemory, noteRoomWrite } from '../runtime/src/kernel/tools.ts'
+import { commitRoomMemory, MEMORY_COMMIT_LOCK, noteRoomWrite } from '../runtime/src/kernel/tools.ts'
 import { born } from './helpers/being.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
@@ -80,6 +81,22 @@ test('the verifier refuses a wrong or missing count, but lets a record lack the 
   // A verbatim work that is left off the list would escape the check of its body.
   fs.writeFileSync(file, JSON.stringify({ ...good, works: [] }))
   assert.equal(check(recordDir, 'counts').ok, false)
+})
+
+test('sealing waits its turn while the agent writes to its own record', async (t) => {
+  const { recordDir } = newborn(t)
+  fs.appendFileSync(path.join(recordDir, 'self/page.md'), '\nA line of its own.\n')
+  fs.mkdirSync(path.join(recordDir, '.cache'), { recursive: true })
+  const busy = acquireFileLockSync(path.join(recordDir, MEMORY_COMMIT_LOCK), 0)
+  const head = () => execFileSync('git', ['-C', recordDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
+  const before = head()
+  const seal = spawn(process.execPath, [CLI, 'manifest', recordDir, '--commit'], { stdio: 'ignore' })
+  const done = new Promise((resolve) => seal.once('exit', resolve))
+  assert.equal(await Promise.race([done, new Promise((r) => setTimeout(r, 1500, 'waiting'))]), 'waiting')
+  assert.equal(head(), before)
+  busy.release()
+  assert.equal(await done, 0)
+  assert.notEqual(head(), before)
 })
 
 test('sealing without the sealed folder keeps the number of sealed people; withdrawing a person works on an indexed record', (t) => {

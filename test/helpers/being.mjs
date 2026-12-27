@@ -32,7 +32,7 @@ export function openRecord(recordDir, id, name, agent = {}) {
     consent: { date: '2026-12-11', statement: 'I consent to this test record.', by: 'Jordan Rivera' },
   })
   const file = path.join(recordDir, 'agent.json')
-  const { publicDoorsEnabled, lifecycle, ...open } = JSON.parse(fs.readFileSync(file, 'utf8'))
-  fs.writeFileSync(file, `${JSON.stringify({ ...open, ...agent }, null, 2)}\n`)
+  const { lifecycle, ...open } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, `${JSON.stringify({ ...open, publicDoorsEnabled: true, ...agent }, null, 2)}\n`)
   for (const dir of ['memory', 'relations', 'cas/sha256']) fs.mkdirSync(path.join(recordDir, dir), { recursive: true })
 }

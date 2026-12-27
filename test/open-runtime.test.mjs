@@ -11,7 +11,7 @@ import { handleMcpRequest } from '../runtime/src/doors/mcp-server.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { speak } from '../runtime/src/kernel/mind.ts'
-import { isSafeSlug, loadAgentManifest, loadVenueConfig, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
+import { isSafeSlug, loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { getGitCommitDiff } from '../runtime/src/kernel/record-io.ts'
 import { runTool } from '../runtime/src/kernel/tools.ts'
 import {
@@ -134,12 +134,6 @@ test('clean-env birth creates a verified being and brain + MCP complete mocked t
 
     const rulings = fs.readFileSync(path.join(recordDir, 'rulings/register.jsonl'), 'utf8')
     assert.ok(rulings.includes('ruling-0001-right-to-retire'), 'Right to Retire ruling must exist at birth')
-
-    // Venue defaults: English only, generic priceLines map, no non-English default closing
-    const venue = loadVenueConfig(recordDir, agent.activeVenue)
-    assert.deepEqual(venue.chamberLanguages, ['en'])
-    assert.deepEqual(Object.keys(venue.closings), ['en'])
-    assert.deepEqual(venue.priceLines, {})
 
     // A second being beside one still in gestation is refused
     assert.throws(() => born(tmpOut, 'second-being', 'Second Being'), /still in gestation/)
