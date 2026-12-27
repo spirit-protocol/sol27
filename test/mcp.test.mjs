@@ -89,7 +89,7 @@ function program(house, name, how, allowed = {}, more = {}) {
   fs.writeFileSync(path.join(dir, 'server.mjs'), PROGRAM)
   const be = (h) => fs.writeFileSync(path.join(dir, 'how.json'), JSON.stringify(h))
   be(how)
-  put(house, name, { command: process.execPath, args: ['server.mjs'], rooms: ['studio', 'ada'], ...more }, how.tools, allowed)
+  put(house, name, { command: process.execPath, args: ['server.mjs'], ...more }, how.tools, allowed)
   const lines = (file) => (fs.existsSync(path.join(dir, file)) ? fs.readFileSync(path.join(dir, file), 'utf8').trim().split('\n') : [])
   return { dir, be, calls: () => lines('calls.jsonl').map((l) => JSON.parse(l)), pids: () => lines('started').map(Number) }
 }
@@ -335,7 +335,7 @@ test('mcp.json holds names of secrets, never secrets, and a mistake in it is one
     ['tides', { url: 'https://example.com', headers: { A: 'MCP_TIDES_A MCP_OTHER_B' } }, /begins with/],
     ['tides', { url: 'http://example.com' }, /https/],
     ['tides', { url: 'https://example.com/?key=swordfish' }, /no password/],
-    ['tides', { command: 'node', rooms: ['studio', 'stranger'] }, /only its private rooms/],
+    ['tides', { command: 'node', rooms: ['studio', 'stranger'] }, /only its private rooms: ada, studio\. Leave it out/],
     ['tides', { command: 'node', tools: { look: 'read' } }, /leave its "tools" out/],
   ]) assert.match(says(name, e) ?? 'nothing', wrong)
   fs.writeFileSync(path.join(house, 'secrets.env'), `MCP_TIDES_TOKEN=${SECRET}\n`, { mode: 0o600 })

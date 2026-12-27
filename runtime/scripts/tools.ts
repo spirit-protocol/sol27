@@ -13,7 +13,7 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { isMainModule } from '../src/kernel/config.ts'
 import { appendHouseLog, HouseError, MCP_FILE, shellWord, startSettings, writeFileAtomic, type HouseView } from '../src/kernel/house.ts'
-import { changeAsks, connect, describe, entryProblem, KINDS, readAsks, readServers, reason, visible, type Kind, type Link, type ServerEntry } from '../src/kernel/mcp.ts'
+import { changeAsks, connect, describe, entryProblem, KINDS, readAsks, readServers, reason, roomsOf, visible, type Kind, type Link, type ServerEntry } from '../src/kernel/mcp.ts'
 
 const USAGE = 'Usage: npm run tools -- [allow|disallow <server> <tool>] [--as=read|write|ask] [asks] [yes|no <id>] --house=<home>'
 const ON_ITS_WORD = 'What stands in quotes is what the server says of itself. Nobody has checked it.'
@@ -39,7 +39,7 @@ async function list(house: HouseView, servers: Record<string, ServerEntry>): Pro
   for (const [name, entry] of Object.entries(servers)) {
     try {
       await withServer(house, name, entry, ({ tools }) => {
-        console.log(`${name}, for the rooms ${entry.rooms.join(', ')}:`)
+        console.log(`${name}, for the rooms ${roomsOf(entry, house.paths.record).join(', ')}:`)
         for (const tool of tools) {
           const { seen, words, problem } = describe(name, tool)
           const allowed = Object.hasOwn(entry.tools ?? {}, tool.name) ? entry.tools?.[tool.name] : undefined
@@ -82,7 +82,7 @@ async function allow(house: HouseView, entry: ServerEntry, server: string, name:
     return
   }
   write(house, server, name, { as: as as Kind, seen })
-  console.log(`Allowed, as ${as}, for the rooms ${entry.rooms.join(', ')}. A running agent has it within a minute; if this is its first server, restart its brain.`)
+  console.log(`Allowed, as ${as}, for the rooms ${roomsOf(entry, house.paths.record).join(', ')}. A running agent has it within a minute; if this is its first server, restart its brain.`)
 }
 
 function showAsks(house: HouseView): void {

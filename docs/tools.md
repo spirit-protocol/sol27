@@ -11,12 +11,12 @@ mkdir -p <home>/mcp/tides
 cp examples/mcp/tides.mjs <home>/mcp/tides/
 ```
 
-Write `<home>/mcp.json`. `rooms` are the private rooms that get its tools: `studio`, and the room of each owner (`ada` is Ada's).
+Write `<home>/mcp.json`:
 
 ```json
 {
   "servers": {
-    "tides": { "command": "node", "args": ["tides.mjs"], "rooms": ["studio", "ada"] }
+    "tides": { "command": "node", "args": ["tides.mjs"] }
   }
 }
 ```
@@ -64,8 +64,8 @@ You decide which it is, not the server. If a tool can delete, pay or publish, us
 A server's own page tells you how to start it: a command, or an address.
 
 ```json
-"library": { "command": "npx", "args": ["-y", "some-library-server"], "env": { "LIBRARY_KEY": "MCP_LIBRARY_KEY" }, "rooms": ["studio"] },
-"weather": { "url": "https://weather.example.com/mcp", "headers": { "Authorization": "Bearer MCP_WEATHER_TOKEN" }, "rooms": ["studio"] }
+"library": { "command": "npx", "args": ["-y", "some-library-server"], "env": { "LIBRARY_KEY": "MCP_LIBRARY_KEY" } },
+"weather": { "url": "https://weather.example.com/mcp", "headers": { "Authorization": "Bearer MCP_WEATHER_TOKEN" } }
 ```
 
 **Keys** go in `<home>/secrets.env`, as `MCP_<SERVER>_<NAME>`, and nowhere else. `mcp.json` holds only their names, and a server gets only its own:
@@ -76,6 +76,7 @@ MCP_WEATHER_TOKEN=...
 ```
 
 - The name of a server is lower-case letters and digits.
+- Every private room of the agent gets the tools: its studio, and the room of each owner. To give them to fewer, add `"rooms": ["studio"]`.
 - A program runs in its own folder, `<home>/mcp/<name>/`, and finds in its environment only `PATH`, `HOME` (that folder) and what `env` names. Every value in `env` is the name of a secret, also for a plain setting.
 - An address begins with `https://`. `http://` is for this machine only. A server that wants you to sign in with a browser cannot be used yet.
 - In a home that runs an [installed release](../runtime/README.md#installing-a-release), the library for MCP has to be put there once. The command tells you how.
