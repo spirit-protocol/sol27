@@ -275,7 +275,10 @@ test('a thrown provider is not a silent turn: it still fails, writes no silence,
   await drainGitQueues(recordDir)
   assert.equal(calls.length, 1, 'no fallback is configured')
   assert.equal(transcriptRows(recordDir).some((r) => r.silent === true || 'silent' in r), false)
-  assert.deepEqual(transcriptRows(recordDir).map((r) => [r.role, r.text, r.houseFault]), [['user', USER_WORDS, 'provider_error']])
+  assert.deepEqual(transcriptRows(recordDir).map((r) => [r.role, r.text, r.houseFault]), [
+    ['user', USER_WORDS, undefined],
+    ['house', null, 'provider_error'],
+  ])
 
   // An answered turn is unchanged: words, no silent flag, no house fault.
   const answered = await turn(recordDir, 'studio', standIn().speakImpl)
@@ -283,7 +286,8 @@ test('a thrown provider is not a silent turn: it still fails, writes no silence,
   assert.equal(answered.persisted, true)
   const rows = transcriptRows(recordDir)
   assert.deepEqual(rows.map((r) => [r.role, r.text, 'silent' in r, 'houseFault' in r]), [
-    ['user', USER_WORDS, false, true],
+    ['user', USER_WORDS, false, false],
+    ['house', null, false, true],
     ['user', USER_WORDS, false, false],
     ['assistant', REPLY_WORDS, false, false],
   ])
@@ -294,7 +298,7 @@ test('a thrown provider is not a silent turn: it still fails, writes no silence,
 const OUTAGE_TEXT = 'Anthropic API error (503): upstream 10.20.30.40 said token=private-abc123 is invalid'
 const OUTAGE_PROBES = ['10.20.30.40', 'private-abc123', 'upstream', 'invalid', 'Anthropic API error']
 
-test('a house fault in a private room: the error still propagates; the person\'s line is kept, marked, committed, recallable; no agent row', async (t) => {
+test('a house fault in a private room: the error still propagates; the person\'s line is kept, the house says it failed, committed, recallable; no agent row', async (t) => {
   withEnv(t, NO_KEYS)
   const being = freshBeing(t, 'faultp')
   const { recordDir } = being
@@ -304,13 +308,17 @@ test('a house fault in a private room: the error still propagates; the person\'s
   await drainGitQueues(recordDir)
 
   const rows = transcriptRows(recordDir)
-  assert.equal(rows.length, 1, 'no line for the agent')
-  const [row] = rows
+  assert.equal(rows.length, 2, 'the person\'s line and the house\'s; no line for the agent')
+  const [row, fault] = rows
   assert.equal(row.role, 'user')
   assert.equal(row.text, USER_WORDS)
-  assert.equal(row.houseFault, 'provider_unavailable', 'the class is the fixed word for a 5xx')
-  assert.equal(row.modelId, 'claude-opus-5-5', 'the model the turn asked')
-  assert.equal('silent' in row, false, 'never a silence of the agent\'s choosing')
+  assert.equal('houseFault' in row, false, 'the person\'s line is never written again to mark it')
+  assert.equal(fault.role, 'house')
+  assert.equal(fault.text, null, 'the house\'s line holds no words')
+  assert.equal(fault.turnId, row.turnId)
+  assert.equal(fault.houseFault, 'provider_unavailable', 'the class is the fixed word for a 5xx')
+  assert.equal(fault.modelId, 'claude-opus-5-5', 'the model the turn asked')
+  assert.equal(rows.some((r) => 'silent' in r), false, 'never a silence of the agent\'s choosing')
   assert.equal(rows.some((r) => r.role === 'assistant'), false)
 
   // Committed by the turn's own commit; a clone verifies there and holds the line.
@@ -388,7 +396,10 @@ test('a turn cut by a stop keeps the person\'s words with class "stopped"', asyn
   setTimeout(() => controller.abort(), 20)
   await assert.rejects(running, (err) => err.name === 'AbortError')
   await drainGitQueues(recordDir)
-  assert.deepEqual(transcriptRows(recordDir).map((r) => [r.role, r.text, r.houseFault, 'silent' in r]), [['user', USER_WORDS, 'stopped', false]])
+  assert.deepEqual(transcriptRows(recordDir).map((r) => [r.role, r.text, r.houseFault, 'silent' in r]), [
+    ['user', USER_WORDS, undefined, false],
+    ['house', null, 'stopped', false],
+  ])
   assert.equal(git(recordDir, ['status', '--porcelain', '--', 'rooms']), '')
 })
 
@@ -407,7 +418,7 @@ test('a turn cut by a stop does not fail over and counts nothing against the pro
     assert.equal(breaker.isOpen('anthropic'), false, `${when}: no failure counted against the provider`)
   }
   await drainGitQueues(recordDir)
-  assert.deepEqual(transcriptRows(recordDir).map((r) => r.houseFault), ['stopped', 'stopped'])
+  assert.deepEqual(transcriptRows(recordDir).map((r) => r.houseFault), [undefined, 'stopped', undefined, 'stopped'])
 })
 
 // ── Change 2: the house tells the truth about who played the turn ───────────────────────────────
@@ -675,8 +686,10 @@ test('a privacy or egress refusal still does not fail over; in a private room th
   await drainGitQueues(recordDir)
   const rows = transcriptRows(recordDir)
   assert.deepEqual(rows.map((r) => [r.role, r.text, r.houseFault]), [
-    ['user', USER_WORDS, 'turn_error'],
-    ['user', USER_WORDS, 'turn_error'],
+    ['user', USER_WORDS, undefined],
+    ['house', null, 'turn_error'],
+    ['user', USER_WORDS, undefined],
+    ['house', null, 'turn_error'],
   ])
   for (const probe of ['marker_1', 'fence', 'egress']) assert.equal(JSON.stringify(rows).includes(probe), false)
 })

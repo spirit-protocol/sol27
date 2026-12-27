@@ -808,10 +808,10 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
             if (!fname.endsWith('.jsonl')) continue
             const rows = readJsonl<Record<string, unknown>>(path.join(tdir, fname))
             for (const row of rows) {
-              // A silence row (a turn that ended with nothing sent) holds no words to recall.
-              if (row.silent === true) continue
+              // A silence, and the house's line on a turn it failed, hold no words to recall.
+              if (typeof row.text !== 'string' || !row.text) continue
               const tid = String(row.id ?? `${fname}:${Math.random()}`)
-              const ex = clipLargeFileExcerpt(String(row.text ?? ''))
+              const ex = clipLargeFileExcerpt(row.text)
               upsertItem(db, {
                 id: `room:${roomName}:turn:${tid}`,
                 shelf: 'rooms',

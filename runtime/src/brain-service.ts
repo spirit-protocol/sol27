@@ -40,7 +40,7 @@ import {
   type AgentManifest,
 } from './kernel/protocol.ts'
 import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
-import { runTurn } from './kernel/turn.ts'
+import { runTurn, TurnRefused } from './kernel/turn.ts'
 import { createWorkReaderWork } from './kernel/work-ratification.ts'
 import {
   corsHeadersFor,
@@ -430,8 +430,9 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         const result = await runTurn(
           {
             room: requestedRoom,
-            history: [...prior, { role: 'user', text: message.slice(0, 4000) }],
-            userMessage: message.slice(0, 4000),
+            history: [...prior, { role: 'user', text: message }],
+            userMessage: message,
+            turnId: typeof parsed.body.turnId === 'string' ? parsed.body.turnId : undefined,
             modelId: typeof parsed.body.modelId === 'string' ? parsed.body.modelId : undefined,
             trial: typeof parsed.body.trial === 'boolean' ? parsed.body.trial : defaultTrial,
             recordDir,
@@ -445,6 +446,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           {
             ok: true,
             room: requestedRoom,
+            turnId: result.turnId,
             reply: result.reply,
             silent: result.silent,
             modelId: result.modelId,
@@ -459,6 +461,11 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
 
       sendJson(res, 404, { error: 'not_found' }, cors)
     } catch (err) {
+      if (err instanceof TurnRefused) {
+        const status = { not_saved: 503, bad_turn_id: 400, turn_id_used: 409 }[err.code]
+        sendJson(res, status, { error: err.code, message: err.message }, cors)
+        return
+      }
       logRequestError(err)
       if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal_error' }, cors)
     }

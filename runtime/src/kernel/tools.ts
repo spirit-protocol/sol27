@@ -20,7 +20,7 @@ import { promisify } from 'node:util'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
-import { indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
+import { clipLargeFileExcerpt, indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
 import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
 import {
   defaultGitAuthorForAgent,
@@ -155,12 +155,13 @@ function journalAppend(recordDir: string, room: string, rel: string): boolean {
     const line = `${JSON.stringify({ room, rel })}\n`
     memoryJournalTestHooks.beforeWrite?.(file)
     if (fs.existsSync(file)) {
-      fs.appendFileSync(file, line, 'utf8')
+      fs.appendFileSync(file, line, { encoding: 'utf8', flush: true })
     } else {
       const tmp = `${file}.new-${crypto.randomUUID().slice(0, 8)}`
       try {
-        fs.writeFileSync(tmp, journalOwnerLine() + line, { encoding: 'utf8', flag: 'wx' })
+        fs.writeFileSync(tmp, journalOwnerLine() + line, { encoding: 'utf8', flag: 'wx', flush: true })
         fs.linkSync(tmp, file)
+        flushFolder(path.dirname(file))
       } finally {
         fs.rmSync(tmp, { force: true })
       }
@@ -170,6 +171,16 @@ function journalAppend(recordDir: string, room: string, rel: string): boolean {
   } catch (err) {
     journalWarn(err)
     return false
+  }
+}
+
+/** Put a folder's own list of names on disk, so a new file in it outlives a power cut. */
+function flushFolder(dir: string): void {
+  const fd = fs.openSync(dir, 'r')
+  try {
+    fs.fsyncSync(fd)
+  } finally {
+    fs.closeSync(fd)
   }
 }
 
@@ -219,11 +230,11 @@ function addPendingRoomWrite(recordDir: string, room: string, rel: string): bool
  * Mark `absFile` (inside `recordDir`) as written for `room`, so the room's next `commitRoomMemory`
  * carries it. Paths the format excludes from MANIFEST.json are ignored. Call it before writing the
  * file where possible: the path is then in the on-disk journal even if the process dies mid-write
- * (a commit skips a path that does not exist).
+ * (a commit skips a path that does not exist). Returns whether the journal holds it.
  */
-export function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
+export function noteRoomWrite(recordDir: string, room: string, absFile: string): boolean {
   const rel = path.relative(path.resolve(recordDir), path.resolve(absFile)).split(path.sep).join('/')
-  void addPendingRoomWrite(recordDir, room, rel)
+  return addPendingRoomWrite(recordDir, room, rel)
 }
 
 /**
@@ -404,9 +415,10 @@ async function settleWorkingTree(
 
 /**
  * Append one line to a JSON-lines file. If the file's last line has no newline (a hand edit, or a
- * write cut short), a newline goes first, so the new line is never joined onto it.
+ * write cut short), a newline goes first, so the new line is never joined onto it. With `flush` the
+ * line is on the disk itself when this returns.
  */
-export function appendJsonlLine(file: string, line: string): void {
+export function appendJsonlLine(file: string, line: string, opts: { flush?: boolean } = {}): void {
   let lead = ''
   try {
     const fd = fs.openSync(file, 'r')
@@ -420,7 +432,7 @@ export function appendJsonlLine(file: string, line: string): void {
   } catch {
     // no file yet
   }
-  fs.appendFileSync(file, `${lead}${line}\n`, 'utf8')
+  fs.appendFileSync(file, `${lead}${line}\n`, { encoding: 'utf8', flush: opts.flush === true })
 }
 
 /** The works index lock (`works/works.jsonl` is appended to by `make_work` and rewritten by a ratification). */
@@ -598,46 +610,53 @@ export function commitLeftoverRoomMemory(recordDir: string): Promise<Array<strin
   return Promise.all([...rooms].sort().map((room) => commitRoomMemory(recordDir, room, 'leftovers from an unclean stop')))
 }
 
+/**
+ * Append one line of a private room's talk and flush it to disk. Throws if the line, or its place in
+ * the journal the next commit reads, could not be written. Lines are only ever added.
+ */
 export function appendTranscriptTurn(opts: {
   recordDir: string
   room: RoomId
   scope: ScopeToken
-  role: 'user' | 'assistant'
-  text: string
-  /**
-   * The turn ended with nothing sent: the row is a silence (`silent: true`, `text: null`), `text` is
-   * ignored, and nothing is indexed for recall.
-   */
+  /** Shared by every line of one turn. */
+  turnId: string
+  /** `house`: the house failed the turn. The line carries `houseFault` and never any words. */
+  role: 'user' | 'assistant' | 'house'
+  /** The words. None on a silence or a house line: such a row says `text: null` and is not indexed. */
+  text?: string
+  /** The turn ended with nothing sent, by the agent's choice. */
   silent?: boolean
   speaker?: string | null
   modelId?: string
   /** The house swapped models inside this turn: which was asked, which spoke, and a reason class. */
   swap?: { asked: string; spoke: string; reason: string } | null
-  /**
-   * The house failed this turn before the agent answered: a fixed class word on the person's row
-   * (never error text). The row keeps its words and is recalled like any other.
-   */
-  houseFault?: string | null
+  /** Why the house failed the turn: a fixed class word, never error text. */
+  houseFault?: string
 }): { file: string } {
   const dir = path.join(opts.recordDir, 'rooms', opts.room, 'transcripts')
   fs.mkdirSync(dir, { recursive: true })
   const day = todayIso()
   const file = path.join(dir, `${day}.jsonl`)
+  const text = opts.silent || opts.role === 'house' ? null : (opts.text ?? '')
   const row = {
     ...logStamp(`room-${opts.room}`),
+    turnId: opts.turnId,
     role: opts.role,
-    speaker: opts.speaker ?? (opts.role === 'assistant' ? 'agent' : opts.room),
+    speaker: opts.speaker ?? { user: opts.room, assistant: 'agent', house: 'house' }[opts.role],
     room: opts.room,
     telling: opts.scope.defaultWriteTelling,
     modelId: opts.modelId ?? null,
     ...(opts.swap ? { swap: { asked: opts.swap.asked, spoke: opts.swap.spoke, reason: opts.swap.reason } } : {}),
     ...(opts.houseFault ? { houseFault: opts.houseFault } : {}),
-    ...(opts.silent ? { silent: true, text: null } : { text: opts.text }),
+    ...(opts.silent ? { silent: true } : {}),
+    text,
   }
-  noteRoomWrite(opts.recordDir, opts.room, file)
-  appendJsonlLine(file, JSON.stringify(row))
-  // A silence holds no words, so there is nothing to recall.
-  if (opts.silent) return { file }
+  if (!noteRoomWrite(opts.recordDir, opts.room, file)) throw new Error('the pending-write journal could not be written')
+  const isNew = !fs.existsSync(file)
+  appendJsonlLine(file, JSON.stringify(row), { flush: true })
+  if (isNew) flushFolder(dir)
+  // A line with no words has nothing to recall.
+  if (!text) return { file }
   try {
     indexItemIncremental(
       {
@@ -649,7 +668,7 @@ export function appendTranscriptTurn(opts: {
         date: day,
         telling: opts.scope.defaultWriteTelling,
         source: `rooms/${opts.room}/transcripts/${day}.jsonl`,
-        body: opts.text.slice(0, 4000),
+        body: clipLargeFileExcerpt(text).text,
       },
       opts.recordDir
     )
