@@ -285,7 +285,7 @@ function upsertItem(db: DatabaseSync, item: IndexItem): void {
   )
 }
 
-function readJsonl<T = Record<string, unknown>>(filePath: string): T[] {
+export function readJsonl<T = Record<string, unknown>>(filePath: string): T[] {
   if (!fs.existsSync(filePath)) return []
   const out: T[] = []
   for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
@@ -353,6 +353,12 @@ export function workItem(w: Row): IndexItem {
     }),
   }
 }
+
+/** The drafts of a room as they stand: `rooms/<room>/drafts.jsonl`, the last line of each. */
+export const draftsOf = (recordDir: string, room: string): Row[] => [
+  ...new Map(readJsonl<Row>(path.join(recordDir, 'rooms', room, 'drafts.jsonl')).map((d) => [d.id, d])).values(),
+]
+export const draftItem = (room: string, d: Row): IndexItem => ({ ...workItem({ ...d, kind: 'draft', source: `rooms/${room}/drafts.jsonl` }), telling: keptForInRoom(d, room) })
 
 /** Standing and superseded rulings, and the dated notes beside them. */
 function rulingItem(r: Row): IndexItem {
@@ -831,6 +837,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
       }
 
       for (const n of readJsonl<Row>(path.join(rdir, 'notes.jsonl'))) if (n.id && n.text) add(noteItem(roomName, n))
+      for (const d of draftsOf(recordDir, roomName)) if (d.id && d.text) add(draftItem(roomName, d))
 
       // Live sol27 transcripts for this room
       const tdir = path.join(rdir, 'transcripts')

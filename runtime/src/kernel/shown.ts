@@ -1,12 +1,15 @@
 /**
- * What a person shows the agent in a private room: a photo or a paper (house fact `pictures`, off
- * until an owner turns it on). The agent has it whole in the turn it is shown. The file is kept in
- * the room, `rooms/<room>/shown/`; the talk holds only its name, and `look_at` brings it back.
+ * What the agent sees in its private rooms (house fact `pictures`, off until an owner turns it on).
+ *
+ * A photo or a paper that a person shows it is before it whole in that turn. The file is kept in the
+ * room, `rooms/<room>/shown/`; the talk holds only its name, and `look_at` brings it back. The
+ * pictures of its own works come with the works, when `recall` is asked for them by id.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { bare } from './bare.ts'
+import { readJsonl } from './index.ts'
 import type { Picture } from './makers/maker.ts'
 import { asMaterial } from './material.ts'
 import { flushFolder, noteRoomWrite, type ToolContext, type ToolOutcome } from './tools.ts'
@@ -86,6 +89,24 @@ export function forModel(shown: readonly Omit<Shown, 'file'>[]): { images: Pictu
       })
       .join(''),
   }
+}
+
+/** The pictures of works that this room may see, as `recall` found them: the first ones, as many as fit. */
+export function picturesOf(recordDir: string, ids: readonly string[]): Picture[] {
+  const wanted = readJsonl<{ id: string; title?: string; assets?: Array<{ sha256?: string; label?: string }> }>(path.join(recordDir, 'works/works.jsonl')).filter((w) => ids.includes(w.id))
+  const out = new Map<string, Picture>()
+  for (const w of wanted) {
+    for (const { sha256 = '', label } of Array.isArray(w.assets) ? w.assets : []) {
+      if (out.size === MOST_AT_ONCE || !/^[0-9a-f]{64}$/.test(sha256)) continue
+      const dir = path.join(recordDir, 'cas/sha256', sha256.slice(0, 2))
+      const name = fs.existsSync(dir) && fs.readdirSync(dir).find((f) => f.startsWith(sha256))
+      if (!name || fs.statSync(path.join(dir, name)).size > MOST_BYTES) continue
+      const bytes = fs.readFileSync(path.join(dir, name))
+      const mediaType = KINDS.find(([, , is]) => is(bytes))?.[1]
+      if (mediaType?.startsWith('image/')) out.set(sha256, { label: `"${w.title ?? w.id}"${label ? `, ${label}` : ''}:`, mediaType, data: bytes.toString('base64') })
+    }
+  }
+  return [...out.values()]
 }
 
 /** The tool `look_at`: what was shown in this room, in front of the agent again. */

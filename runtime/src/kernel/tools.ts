@@ -20,7 +20,7 @@ import { promisify } from 'node:util'
 import { mayBeShown, RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
-import { indexItemIncremental, noteItem, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
+import { draftItem, indexItemIncremental, noteItem, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
 import type { Picture } from './makers/index.ts'
 import { asMaterial } from './material.ts'
 import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
@@ -723,7 +723,7 @@ export function appendTranscriptTurn(opts: {
   return { file }
 }
 
-function executeRecall(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
+async function executeRecall(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   const query = String(input.query ?? '').trim()
   const rulingRef = typeof input.ruling_ref === 'string' && input.ruling_ref.trim() ? input.ruling_ref : undefined
   const workIds = Array.isArray(input.work_ids) && input.work_ids.length > 0 ? input.work_ids.map(String) : undefined
@@ -744,10 +744,14 @@ function executeRecall(input: Record<string, unknown>, ctx: ToolContext): ToolOu
   )
   // What the agent wrote after reading outside words may hold them, so a turn that looks it up has heard them too.
   if (result.hits.some((h) => h.meta?.heard_outside === true)) ctx.heardOutside = true
+  // Works asked for by their ids come with their pictures.
+  const seen = workIds && ctx.scope.visibility === 'private' && mayBeShown() ? result.hits.filter((h) => h.id.startsWith('work:')).map((h) => h.id.slice(5)) : []
+  const images = seen.length > 0 ? (await import('./shown.ts')).picturesOf(ctx.recordDir, seen) : []
   return {
     ok: true,
     summary: `Found ${result.hits.length} that this room may see.`,
     data: { count: result.hits.length, hits: result.hits },
+    ...(images.length > 0 ? { images } : {}),
   }
 }
 
@@ -864,6 +868,26 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
   return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).`, data: { workId, modality, telling } }
 }
 
+function executeKeepDraft(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
+  const title = String(input.title ?? '').trim()
+  const words = String(input.body ?? '').trim()
+  if (!title || !words) return { ok: false, summary: 'keep_draft needs a title and a body.' }
+  if (ctx.trial) return { ok: true, summary: `[trial] keep_draft dry-run for "${title}"`, data: { trial: true } }
+  const id = `draft-${crypto.createHash('sha256').update(`${ctx.room}\0${title.toLowerCase()}`).digest('hex').slice(0, 8)}`
+  const row = { id, title, date: todayIso(), at: utcNow(), room: ctx.room, telling: ctx.scope.defaultWriteTelling, written_by: 'self', text: words, ...(ctx.heardOutside ? { heard_outside: true } : {}) }
+  const file = path.join(ctx.recordDir, 'rooms', ctx.room, 'drafts.jsonl')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  noteRoomWrite(ctx.recordDir, ctx.room, file)
+  appendJsonlLine(file, JSON.stringify(row))
+  try {
+    indexItemIncremental(draftItem(ctx.room, row), ctx.recordDir)
+  } catch {
+    // Non-fatal: the next rebuild of the index has it.
+  }
+  appendReceipt(ctx.recordDir, { tool: 'keep_draft', room: ctx.room, id }, ctx.room)
+  return { ok: true, summary: `The draft "${title}" is kept in this room (${id}).`, data: { id } }
+}
+
 function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
   const proposal = String(input.proposed_content ?? input.proposal ?? input.text ?? '').trim()
   const summary = String(input.summary ?? '').trim()
@@ -897,6 +921,7 @@ export const HOUSE_TOOLS = new Map<string, HouseTool>([
   ['recall', { run: executeRecall }],
   ['remember', { run: executeRemember }],
   ['make_work', { run: executeMakeWork }],
+  ['keep_draft', { run: executeKeepDraft }],
   ['propose_page_edit', { run: executeProposePageEdit }],
   ['read_skill', { run: async (input, ctx) => (await import('./skills.ts')).readSkill(input, ctx) }],
   ['look_at', { run: async (input, ctx) => (await import('./shown.ts')).lookAt(input, ctx) }],

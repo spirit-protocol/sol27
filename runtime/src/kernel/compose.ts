@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { frontOf, heardInRoom, keptFor, tellingOfText } from '../../../record/telling.mjs'
 import { RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
+import { draftsOf } from './index.ts'
 import { modelFor } from './models.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
 import {
@@ -304,6 +305,8 @@ export function composeContext(opts: {
         `### ${w.title} (${w.date ?? 'undated'} · ${w.id}${isUnratifiedWork(w) ? ' · not yet ratified' : ''})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
     )
   if (recent.length > 0) roomBlocks.push({ name: 'recent-works', text: `## RECENT WORKS\n\n${recent.join('\n\n')}` })
+  const drafts = isPublic ? [] : draftsOf(recordDir, opts.room).filter((d) => heardInRoom(d, opts.room) && !shelves.works.some((w) => w.title === d.title))
+  if (drafts.length > 0) roomBlocks.push({ name: 'drafts', text: `## YOUR DRAFTS IN THIS ROOM\n\n${drafts.map((d) => `- ${d.title} (${d.date} · ${d.id})`).join('\n')}` })
 
   const allStableBlocks = [...selfBlocks, ...roomBlocks]
   const selfStablePrompt = selfBlocks.map((b) => b.text).join('\n\n---\n\n')

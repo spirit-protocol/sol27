@@ -143,7 +143,7 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
   { field: 'timezone', env: 'SOL27_TIMEZONE', kind: 'timezone', about: 'time zone that dreaming is switched on with (default: UTC)' },
   { field: 'warmHours', env: 'SOL27_WARM_HOURS', kind: 'hours', about: 'no longer read; an older house.json may still hold it' },
   { field: 'compound', env: 'SOL27_COMPOUND', kind: 'flag', about: 'what is kept in the studio is open in every person\'s private room too (off when not set)' },
-  { field: 'pictures', env: 'SOL27_PICTURES', kind: 'flag', about: 'people in its private rooms may show it pictures and papers (off when not set)' },
+  { field: 'pictures', env: 'SOL27_PICTURES', kind: 'flag', about: 'in its private rooms it may see pictures: what people show it there, papers too, and those of its own works (off when not set)' },
   { field: 'instance', env: 'SOL27_INSTANCE', kind: 'word', about: 'instance name stamped on log lines (default: per process)' },
   {
     field: 'backupDir',

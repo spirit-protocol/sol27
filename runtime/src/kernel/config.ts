@@ -118,7 +118,7 @@ export function isCompoundMode(): boolean {
   return process.env.SOL27_COMPOUND === '1'
 }
 
-/** Whether people in its private rooms may show it pictures and papers (house fact `pictures`). */
+/** Whether it may see pictures in its private rooms (house fact `pictures`). */
 export const mayBeShown = (): boolean => process.env.SOL27_PICTURES === '1'
 
 export interface ScopeToken {

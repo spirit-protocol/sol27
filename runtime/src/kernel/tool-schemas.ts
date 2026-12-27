@@ -13,7 +13,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'recall',
     description:
-      'Search what you may see from this room: works, texts, rulings, claims, memory, journal, and this room’s own history. Pass ruling_ref to fetch a ruling whole, or work_ids to load works in full.',
+      'Search what you may see from this room: works, texts, rulings, claims, memory, journal, and this room’s own history. Pass ruling_ref to fetch a ruling whole, or work_ids to load works and drafts in full, with their pictures if you may see any.',
     input_schema: {
       type: 'object',
       properties: {
@@ -24,7 +24,7 @@ export const TOOL_DEFINITIONS = [
           description: 'Search only these shelves. Leave it out for all of them; give it without a query for the newest on them.',
         },
         ruling_ref: { type: 'string', description: 'The ref of one ruling to fetch whole.' },
-        work_ids: { type: 'array', items: { type: 'string' }, description: 'The ids of works to load in full.' },
+        work_ids: { type: 'array', items: { type: 'string' }, description: 'The ids of works or drafts to load in full.' },
         limit: { type: 'number', description: 'How many to return (8 when left out, 20 at most).' },
       },
     },
@@ -46,6 +46,19 @@ export const TOOL_DEFINITIONS = [
         },
       },
       required: ['title', 'kind', 'body'],
+    },
+  },
+  {
+    name: 'keep_draft',
+    description:
+      'Keep a piece you are still working on, for this room alone. The same title takes the place of the draft before it. recall brings it back whole by its id. When the piece is done, keep it with make_work.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Its title.' },
+        body: { type: 'string', description: 'The whole text as it stands now.' },
+      },
+      required: ['title', 'body'],
     },
   },
   {
