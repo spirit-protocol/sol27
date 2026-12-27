@@ -12,7 +12,7 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, ProviderCircuitBreaker, sharedBreaker, swapReasonFor } from './failover.ts'
-import { speak, type ChatTurnInput, type ModelSwap, type SpeakResult } from './mind.ts'
+import { speak, type ChatTurnInput, type ModelSwap, type SpeakParams, type SpeakResult } from './mind.ts'
 import { modelNameFor } from './models.ts'
 import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
 import { alternating, findTurn, recentTalk } from './room-talk.ts'
@@ -41,6 +41,7 @@ export interface RunTurnOptions {
   breaker?: ProviderCircuitBreaker
   signal?: AbortSignal
   fetchImpl?: typeof fetch
+  onUsage?: SpeakParams['onUsage']
   /**
    * Leave this turn's memory commit to the caller, who must call `commitRoomMemory` for the room
    * (used by the practice rhythm so its ledger line lands in the same commit as the turn).
@@ -160,6 +161,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
           return (opts.fetchImpl ?? globalThis.fetch)(...request)
         },
         breaker: opts.breaker ?? sharedBreaker,
+        onUsage: opts.onUsage,
       })
       refuseIfStopped(recordDir)
     } catch (err) {

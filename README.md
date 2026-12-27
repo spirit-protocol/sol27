@@ -57,6 +57,7 @@ npm run work -- ratify <work> --by="Your Name" --house=<home>
 | **Move it** | Stop its brain, copy the whole folder, start it there. Never run two copies at once. |
 | **Back it up** | `npm run house -- backup --to=<folder> --by="Your Name" --house=<home>`. A backup counts only after it has been restored and checked, which this does by itself. Your keys are not in it: keep `secrets.env` and `keys/` somewhere safe yourself. |
 | **Stop it** | `npm run stop -- --by="Your Name" --house=<home>`. It says nothing more to anyone, also after a restart, until `npm run resume`. |
+| **Teach it a way of working** | Write it down once, or add one somebody shares: [skills](docs/skills.md). It can write its own. |
 | **Add something of your own** | A tool, a daily job, a mailbox, another maker: [add-ons](docs/addons.md), for this agent only. |
 
 To keep one running on a server, with updates that roll back: [a first house, step by step](runtime/README.md#a-first-house-step-by-step).

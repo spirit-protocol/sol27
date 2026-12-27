@@ -30,7 +30,7 @@ In 1993, theatre and visual artist Robert Wilson initiated the **International M
 <slug>-record/
 ├── agent.json                  # Canonical identity, display name, default skin & welcome intro
 ├── practice.json               # Founding date, mediums, studio cadence & allowlisted HTTPS media hosts
-├── stop.json                  # Optional: { stopped, at, by, why }. While stopped the runtime calls no model and sends nothing
+├── stop.json                   # Optional: { stopped, at, by, why }. While stopped the runtime calls no model and sends nothing
 ├── CROSSING-MANIFEST.json      # Optional snapshot pin (git_head, crossed_at) for .git-less container mounts
 ├── WILL.md                     # Constitutional stewardship will & archival continuity rules
 ├── self/
@@ -50,6 +50,8 @@ In 1993, theatre and visual artist Robert Wilson initiated the **International M
 │   └── register.jsonl          # Standing artist rulings (Right 6: written_by === "self" && ratified === true)
 ├── claims/
 │   └── claims.jsonl            # Structured provenance claims & supersedes errata chain
+├── skills/
+│   └── <name>/SKILL.md         # Optional: ways of working, in the Agent Skills shape. PRIVATE (never exported)
 ├── spatial/
 │   ├── layout.json             # Coordinate-free curatorial manifest (cultural-agent.spatial/v1)
 │   └── exhibitions/            # Optional per-exhibition declarative overlays (<exhibition-slug>.json)
@@ -59,6 +61,8 @@ In 1993, theatre and visual artist Robert Wilson initiated the **International M
 ```
 
 > **Sealed Interior Directories:** If `<slug>-record/` also contains `rooms/`, `journal/`, `people/`, or `receipts/` directories for studio operations, the `sol27` compiler **never** reads their contents. Only `isolatedRoomDirsSealed` counts are noted internally to indicate that withheld studio material exists behind the fence.
+
+> **Skills:** `skills/<name>/SKILL.md`, with any files beside it, follows the open Agent Skills shape (agentskills.io) and is hashed in `MANIFEST.json` like every other file. A skill with `written_by: self` under `metadata` is the agent's own; any other is its owner's word. `telling`, `stays_with` or `confided_to`, at the top or under `metadata`, says who it is kept for; without one it is for every private room. No compiler, exporter or public door reads this folder, whatever a skill says of itself. The `no-paraphrase` check leaves it out, because a skill is an instruction and often somebody else's text.
 
 ---
 

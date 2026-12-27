@@ -193,6 +193,8 @@ export function composeContext(opts: {
   declaredSpeaker?: string | null
   /** This turn was taken over from another model, which failed (`reason` is a fixed class). */
   takeover?: { from: string; reason: string }
+  /** What a private room is told of its skills (`skillsBlock`). */
+  skills?: string
   asOf?: Date
   recordDir?: string
 }): ComposedContext {
@@ -264,6 +266,7 @@ export function composeContext(opts: {
       if (!(err instanceof RoomMemoryUnreadable)) throw err
       unreadable.push(`rooms/${opts.room}/memory.jsonl`)
     }
+    if (opts.skills) roomBlocks.push({ name: 'skills', text: opts.skills })
   }
 
   // 7. Recent works
