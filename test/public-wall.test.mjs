@@ -163,13 +163,20 @@ test('a public turn opens only the public files, and no private line reaches the
       heard.push(await chat.text())
       assert.equal(chat.status, 200, heard.at(-1))
     }
+    // The same door, for other agents.
+    for (const params of [{ name: 'talk', arguments: { message: 'What is the harbour keeper\'s number?' } }, { name: 'look_up', arguments: { query: 'harbour keeper number' } }]) {
+      const res = await fetch(`${base}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }) })
+      heard.push(await res.text())
+      assert.equal(JSON.parse(heard.at(-1)).result.isError, undefined, heard.at(-1))
+    }
+    assert.ok(heard.at(-1).includes(PUBLIC_WORK), heard.at(-1))
   })
   assert.deepEqual(opened.filter((rel) => !allowed(rel)), [])
   assert.ok(opened.includes('.cache/public.db') && opened.includes('works/works.jsonl'), opened.join(', '))
 
   assert.equal(fs.existsSync(path.join(recordDir, '.cache', 'brain.db')), false, 'the private index was not even built')
 
-  assert.equal(requests.length, 4)
+  assert.equal(requests.length, 6)
   for (const said of [...requests, ...heard]) assert.equal(said.includes(CANARY), false)
   // Asked for by its own words, it is not in the public index either.
   assert.deepEqual(scopedRecall(scopeForAgentRoom('stranger', loadAgentManifest(recordDir)), { query: CANARY }, recordDir).hits, [])

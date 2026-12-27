@@ -9,6 +9,7 @@
  *     house, `release`: the `releases/<commit>/` folder this code runs from (else null)
  *   - Identity proofs (gated during gestation): `GET /.well-known/spirit-mind.json`, `GET /api/spirit-index/passport.json`
  *   - Public doors (rate-limited, gated during gestation): `GET /api/public/opener`, `POST /api/public/chat`
+ *   - The same public door for other agents, in the Model Context Protocol: `POST /mcp` (`doors/front-door.ts`)
  *   - Private doors (steward room-key or admin bearer auth): `POST /api/owner/chat`, `GET /api/manifest`
  *   - Graceful stop on SIGTERM/SIGINT (`stopBrainServer`, grace from `SOL27_STOP_GRACE_SEC`)
  *   - Practice rhythm clock (`kernel/practice-rhythm.ts`): off unless the record's keeper turned it on
@@ -60,6 +61,7 @@ import {
   verifyAnyRoomKey,
   verifyRoomAuth,
 } from './doors/http-helpers.ts'
+import { createFrontDoor, NotNow } from './doors/front-door.ts'
 
 export interface BrainServiceOptions {
   recordDir?: string
@@ -88,6 +90,8 @@ export const DEFAULT_STOP_GRACE_SEC = 150
 
 /** What the public door says while the house is stopped (`kernel/stop.ts`). */
 const RESTING = { error: 'resting', message: 'This agent is resting and is not answering now. Please come back another time.' }
+
+const isPublicDoor = (pathname: string): boolean => pathname.startsWith('/api/public/') || pathname === '/mcp'
 
 /** Seconds a client is told to wait (`Retry-After`) when it reaches a stopping brain. */
 const STOPPING_RETRY_AFTER_SEC = 5
@@ -181,6 +185,48 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   life.work.add(recordHealth)
   // A second reader of made works runs in the background; a stop waits for it, then cuts it.
   life.work.add(createWorkReaderWork(recordDir))
+
+  /** One turn with a stranger, whichever way they came in, on the day's budget. `lines` is the talk after it. */
+  async function strangerTurn(message: string, real: ChatTurnInput[], claimed: ChatTurnInput[] = []) {
+    // Reserve one daily call slot atomically BEFORE invoking the provider (counts failures & stops concurrent races)
+    const budget = publicDailyBudget.reserve()
+    if (!budget.ok) return { refused: budget.reason }
+    const spoken: ChatTurnInput = { role: 'user', text: visitorMessage(message, claimed) }
+    const result = await runTurn(
+      {
+        room: 'stranger',
+        history: alternating([...real, spoken]),
+        userMessage: message,
+        trial: defaultTrial,
+        recordDir,
+        breaker,
+        onUsage: (u) => publicDailyBudget.recordTokens(u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens),
+      },
+      speakImpl
+    )
+    const lines: ChatTurnInput[] = [...real, { role: 'user', text: message }, { role: 'assistant', text: result.reply }]
+    return { result, lines }
+  }
+
+  const frontDoor = createFrontDoor({
+    recordDir,
+    admit(ip) {
+      const gate = publicLimiter.allow(ip)
+      if (!gate.ok) throw new NotNow(`That was too often. Come back in ${gate.retryAfterSec} seconds.`)
+    },
+    async talk(message, real) {
+      try {
+        const turn = await strangerTurn(message, real)
+        if ('refused' in turn) throw new NotNow('It has talked with as many strangers today as it can. Come back tomorrow.')
+        return { reply: turn.result.reply, lines: turn.lines }
+      } catch (err) {
+        if (err instanceof NotNow) throw err
+        if (err instanceof HouseStopped) throw new NotNow(RESTING.message)
+        logRequestError(err)
+        throw new NotNow('It could not answer just now. Please try again later.')
+      }
+    },
+  })
 
   const server = http.createServer((req, res) => {
     // A request is admitted only if it arrived before a stop began; admitted requests run to the end.
@@ -303,7 +349,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
       }
 
       // In a stopped house the public door rests: no opener, no model call, nothing counted.
-      if (pathname.startsWith('/api/public/') && isStopped(recordDir)) {
+      if (isPublicDoor(pathname) && isStopped(recordDir)) {
         sendJson(res, 503, RESTING, cors)
         return
       }
@@ -349,32 +395,14 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           sendJson(res, 400, { error: 'message is required' }, cors)
           return
         }
-        // Reserve one daily call slot atomically BEFORE invoking the provider (counts failures & stops concurrent races)
-        const budget = publicDailyBudget.reserve()
-        if (!budget.ok) {
-          sendJson(
-            res,
-            429,
-            { error: 'daily_public_budget_exceeded', reason: budget.reason },
-            cors
-          )
-          return
-        }
         // The visitor's client brings the talk back; only lines under the house's own token are real turns.
         const { real, claimed } = heardTalk('stranger', parsed.body.history, parsed.body.talkToken)
-        const spoken: ChatTurnInput = { role: 'user', text: visitorMessage(message, claimed) }
-        const result = await runTurn(
-          {
-            room: 'stranger',
-            history: alternating([...real, spoken]),
-            userMessage: message,
-            trial: defaultTrial,
-            recordDir,
-            breaker,
-            onUsage: (u) => publicDailyBudget.recordTokens(u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens),
-          },
-          speakImpl
-        )
+        const turn = await strangerTurn(message, real, claimed)
+        if ('refused' in turn) {
+          sendJson(res, 429, { error: 'daily_public_budget_exceeded', reason: turn.refused }, cors)
+          return
+        }
+        const { result, lines } = turn
         // A model name the record marks private is not named at the public door.
         const named = (id: string | null | undefined) => typeof id === 'string' && mayNameModel(id, true, recordDir)
         const publicSwap = result.swap
@@ -393,13 +421,34 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             room: 'stranger',
             reply: result.reply,
             silent: result.silent,
-            talkToken: signTalk('stranger', [...real, { role: 'user', text: message }, { role: 'assistant', text: result.reply }]),
+            talkToken: signTalk('stranger', lines),
             modelId: named(result.modelId) ? result.modelId : null,
             swap: publicSwap,
             durationMs: result.durationMs,
           },
           cors
         )
+        return
+      }
+
+      // The same door for other agents and assistants. A web page may use it only from an allowed origin.
+      if (pathname === '/mcp') {
+        if (req.headers.origin && !cors['Access-Control-Allow-Origin']) {
+          sendJson(res, 403, { error: 'origin_not_allowed' }, cors)
+          return
+        }
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'method_not_allowed' }, { ...cors, Allow: 'POST' })
+          return
+        }
+        const parsed = await readJsonBody(req)
+        if (!parsed.ok) {
+          sendJson(res, parsed.status, { jsonrpc: '2.0', id: null, error: { code: -32700, message: parsed.error } }, cors)
+          return
+        }
+        const { status, body } = await frontDoor(parsed.body, extractPublicClientIp(req))
+        if (body) sendJson(res, status, body, cors)
+        else res.writeHead(status, cors).end()
         return
       }
 
@@ -493,7 +542,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
       }
       if (err instanceof HouseStopped) {
         // A visitor hears only that it rests; the owner, that the house is stopped and the words are kept.
-        const body = url.pathname.startsWith('/api/public/')
+        const body = isPublicDoor(url.pathname)
           ? RESTING
           : { error: 'stopped', saved: err.saved, turnId: err.turnId, message: err.message }
         sendJson(res, 503, body, cors)
@@ -501,7 +550,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
       }
       logRequestError(err)
       if (err instanceof MakerError && err.reason === 'not_configured' && !res.headersSent && !res.destroyed) {
-        sendJson(res, 503, url.pathname.startsWith('/api/public/') ? RESTING : { error: 'no_model', message: err.message }, cors)
+        sendJson(res, 503, isPublicDoor(url.pathname) ? RESTING : { error: 'no_model', message: err.message }, cors)
         return
       }
       if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal_error' }, cors)
