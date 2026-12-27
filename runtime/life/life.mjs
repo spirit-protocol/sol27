@@ -284,6 +284,10 @@ async function life() {
   run('tools', 'allow', 'wren', 'talk', '--as=write', `--house=${clara}`)
   const hers = await wake(clara)
   const ivo = (message) => owner('ivo', ivosKey, message, {}, hers)
+  // An agent wakes without waiting for the servers of its tools. The visit needs one, so wait here until it is there.
+  const token = fs.readFileSync(path.join(clara, 'secrets.env'), 'utf8').match(/^SOL27_ADMIN_TOKEN=(.+)$/m)[1]
+  const health = () => fetch(`http://127.0.0.1:${hers.port}/health`, { headers: { authorization: `Bearer ${token}`, connection: 'close' } }).then((r) => r.json())
+  await until('Clara Voss having her way to Wren', async () => (await health()).mcp.servers.some((s) => s.name === 'wren' && s.tools === 1))
   const told = await ivo('Which word did I give you?')
   said(second.model.id, `moved in with one command, Clara Voss still knows the word Ivo gave her, now with ${told.modelId}`, told.reply.includes(herWord), told.reply)
 
