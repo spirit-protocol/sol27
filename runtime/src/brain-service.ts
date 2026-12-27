@@ -29,6 +29,7 @@ import {
 import { HouseError, releaseOfCode, startSettings, type StartSettings } from './kernel/house.ts'
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
+import { MakerError } from './kernel/makers/index.ts'
 import { heardTalk, PUBLIC_LINE_CHARS, signTalk, visitorMessage } from './kernel/material.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { modelsHealth } from './kernel/models.ts'
@@ -495,6 +496,10 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         return
       }
       logRequestError(err)
+      if (err instanceof MakerError && err.reason === 'not_configured' && !res.headersSent && !res.destroyed) {
+        sendJson(res, 503, url.pathname.startsWith('/api/public/') ? RESTING : { error: 'no_model', message: err.message }, cors)
+        return
+      }
       if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal_error' }, cors)
     }
   }

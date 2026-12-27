@@ -11,10 +11,14 @@ import { openai } from './openai.ts'
 
 export * from './maker.ts'
 
+/** A maker's model that is not in the list (newer than this program, or older): called by its name, with careful limits. */
+const byName = (family: RegExp) => (id: string): Model | null =>
+  family.test(id) ? { id, label: id, maxOutput: 16_000, seesImages: true, takesTools: true, price: null, notes: 'Not in the list' } : null
+
 const list: Maker[] = [
-  { ...anthropic, models: MODELS.anthropic },
-  { ...google, models: MODELS.google },
-  { ...openai, models: MODELS.openai },
+  { ...anthropic, models: MODELS.anthropic, find: byName(/^claude-./) },
+  { ...google, models: MODELS.google, find: byName(/^gemini-./) },
+  { ...openai, models: MODELS.openai, find: byName(/^gpt-./) },
   local,
 ]
 
@@ -28,7 +32,7 @@ export function registerMaker(maker: Maker): void {
   if (!/^[a-z][a-z0-9-]*$/.test(maker.id)) throw new Error('A maker needs an id of lower-case letters, digits and -.')
   if (!/^[A-Z][A-Z0-9_]*_KEY$/.test(maker.key)) throw new Error(`The maker "${maker.id}" needs the name of its key variable, such as NAME_API_KEY.`)
   if (list.some((m) => m.id === maker.id || m.key === maker.key)) throw new Error(`There is already a maker with the id "${maker.id}" or its key name.`)
-  const taken = maker.models.find((m) => findModel(m.id))
+  const taken = maker.models.find((m) => listedModels().some((f) => f.model.id === m.id))
   if (taken) throw new Error(`There is already a model called "${taken.id}".`)
   list.push(maker)
 }
