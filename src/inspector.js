@@ -24,6 +24,23 @@ import {
 import { labelsFor } from './vocabulary.js'
 import { textKindLabel } from './text-rooms.js'
 
+// Stay in the supplied record. Only traverse decisions present in this release.
+export function earlierDecisions(rows, current) {
+  const seen = new Set([current.id])
+  const chain = [current]
+  for (const next of chain) {
+    for (const row of rows) {
+      if (seen.has(row.id)) continue
+      if (row.supersededBy === next.id || (next.ref && row.supersededBy === next.ref) ||
+          (row.ref && next.supersedesRefs?.includes(row.ref))) {
+        seen.add(row.id)
+        chain.push(row)
+      }
+    }
+  }
+  return chain.slice(1)
+}
+
 function humanizePredicate(raw) {
   const s = String(raw ?? '').trim()
   if (!s) return ''
@@ -485,14 +502,16 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         <div class="sw-claim-head"><span class="sw-k">${standingTag}${entity.date ? ` · ${esc(formatDateHuman(entity.date))}` : ''}</span></div>
         <div class="sw-v">${renderMarkdownSafe(entity.ruling ?? '', entity.title)}</div>
       </div>`
-      const earlier = (store.raw.rulings ?? []).filter(r => r.id !== id && (
-        r.supersededBy === id || (entity.ref && r.supersededBy === entity.ref) ||
-        (r.ref && entity.supersedesRefs?.includes(r.ref))))
-      for (const r of earlier) {
-        visitorBody += `<div class="sw-claim"><span class="sw-k">Supersedes </span><button type="button" class="sw-link" data-kind="ruling" data-id="${esc(r.id)}">${esc(r.title)}</button></div>`
-      }
       for (const [label, value] of [['Steward',entity.stewardRuling], [store.raw.agent.name,entity.agentPosition]]) {
         if (value) visitorBody += `<div class="sw-claim"><div class="sw-claim-head">${esc(label)}</div><div class="sw-v">${esc(value)}</div></div>`
+      }
+      const earlier = earlierDecisions(store.raw.rulings ?? [], entity)
+      for (const r of earlier) {
+        visitorBody += `<section class="sw-claim" data-earlier-decision>
+          <div class="sw-claim-head">Earlier decision${r.date ? ' · ' + esc(formatDateHuman(r.date)) : ''}</div>
+          <button type="button" class="sw-link" data-kind="ruling" data-id="${esc(r.id)}">${esc(r.title)}</button>
+          <div class="sw-v">${renderMarkdownSafe(r.ruling ?? '', r.title)}</div>
+        </section>`
       }
       registrarBody += `<div class="sw-claim"><div class="sw-meta">By: ${esc(store.personName(entity.byPersonId))} · Source: ${esc(entity.source?.label)}</div></div>`
       registrarBody += renderCorrections(store, id, asOfDate)

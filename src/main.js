@@ -2177,7 +2177,7 @@ function startRenderLoop() {
     frames.push(dt * 1000); if (frames.length > 600) frames.shift()
     step(dt)
     const cur = loaded.get(here)
-    cur?.room?.tick?.(dt)
+    cur?.room?.tick?.(dt, me.z)
     const p = PLACES[here]
     camera.position.set(me.x, me.y ?? (p?.eye ?? 1.6), me.z)
     camera.rotation.set(me.pitch, me.yaw, 0)

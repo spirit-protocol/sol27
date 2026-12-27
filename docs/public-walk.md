@@ -71,3 +71,8 @@ In link mode the explicit `agent.json` encounterUrl also takes precedence
 on the pavilion door, leaving the historical exhibition entry intact.
 An optional `readingExcerpts` object maps a chosen decision ID to an exact
 substring of its public text. The open decision still contains the full text.
+
+An archive room can set `monthlyWall` to `false` to omit monthly samples
+and their prompts from the 3D walls. Its illustrated writings stay up.
+The flat index still uses the release's sample list. This setting changes
+placement only. Remove unreleased material from the selection itself.

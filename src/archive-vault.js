@@ -126,6 +126,24 @@ function makePlaceholderTex(label, skin, scope) {
   }, scope)
 }
 
+// Distance along the aisle, independent of which side the visitor faces.
+// Keep the existing date tile on distant bays. Load each picture at most once.
+export function archiveApproach() {
+  const pending = new Map()
+  return {
+    defer(z, load, distance = 3) { pending.set(load, {z, distance}) },
+    visit(z) {
+      if (!Number.isFinite(z)) return
+      for (const [load, bay] of pending) {
+        if (Math.abs(bay.z - z) > bay.distance) continue
+        pending.delete(load)
+        load()
+      }
+    },
+    clear() { pending.clear() },
+  }
+}
+
 export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   const prevRoom = opts?.prevRoom ?? placeDef?._doorways?.prevRoom ?? null
   const nextRoom = opts?.nextRoom ?? placeDef?._doorways?.nextRoom ?? null
@@ -135,9 +153,14 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   const skin = rec.skin
   const pal = skin.room
   const scope = createRoomScope()
+  const approach = archiveApproach()
+  scope.onDispose(approach.clear)
+  // Include bays just inside the forward field of view as well as the ones at the shoulder.
+  const nearby = z => ({ defer: load => approach.defer(z, load, 6.8) })
 
   const months = genSummary?.months ?? []
-  const promptedMonths = months.filter((m) => m.promptedSamples?.length > 0)
+  const showMonths = placeDef.monthlyWall !== false
+  const promptedMonths = showMonths ? months.filter((m) => m.promptedSamples?.length > 0) : []
 
   // Left wall: prompted Studio & Chat bays when present, else public illustrated manifestos & prompts
   const leftBays = []
@@ -182,7 +205,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   })
 
   // Right wall: every month across the entire archive
-  const rightBays = months.filter((m) => m.samples?.length > 0)
+  const rightBays = showMonths ? months.filter((m) => m.samples?.length > 0) : []
 
   const slots = Math.max(leftBays.length, rightBays.length, 6)
   const W = placeDef.geometry?.width ?? 6.8
@@ -220,7 +243,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   }
 
   // Far-wall title & honest public-scope wall legend
-  const bannerLegend = hasStudioChatPrompts
+  const bannerLegend = !showMonths ? 'ILLUSTRATED MANIFESTOS' : hasStudioChatPrompts
     ? 'LEFT: STUDIO & CHAT WITH PROMPTS · RIGHT: CHRONOLOGICAL STUDIO ARCHIVE'
     : 'LEFT: ILLUSTRATED MANIFESTOS & PROMPTS · RIGHT: CHRONOLOGICAL STUDIO ARCHIVE'
   const bannerTex = makeCanvasTexture(1080, 220, (ctx, w, h) => {
@@ -308,7 +331,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
 
     ctx.fillStyle = '#9aa0aa'
     ctx.font = `17px ${skin.fontBody}`
-    ctx.fillText(fitCanvasLine(ctx, 'Click any bay to explore prompts and monthly contact sheets.', maxW), w / 2, 326)
+    ctx.fillText(fitCanvasLine(ctx, showMonths ? 'Click any bay to explore prompts and monthly contact sheets.' : 'Click any picture to open its text.', maxW), w / 2, 326)
     ctx.fillText(fitCanvasLine(ctx, 'Press [V] anytime to browse Images, Films & Motion, and Dispatches.', maxW), w / 2, 368)
     ctx.textAlign = 'left'
     ctx.restore()
@@ -348,7 +371,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
       frame.position.set(0, 0.34, 0)
       const face = new THREE.Mesh(
         new THREE.PlaneGeometry(imgW, imgH),
-        loadFramedImageMaterial(sample.thumbUrl ?? sample.imgUrl, makePlaceholderTex(sample.date, skin, scope), imgW, imgH, scope),
+        loadFramedImageMaterial(sample.thumbUrl ?? sample.imgUrl, makePlaceholderTex(sample.date, skin, scope), imgW, imgH, scope, nearby(z)),
       )
       face.position.set(0, 0.34, 0.03)
       const plaque = new THREE.Mesh(
@@ -392,7 +415,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
       ctx.font = `21px ${skin.fontBody}`
       wrapCanvasText(
         ctx,
-        'Studio output — prompt not in public archive. Browse monthly visual contact sheets along the opposite wall or open Studio Archive [V].',
+        showMonths ? 'Studio output — prompt not in public archive. Browse monthly visual contact sheets along the opposite wall or open Studio Archive [V].' : 'Open Studio Archive [V].',
         36,
         214,
         w - 72,
@@ -431,12 +454,12 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
     const imgH = 0.86
     const f0 = new THREE.Mesh(
       new THREE.PlaneGeometry(imgW, imgH),
-      loadFramedImageMaterial(s0?.thumbUrl ?? s0?.imgUrl, makePlaceholderTex(m.month, skin, scope), imgW, imgH, scope),
+      loadFramedImageMaterial(s0?.thumbUrl ?? s0?.imgUrl, makePlaceholderTex(m.month, skin, scope), imgW, imgH, scope, nearby(z)),
     )
     f0.position.set(-0.36, 0.44, 0.025)
     const f1 = new THREE.Mesh(
       new THREE.PlaneGeometry(imgW, imgH),
-      loadFramedImageMaterial(s1?.thumbUrl ?? s1?.imgUrl, makePlaceholderTex(m.month, skin, scope), imgW, imgH, scope),
+      loadFramedImageMaterial(s1?.thumbUrl ?? s1?.imgUrl, makePlaceholderTex(m.month, skin, scope), imgW, imgH, scope, nearby(z)),
     )
     f1.position.set(0.36, 0.44, 0.025)
     const accent = m.withPrompt > 0 ? pal.plan : '#b0a695'
@@ -514,7 +537,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
     doorways,
     updateForDate,
     setThreadsVisible() {},
-    tick() {},
+    tick(dt, z) { approach.visit(z) },
     dispose: () => scope.dispose(),
     placeConfig,
   }

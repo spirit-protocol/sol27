@@ -234,3 +234,39 @@ test('the reading wall only hangs public standing decisions, in release order', 
   for (const readingIds of [['unknown'],['east','east'],['other'],['old']])
     assert.throws(()=>open({...root,readingIds}).getRecord(),/Invalid public release/)
 })
+
+test('archive defers the far wall, loads both neighbours once and drops pending work on exit', async () => {
+  const { archiveApproach } = await import('../src/archive-vault.js')
+  const queue = archiveApproach()
+  const seen = []
+  for (const z of [-2.4, -2.4, -4.32, -6, -15]) queue.defer(z, () => seen.push(z))
+  queue.visit(undefined)
+  queue.visit(-1.18)
+  assert.deepEqual(seen, [-2.4, -2.4])
+  queue.visit(-3)
+  queue.visit(-1.18)
+  assert.deepEqual(seen, [-2.4, -2.4, -4.32, -6])
+  queue.clear()
+  queue.visit(-15)
+  assert.equal(seen.length, 4)
+})
+test('one open exposes the earlier public decisions, nearest first, without duplicates or cycles', async () => {
+  const { earlierDecisions } = await import('../src/inspector.js')
+  const current = {id:'now',supersedesRefs:['second','missing']}
+  const rows = [{id:'a',ref:'first',supersededBy:'second'}, {id:'unrelated'}, current,
+    {id:'b',ref:'second',supersededBy:'now',supersedesRefs:['first']}, {id:'c',supersededBy:'a',supersedesRefs:['first']}]
+  assert.deepEqual(earlierDecisions(rows,current).map(d=>d.id),['b','a','c'])
+  assert.deepEqual(earlierDecisions([rows[0],current],current),[])
+})
+
+test('a monthly hanging is a room setting and cannot modify the flat index', async () => {
+  const { hangRooms } = await import('../tools/record/release.mjs')
+  const rooms = [{id:'hall',kind:'archive-vault'}, {id:'prints',kind:'restaged-room'}]
+  const hang = entry => hangRooms([entry],rooms,[],null,x=>x)[0]
+  assert.equal(hang({id:'hall',monthlyWall:false}).monthlyWall,false)
+  assert.equal(hang({id:'hall',monthlyWall:true}).monthlyWall,true)
+  assert.equal(hang({id:'hall'}).monthlyWall,undefined)
+  assert.throws(()=>hang({id:'prints',monthlyWall:true}),/monthly wall/)
+  assert.throws(()=>hang({id:'hall',monthlyWall:'false'}),/monthly wall/)
+  assert.equal(rooms[0].monthlyWall, undefined)
+})
