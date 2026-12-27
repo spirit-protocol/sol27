@@ -111,6 +111,11 @@ test('what is counted: the cache at its own price, an unknown model as the deare
   const opus = getModel('claude-opus-5-5')
   assert.equal(costOf(opus, used), opus.model.price.in)
   assert.equal(costOf(opus, { ...used, inputTokens: 0, cacheReadTokens: 1_000_000 }), opus.model.price.in / 10)
+  const small = getModel('claude-haiku-5-5')
+  const { price } = small.model
+  const reads = (inputTokens, cacheReadTokens) => costOf(small, { ...used, inputTokens, cacheReadTokens })
+  assert.equal(reads(price.long.over, 0), (price.long.over * price.in) / 1_000_000)
+  assert.equal(reads(1_000, price.long.over), ((1_000 + price.long.over * 0.1) * price.long.in) / 1_000_000, 'a long request costs more, also where it reads from the cache')
   assert.ok(costOf(getModel('claude-not-listed-yet'), used) > opus.model.price.in)
   assert.equal(costOf({ maker: { keyOptional: true }, model: { price: null } }, used), 0)
   spend(recordDir, 0.01)

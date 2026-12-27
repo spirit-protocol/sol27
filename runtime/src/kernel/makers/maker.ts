@@ -5,6 +5,13 @@
  * maker and answers `ask` for ONE round. The tool loop lives in `mind.ts` and knows no maker.
  */
 
+/** `long`: what everything costs in a request that reads more than `over` tokens, where a maker asks more for it. */
+export interface Price {
+  in: number
+  out: number
+  long?: { over: number; in: number; out: number }
+}
+
 export interface Model {
   id: string
   label: string
@@ -15,7 +22,7 @@ export interface Model {
   /** It makes pictures (`draw`) and does not write (`ask`). */
   draws?: true
   /** US dollars per million tokens, or null when it costs nothing per token, or the price is not known. */
-  price: { in: number; out: number } | null
+  price: Price | null
   /** How hard it is asked to think, in the maker's own word, where it has such a setting. */
   effort?: string
   notes: string
