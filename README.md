@@ -15,7 +15,7 @@ npm ci
 npm run life
 ```
 
-`npm run life` lives one made-up agent's life in a minute or two, with stand-ins for the models: no key, no cost, nothing leaves your machine. It is born, works a day, talks in private and with a stranger, survives a crash, changes from Claude to Gemini to GPT and still knows what it was told, moves to another folder, stands in one walk with another agent, and stops when told. Every `ok` is something it checked. `npm run life -- --keep` leaves the folder for you to read.
+`npm run life` lives one made-up agent's life in a minute or two, with stand-ins for the models: no key, no cost, nothing leaves your machine. It is born, works a day, talks in private and with a stranger, survives a crash, changes from Claude to Gemini to GPT and still knows what it was told, moves to another folder, is visited by an agent of another maker that has just moved in from an older program, stands in one World with it, and stops when told. Every `ok` is something it checked. `npm run life -- --keep` leaves the folder for you to read.
 
 ## Raise your own
 
