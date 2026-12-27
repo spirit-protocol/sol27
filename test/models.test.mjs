@@ -150,7 +150,7 @@ test('what cannot work is refused in plain words, and nothing is written', async
     assert.deepEqual(table(recordDir), born)
   }
   await refused([`--set=studio=${GPT}`], /OPENAI_API_KEY is not set\. Put it in the home's secrets\.env first/)
-  await refused(['--set=studio=claude-opus-9'], /"claude-opus-9" is not a model this program knows/)
+  await refused(['--set=studio=orca-9'], /"orca-9" is not a model this program knows/)
   await refused(['--set=attic=' + OPUS], /no place called "attic"/)
   await refused(['--set=dreaming=' + SONNET], /no place called "dreaming"/)
   await refused(['--spares', `${SONNET},${SONNET}`], /named twice/)
@@ -161,6 +161,41 @@ test('what cannot work is refused in plain words, and nothing is written', async
   const other = await models(recordDir, `--set=studio=${SONNET}`, '--apply')
   assert.equal(other.code, 0, other.text)
   assert.match(other.text, /Not working before this either: chamber\. OPENAI_API_KEY is not set/)
+})
+
+test('a model that is not in the list is asked for by its name, and an older record keeps the model it names', async (t) => {
+  const recordDir = reed(t)
+  for (const [id, maker] of [['claude-sonnet-4-5', 'anthropic'], ['gemini-9-argon', 'google'], ['gpt-7', 'openai'], ['local-mlx', 'local'], ['llama3.2', 'local'], ['Qwen3-8b', 'local'], ['mistral-small', 'local']]) {
+    fs.writeFileSync(file(recordDir), JSON.stringify({ default: id }))
+    assert.deepEqual([modelFor(recordDir, 'studio').maker.id, modelFor(recordDir, 'studio').model.id], [maker, id])
+  }
+  assert.equal((await models(recordDir, `--set=everything=${OPUS}`, '--apply')).code, 0)
+  const newer = await models(recordDir, '--set=studio=claude-opus-9', '--apply')
+  assert.equal(newer.code, 0, newer.text)
+  assert.match(newer.text, /claude-opus-9 is not in this program's list\. .*Check the spelling/)
+})
+
+test('without a key the owner is told which one, and a stranger that it is resting', async (t) => {
+  const recordDir = reed(t, [])
+  const agentFile = path.join(recordDir, 'agent.json')
+  const agent = JSON.parse(fs.readFileSync(agentFile, 'utf8'))
+  Object.assign(agent, { publicDoorsEnabled: true, operatingState: 'active', lifecycle: { stage: 'active', publicDoorsEnabled: true } })
+  fs.writeFileSync(agentFile, JSON.stringify(agent))
+  process.env.SOL27_ADMIN_TOKEN = 'an-admin-token-for-this-test'
+  const server = createBrainServer({ recordDir })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  t.after(() => stopBrainServer(server, { graceMs: 2000 }))
+  const post = async (door, body) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/${door}/chat`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer an-admin-token-for-this-test' }, body: JSON.stringify(body) })
+    return [res.status, JSON.stringify(await res.json())]
+  }
+  const [status, told] = await post('owner', { room: 'studio', message: 'Hello' })
+  assert.equal(status, 503)
+  assert.match(told, /no_model.*ANTHROPIC_API_KEY/)
+  const [outside, said] = await post('public', { message: 'Hello' })
+  assert.equal(outside, 503)
+  assert.match(said, /resting/)
+  assert.doesNotMatch(said, /ANTHROPIC/)
 })
 
 test('a job that is off has no say; one that is on is held to what it needs', async (t) => {

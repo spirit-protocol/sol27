@@ -12,7 +12,7 @@ export interface Model {
   maxOutput: number
   seesImages: boolean
   takesTools: boolean
-  /** US dollars per million tokens, or null when it costs nothing per token. */
+  /** US dollars per million tokens, or null when it costs nothing per token, or the price is not known. */
   price: { in: number; out: number } | null
   /** How hard it is asked to think, in the maker's own word, where it has such a setting. */
   effort?: string
@@ -28,7 +28,7 @@ export interface Maker {
   /** True when it can be called without a key. */
   keyOptional?: boolean
   models: Model[]
-  /** For a maker whose models are not a fixed list: the model `id` names, or null when it is not one of its own. */
+  /** For a model that is not in `models`: the model `id` names, or null when it is not one of its own. */
   find?(id: string): Model | null
   /** One round: one request, one answer. Throws a `MakerError`, or the caller's own abort. */
   ask(request: AskRequest): Promise<Answer>

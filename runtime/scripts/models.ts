@@ -22,7 +22,7 @@ import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { loopbackGet, type LoopbackGet } from '../src/kernel/house-loopback.ts'
 import { HouseError, startSettings, withoutHouseArgs, writeFileAtomic } from '../src/kernel/house.ts'
 import { closeSharedDb } from '../src/kernel/index.ts'
-import { findModel, hasKey, isRecord, unknownModel } from '../src/kernel/makers/index.ts'
+import { findModel, hasKey, isRecord, listedModels, unknownModel } from '../src/kernel/makers/index.ts'
 import {
   healthName,
   MODELS_FILE,
@@ -301,6 +301,11 @@ async function run(args: Args, io: Out, get: LoopbackGet): Promise<number> {
   const stay = places.filter((p) => !isMoved(p) && after.namedAlone.includes(p.place))
   if (stay.length > 0) io.out(`Named alone, so not moved: ${stay.map((p) => p.place).join(', ')}`)
   for (const p of places) if (p.problem && !stops.includes(p)) io.out(`Not working before this either: ${p.place}. ${p.problem}`)
+  const listed = new Set(listedModels().map((f) => f.model.id))
+  for (const id of new Set(moved.map((m) => m.to))) {
+    const maker = id && !listed.has(id) ? findModel(id)?.maker : null
+    if (maker && !maker.keyOptional) io.out(`${id} is not in this program's list. ${maker.label} is asked for it by that name; if it has no such model, the agent cannot answer. Check the spelling.`)
+  }
   showSpares(after.spares, io)
   if (stops.length > 0) {
     for (const p of stops) {
