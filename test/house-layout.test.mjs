@@ -429,10 +429,22 @@ test('in a house the environment carries no settings: the brain listens on house
   const { code } = await refused.exited
   const { stdout, stderr } = refused.output()
   assert.notEqual(code, 0)
-  assert.match(stderr, /SOL27_BRAIN_PORT/)
-  assert.match(stderr, /ANTHROPIC_API_KEY/)
+  assert.match(stderr, /the environment carries SOL27_BRAIN_PORT\./)
   assert.ok(!stderr.includes(planted) && !stderr.includes('4321'), 'the refusal printed a value')
   assert.doesNotMatch(stdout, /listening/)
+
+  // A maker's key that the shell exports for other programs is set aside, and said when the home has none.
+  const shell = { ANTHROPIC_API_KEY: planted, OPENAI_API_KEY: planted }
+  fs.appendFileSync(path.join(dir, 'secrets.env'), 'OPENAI_API_KEY=the-homes-own\n', { mode: 0o600 })
+  const env = { ...shell }
+  const said = []
+  t.mock.method(console, 'error', (line) => said.push(line))
+  enterHouse(dir, env)
+  t.mock.restoreAll()
+  assert.equal(env.ANTHROPIC_API_KEY, undefined)
+  assert.equal(env.OPENAI_API_KEY, 'the-homes-own')
+  assert.equal(said.length, 1)
+  assert.match(said[0], /^ANTHROPIC_API_KEY in your shell is not used/)
 
   // The generic PORT that the brain also reads is refused in a house too.
   const portAlias = startBrain(t, entry, [`--house=${dir}`], cleanEnv(dir, { PORT: '8080' }), dir)

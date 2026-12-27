@@ -33,6 +33,7 @@ import {
   HouseError,
   initHouse,
   isInside,
+  MCP_FILE,
   ADMIN_TOKEN_NEED,
   shellWord,
   missingSecrets,
@@ -129,6 +130,8 @@ export interface BackupManifest {
     sealedTar: BackupFileInfo
     houseJson: BackupFileInfo
     addonsTar?: BackupFileInfo
+    /** Only when the house has tools from MCP servers. */
+    mcpJson?: BackupFileInfo
   }
   sealedFileCount: number
   uncommittedCount: number
@@ -462,7 +465,8 @@ export function parseBackupManifest(raw: unknown): BackupManifest | null {
   const sealedTar = checkFile(files.sealedTar)
   const houseJson = checkFile(files.houseJson)
   const addonsTar = files.addonsTar === undefined ? undefined : checkFile(files.addonsTar)
-  if (!recordBundle || !sealedTar || !houseJson || addonsTar === null) return null
+  const mcpJson = files.mcpJson === undefined ? undefined : checkFile(files.mcpJson)
+  if (!recordBundle || !sealedTar || !houseJson || addonsTar === null || mcpJson === null) return null
   if (typeof o.sealedFileCount !== 'number' || !Number.isInteger(o.sealedFileCount) || o.sealedFileCount < 0) return null
   if (typeof o.uncommittedCount !== 'number' || !Number.isInteger(o.uncommittedCount) || o.uncommittedCount < 0) return null
   if (o.kitRelease !== null && o.kitRelease !== undefined && typeof o.kitRelease !== 'string') return null
@@ -485,7 +489,7 @@ export function parseBackupManifest(raw: unknown): BackupManifest | null {
     provedAt: o.provedAt,
     recordHead: o.recordHead,
     recordBranch,
-    files: { recordBundle, sealedTar, houseJson, ...(addonsTar ? { addonsTar } : {}) },
+    files: { recordBundle, sealedTar, houseJson, ...(addonsTar ? { addonsTar } : {}), ...(mcpJson ? { mcpJson } : {}) },
     sealedFileCount: o.sealedFileCount,
     uncommittedCount: o.uncommittedCount,
     kitRelease: typeof o.kitRelease === 'string' ? o.kitRelease : null,
@@ -552,6 +556,7 @@ const vouchedFiles = (files: BackupManifest['files']): Array<[string, BackupFile
   [SEALED_TAR_FILE, files.sealedTar],
   [HOUSE_FILE, files.houseJson],
   ...(files.addonsTar ? [[ADDONS_TAR_FILE, files.addonsTar] as [string, BackupFileInfo]] : []),
+  ...(files.mcpJson ? [[MCP_FILE, files.mcpJson] as [string, BackupFileInfo]] : []),
 ]
 
 /** The first file of a set that is not there, or not as its `backup.json` says. */
@@ -880,6 +885,10 @@ async function backupLocked(
       return refuse(`${ADDONS_DIR}/ holds a link (symbolic or hard) or a special file and cannot be backed up safely`)
     }
 
+    const mcpFile = path.join(dir, MCP_FILE)
+    const mcpText = fs.existsSync(mcpFile) ? fs.readFileSync(mcpFile, 'utf8') : null
+    if (mcpText !== null && holdsASecretValue(dir, mcpText)) return refuse(`${MCP_FILE} holds a value from ${SECRETS_FILE}; write the name of the secret there instead`)
+
     const liveVerify = verifySpiritRecord({
       recordDir: house.paths.record,
       sealedDir: house.paths.sealed,
@@ -935,12 +944,15 @@ async function backupLocked(
       // 3. Copy house.json (never secrets.env or keys/).
       writePrivateAtomic(houseCopyPath, fs.readFileSync(path.join(dir, HOUSE_FILE), 'utf8'))
 
+      if (mcpText !== null) writePrivateAtomic(path.join(tmpSetDir, MCP_FILE), mcpText)
+
       // What the drill is about to check is what the set will hold: hashed now, and again after.
       const files: BackupManifest['files'] = {
         recordBundle: sha256AndBytes(bundlePath),
         sealedTar: sha256AndBytes(tarPath),
         houseJson: sha256AndBytes(houseCopyPath),
         ...(liveAddons.size > 0 ? { addonsTar: sha256AndBytes(addonsTarPath) } : {}),
+        ...(mcpText !== null ? { mcpJson: sha256AndBytes(path.join(tmpSetDir, MCP_FILE)) } : {}),
       }
 
       deps.hooks?.afterWrite?.(tmpSetDir)
@@ -1249,6 +1261,7 @@ async function restoreInner(
     if (res.code !== 0) return failRestore('untar_failed')
     fs.chmodSync(addonsDest, 0o700)
   }
+  if (manifest.files.mcpJson) writePrivateAtomic(path.join(newDir, MCP_FILE), fs.readFileSync(path.join(setDir, MCP_FILE), 'utf8'))
 
   // 5. Run the same checks as the drill on the restored house.
   const headRes = await runProgram(run, 'git', ['-C', recordDest, 'rev-parse', '--verify', '--quiet', 'HEAD'])
