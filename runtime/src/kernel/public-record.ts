@@ -23,11 +23,15 @@ import {
   loadSymbientRelations,
 } from './relations.ts'
 
+/** The agent's own notes on how it speaks and what it will not do. Every private room has them whole. */
+export const SELF_NOTES = ['self/voice.md', 'self/refusal.md'] as const
+
 /** The record's files this module opens. */
 export const PUBLIC_FILES = [
   'self/page.md',
   'self/settled.md',
   'self/settled-conduct.md',
+  ...SELF_NOTES,
   'rulings/register.jsonl',
   'claims/claims.jsonl',
   'works/works.jsonl',
@@ -131,7 +135,7 @@ export function publicPage(recordDir: string): { text: string; raw: string } {
 }
 
 /** A note of the agent's about itself, public only if its front matter says `ratified: true` and `telling: public`. */
-export function publicSelfNote(recordDir: string, file: 'self/settled.md' | 'self/settled-conduct.md'): string {
+export function publicSelfNote(recordDir: string, file: 'self/settled.md' | 'self/settled-conduct.md' | (typeof SELF_NOTES)[number]): string {
   const text = open(recordDir, file) ?? ''
   const front = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? ''
   if (!/^ratified:\s*true\s*$/m.test(front) || !/^telling:\s*public\s*$/m.test(front) || keptForInFrontMatter(text)) return ''
