@@ -23,6 +23,7 @@ import {
   ratificationPolicy,
   ratifyWork,
   readMadeWork,
+  whoShowed,
   workDigest,
 } from '../src/kernel/work-ratification.ts'
 
@@ -54,7 +55,10 @@ function wordsLines(work: Record<string, unknown>, recordDir: string): string[] 
   if (work.subtitle !== undefined && work.subtitle !== null) lines.push(`  subtitle: ${JSON.stringify(str(work.subtitle))}`)
   lines.push(`  kind:     ${str(work.kind)} (${str(work.modality)})`)
   lines.push(`  telling:  ${str(work.meant_for ?? work.telling) || 'private_self'}`)
-  if (work.meant_for !== undefined) lines.push(`  careful:  its picture was shown to it in the room "${visible(str(work.shown_in))}", or made from one that was. Ask whoever showed it. Until your yes nobody outside that room gets this work.`)
+  if (work.meant_for !== undefined) {
+    const who = whoShowed(recordDir, work)
+    lines.push(`  careful:  its picture, or one it was made from, was shown to it ${who ? `by ${visible(who.displayName)}, and only their yes counts` : `in the room "${visible(str(work.shown_in))}"; ask whoever showed it`}. Until then nobody outside that room gets this work.`)
+  }
   for (const { sha256 = '', mime = '' } of Array.isArray(work.assets) ? work.assets : []) {
     lines.push(`  picture:  ${visible(path.join(recordDir, 'cas/sha256', String(sha256).slice(0, 2), `${sha256}.${String(mime).replace('image/', '').replace('jpeg', 'jpg')}`))}   (look at it first)`)
   }
@@ -171,6 +175,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
       refused_words: 'the record does not accept third-person phrases such as "the author"; use another name',
       busy: 'the works index is busy (another process is writing it); nothing was written, try again',
       index_unreadable: 'works/works.jsonl is missing or cannot be read; nothing was written',
+      not_who_showed_it: `its picture, or one it was made from, was shown to it by ${whoShowed(recordDir, shown)?.displayName}. Only their yes lets it out of their room, and nothing was written`,
       changed_since_read: `the words of "${workId}" changed while they were shown, or its row in works/works.jsonl is missing, doubled or differs from its file; nothing was written`,
     }
     io.err(`Refused: ${why[res.reason]}.`)

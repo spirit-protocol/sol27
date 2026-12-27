@@ -837,7 +837,7 @@ async function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext)
   const shown = input.picture ? await import('./shown.ts') : null
   const asset = shown?.asAsset(ctx.recordDir, ctx.room, String(input.picture))
   if (input.picture && !asset) return { ok: false, summary: `make_work: there is no picture "${String(input.picture)}" in this room. Nothing was kept.` }
-  // A picture somebody showed it stays in that room, whatever the work is meant for, until the keeper's yes.
+  // A picture somebody showed it stays in that room, whatever the work is meant for, until whoever showed it says yes.
   const waits = Boolean(shown) && meant !== ctx.scope.defaultWriteTelling && !shown!.isItsOwn(ctx.recordDir, ctx.room, String(input.picture))
   const telling = waits ? ctx.scope.defaultWriteTelling : meant
   const newDir = path.join(ctx.recordDir, 'works', 'new')
@@ -899,7 +899,7 @@ async function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext)
   // Made works stay out of public surfaces until ratified; a second reader, if the record names one,
   // runs in the background.
   afterWorkMade(ctx.recordDir, workId)
-  return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).${waits ? ' Somebody showed you its picture here, or what it was made from: until your keeper says yes to it, it stays in this room.' : ''}`, data: { workId, modality, telling } }
+  return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).${waits ? ' Somebody showed you its picture here, or what it was made from: until they say yes to it, it stays in this room.' : ''}`, data: { workId, modality, telling } }
 }
 
 function executeKeepDraft(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {

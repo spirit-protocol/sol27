@@ -176,7 +176,7 @@ test('the person sees it on the page, in that room only; and the owner is shown 
   assert.equal((await work('ratify', id, '--by=Clara Voss', `--digest=${digest}`)).code, 0)
 })
 
-test('a picture somebody showed it stays in that room, also in a work meant for everyone, until the keeper says yes', async (t) => {
+test('a picture somebody showed it stays in that room, also in a work meant for everyone, until the person who showed it says yes', async (t) => {
   const { recordDir, models, turn, asked } = reed(t, ['Clara Voss', 'Bram Quill'])
   process.env.SOL27_PICTURES = '1'
   registerWorkReader('eager', async () => ({ ok: true, reason: 'approved' }))
@@ -196,7 +196,7 @@ test('a picture somebody showed it stays in that room, also in a work meant for 
     (r) => keep('Jetty', told(r[5]).data.file),
   ], { pictures: [photo] })
   assert.deepEqual(results.map((r) => r.ok), Array(7).fill(true), JSON.stringify(results.map((r) => r.content)))
-  assert.match(told(results[0]).summary, /until your keeper says yes to it, it stays in this room/)
+  assert.match(told(results[0]).summary, /until they say yes to it, it stays in this room/)
   assert.doesNotMatch(told(results[6]).summary, /stays in this room/)
   await workReadersIdle()
   const row = (title) => fs.readFileSync(path.join(recordDir, 'works/works.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((w) => w.title === title)
@@ -216,8 +216,16 @@ test('a picture somebody showed it stays in that room, also in a work meant for 
     return { code: await runWorkCli([...args, `--record=${recordDir}`], { out: (s) => said.push(s), err: (s) => said.push(s) }), text: said.join('\n') }
   }
   const { text } = await work('show', id)
-  assert.match(text, /telling: +public\n +careful: +its picture was shown to it in the room "clara", or made from one that was\. Ask whoever showed it\./)
-  const yes = await work('ratify', id, '--by=Clara Voss', `--digest=${text.match(/digest: +(\w+)/)[1]}`)
+  assert.match(text, /telling: +public\n +careful: +its picture, or one it was made from, was shown to it by Clara Voss, and only their yes counts\./)
+  const digest = `--digest=${text.match(/digest: +(\w+)/)[1]}`
+  for (const other of ['Bram Quill', 'bram', 'Jordan Rivera', 'Clara V']) {
+    const no = await work('ratify', id, `--by=${other}`, digest)
+    assert.equal(no.code, 1, other)
+    assert.match(no.text, /Refused: its picture, or one it was made from, was shown to it by Clara Voss\. Only their yes/)
+    assert.deepEqual([row('Family').telling, row('Family').ratified], ['stays_with:clara', false], other)
+  }
+  assert.equal((await work('ratify', row('Paler family').id, '--by=Bram Quill')).code, 1, 'nor one made from it')
+  const yes = await work('ratify', id, '--by=clara  voss', digest)
   assert.equal(yes.code, 0, yes.text)
   assert.doesNotMatch(yes.text, /still not shown outside/)
   assert.deepEqual([row('Family').telling, row('Family').ratified], ['public', true])

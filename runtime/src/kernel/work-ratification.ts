@@ -20,6 +20,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { utcNow } from './config.ts'
 import { reindex } from './index.ts'
+import { getStudioRoomIds, loadAgentManifest } from './protocol.ts'
 import { isUnratifiedWork } from './relations.ts'
 import { tripsParaphraseCheck, worksRowTripsParaphraseCheck } from './spirit-record.ts'
 import { isStopped } from './stop.ts'
@@ -83,7 +84,7 @@ export type RatifyResult =
   | { ok: true; workId: string; commit: Promise<string | null> }
   | {
       ok: false
-      reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' | 'busy' | 'changed_since_read' | 'index_unreadable' | 'needs_a_person'
+      reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' | 'busy' | 'changed_since_read' | 'index_unreadable' | 'not_who_showed_it'
     }
 
 const WORK_ID_RE = /^[A-Za-z0-9._-]+$/
@@ -116,6 +117,20 @@ export function workDigest(work: Record<string, unknown>): string {
   return crypto.createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 
+/** Whose room it was in which its picture was shown. Null for a room that is no one person's: a studio. */
+export function whoShowed(recordDir: string, work: Record<string, unknown>): { id: string; displayName: string } | null {
+  const agent = loadAgentManifest(recordDir)
+  const person = agent.personRooms.find((p) => p.id === work.shown_in)
+  return person ?? (getStudioRoomIds(agent).includes(String(work.shown_in)) ? null : { id: String(work.shown_in), displayName: `the person of the room "${String(work.shown_in)}", which is not here any more` })
+}
+
+/** A picture shown in a person's own room leaves it by the yes of that person alone, whoever else keeps the agent. */
+function mayLetGo(recordDir: string, work: Record<string, unknown>, by: unknown): boolean {
+  const who = whoShowed(recordDir, work)
+  const plain = (name: unknown) => String(name ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
+  return who === null || (plain(by) !== '' && [who.id, who.displayName].map(plain).includes(plain(by)))
+}
+
 /**
  * Ratify a made work: set `ratified: true`, `ratifiedBy` (`keeper` or `reader:<id>`), `ratifiedAt` on its file and on its row in
  * `works/works.jsonl` (nothing else in either changes, the text included), append a receipt, and
@@ -144,7 +159,7 @@ export function ratifyWork(
     const work = readMadeWork(recordDir, workId)
     if (!work) return { ok: false, reason: 'unknown_work' }
     if (work.ratified !== false && work.ratified !== true) return { ok: false, reason: 'not_a_made_work' }
-    if (work.meant_for !== undefined && ratifiedBy !== 'keeper') return { ok: false, reason: 'needs_a_person' }
+    if (work.meant_for !== undefined && (ratifiedBy !== 'keeper' || !mayLetGo(recordDir, work, receipt.keeper))) return { ok: false, reason: 'not_who_showed_it' }
     if (workDigest(work) !== expectedDigest) return { ok: false, reason: 'changed_since_read' }
 
     // Without the index nothing is written: a ratified file with no ratified row helps no one.
