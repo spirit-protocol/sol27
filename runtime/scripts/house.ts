@@ -139,6 +139,11 @@ function unknownCapabilities(recordDir: string): string[] {
   return Array.isArray(own.capabilities) ? own.capabilities.map(String).filter((c) => !TOOL_DEFINITIONS.some((t) => t.name === c)) : []
 }
 
+/** Files about itself that this program neither gives it nor lets it look up. */
+const READ_OF_SELF = new Set(['page.md', 'voice.md', 'refusal.md', 'settled.md', 'settled-conduct.md', 'self-memory.md', 'chapter-1-origin-letter.md'])
+const unreadOfSelf = (recordDir: string) =>
+  fs.existsSync(path.join(recordDir, 'self')) ? fs.readdirSync(path.join(recordDir, 'self')).filter((f) => f.endsWith('.md') && !READ_OF_SELF.has(f)) : []
+
 function status(dir: string, io: Out): number {
   const house = readHouse(dir)
   io.out(`House: ${house.dir}`)
@@ -216,6 +221,8 @@ function status(dir: string, io: Out): number {
   if (hasRecord) io.out(`  public door: ${isShelteredGestation(loadAgentManifest(recordDir)) ? 'closed' : 'open; whoever reaches the brain is answered (npm run door -- close)'}`)
   const unknown = hasRecord ? unknownCapabilities(recordDir) : []
   if (unknown.length > 0) io.out(`  its practice.json asks for ${unknown.join(', ')}, which this program does not have: nothing comes of it`)
+  const unread = hasRecord ? unreadOfSelf(recordDir) : []
+  if (unread.length > 0) io.out(`  its self/ holds ${unread.join(', ')}, which this program does not read: move what it needs into self/page.md, voice.md, refusal.md or settled.md`)
   if (hasRecord && secretsOk) {
     try {
       const missing = missingSecrets(house.dir)

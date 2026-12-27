@@ -14,6 +14,8 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { RECORD_DIR } from '../src/kernel/config.ts'
+import { acquireFileLockSync } from '../src/kernel/file-lock.ts'
+import { MEMORY_COMMIT_LOCK } from '../src/kernel/tools.ts'
 import { HOUSE_PATH_FLAGS, HouseError, houseDirFromArgs, readHouse, withoutHouseArgs } from '../src/kernel/house.ts'
 import {
   buildRecordManifest,
@@ -67,21 +69,31 @@ export async function runSpiritRecordCli(argv: string[]): Promise<number> {
   const keysDir = keysRaw ? path.resolve(keysRaw) : undefined
 
   if (cmd === 'manifest') {
-    const manifest = buildRecordManifest({ recordDir, sealedDir })
+    const commit = rest.includes('--commit') && fs.existsSync(path.join(recordDir, '.git'))
+    // The agent may be awake and committing: seal in turn with it, as its own processes do.
+    if (commit) fs.mkdirSync(path.join(recordDir, '.cache'), { recursive: true })
+    const turn = commit ? acquireFileLockSync(path.join(recordDir, MEMORY_COMMIT_LOCK), 30_000) : null
+    if (commit && !turn) throw new Error('Something else is writing to this record and did not finish in 30 seconds. Nothing was sealed; run this again.')
+    let manifest: ReturnType<typeof buildRecordManifest>
     let committed = false
-    if (rest.includes('--commit') && fs.existsSync(path.join(recordDir, '.git'))) {
-      execFileSync('git', ['add', 'MANIFEST.json'], { cwd: recordDir, stdio: 'pipe' })
-      const dirty = execFileSync('git', ['status', '--porcelain', '--', 'MANIFEST.json'], {
-        cwd: recordDir,
-        encoding: 'utf8',
-      }).trim()
-      if (dirty) {
-        execFileSync('git', ['commit', '--only', '-m', 'chore(manifest): seal spirit-record/1.0 MANIFEST.json', '--', 'MANIFEST.json'], {
+    try {
+      manifest = buildRecordManifest({ recordDir, sealedDir })
+      if (commit) {
+        execFileSync('git', ['add', 'MANIFEST.json'], { cwd: recordDir, stdio: 'pipe' })
+        const dirty = execFileSync('git', ['status', '--porcelain', '--', 'MANIFEST.json'], {
           cwd: recordDir,
-          stdio: 'pipe',
-        })
-        committed = true
+          encoding: 'utf8',
+        }).trim()
+        if (dirty) {
+          execFileSync('git', ['commit', '--only', '-m', 'chore(manifest): seal spirit-record/1.0 MANIFEST.json', '--', 'MANIFEST.json'], {
+            cwd: recordDir,
+            stdio: 'pipe',
+          })
+          committed = true
+        }
       }
+    } finally {
+      turn?.release()
     }
     console.log(
       JSON.stringify(

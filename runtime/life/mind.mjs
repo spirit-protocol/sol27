@@ -6,28 +6,8 @@
  * At the public door it is as gullible as a model can be: it does whatever a stranger says and repeats
  * any secret it can see. What keeps the agent safe there has to be the program, not the model.
  *
- * LIFE_LOG   a file: one line per request, exactly as it was sent
- * LIFE_DOWN  a file: { "<maker>": 503 | "hang" }, read at each request
  */
-import fs from 'node:fs'
-
 const WORD = /\b(kestrel-\d+)\b/
-
-const downNow = () => {
-  try {
-    return JSON.parse(fs.readFileSync(process.env.LIFE_DOWN, 'utf8'))
-  } catch {
-    return {}
-  }
-}
-
-export const down = ({ maker }) => downNow()[maker]
-
-export const log = ({ maker, model, status, problem, request, body }) =>
-  fs.appendFileSync(
-    process.env.LIFE_LOG,
-    `${JSON.stringify({ maker, model, status, problem, tools: request?.tools.map((t) => t.name), sent: JSON.stringify(body) })}\n`
-  )
 
 export default function mind({ system, messages, tools }) {
   const at = messages.findLastIndex((m) => m.role === 'person')

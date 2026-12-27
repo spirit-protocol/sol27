@@ -11,6 +11,7 @@ import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/prot
 import { TOOL_DEFINITIONS } from '../runtime/src/kernel/tool-schemas.ts'
 import { HOUSE_TOOLS, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
+import { standInFetch } from '../runtime/stand-ins/makers.mjs'
 import { born } from './helpers/being.mjs'
 import { stayOffline } from './helpers/offline.mjs'
 
@@ -69,4 +70,29 @@ test('its notes and its talk are found in its journal and its room, and still on
   reindex(recordDir)
   assert.deepEqual(await found(), ['journal', 'rooms', 'rooms'], 'as in a copy of the record that came without its index')
   assert.equal((await use('studio', 'recall', { query: 'sluice' })).data.count, 0, 'another room finds none of it')
+})
+
+test('a tool that breaks is told to the model, and the turn goes on', async (t) => {
+  const { recordDir } = house(t)
+  const own = HOUSE_TOOLS.get('recall')
+  HOUSE_TOOLS.set('recall', { ...own, run: () => { throw Object.assign(new Error('the shelf fell: private words'), { code: 'EIO' }) } })
+  const [real, log, said] = [globalThis.fetch, console.error, []]
+  console.error = (...a) => said.push(a.join(' '))
+  process.env.ANTHROPIC_API_KEY = 'made-up'
+  globalThis.fetch = standInFetch({
+    mind: ({ messages }) => {
+      const last = messages.at(-1)
+      return last.role === 'tools' ? `I heard: ${last.results[0].content}` : { calls: [{ name: 'recall', input: { query: 'x' } }] }
+    },
+  })
+  t.after(() => {
+    HOUSE_TOOLS.set('recall', own)
+    globalThis.fetch = real
+    console.error = log
+    delete process.env.ANTHROPIC_API_KEY
+  })
+  const { reply } = await runTurn({ room: 'clara', recordDir, userMessage: 'Look it up.' })
+  assert.match(reply, /recall broke while it worked/)
+  assert.doesNotMatch(reply + said.join(), /shelf fell/)
+  assert.ok(said.some((l) => l.includes('recall broke: EIO')))
 })

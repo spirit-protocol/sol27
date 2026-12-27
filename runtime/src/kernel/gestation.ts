@@ -6,8 +6,8 @@
  * the single place that turns those declarations into a decision; the HTTP dispatcher calls it once
  * per request, before any route handler runs.
  *
- * Absent flags = open, forever: a record with none of the signals below (every pre-existing being)
- * is never sheltered, so the gate is a strict no-op for it.
+ * A door is open only when somebody opened it: a record that says nothing of its door (one that lived
+ * in another program, say) arrives with it closed.
  */
 
 /** The manifest fields the gate reads. Kept structural so callers can pass a raw or merged manifest. */
@@ -18,8 +18,8 @@ export interface GestationSignals {
 }
 
 /**
- * True when the being is in sheltered gestation, or its record says it rests or is archived, and its
- * public doors must stay closed.
+ * True when its public doors must stay closed: nobody has opened them, it is in sheltered gestation, or
+ * its record says it rests or is archived.
  *
  * Any one closing signal wins (fail closed when signals disagree), including the vocabulary used by
  * the other lifecycle branch (`operatingState: 'gestating'`). In particular an explicit
@@ -27,12 +27,9 @@ export interface GestationSignals {
  * graduation must update both, so a half-written graduation stays closed.
  */
 export function isShelteredGestation(agent: GestationSignals | null | undefined): boolean {
-  if (!agent) return false
-  if (agent.publicDoorsEnabled === false) return true
-  if (agent.lifecycle?.stage === 'gestation') return true
-  if (agent.lifecycle?.publicDoorsEnabled === false) return true
-  if (['gestating', 'resting', 'archived'].includes(agent.operatingState ?? '')) return true
-  return false
+  if (agent?.publicDoorsEnabled !== true) return true
+  if (agent.lifecycle?.stage === 'gestation' || agent.lifecycle?.publicDoorsEnabled === false) return true
+  return ['gestating', 'resting', 'archived'].includes(agent.operatingState ?? '')
 }
 
 /** Exact paths a sheltered being still answers in the open runtime (method-specific). */

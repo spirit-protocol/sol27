@@ -368,8 +368,8 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           },
           speakImpl
         )
-        const totalTokens = (result.usage?.inputTokens ?? 0) + (result.usage?.outputTokens ?? 0)
-        publicDailyBudget.recordTokens(totalTokens)
+        const { inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0 } = result.usage ?? {}
+        publicDailyBudget.recordTokens(inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens)
         // A model name the record marks private is not named at the public door.
         const named = (id: string | null | undefined) => typeof id === 'string' && mayNameModel(id, true, recordDir)
         const publicSwap = result.swap

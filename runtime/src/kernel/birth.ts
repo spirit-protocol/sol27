@@ -150,8 +150,8 @@ function refuseASecondGestation(house: string): void {
       }
       if (agent?.lifecycle?.stage !== 'gestation') continue
       throw new Error(
-        `One being at a time: ${path.join(parent, name)} is still in gestation. Open its door first ` +
-          '(npm run door -- open), or move it out of this folder if you have given it up. Nothing was created.'
+        `One being at a time: ${path.join(parent, name)} is still in gestation. Give the new one another parent folder (--house=...), ` +
+          'or open the door of the first when it is ready. Nothing was created.'
       )
     }
   }

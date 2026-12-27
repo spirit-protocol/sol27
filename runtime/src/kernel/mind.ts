@@ -217,9 +217,15 @@ async function play(opts: {
     const results = []
     for (const call of answer.calls) {
       signal?.throwIfAborted()
-      const out: ToolOutcome = call.input
-        ? await opts.useTool(call.name, call.input, by.model.id)
-        : { ok: false, summary: 'The input of this call could not be read. Nothing was done.' }
+      let out: ToolOutcome = { ok: false, summary: 'The input of this call could not be read. Nothing was done.' }
+      try {
+        if (call.input) out = await opts.useTool(call.name, call.input, by.model.id)
+      } catch (err) {
+        // A tool that breaks is the house's trouble, not the maker's: the model hears it, and the turn goes on.
+        signal?.throwIfAborted()
+        console.error(`[tool] ${call.name} broke:`, (err as NodeJS.ErrnoException)?.code ?? (err as Error)?.name ?? 'unknown')
+        out = { ok: false, summary: `${call.name} broke while it worked, and may not have finished. It was not tried again.` }
+      }
       traces.push({ name: call.name, input: call.input ?? {}, ok: out.ok, summary: out.summary, data: out.data })
       const { images, ...told } = out
       results.push({ id: call.id, name: call.name, ok: out.ok, content: JSON.stringify(told), ...(images?.length ? { images } : {}) })
