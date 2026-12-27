@@ -53,7 +53,8 @@ function wordsLines(work: Record<string, unknown>, recordDir: string): string[] 
   const lines = [`  title:    ${JSON.stringify(str(work.title))}`]
   if (work.subtitle !== undefined && work.subtitle !== null) lines.push(`  subtitle: ${JSON.stringify(str(work.subtitle))}`)
   lines.push(`  kind:     ${str(work.kind)} (${str(work.modality)})`)
-  lines.push(`  telling:  ${str(work.telling) || 'private_self'}`)
+  lines.push(`  telling:  ${str(work.meant_for ?? work.telling) || 'private_self'}`)
+  if (work.meant_for !== undefined) lines.push(`  careful:  its picture was shown to it in the room "${visible(str(work.shown_in))}", or made from one that was. Ask whoever showed it. Until your yes nobody outside that room gets this work.`)
   for (const { sha256 = '', mime = '' } of Array.isArray(work.assets) ? work.assets : []) {
     lines.push(`  picture:  ${visible(path.join(recordDir, 'cas/sha256', String(sha256).slice(0, 2), `${sha256}.${String(mime).replace('image/', '').replace('jpeg', 'jpg')}`))}   (look at it first)`)
   }
@@ -179,7 +180,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
   await drainGitQueues(recordDir)
   closeSharedDb(recordDir)
   io.out(`Ratified ${workId} (by ${by}).`)
-  if (shown.telling !== 'public') io.out('It is still not shown outside: the agent kept it for its own room or for one person. Ask it for a piece that anyone may see.')
+  if ((shown.meant_for ?? shown.telling) !== 'public') io.out('It is still not shown outside: the agent kept it for its own room or for one person. Ask it for a piece that anyone may see.')
   if (!fs.existsSync(path.join(recordDir, '.git'))) {
     io.out('The record is not a Git repository: the change is written but not committed.')
     return 0

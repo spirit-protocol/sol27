@@ -120,6 +120,21 @@ export function fromRoom(recordDir: string, room: string, file: string): Omit<Sh
   return kind && fs.existsSync(at) ? { mediaType: kind[1], bytes: fs.readFileSync(at) } : null
 }
 
+/**
+ * Whether the agent made this picture, and from nothing but its own: the receipt of its making says so. Any
+ * other picture of the room is somebody's, or was made from one.
+ */
+export function isItsOwn(recordDir: string, room: string, file: string): boolean {
+  const dir = path.join(recordDir, 'receipts')
+  for (const day of fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort().reverse() : []) {
+    const text = fs.readFileSync(path.join(dir, day), 'utf8')
+    if (!text.includes(file)) continue
+    const made = readJsonl<Record<string, unknown>>(path.join(dir, day)).findLast((r) => r.tool === 'make_picture' && r.room === room && r.file === file)
+    if (made) return made.fromShown !== true
+  }
+  return false
+}
+
 /** Its width and height as they stand in a PNG or JPEG. */
 function sizeOf(b: Buffer, mediaType: string): { width: number; height: number } | null {
   if (mediaType === 'image/png' && b.length > 24) return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }

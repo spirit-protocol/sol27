@@ -83,7 +83,7 @@ export type RatifyResult =
   | { ok: true; workId: string; commit: Promise<string | null> }
   | {
       ok: false
-      reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' | 'busy' | 'changed_since_read' | 'index_unreadable'
+      reason: 'unknown_work' | 'already_ratified' | 'not_a_made_work' | 'refused_words' | 'busy' | 'changed_since_read' | 'index_unreadable' | 'needs_a_person'
     }
 
 const WORK_ID_RE = /^[A-Za-z0-9._-]+$/
@@ -110,7 +110,9 @@ export function readMadeWork(recordDir: string, workId: string): Record<string, 
  */
 export function workDigest(work: Record<string, unknown>): string {
   const field = (k: string) => (work[k] === undefined ? null : work[k])
-  const fields = ['title', 'subtitle', 'text', 'telling', 'kind', 'modality', ...(work.assets === undefined ? [] : ['assets'])].map(field)
+  // A work that waits in its room for the yes (`meant_for`, `shown_in`) is read as what it becomes with it.
+  const telling = work.meant_for === undefined ? field('telling') : [work.meant_for, field('shown_in')]
+  const fields = [...['title', 'subtitle', 'text'].map(field), telling, ...['kind', 'modality', ...(work.assets === undefined ? [] : ['assets'])].map(field)]
   return crypto.createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 
@@ -142,6 +144,7 @@ export function ratifyWork(
     const work = readMadeWork(recordDir, workId)
     if (!work) return { ok: false, reason: 'unknown_work' }
     if (work.ratified !== false && work.ratified !== true) return { ok: false, reason: 'not_a_made_work' }
+    if (work.meant_for !== undefined && ratifiedBy !== 'keeper') return { ok: false, reason: 'needs_a_person' }
     if (workDigest(work) !== expectedDigest) return { ok: false, reason: 'changed_since_read' }
 
     // Without the index nothing is written: a ratified file with no ratified row helps no one.
@@ -176,12 +179,12 @@ export function ratifyWork(
       if (row.ratified === true) return { ok: false, reason: 'already_ratified' }
       // An earlier ratification wrote the file and stopped before the index: complete the index with
       // the file's own stamp, so the two agree.
-      const done = { ...row, ratified: true, ratifiedBy: work.ratifiedBy, ratifiedAt: work.ratifiedAt }
+      const done = { ...row, telling: work.telling, ratified: true, ratifiedBy: work.ratifiedBy, ratifiedAt: work.ratifiedAt }
       if (worksRowTripsParaphraseCheck(done)) return { ok: false, reason: 'refused_words' }
       lines[rowAt] = JSON.stringify(done)
     } else {
       const ratifiedAt = utcNow()
-      const stamp = (r: Record<string, unknown>) => ({ ...r, ratified: true, ratifiedBy, ratifiedAt })
+      const stamp = (r: Record<string, unknown>) => ({ ...r, telling: r.meant_for ?? r.telling, ratified: true, ratifiedBy, ratifiedAt })
       fileText = `${JSON.stringify(stamp(work), null, 2)}\n`
       const stampedRow = stamp(row)
       // Words the record's own check would refuse (in the file as written, or in the row's title as

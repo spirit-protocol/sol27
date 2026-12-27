@@ -10,7 +10,7 @@ import { SHAPES, type DrawRequest } from './makers/draw.ts'
 import { MakerError, type Picture } from './makers/index.ts'
 import { modelFor } from './models.ts'
 import { costOf, isSpent, spend } from './money.ts'
-import { fromRoom, keepShown, MOST_AT_ONCE, openShown } from './shown.ts'
+import { fromRoom, isItsOwn, keepShown, MOST_AT_ONCE, openShown } from './shown.ts'
 import { appendReceipt, type ToolContext, type ToolOutcome } from './tools.ts'
 
 const MOST_A_TURN = 4
@@ -44,7 +44,7 @@ export async function makePicture(input: Record<string, unknown>, ctx: ToolConte
     if (typeof made === 'string') return no(`A picture was made and could not be kept: ${made}`)
     keepShown(ctx.recordDir, ctx.room, made)
     const [{ name, file, mediaType }] = made
-    appendReceipt(ctx.recordDir, { tool: 'make_picture', room: ctx.room, file, modelId: painter.model.id }, ctx.room)
+    appendReceipt(ctx.recordDir, { tool: 'make_picture', room: ctx.room, file, modelId: painter.model.id, ...(names.every((n) => isItsOwn(ctx.recordDir, ctx.room, n)) ? {} : { fromShown: true }) }, ctx.room)
     return {
       ok: true,
       summary: `Made, and kept in this room as ${file}. This is how it came out.`,

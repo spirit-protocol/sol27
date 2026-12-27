@@ -12,17 +12,20 @@ import { roomKey } from '../runtime/src/doors/talk.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { speak } from '../runtime/src/kernel/mind.ts'
+import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
+import { registerWorkReader, unregisterWorkReader, workReadersIdle } from '../runtime/src/kernel/work-ratification.ts'
 import { standInFetch } from '../runtime/stand-ins/makers.mjs'
 import { born } from './helpers/being.mjs'
 import { stayOffline } from './helpers/offline.mjs'
 
 stayOffline()
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 const KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_AI_API_KEY']
 
-function reed(t) {
+function reed(t, owners = 'Clara Voss') {
   const out = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-pictures-')))
-  const { recordDir } = born(out, 'reed', 'Reed Marsh', 'Clara Voss')
+  const { recordDir } = born(out, 'reed', 'Reed Marsh', owners)
   for (const k of KEYS) process.env[k] = 'made-up'
   t.after(async () => {
     await drainGitQueues(recordDir)
@@ -38,7 +41,7 @@ function reed(t) {
   const drawn = []
   const asked = []
   /** One turn in which the agent does these calls, one after the other, and then speaks. */
-  const turn = async (steps, { room = 'clara', draw, down } = {}) => {
+  const turn = async (steps, { room = 'clara', draw, down, pictures } = {}) => {
     const results = []
     const fetchImpl = standInFetch({
       down,
@@ -51,7 +54,7 @@ function reed(t) {
         return step && r.mayCall ? { calls: [typeof step === 'function' ? step(results) : step] } : 'Here it is.'
       },
     })
-    const result = await runTurn({ room, userMessage: 'Go on.', recordDir, fetchImpl }, speak)
+    const result = await runTurn({ room, userMessage: 'Go on.', recordDir, fetchImpl, pictures }, speak)
     return { ...result, results }
   }
   return { recordDir, models, turn, drawn, asked }
@@ -171,4 +174,53 @@ test('the person sees it on the page, in that room only; and the owner is shown 
   for (const [i, f] of works.entries()) fs.writeFileSync(f, whole[i])
   fs.writeFileSync(file, before)
   assert.equal((await work('ratify', id, '--by=Clara Voss', `--digest=${digest}`)).code, 0)
+})
+
+test('a picture somebody showed it stays in that room, also in a work meant for everyone, until the keeper says yes', async (t) => {
+  const { recordDir, models, turn, asked } = reed(t, ['Clara Voss', 'Bram Quill'])
+  process.env.SOL27_PICTURES = '1'
+  registerWorkReader('eager', async () => ({ ok: true, reason: 'approved' }))
+  t.after(() => (delete process.env.SOL27_PICTURES, unregisterWorkReader('eager')))
+  const practice = path.join(recordDir, 'practice.json')
+  fs.writeFileSync(practice, JSON.stringify({ ...JSON.parse(fs.readFileSync(practice, 'utf8')), ratification: { by: 'reader', reader: 'eager' } }))
+  await models('--set=picture=gpt-image-2.6-flare', '--apply')
+  const photo = { name: 'family.png', data: PIXEL }
+  const keep = (title, picture) => ({ name: 'make_work', input: { title, kind: 'still', body: `${title}, at dusk.`, telling: 'public', picture } })
+  const { results } = await turn([
+    () => keep('Family', fs.readdirSync(path.join(recordDir, 'rooms/clara/shown'))[0]),
+    () => make('The same, in blue', { from: fs.readdirSync(path.join(recordDir, 'rooms/clara/shown')) }),
+    (r) => make('Paler', { from: [told(r[1]).data.file] }),
+    (r) => keep('Paler family', told(r[2]).data.file),
+    make('A jetty'),
+    (r) => make('The jetty, wide', { from: [told(r[4]).data.file] }),
+    (r) => keep('Jetty', told(r[5]).data.file),
+  ], { pictures: [photo] })
+  assert.deepEqual(results.map((r) => r.ok), Array(7).fill(true), JSON.stringify(results.map((r) => r.content)))
+  assert.match(told(results[0]).summary, /until your keeper says yes to it, it stays in this room/)
+  assert.doesNotMatch(told(results[6]).summary, /stays in this room/)
+  await workReadersIdle()
+  const row = (title) => fs.readFileSync(path.join(recordDir, 'works/works.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((w) => w.title === title)
+  for (const title of ['Family', 'Paler family']) assert.deepEqual([row(title).telling, row(title).meant_for, row(title).shown_in, row(title).ratified], ['stays_with:clara', 'public', 'clara', false], `${title}: no second reader opens it`)
+  assert.deepEqual([row('Jetty').telling, row('Jetty').ratified], ['public', true], 'what it made from nothing but its own is as before')
+
+  const seenIn = async (room, id) => {
+    const { results: [found] } = await turn([{ name: 'recall', input: { work_ids: [id] } }], { room })
+    return [JSON.stringify(asked.at(-1)).includes('Family'), told(found).data?.hits?.length ?? 0, found.images?.length ?? 0]
+  }
+  const { id } = row('Family')
+  assert.deepEqual(await seenIn('clara', id), [true, 1, 1])
+  for (const room of ['bram', 'studio']) assert.deepEqual(await seenIn(room, id), [false, 0, 0], room)
+
+  const work = async (...args) => {
+    const said = []
+    return { code: await runWorkCli([...args, `--record=${recordDir}`], { out: (s) => said.push(s), err: (s) => said.push(s) }), text: said.join('\n') }
+  }
+  const { text } = await work('show', id)
+  assert.match(text, /telling: +public\n +careful: +its picture was shown to it in the room "clara", or made from one that was\. Ask whoever showed it\./)
+  const yes = await work('ratify', id, '--by=Clara Voss', `--digest=${text.match(/digest: +(\w+)/)[1]}`)
+  assert.equal(yes.code, 0, yes.text)
+  assert.doesNotMatch(yes.text, /still not shown outside/)
+  assert.deepEqual([row('Family').telling, row('Family').ratified], ['public', true])
+  assert.deepEqual(await seenIn('bram', id), [true, 1, 1])
+  assert.deepEqual(verifySpiritRecord({ recordDir }).checks.filter((c) => !c.ok && c.name !== 'hashes'), [], 'its own check takes such a row')
 })
