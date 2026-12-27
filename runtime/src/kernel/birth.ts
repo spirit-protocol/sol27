@@ -25,7 +25,7 @@ import { validateRecordDir } from '../../../record/validate.mjs'
 import { initHouse, ROOM_KEY_PREFIX, secretNames, SECRETS_FILE } from './house.ts'
 import { closeSharedDb, reindex } from './index.ts'
 import { findModel, FIRST_MODELS, unknownModel } from './makers/index.ts'
-import { runRestoreDrill } from './passport.ts'
+import { runRestoreDrill } from './restore-drill.ts'
 import { isSafeSlug, type PracticeCapability } from './protocol.ts'
 import { appendGateReceipt, buildRecordManifest, formatVerbatimWorkFile, sha256Hex, verifySpiritRecord } from './spirit-record.ts'
 

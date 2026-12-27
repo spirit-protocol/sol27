@@ -124,14 +124,6 @@ export function normalizeWorkModality(
   return opts?.hasVisualAsset ? 'artwork' : 'writing'
 }
 
-export type AuthorshipTier = 'primary-agent' | 'hybrid-derivative' | 'witness-external'
-
-export interface LiveWorkEndpoint {
-  url: string
-  protocol: 'web' | 'webrtc' | 'mcp' | 'physical'
-  status?: 'live' | 'scheduled' | 'archived'
-}
-
 export interface WorkConsentApproval {
   party: string
   status: 'approved' | 'withdrawn' | 'pending'

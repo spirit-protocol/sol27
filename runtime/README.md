@@ -706,7 +706,7 @@ The practice rhythm has its own short list (see Practice Rhythm).
 - `SOL27_PUBLIC_DAILY_MAX_CALLS` / `SOL27_PUBLIC_DAILY_MAX_TOKENS` — UTC daily public chat call/token caps (defaults: `200` calls, `200000` tokens).
 - `ANTHROPIC_API_KEY` / `GOOGLE_AI_API_KEY` / `OPENAI_API_KEY` / `SOL27_LOCAL_URL` — model provider credentials/endpoint.
 - `SOL27_STOP_GRACE_SEC` — seconds a stopping brain waits for requests in flight before cutting them (default: `150`); queued record commits get at least 5 seconds more, so the worst-case stop is this value + 5 seconds.
-- `SOL27_TIMEZONE` / `SOL27_WARM_HOURS` — optional timezone (default `UTC`) and active hours window.
+- `SOL27_TIMEZONE` — optional time zone that dreaming is switched on with (default `UTC`).
 
 ## Deliberately Not Included
 

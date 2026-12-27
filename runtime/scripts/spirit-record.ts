@@ -22,12 +22,9 @@ import {
   withdrawPersonRecord,
   type SealedPersonRecord,
 } from '../src/kernel/spirit-record.ts'
-import {
-  buildSpiritIndexPassport,
-  buildWellKnownSpiritMind,
-  runRestoreDrill,
-  verifyRemoteSpiritAgent,
-} from '../src/kernel/passport.ts'
+import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from '../src/kernel/passport.ts'
+import { verifyRemoteSpiritAgent } from '../src/kernel/remote-verify.ts'
+import { runRestoreDrill } from '../src/kernel/restore-drill.ts'
 
 function getOpt(argv: string[], flag: string): string | undefined {
   const prefix = `${flag}=`
