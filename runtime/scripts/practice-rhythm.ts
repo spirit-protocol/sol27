@@ -16,7 +16,7 @@ import { isMainModule, RECORD_DIR } from '../src/kernel/config.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { HouseError, startSettings, withoutHouseArgs } from '../src/kernel/house.ts'
 import { closeSharedDb } from '../src/kernel/index.ts'
-import type { speak } from '../src/kernel/mind.ts'
+import { MAX_ROUNDS, type speak } from '../src/kernel/mind.ts'
 import {
   createPracticeRhythm,
   inspectRhythmLock,
@@ -174,8 +174,7 @@ export async function runPracticeRhythmCli(
     io.out(`Practice rhythm on for ${agent.agentId}: ${next.at} ${next.timezone}, ${days}, room "${room}".`)
     io.out(`Turned on by ${by} at ${next.enabledAt}.`)
     io.out(
-      'Cost: each run is a model call that the keeper pays for (up to five tool rounds, a fallback provider ' +
-        'if the first fails, and up to two retries the same day after a provider error).'
+      `Cost: each run is one turn of its model, which the keeper pays for (at most ${MAX_ROUNDS} calls, and up to two more tries the same day if its maker fails).`
     )
     if (makeWork) {
       io.out(`The room "${room}" has the make_work capability${allowMakeWork ? ' (switched on by --allow-make-work)' : ''}: made, declined and blank are all possible.`)

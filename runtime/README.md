@@ -79,8 +79,9 @@ On `SIGTERM` or `SIGINT` the brain stops without cutting a request in flight, so
 ### 3. Interactive CLI & Local Stdio MCP Server
 
 ```bash
-SOL27_RECORD_DIR="./beings/kestrel-record" npm run chat -- --room=studio
-SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
+npm run chat -- --house=./reed                  # in your own private room
+npm run chat -- --house=./reed --room=studio
+npm run mcp:runtime -- --house=./reed
 ```
 
 - `npm run mcp` continues to serve the World MCP server from `mcp-server.mjs`; `npm run mcp:runtime` serves the runtime stdio MCP server from `runtime/src/doors/mcp-server.ts`.
@@ -174,10 +175,10 @@ A clock inside the brain that, for one agent whose keeper turned it on, opens on
 **Turning it on and off.** The switch is a file in the agent's own record, committed to its history, naming who turned it on and when. It is not an environment variable or a setting.
 
 ```bash
-npm run rhythm -- on --record=./beings/kestrel-record --at=09:00 --timezone=Europe/Paris --by="Jordan Rivera"
-npm run rhythm -- status --record=./beings/kestrel-record
-npm run rhythm -- off --record=./beings/kestrel-record --by="Jordan Rivera"
-npm run rhythm -- run-now --record=./beings/kestrel-record
+npm run rhythm -- on --house=./reed --at=09:00 --timezone=Europe/Paris --by="Jordan Rivera"
+npm run rhythm -- status --house=./reed
+npm run rhythm -- off --house=./reed --by="Jordan Rivera"
+npm run rhythm -- run-now --house=./reed
 ```
 
 - `on` requires `--at` (24-hour `HH:MM`), `--timezone` (an IANA name, checked) and `--by`. Optional: `--room` (default `studio`; must be one of the agent's private rooms), `--weekdays=mon,wed,fri`, `--invitation="<text>"`. It prints what a run costs and whether the room has the `make_work` capability. It never switches that capability on by itself; `--allow-make-work` does, in `practice.json`, in the same commit.
@@ -230,10 +231,10 @@ Once a night, with nobody watching, the house reads each private room's new note
 **The switch and the command.** The switch is a file in the agent's record, committed to its history, naming who turned it on and when.
 
 ```bash
-npm run dream -- on --record=./beings/kestrel-record --by="Keeper Name" [--at=03:00] [--timezone=Europe/Paris]
-npm run dream -- status --record=./beings/kestrel-record [--json]
-npm run dream -- off --record=./beings/kestrel-record --by="Keeper Name"
-npm run dream -- run-now --record=./beings/kestrel-record
+npm run dream -- on --house=./reed --by="Keeper Name" [--at=03:00] [--timezone=Europe/Paris]
+npm run dream -- status --house=./reed [--json]
+npm run dream -- off --house=./reed --by="Keeper Name"
+npm run dream -- run-now --house=./reed
 ```
 
 - Every form also takes `--house=<dir>` in place of `--record`.

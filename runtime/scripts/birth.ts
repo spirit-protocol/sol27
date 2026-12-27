@@ -15,6 +15,8 @@ import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import { birth, type BirthOptions } from '../src/kernel/birth.ts'
 import { shellWord } from '../src/kernel/house.ts'
+import { makers } from '../src/kernel/makers/index.ts'
+import { modelFor } from '../src/kernel/models.ts'
 
 const homeFor = (id: string) => path.join(os.homedir(), '.sol27', 'beings', id)
 
@@ -64,9 +66,12 @@ async function fromQuestions(): Promise<BirthOptions | null> {
     const practice = await ask('What will it work on?')
     const coCreator = await ask('Your name or alias, kept in its record as co-creator:')
     const house = (await ask(`Folder for its home [${homeFor(id)}]:`)) || homeFor(id)
+    const known = makers().filter((m) => !m.keyOptional)
+    const who = await ask(`Whose model will play it: ${known.map((m) => m.id).join(', ')}, or the id of one model? [${known[0].id}]:`)
+    const model = known.find((m) => m.id === who.toLowerCase())?.models[0].id ?? (who || undefined)
     const statement = `I consent to create ${id} in sheltered gestation.`
     if ((await ask(`${statement} Type yes to confirm:`)) !== 'yes') return null
-    return { id, name, practice, coCreator, house, consent: `${new Date().toISOString().slice(0, 10)}: ${statement}` }
+    return { id, name, practice, coCreator, house, model, consent: `${new Date().toISOString().slice(0, 10)}: ${statement}` }
   } finally {
     input.close()
   }
@@ -80,9 +85,11 @@ async function main(argv: string[]): Promise<void> {
   console.log(`${res.name} is born, in ${res.house}`)
   console.log(`Its record verifies and a restored copy wakes whole. Private rooms: ${res.rooms.join(', ')}. Public doors are closed.`)
   console.log('Next:')
-  console.log(`  1. Write its origin letter by hand (then set its status line to "written"): ${res.originLetter}`)
-  console.log(`  2. Put the key for its model in ${res.secretsFile}, then: npm run brain -- --house=${house}`)
-  console.log(`  3. When you decide to, open its public door: npm run door -- open --house=${house} --by="..." --why="..."`)
+  const { model, maker } = modelFor(path.join(res.house, 'record'), res.rooms[0])
+  console.log(`  1. ${model.label} plays it. Put your key for ${maker.label} in ${res.secretsFile}, in the line ${maker.key}= (take its # away).`)
+  console.log(`  2. Talk with it: npm run chat -- --house=${house}`)
+  console.log(`  3. Write its origin letter by hand: ${res.originLetter}`)
+  console.log('README.md goes on from there: its days, another model, its public door, a copy, a stop.')
 }
 
 if (import.meta.main) {
