@@ -13,7 +13,7 @@ import { backupHouse, restoreHouse } from '../runtime/src/kernel/house-backup.ts
 import { readHouse, readSecrets, setHouseFact } from '../runtime/src/kernel/house.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { makers } from '../runtime/src/kernel/makers/index.ts'
-import { changeAsks, describe, entryProblem, limits, McpTools, readAsks, readServers } from '../runtime/src/kernel/mcp.ts'
+import { changeAsks, describe, entryProblem, limits, McpTools, readAsks, readServers, roomsOf } from '../runtime/src/kernel/mcp.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { HOUSE_TOOLS, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
@@ -110,6 +110,18 @@ const log = (t) => {
   t.mock.method(console, 'error', (...a) => said.push(a.map((x) => x?.stack ?? String(x)).join(' ')))
   return said
 }
+
+test('without "rooms" a server\'s tools are for the studio and the owners; a friend has them only when named', (t) => {
+  const { recordDir } = home(t)
+  const file = path.join(recordDir, 'agent.json')
+  const agent = JSON.parse(fs.readFileSync(file, 'utf8'))
+  agent.personRooms.push({ id: 'ben', displayName: 'Ben Lark', role: 'friend' }, { id: 'ivo', displayName: 'Ivo Lark', role: 'friend of the owner' }, { id: 'mina', displayName: 'Mina Vole', role: 'co_creator' })
+  fs.writeFileSync(file, JSON.stringify(agent))
+  assert.deepEqual(roomsOf({ command: 'node' }, recordDir).sort(), ['ada', 'mina', 'studio'])
+  const named = { command: 'node', rooms: ['studio', 'ben'] }
+  assert.equal(entryProblem('tides', named, recordDir), null)
+  assert.deepEqual(roomsOf(named, recordDir), ['studio', 'ben'])
+})
 
 test('an allowed tool works in its private rooms, as somebody else\'s words, and its program gets a clean environment', async (t) => {
   const { house, recordDir, start } = home(t)
@@ -335,7 +347,7 @@ test('mcp.json holds names of secrets, never secrets, and a mistake in it is one
     ['tides', { url: 'https://example.com', headers: { A: 'MCP_TIDES_A MCP_OTHER_B' } }, /begins with/],
     ['tides', { url: 'http://example.com' }, /https/],
     ['tides', { url: 'https://example.com/?key=swordfish' }, /no password/],
-    ['tides', { command: 'node', rooms: ['studio', 'stranger'] }, /only its private rooms: ada, studio\. Leave it out/],
+    ['tides', { command: 'node', rooms: ['studio', 'stranger'] }, /only its private rooms: ada, studio\. Leave it out for the studio and its owners/],
     ['tides', { command: 'node', tools: { look: 'read' } }, /leave its "tools" out/],
   ]) assert.match(says(name, e) ?? 'nothing', wrong)
   fs.writeFileSync(path.join(house, 'secrets.env'), `MCP_TIDES_TOKEN=${SECRET}\n`, { mode: 0o600 })

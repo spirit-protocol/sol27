@@ -28,7 +28,7 @@ export interface ServerEntry {
   url?: string
   /** A header's value, with the name of the secret where the secret goes. */
   headers?: Record<string, string>
-  /** The private rooms that get its tools. Left out: every one the agent has. */
+  /** The private rooms that get its tools. Left out: its studio and the rooms of its owners. */
   rooms?: string[]
   tools?: Record<string, { as: Kind; seen: string }>
 }
@@ -93,7 +93,7 @@ export function entryProblem(name: string, e: ServerEntry, recordDir: string): s
     if (url.username || url.password || url.search || url.hash) return 'its "url" may hold no password, ? or #; a key goes in "headers"'
   }
   const rooms = getStudioRoomIds(loadAgentManifest(recordDir))
-  if (e.rooms !== undefined && (!isTexts(e.rooms) || e.rooms.length === 0 || e.rooms.some((r) => !rooms.includes(r)))) return `"rooms" may name only its private rooms: ${rooms.join(', ')}. Leave it out for all of them`
+  if (e.rooms !== undefined && (!isTexts(e.rooms) || e.rooms.length === 0 || e.rooms.some((r) => !rooms.includes(r)))) return `"rooms" may name only its private rooms: ${rooms.join(', ')}. Leave it out for the studio and its owners`
   if (e.tools !== undefined && !(isMap(e.tools) && Object.values(e.tools).every((t) => isMap(t) && KINDS.includes(t.as as Kind) && typeof t.seen === 'string'))) {
     return 'leave its "tools" out: npm run tools -- allow writes them'
   }
@@ -101,7 +101,12 @@ export function entryProblem(name: string, e: ServerEntry, recordDir: string): s
 }
 
 /** The rooms that get a server's tools. */
-export const roomsOf = (e: ServerEntry, recordDir: string): string[] => e.rooms ?? getStudioRoomIds(loadAgentManifest(recordDir))
+export function roomsOf(e: ServerEntry, recordDir: string): string[] {
+  if (e.rooms) return e.rooms
+  const agent = loadAgentManifest(recordDir)
+  const owners = agent.personRooms.filter((p) => /^(owner|co[-_ ]?creator)$/i.test(p.role.trim())).map((p) => p.id)
+  return getStudioRoomIds(agent).filter((room) => room === 'studio' || owners.includes(room))
+}
 
 /** What the agent is told of a tool, and what of it cannot be given to an agent. */
 export function describe(server: string, tool: Tool): { seen: string; words: string; schema: Record<string, unknown>; problem: string | null } {
