@@ -746,6 +746,7 @@ export function verifySpiritRecord(opts: {
     // External witness, human-reading, steward colophon relations, external press/critic essays,
     // verbatim venue-scoped room/exhibition facts (`venues/<id>-facts.md`), and raw 1:1 room
     // transcripts/receipts legitimately contain third-person dialogue or third-party press quotes.
+    // Skills (`skills/`) are instructions, often written by somebody else, and speak of nobody.
     if (
       rel.startsWith('witness/') ||
       rel.startsWith('readings/') ||
@@ -753,6 +754,7 @@ export function verifySpiritRecord(opts: {
       rel.startsWith('rooms/') ||
       rel.startsWith('receipts/') ||
       rel.startsWith('proposals/') ||
+      rel.startsWith('skills/') ||
       rel === 'memory/press.json' ||
       VENUE_FACTS_REL_RE.test(rel)
     ) {

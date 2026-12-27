@@ -37,6 +37,7 @@
     "dream": "node runtime/scripts/dream.ts",
     "house": "node runtime/scripts/house.ts",
     "models": "node runtime/scripts/models.ts",
+    "skills": "node runtime/scripts/skills.ts",
     "work": "node runtime/scripts/work.ts",
     "stop": "node runtime/scripts/stop.ts stop",
     "resume": "node runtime/scripts/stop.ts resume",

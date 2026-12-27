@@ -133,14 +133,14 @@ test('a new home has private secrets: a random token, and a commented line for e
   assert.ok(!git(path.join(dir, 'given-away', 'record'), 'log', '-p').includes(token(text)))
 })
 
-test('it can recall, remember, make and propose in every private room, and only recall in public', (t) => {
+test('it can recall, remember, make, propose and write skills in every private room, and only recall in public', (t) => {
   const dir = scratch(t)
   assert.ok(makeReed(dir, '--owner=Mara Voss', '--owner=Jordan Rivera').ok)
   const record = path.join(dir, 'reed', 'record')
   const { roomCapabilities } = loadPracticeManifest(record)
   for (const room of ['studio', 'mara', 'jordan']) {
     const can = roomCapabilities[room]
-    for (const tool of ['recall', 'remember', 'make_work', 'propose_page_edit']) assert.ok(can.includes(tool), `${tool} in ${room}`)
+    for (const tool of ['recall', 'remember', 'make_work', 'propose_page_edit', 'write_skill']) assert.ok(can.includes(tool), `${tool} in ${room}`)
   }
   assert.deepEqual(roomCapabilities.stranger, ['recall'])
   assert.deepEqual(readJson(record, 'agent.json').personRooms.map((p) => p.id), ['mara', 'jordan'])

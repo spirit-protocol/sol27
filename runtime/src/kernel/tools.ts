@@ -69,7 +69,7 @@ export interface ToolOutcome {
 
 export interface HouseTool {
   run(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome | Promise<ToolOutcome>
-  /** It sends something out of the house, so it is refused once the turn has heard outside words... */
+  /** It sends something out of the house, or writes what later turns will follow, so it is refused once the turn has heard outside words... */
   sends?: boolean
   /** ...unless its definition says it may be used even then. */
   sendsAfterOutsideWords?: boolean
@@ -354,6 +354,8 @@ async function readCommittedFiles(recordDir: string, head: string, rels: string[
 async function commitMemorySnapshot(recordDir: string, paths: string[], subject: string): Promise<string | null> {
   const head = await gitOut(recordDir, ['rev-parse', '--verify', 'HEAD^{commit}'])
   const entries: Array<{ rel: string; blob: string; bytes: Buffer }> = []
+  /** Only a skill may be taken out of use; any other path that is not there is one never written. */
+  const gone = paths.filter((rel) => rel.startsWith('skills/') && !fs.existsSync(path.join(recordDir, rel)))
   for (const rel of paths) {
     const abs = path.join(recordDir, rel)
     if (!fs.existsSync(abs) || !fs.lstatSync(abs).isFile()) continue
@@ -361,7 +363,7 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
     const blob = await gitOut(recordDir, ['hash-object', '-w', '--no-filters', '--stdin'], undefined, bytes)
     entries.push({ rel, blob, bytes })
   }
-  if (entries.length === 0) return null
+  if (entries.length + gone.length === 0) return null
   await memoryCommitTestHooks.afterSnapshot?.(recordDir)
 
   let manifestBytes: Buffer | null = null
@@ -381,6 +383,7 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('committed MANIFEST.json is not an object')
     const files = (manifest.files && typeof manifest.files === 'object' ? manifest.files : {}) as Record<string, string>
     for (const e of entries) files[e.rel] = sha256Hex(e.bytes)
+    for (const rel of gone) delete files[rel]
     manifest.files = files
     if (entries.some((e) => isCountedPath(e.rel))) {
       const held = new Map(entries.map((e) => [e.rel, e.bytes]))
@@ -409,10 +412,11 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
       ['update-index', '--add', ...entries.flatMap((e) => ['--cacheinfo', `100644,${e.blob},${e.rel}`])],
       indexEnv
     )
+    if (gone.length > 0) await gitOut(recordDir, ['update-index', '--force-remove', '--', ...gone], indexEnv)
     const tree = await gitOut(recordDir, ['write-tree'], indexEnv)
     if (tree === (await gitOut(recordDir, ['rev-parse', `${head}^{tree}`]))) {
       // Same tree, so `manifestBytes` is HEAD's committed manifest byte for byte.
-      await settleWorkingTree(recordDir, head, entries, manifestBytes)
+      await settleWorkingTree(recordDir, head, [...entries, ...gone.map((rel) => ({ rel }))], manifestBytes)
       return null
     }
     commit = await gitOut(recordDir, ['commit-tree', tree, '-p', head, '-m', subject], authorEnv(recordDir))
@@ -430,7 +434,7 @@ async function commitMemorySnapshot(recordDir: string, paths: string[], subject:
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
-  await settleWorkingTree(recordDir, commit, entries, manifestBytes)
+  await settleWorkingTree(recordDir, commit, [...entries, ...gone.map((rel) => ({ rel }))], manifestBytes)
   return commit.slice(0, 7)
 }
 
@@ -888,6 +892,8 @@ export const HOUSE_TOOLS = new Map<string, HouseTool>([
   ['remember', { run: executeRemember }],
   ['make_work', { run: executeMakeWork }],
   ['propose_page_edit', { run: executeProposePageEdit }],
+  ['read_skill', { run: async (input, ctx) => (await import('./skills.ts')).readSkill(input, ctx) }],
+  ['write_skill', { sends: true, run: async (input, ctx) => (await import('./skills.ts')).writeSkill(input, ctx) }],
 ])
 
 /**
@@ -899,7 +905,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name !== 'recall') {
     if (ctx.scope.visibility === 'public') return { ok: false, summary: `${name} is refused in public rooms` }
     const added = tool?.added
-    if (added ? ctx.trial || !added.rooms.includes(ctx.room) : !roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
+    // Every private room may read its skills: they are the agent's, like its page.
+    if (added ? ctx.trial || !added.rooms.includes(ctx.room) : name !== 'read_skill' && !roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
       return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
     }
   }
@@ -909,7 +916,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (tool.sends && ctx.heardOutside && !tool.sendsAfterOutsideWords) {
     return {
       ok: false,
-      summary: `${name} was not used: it sends something out of the house, and this turn has read words from outside. Nothing was sent. It can be used in a turn that has not.`,
+      summary: `${name} was not used: this turn has read words from outside. Nothing was sent or written. It can be used in a turn that has not.`,
     }
   }
   const out = await tool.run(input, ctx)
