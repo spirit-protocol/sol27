@@ -179,6 +179,11 @@ test('an exception holds for its file and its rule only, and needs a reason', (t
   assert.equal(check(dir, [], words).code, 0, check(dir, [], words).out)
   write(dir, 'NOTE.md', 'See walk.heronname.example, by Heronname.\n')
   assertRefused(check(dir, [], words), 'private-word', 'Heronname', 'NOTE.md')
+  // Nor does a mailbox at that address, or another address under it.
+  for (const near of ['jo@walk.heronname.example', 'inner.walk.heronname.example', 'walk.heronname.example.evil.example']) {
+    write(dir, 'NOTE.md', `See ${near}.\n`)
+    assert.equal(check(dir, [], words).code, 1, near)
+  }
   fs.rmSync(path.join(dir, 'NOTE.md'))
   write(dir, 'tools/check-public.exceptions', 'network test/\n')
   assert.equal(check(dir).code, 2)
