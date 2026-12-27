@@ -6,7 +6,6 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { composeContext, houseModelLines, scanPublicEgress } from '../runtime/src/kernel/compose.ts'
 import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
@@ -18,6 +17,7 @@ import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { MEMORY_JOURNAL_DIR, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+import { born } from './helpers/being.mjs'
 
 // No test in this file may reach a real model provider.
 stayOffline()
@@ -60,18 +60,7 @@ const NO_KEYS = { ANTHROPIC_API_KEY: undefined, GOOGLE_AI_API_KEY: undefined, OP
 
 function freshBeing(t, id) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-honest-turns-'))
-  const res = birthBeing({
-    agentId: id,
-    displayName: 'Honest Turns Test Being',
-    outDir: out,
-    coCreatorName: 'Jordan Rivera',
-    coCreatorConsent: '2026-12-11: Consenting to an honest turns test being.',
-    collaborators: [{ id: 'jordan', displayName: 'Jordan Rivera', role: 'steward' }],
-  })
-  assert.equal(res.ok, true)
-  const recordDir = path.join(out, `${id}-record`)
-  const sealedDir = path.join(out, `${id}-sealed`)
-  const keysDir = path.join(out, `${id}-keys`)
+  const { recordDir, sealedDir, keysDir } = born(out, id, 'Honest Turns Test Being')
   t.after(async () => {
     await drainGitQueues(recordDir)
     closeSharedDb(recordDir)

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
 import { getModelSpec, isModelAvailable } from '../runtime/src/kernel/config.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
@@ -12,20 +11,13 @@ import { askAlone } from '../runtime/src/kernel/mind.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { runTool } from '../runtime/src/kernel/tools.ts'
 import { stayOffline } from './helpers/offline.mjs'
+import { born } from './helpers/being.mjs'
 
 stayOffline()
 
 function being(t, id) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-waking-'))
-  assert.equal(birthBeing({
-    agentId: id,
-    displayName: 'Waking Test Being',
-    outDir: out,
-    coCreatorName: 'Jordan Rivera',
-    coCreatorConsent: '2026-12-25: Consenting to a waking test being.',
-    collaborators: [{ id: 'jordan', displayName: 'Jordan Rivera', role: 'steward' }],
-  }).ok, true)
-  const recordDir = path.join(out, `${id}-record`)
+  const { recordDir } = born(out, id, 'Waking Test Being')
   t.after(async () => {
     await drainGitQueues(recordDir)
     closeSharedDb(recordDir)
@@ -74,6 +66,8 @@ test('every name the schema allows for a ruling\'s words is read; drafts and pri
 
 test('the last note left for next time is on waking, in its own room only', async (t) => {
   const recordDir = being(t, 'wakehandoff')
+  fs.mkdirSync(path.join(recordDir, 'rooms', 'studio'), { recursive: true })
+  fs.writeFileSync(path.join(recordDir, 'rooms', 'studio', 'handoff.md'), 'Ready to begin studio work.\n')
   assert.ok(wake(recordDir).includes('Ready to begin studio work.'))
   await remember(recordDir, 'studio', { kind: 'handoff', note: 'Start with the green one.' })
   await remember(recordDir, 'studio', { kind: 'handoff', note: 'The green one is done. Start with the blue one.' })

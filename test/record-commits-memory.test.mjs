@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
 import { enqueueGitOp, gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
@@ -15,6 +14,7 @@ import { buildRecordManifest, verifySpiritRecord } from '../runtime/src/kernel/s
 import { commitLeftoverRoomMemory, memoryCommitTestHooks, memoryJournalTestHooks, MEMORY_JOURNAL_DIR, noteRoomWrite, runTool, simulateProcessRestartForTests } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+import { born } from './helpers/being.mjs'
 
 // No test in this file may reach a real model provider.
 stayOffline()
@@ -56,23 +56,7 @@ async function waitForGitQueue(dir) {
   throw new Error('git queue did not go idle')
 }
 
-function birth(outDir, id, extra = {}) {
-  const res = birthBeing({
-    agentId: id,
-    displayName: 'Memory Test Being',
-    outDir,
-    coCreatorName: 'Jordan Rivera',
-    coCreatorConsent: '2026-12-11: Consenting to a memory commit test.',
-    collaborators: [{ id: 'jordan', displayName: 'Jordan Rivera', role: 'steward' }],
-    ...extra,
-  })
-  assert.equal(res.ok, true)
-  return {
-    recordDir: path.join(outDir, `${id}-record`),
-    sealedDir: path.join(outDir, `${id}-sealed`),
-    keysDir: path.join(outDir, `${id}-keys`),
-  }
-}
+const birth = (outDir, id) => born(outDir, id, 'Memory Test Being')
 
 function toolCtx(params) {
   const agent = loadAgentManifest(params.recordDir)
@@ -366,14 +350,6 @@ test('a committed manifest that cannot be read fails the commit instead of landi
 
 test('make_work is part of the turn\'s one commit, and the clone verifies with the work in it', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-work-', 'workmemo')
-  // Enable make_work in studio, then reseal and commit that setup change.
-  const practicePath = path.join(recordDir, 'practice.json')
-  const practice = JSON.parse(fs.readFileSync(practicePath, 'utf8'))
-  practice.capabilities.push('make_work')
-  practice.roomCapabilities.studio.push('make_work')
-  fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
-  buildRecordManifest({ recordDir, sealedDir })
-  git(recordDir, ['commit', '--quiet', '-m', 'test setup: enable make_work', '--', 'practice.json', 'MANIFEST.json'])
   const base = head(recordDir)
   const worksBefore = JSON.parse(fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8')).counts.works
 
@@ -403,13 +379,6 @@ test('make_work is part of the turn\'s one commit, and the clone verifies with t
 
 test('make_work refuses a work the record\'s own check would refuse, and writes nothing', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-paraphrase-', 'paramemo')
-  const practicePath = path.join(recordDir, 'practice.json')
-  const practice = JSON.parse(fs.readFileSync(practicePath, 'utf8'))
-  practice.capabilities.push('make_work')
-  practice.roomCapabilities.studio.push('make_work')
-  fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
-  buildRecordManifest({ recordDir, sealedDir })
-  git(recordDir, ['commit', '--quiet', '-m', 'test setup: enable make_work', '--', 'practice.json', 'MANIFEST.json'])
   const before = head(recordDir)
   const worksIndexBefore = fs.readFileSync(path.join(recordDir, 'works', 'works.jsonl'), 'utf8')
   const receipts = path.join(recordDir, 'receipts', `${today()}.jsonl`)
@@ -438,17 +407,12 @@ test('make_work refuses a work the record\'s own check would refuse, and writes 
 
 test('make_work on an index whose last line has no newline keeps both rows whole', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-nonl-', 'nonlmemo')
-  const practicePath = path.join(recordDir, 'practice.json')
-  const practice = JSON.parse(fs.readFileSync(practicePath, 'utf8'))
-  practice.capabilities.push('make_work')
-  practice.roomCapabilities.studio.push('make_work')
-  fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
   // A keeper's hand edit left the index without its final newline.
   const indexPath = path.join(recordDir, 'works', 'works.jsonl')
   const handRow = JSON.stringify({ id: 'hand-row', title: 'Kept by hand', kind: 'writing', telling: 'private_self', written_by: 'self', ratified: true })
   fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8') + handRow, 'utf8')
   buildRecordManifest({ recordDir, sealedDir })
-  git(recordDir, ['commit', '--quiet', '-m', 'test setup: make_work, hand row', '--', 'practice.json', 'MANIFEST.json', 'works/works.jsonl'])
+  git(recordDir, ['commit', '--quiet', '-m', 'test setup: hand row', '--', 'MANIFEST.json', 'works/works.jsonl'])
   const base = head(recordDir)
 
   const out = await runTool('make_work', { title: 'Tide table', kind: 'writing', text: 'Low water at six.' }, toolCtx({ recordDir, room: 'studio' }))
@@ -660,13 +624,6 @@ const DYING_CHILD = `
 
 test('a turn that made a work, then the process died: the next brain start commits all of it; a hand file stays out', async (t) => {
   const { recordDir, sealedDir, keysDir, baseline } = setupBeing(t, 'sol27-memory-died-', 'diedmemo')
-  const practicePath = path.join(recordDir, 'practice.json')
-  const practice = JSON.parse(fs.readFileSync(practicePath, 'utf8'))
-  practice.capabilities.push('make_work')
-  practice.roomCapabilities.studio.push('make_work')
-  fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
-  buildRecordManifest({ recordDir, sealedDir })
-  git(recordDir, ['commit', '--quiet', '-m', 'test setup: enable make_work', '--', 'practice.json', 'MANIFEST.json'])
   const base = head(recordDir)
 
   const { out } = await runChild(DYING_CHILD, [recordDir])
@@ -729,7 +686,8 @@ test('a public-room turn creates no commit and writes nothing to the record', as
 test('a record directory that is not a Git repository still completes the turn', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-memory-nogit-'))
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const { recordDir } = birth(tmp, 'nogitmemo', { noGit: true })
+  const { recordDir } = birth(tmp, 'nogitmemo')
+  fs.rmSync(path.join(recordDir, '.git'), { recursive: true })
   assert.equal(fs.existsSync(path.join(recordDir, '.git')), false)
   const manifestBefore = fs.readFileSync(path.join(recordDir, 'MANIFEST.json'), 'utf8')
   const res = await turn(recordDir, 'studio', { remember: NOTE_WORDS })

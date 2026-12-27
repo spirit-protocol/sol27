@@ -5,8 +5,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
-import { parseCollaboratorsFlag, runInitAgentCli } from '../runtime/scripts/init-agent.ts'
 import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { DailyPublicBudget, PublicRateLimiter } from '../runtime/src/doors/http-helpers.ts'
 import { handleMcpRequest } from '../runtime/src/doors/mcp-server.ts'
@@ -21,6 +19,8 @@ import {
   parseVerbatimWorkFile,
   verifySpiritRecord,
 } from '../runtime/src/kernel/spirit-record.ts'
+import { writeNewbornRecord } from '../runtime/src/kernel/birth.ts'
+import { born } from './helpers/being.mjs'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
 // No test in this file may reach a real model provider.
@@ -218,36 +218,33 @@ test('every TypeScript module under runtime/ loads cleanly under Node native Typ
   }
 })
 
-test('package.json declares Node >=24 engine and wires universal birth, conceive, brain, chat, and mcp scripts', () => {
+test('package.json declares Node >=24 engine and wires the birth, door, brain, chat, and mcp scripts', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'))
   assert.equal(pkg.engines?.node, '>=24.0.0')
-  for (const key of ['birth', 'conceive', 'init-agent', 'brain', 'chat', 'mcp', 'mcp:runtime']) {
+  for (const key of ['birth', 'door', 'brain', 'chat', 'mcp', 'mcp:runtime']) {
     assert.equal(typeof pkg.scripts?.[key], 'string', `package.json missing script "${key}"`)
     assert.ok(pkg.scripts[key].trim().length > 0, `package.json script "${key}" must be non-empty`)
   }
 })
 
-test('clean-env birth creates a verified being (10/10 + strict starter validation) and brain + MCP complete mocked turns & recall with zero API keys', async () => {
+test('clean-env birth creates a verified being and brain + MCP complete mocked turns & recall with zero API keys', async () => {
   const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-open-runtime-test-'))
-  const recordDir = path.join(tmpOut, 'kestrel-record')
+  const recordDir = path.join(tmpOut, 'kestrel', 'record')
   const defaultRecordPath = path.join(REPO_ROOT, 'record')
   const hadDefaultRecordBefore = fs.existsSync(defaultRecordPath)
 
   try {
     // 1. Run birth with a completely stripped environment (zero SOL27_* vars, zero API keys)
-    const rawBirth = execFileSync(
+    execFileSync(
       process.execPath,
       [
-        path.join(RUNTIME_DIR, 'scripts/birth-being.ts'),
+        path.join(RUNTIME_DIR, 'scripts/birth.ts'),
         '--id=kestrel',
         '--name=Kestrel Acoustic Lab',
-        `--out=${tmpOut}`,
-        '--role=Field Researcher',
-        '--category=Urban Acoustics',
+        `--house=${path.join(tmpOut, 'kestrel')}`,
         '--practice=Urban acoustics and public-space soundscape fieldwork.',
         '--co-creator=Jordan Rivera',
         '--co-creator-consent=2026-12-11: Consenting to conceive Kestrel in sheltered gestation.',
-        '--json',
       ],
       {
         cwd: REPO_ROOT,
@@ -256,18 +253,9 @@ test('clean-env birth creates a verified being (10/10 + strict starter validatio
       }
     )
 
-    const birth = JSON.parse(rawBirth)
-    assert.equal(birth.ok, true, 'birth-being must succeed in clean env')
-    assert.equal(birth.conception?.verify?.ok, true, 'spirit-record verify must pass')
-    assert.equal(birth.conception?.verify?.checks?.length, 11, 'spirit-record must run all 11 checks')
-    assert.equal(
-      birth.conception.verify.checks.filter((c) => c.ok).length,
-      11,
-      'all spirit-record checks must pass'
-    )
-    assert.equal(birth.drill?.ok, true, 'restore drill must pass')
-    assert.equal(birth.starterValidation?.executed, true, 'record/validate.mjs --strict must execute automatically')
-    assert.equal(birth.starterValidation?.ok, true, 'record/validate.mjs --strict must pass')
+    const verified = verifySpiritRecord({ recordDir })
+    assert.deepEqual(verified.checks.filter((c) => !c.ok), [])
+    assert.equal(verified.checks.length, 11)
 
     const agentJsonPath = path.join(recordDir, 'agent.json')
     const agent = JSON.parse(fs.readFileSync(agentJsonPath, 'utf8'))
@@ -288,18 +276,8 @@ test('clean-env birth creates a verified being (10/10 + strict starter validatio
     assert.deepEqual(Object.keys(venue.closings), ['en'])
     assert.deepEqual(venue.priceLines, {})
 
-    // Second concurrent gestation in the same --out directory is refused by default (MAX_CONCURRENT_GESTATION = 1)
-    assert.throws(
-      () =>
-        birthBeing({
-          agentId: 'second-being',
-          displayName: 'Second Being',
-          outDir: tmpOut,
-          coCreatorName: 'Jordan Rivera',
-          coCreatorConsent: '2026-12-11: Attempting concurrent gestation.',
-        }),
-      /gestation/i
-    )
+    // A second being beside one still in gestation is refused
+    assert.throws(() => born(tmpOut, 'second-being', 'Second Being'), /still in gestation/)
 
     // 2. Boot brain server with mocked speakImpl (zero live API calls, zero API keys)
     const prevStudioKey = process.env.SOL27_ROOM_KEY_STUDIO
@@ -520,7 +498,7 @@ test('clean-env birth creates a verified being (10/10 + strict starter validatio
   }
 })
 
-test('birth, init-agent, spirit-record & budget hardening: strict IDs, reserved proto keys, non-empty folders, corrupt budget fail-closed, and safe object keys', () => {
+test('birth, spirit-record & budget hardening: strict IDs, reserved proto keys, corrupt budget fail-closed, and safe object keys', () => {
   const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-open-hardening-'))
   try {
     // 1. Bad & reserved IDs are rejected strictly everywhere (never silently rewritten)
@@ -538,51 +516,9 @@ test('birth, init-agent, spirit-record & budget hardening: strict IDs, reserved 
       'toString',
     ]) {
       assert.equal(isSafeSlug(badId), false, `isSafeSlug must reject "${badId}"`)
-      assert.throws(
-        () =>
-          birthBeing({
-            agentId: badId,
-            displayName: 'Invalid Test',
-            outDir: tmpOut,
-            coCreatorName: 'Jordan Rivera',
-            coCreatorConsent: '2026-12-11: Test.',
-          }),
-        /Invalid agentId/i,
-        `expected birthBeing to reject bad id "${badId}"`
-      )
-      assert.throws(
-        () => runInitAgentCli([`--id=${badId}`, `--dir=${path.join(tmpOut, 'init-bad')}`, '--no-git']),
-        /Invalid agentId/i,
-        `expected init-agent to reject bad id "${badId}"`
-      )
+      assert.throws(() => born(tmpOut, badId, 'Invalid Test'), /Invalid id/, `birth must reject "${badId}"`)
     }
-
-    // Collaborators flag rejects __proto__ / constructor
-    assert.throws(() => parseCollaboratorsFlag('__proto__:Bad:steward'), /Invalid collaborator room id/i)
-    assert.throws(() => parseCollaboratorsFlag('constructor:Bad:steward'), /Invalid collaborator room id/i)
-
-    // 2. Both birthBeing and init-agent refuse non-empty target folders and leave existing files untouched
-    const occupiedDir = path.join(tmpOut, 'occupied-record')
-    fs.mkdirSync(occupiedDir, { recursive: true })
-    const userFile = path.join(occupiedDir, 'my-notes.txt')
-    fs.writeFileSync(userFile, 'do not overwrite or commit', 'utf8')
-    assert.throws(
-      () =>
-        birthBeing({
-          agentId: 'occupied',
-          displayName: 'Occupied Test',
-          outDir: tmpOut,
-          coCreatorName: 'Jordan Rivera',
-          coCreatorConsent: '2026-12-11: Test.',
-        }),
-      /non-empty/i
-    )
-    assert.throws(
-      () => runInitAgentCli(['--id=occupied', `--dir=${occupiedDir}`, '--no-git']),
-      /non-empty/i
-    )
-    assert.equal(fs.readFileSync(userFile, 'utf8'), 'do not overwrite or commit')
-    assert.equal(fs.existsSync(path.join(occupiedDir, '.git')), false)
+    assert.deepEqual(fs.readdirSync(tmpOut), [])
 
     // 3. spirit-record rejects __proto__ header key in work files and flags unlisted files named "constructor"
     assert.throws(
@@ -593,8 +529,9 @@ test('birth, init-agent, spirit-record & budget hardening: strict IDs, reserved 
       /forbidden header key/i
     )
     const verifyDir = path.join(tmpOut, 'verify-proto-record')
-    runInitAgentCli(['--id=proto-test', `--dir=${verifyDir}`, '--no-git'])
-    buildRecordManifest({ recordDir: verifyDir })
+    writeNewbornRecord(verifyDir, {
+      id: 'proto-test', name: 'Proto Test', practice: 'A test.', people: [], consent: { date: '2026-12-11', statement: 'I consent.' },
+    })
     fs.writeFileSync(path.join(verifyDir, 'constructor'), 'unlisted file named constructor\n', 'utf8')
     const verifyRes = verifySpiritRecord({ recordDir: verifyDir })
     assert.equal(verifyRes.ok, false, 'unlisted top-level file named "constructor" must fail hash verification')
@@ -633,20 +570,6 @@ test('birth, init-agent, spirit-record & budget hardening: strict IDs, reserved 
     assert.equal(getGitCommitDiff(tmpOut, '--help'), 'Invalid commit ref')
     assert.equal(getGitCommitDiff(tmpOut, '-n1'), 'Invalid commit ref')
 
-    // 7. birth --no-git succeeds cleanly (relaxes --strict git_head check without rolling back)
-    const noGitOut = path.join(tmpOut, 'nogit-beings')
-    const noGitRes = birthBeing({
-      agentId: 'nogit-being',
-      displayName: 'NoGit Being',
-      outDir: noGitOut,
-      coCreatorName: 'Jordan Rivera',
-      coCreatorConsent: '2026-12-11: Consenting to no-git birth test.',
-      noGit: true,
-    })
-    assert.equal(noGitRes.ok, true)
-    assert.equal(noGitRes.starterValidation?.ok, true)
-    assert.equal(fs.existsSync(path.join(noGitOut, 'nogit-being-record', 'agent.json')), true)
-    closeSharedDb(path.join(noGitOut, 'nogit-being-record'))
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true })
   }
@@ -654,21 +577,13 @@ test('birth, init-agent, spirit-record & budget hardening: strict IDs, reserved 
 
 test('brain recall tool, co-creator room capability check, and MCP stdio JSON-RPC error codes', async () => {
   const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-open-tools-'))
-  const recordDir = path.join(tmpOut, 'kestrel-tools-record')
+  const recordDir = path.join(tmpOut, 'kestrel-tools', 'record')
   const defaultRecordPath = path.join(REPO_ROOT, 'record')
   const hadDefaultRecordBefore = fs.existsSync(defaultRecordPath)
   const prevAnthropicKey = process.env.ANTHROPIC_API_KEY
 
   try {
-    const birth = birthBeing({
-      agentId: 'kestrel-tools',
-      displayName: 'Kestrel Tools Lab',
-      outDir: tmpOut,
-      coCreatorName: 'Jordan Rivera',
-      coCreatorConsent: '2026-12-11: Consenting for tool and capability test.',
-      collaborators: [{ id: 'jordan', displayName: 'Jordan Rivera', role: 'steward' }],
-    })
-    assert.equal(birth.ok, true)
+    born(tmpOut, 'kestrel-tools', 'Kestrel Tools Lab')
 
     const agent = loadAgentManifest(recordDir)
 
@@ -764,26 +679,4 @@ test('brain recall tool, co-creator room capability check, and MCP stdio JSON-RP
     closeSharedDb(recordDir)
     fs.rmSync(tmpOut, { recursive: true, force: true })
   }
-})
-
-test('quickstart requires consent and verifies one sheltered record outside the checkout', t => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-start-'))
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
-  const run = (id, consent) => execFileSync(process.execPath, [path.join(RUNTIME_DIR, 'scripts/quickstart.ts')], {
-    cwd: REPO_ROOT, encoding: 'utf8', stdio: 'pipe',
-    env: { ...cleanEnv(), HOME: home, USERPROFILE: home },
-    input: [id, 'Sound Journal', 'Record the sounds of city parks.', 'Test Steward', consent, ''].join('\n'),
-  })
-  const root = path.join(home, '.sol27', 'beings')
-  assert.match(run('sound-journal', 'no'), /Nothing created/)
-  assert.equal(fs.existsSync(root), false)
-  const output = run('sound-journal', 'yes')
-  const record = path.join(root, 'sound-journal-record')
-  const agent = JSON.parse(fs.readFileSync(path.join(record, 'agent.json')))
-  assert.equal(agent.publicDoorsEnabled, false)
-  assert.equal(agent.lifecycle.stage, 'gestation')
-  assert.match(output, /Public doors are closed/)
-  assert.ok(output.includes(path.join(record, 'self', 'chapter-1-origin-letter.md')))
-  assert.throws(() => run('second', 'yes'), /gestation/i)
-  assert.equal(fs.existsSync(path.join(root, 'second-record')), false)
 })

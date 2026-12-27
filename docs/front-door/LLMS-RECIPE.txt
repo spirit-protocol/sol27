@@ -32,8 +32,9 @@ visitor page separately.
 
 ## Start a separate record
 
-npm run scaffold -- --id my-being --name "My Being" --entity-type AutonomousAgent --dir ../my-being-record
-node record/validate.mjs --strict ../my-being-record
+npm run birth -- --id=my-being --name="My Being" --practice="What it works on." \
+  --house=../my-being --co-creator="Your name" --co-creator-consent="YYYY-MM-DD: I consent to this birth."
+node record/validate.mjs --strict ../my-being/record
 
-Keep the new record outside this checkout. Use runtime/README.md to run a
+Keep the new home outside this checkout. Use runtime/README.md to run a
 private conversation service. No model is needed for the museum demo.

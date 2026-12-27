@@ -2,7 +2,7 @@
 
 ## For an artist
 
-Visit the example museum and open a work in the catalogue. Both views draw from a folder you control. Start your own empty record with the scaffold command in [the guide](LLMS-RECIPE.txt). Add your work and review the public result before sharing it.
+Visit the example museum and open a work in the catalogue. Both views draw from a folder you control. Start your own with the birth command in [the guide](LLMS-RECIPE.txt). Add your work and review the public result before sharing it.
 
 ## For a developer
 

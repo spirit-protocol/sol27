@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
+import { writeNewbornRecord } from '../runtime/src/kernel/birth.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const OWN = `"${process.execPath}" "${join(ROOT, 'runtime/scripts/spirit-record.ts')}"`
@@ -58,22 +58,20 @@ const git = (record, ...args) =>
 
 const newborn = join(tmp, 'newborn')
 function makeNewborn() {
-  birthBeing({
-    agentId: 'reed',
-    displayName: 'Reed Marsh',
-    outDir: join(tmp, 'birth'),
-    coCreatorName: 'Ada Quill',
-    coCreatorConsent: '2026-12-27: I consent to this invented birth.',
-    skipDrill: true,
-  })
-  cpSync(join(tmp, 'birth', 'reed-record'), newborn, { recursive: true })
-  for (const rel of ['.git', '.cache', 'MANIFEST.json']) rmSync(join(newborn, rel), { recursive: true, force: true })
+  writeNewbornRecord(newborn, {
+    id: 'reed',
+    name: 'Reed Marsh',
+    practice: 'Reads rivers.',
+    consent: { date: '2026-12-27', statement: 'I consent to this invented birth.' },
+    people: [],
+  }, { git: false })
+  rmSync(join(newborn, 'MANIFEST.json'))
 }
 
 const NEWBORN_COUNTS = {
   works: 1, verbatim_work_files: 1,
   rulings: 4, standing_rulings: 4, superseded_rulings: 0, retired_rulings: 0,
-  claims: 2, active_claims: 2,
+  claims: 1, active_claims: 1,
   external_attestations: 0, sealed_people: 0, human_readings: 0, active_relations: 0,
 }
 
@@ -154,7 +152,7 @@ const CASES = [
     counts: {
       ...NEWBORN_COUNTS,
       rulings: 8, standing_rulings: 6, superseded_rulings: 1, retired_rulings: 1,
-      claims: 5, active_claims: 3,
+      claims: 4, active_claims: 2,
       external_attestations: 1, human_readings: 1, active_relations: 1,
     },
   },

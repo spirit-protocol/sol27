@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { runDreamCli } from '../runtime/scripts/dream.ts'
 import { attachBrainWork, createBrainServer, stopBrainServer } from '../runtime/src/brain-service.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
@@ -27,6 +26,7 @@ import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { appendTranscriptTurn, commitRoomMemory, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+import { born, homeDirs } from './helpers/being.mjs'
 
 // No test in this file may reach a real model provider.
 stayOffline()
@@ -62,16 +62,8 @@ let template = null
 function templateBeing() {
   if (template) return template
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-dream-template-'))
-  const res = birthBeing({
-    agentId: 'dreamer',
-    displayName: 'Dreaming Test Being',
-    outDir: out,
-    coCreatorName: 'Test Keeper',
-    coCreatorConsent: '2026-12-19: Consenting to a dreaming test being.',
-    collaborators: [{ id: ROOM, displayName: 'Guest Person', role: 'steward' }],
-  })
-  assert.equal(res.ok, true)
-  closeSharedDb(path.join(out, 'dreamer-record'))
+  born(out, 'dreamer', 'Dreaming Test Being', 'Guest Person')
+  closeSharedDb(path.join(out, 'dreamer', 'record'))
   template = out
   return out
 }
@@ -82,9 +74,7 @@ test.after(() => {
 function freshBeing(t) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-dream-'))
   fs.cpSync(templateBeing(), out, { recursive: true })
-  const recordDir = path.join(out, 'dreamer-record')
-  const sealedDir = path.join(out, 'dreamer-sealed')
-  const keysDir = path.join(out, 'dreamer-keys')
+  const { recordDir, sealedDir, keysDir } = homeDirs(path.join(out, 'dreamer'))
   t.after(async () => {
     await drainGitQueues(recordDir)
     closeSharedDb(recordDir)

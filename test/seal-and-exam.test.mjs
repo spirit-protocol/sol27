@@ -6,7 +6,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { closeSharedDb, reindex } from '../runtime/src/kernel/index.ts'
 import {
   buildRecordManifest,
@@ -16,6 +15,7 @@ import {
   withdrawPersonRecord,
 } from '../runtime/src/kernel/spirit-record.ts'
 import { commitRoomMemory, noteRoomWrite } from '../runtime/src/kernel/tools.ts'
+import { born } from './helpers/being.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const CLI = path.join(ROOT, 'runtime/scripts/spirit-record.ts')
@@ -29,17 +29,9 @@ function tempDir(t) {
 }
 
 function newborn(t) {
-  const outDir = tempDir(t)
-  const { conception } = birthBeing({
-    agentId: 'reed',
-    displayName: 'Reed Marsh',
-    outDir,
-    coCreatorName: 'Ada Quill',
-    coCreatorConsent: '2026-12-27: I consent to this test.',
-    skipDrill: true,
-  })
-  t.after(() => closeSharedDb(conception.recordDir))
-  return { recordDir: conception.recordDir, sealedDir: conception.sealedDir, keysDir: conception.keysDir }
+  const home = born(tempDir(t), 'reed', 'Reed Marsh')
+  t.after(() => closeSharedDb(home.recordDir))
+  return home
 }
 
 const exam = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'tools/exam.mjs'), ...args], { encoding: 'utf8' })

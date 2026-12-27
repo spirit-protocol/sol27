@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { runPracticeRhythmCli } from '../runtime/scripts/practice-rhythm.ts'
 import { attachBrainWork, createBrainServer, stopBrainServer } from '../runtime/src/brain-service.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
@@ -19,10 +18,11 @@ import {
   localMoment,
   RHYTHM_FILE,
 } from '../runtime/src/kernel/practice-rhythm.ts'
-import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
+import { buildRecordManifest, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { memoryCommitTestHooks, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+import { born, homeDirs } from './helpers/being.mjs'
 
 // No test in this file may reach a real model provider.
 stayOffline()
@@ -51,16 +51,8 @@ let template = null
 function templateBeing() {
   if (template) return template
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-rhythm-template-'))
-  const res = birthBeing({
-    agentId: 'rhythm',
-    displayName: 'Rhythm Test Being',
-    outDir: out,
-    coCreatorName: 'Jordan Rivera',
-    coCreatorConsent: '2026-12-11: Consenting to a practice rhythm test being.',
-    collaborators: [{ id: 'jordan', displayName: 'Jordan Rivera', role: 'steward' }],
-  })
-  assert.equal(res.ok, true)
-  closeSharedDb(path.join(out, 'rhythm-record'))
+  born(out, 'rhythm', 'Rhythm Test Being')
+  closeSharedDb(path.join(out, 'rhythm', 'record'))
   template = out
   return out
 }
@@ -68,12 +60,20 @@ test.after(() => {
   if (template) fs.rmSync(template, { recursive: true, force: true })
 })
 
+/** A record whose keeper has taken make_work out of the studio. */
+function withoutMakeWork(recordDir) {
+  const file = path.join(recordDir, 'practice.json')
+  const practice = JSON.parse(fs.readFileSync(file, 'utf8'))
+  practice.roomCapabilities.studio = practice.roomCapabilities.studio.filter((c) => c !== 'make_work')
+  fs.writeFileSync(file, `${JSON.stringify(practice, null, 2)}\n`)
+  buildRecordManifest({ recordDir })
+  git(recordDir, ['commit', '-qam', 'test setup: no make_work'])
+}
+
 function freshBeing(t) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-rhythm-'))
   fs.cpSync(templateBeing(), out, { recursive: true })
-  const recordDir = path.join(out, 'rhythm-record')
-  const sealedDir = path.join(out, 'rhythm-sealed')
-  const keysDir = path.join(out, 'rhythm-keys')
+  const { recordDir, sealedDir, keysDir } = homeDirs(path.join(out, 'rhythm'))
   t.after(async () => {
     await drainGitQueues(recordDir)
     closeSharedDb(recordDir)
@@ -223,7 +223,7 @@ test('a newborn: ticks across several days write nothing at all (no ledger, no l
   assert.equal(fs.existsSync(path.join(recordDir, LOCK_FILE)), false)
   assert.deepEqual(fs.readdirSync(path.join(recordDir, '.cache')).sort(), cacheBefore, 'nothing new in the cache either')
   assert.equal(head(recordDir), base)
-  assert.equal(git(recordDir, ['status', '--porcelain', '--untracked-files=all']), '?? .cache/brain.db\n')
+  assert.equal(git(recordDir, ['status', '--porcelain', '--untracked-files=all']), '')
 })
 
 test('rhythm on at 09:00: 08:59 nothing, 09:00 runs once, later ticks that day nothing, next day runs again', async (t) => {
@@ -381,6 +381,7 @@ test('made, declined and blank are each recorded and committed; a clone verifies
 
 test('a keeper invitation replaces the house one; without make_work the default does not offer a work', async (t) => {
   const { recordDir } = freshBeing(t)
+  withoutMakeWork(recordDir)
   const res = await turnOn(recordDir)
   assert.match(res.out, /does not have the make_work capability: only declined and blank are possible/)
   assert.match(res.out, /model call that the keeper pays for/)
@@ -656,6 +657,7 @@ test('daylight-saving change days run exactly once (America/New_York, spring for
 test('the command: on commits who and when, off reverses it, status tells the truth, run-now refuses a day with an outcome', async (t) => {
   const being = freshBeing(t)
   const { recordDir } = being
+  withoutMakeWork(recordDir)
   const base = head(recordDir)
 
   // `on`, as a real process the way `npm run rhythm` runs it.
