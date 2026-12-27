@@ -423,20 +423,8 @@ export function isStudioRoomForAgent(room: string, agent?: AgentManifest): boole
  */
 export function resolveRoomSpecForAgent(room: string, agent: AgentManifest): DynamicRoomSpec {
   if (room === 'studio') {
-    const names = (agent.personRooms ?? [])
-      .map((p) => p.displayName?.trim())
-      .filter((n): n is string => Boolean(n))
-    let exclusionNote: string
-    if (names.length === 0) {
-      exclusionNote = 'No collaborator 1:1 transcripts are loaded here.'
-    } else if (names.length === 1) {
-      exclusionNote = `${names[0]}'s 1:1 transcripts are not loaded here.`
-    } else if (names.length === 2) {
-      exclusionNote = `Neither ${names[0]}'s nor ${names[1]}'s 1:1 transcripts are loaded here.`
-    } else {
-      const lead = names.slice(0, -1).map((n) => `${n}'s`).join(', ')
-      exclusionNote = `None of ${lead}, or ${names[names.length - 1]}'s 1:1 transcripts are loaded here.`
-    }
+    const names = (agent.personRooms ?? []).map((p) => p.displayName?.trim()).filter(Boolean)
+    const elsewhere = names.length === 0 ? '' : ` What was said in the private room of ${names.join(' or ')} is not loaded here.`
     return {
       ...ROOMS.studio,
       id: 'studio',
@@ -445,7 +433,7 @@ export function resolveRoomSpecForAgent(room: string, agent: AgentManifest): Dyn
       personId: null,
       personName: null,
       ifsAllowed: true,
-      whereAgentIs: `You are alone in ${agent.displayName}'s quiet studio worktable. ${exclusionNote}`,
+      whereAgentIs: `You are in your studio, your own private room for thinking and making. Nobody outside it can hear.${elsewhere}`,
     }
   }
 
@@ -454,7 +442,7 @@ export function resolveRoomSpecForAgent(room: string, agent: AgentManifest): Dyn
       ...ROOMS.stranger,
       id: 'stranger',
       ifsAllowed: true,
-      whereAgentIs: `You are speaking in an unsigned public conversation with someone you have not met before. Only ${agent.displayName}'s public works, public facts, and public rulings are available here. Nothing from private 1:1 rooms may cross here, and nothing said in an unsigned conversation is saved to memory or carried into any other conversation.`,
+      whereAgentIs: `You are at your public door, speaking in an unsigned public conversation with someone you have not met before. Only ${agent.displayName}'s public works, public facts, and public rulings are available here. Nothing from private 1:1 rooms may cross here, and nothing said in an unsigned conversation is saved to memory or carried into any other conversation.`,
     }
   }
 
@@ -469,13 +457,8 @@ export function resolveRoomSpecForAgent(room: string, agent: AgentManifest): Dyn
 
   const person = (agent.personRooms ?? []).find((p) => p.id === room)
   if (person && isSafeSlug(person.id)) {
-    const others = (agent.personRooms ?? []).filter((p) => p.id !== person.id)
-    const othersNote =
-      others.length === 0
-        ? 'No other collaborator 1:1 room notes cross here.'
-        : others.length === 1
-          ? `${others[0].displayName} is not in this room; their 1:1 room notes never cross here.`
-          : `${others.map((o) => o.displayName).join(', ')} are not in this room; their 1:1 room notes never cross here.`
+    const others = (agent.personRooms ?? []).filter((p) => p.id !== person.id).map((p) => p.displayName)
+    const elsewhere = others.length === 0 ? '' : ` ${others.join(' and ')} ${others.length === 1 ? 'is' : 'are'} not here, and nothing from their private room${others.length === 1 ? '' : 's'} is.`
     return {
       id: person.id,
       label: person.displayName,
@@ -486,7 +469,7 @@ export function resolveRoomSpecForAgent(room: string, agent: AgentManifest): Dyn
       visibility: 'private',
       keep: 'full',
       ifsAllowed: true,
-      whereAgentIs: `You are in ${agent.displayName}'s private studio, speaking one-to-one with ${person.displayName} (${person.role}). Speak directly in the second person. ${othersNote}`,
+      whereAgentIs: `You are in your private room with ${person.displayName}, your ${person.role}. Nobody else can hear, and what stays between you can be said here.${elsewhere}`,
     }
   }
 

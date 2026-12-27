@@ -210,22 +210,24 @@ export function composeContext(opts: {
 
   const shelves = isPublic ? publicShelves(recordDir) : ownShelves(recordDir, scope, unreadable)
 
-  // 1. Page goes first, then the agent's own notes on its voice and its refusals.
+  // 1. Where it is and who is there, in one sentence and before anything else: a model that has to
+  // work it out from further down can take a private room for a public one.
+  selfBlocks.push({ name: 'where', text: roomSpec.whereAgentIs })
+
+  // 2. Its page, then its own notes on its voice and its refusals.
   if (shelves.page) selfBlocks.push({ name: 'page', text: shelves.page })
   const notes = shelves.notes.filter(Boolean)
   if (notes.length > 0) selfBlocks.push({ name: 'self-notes', text: notes.join('\n\n') })
 
-  // 2. Identity & room fence
-  const venue = loadVenueConfig(recordDir, agent.activeVenue)
-  const whereLines = [
-    `## IDENTITY & ROOM`,
+  // 2b. Identity; in a public room also the venue, which says how to speak with its visitors.
+  const venue = isPublic ? dropPrivateLinesForPublic(loadVenueConfig(recordDir, agent.activeVenue).body, recordDir) : ''
+  const identity = [
+    `## IDENTITY`,
     `Agent: ${agent.displayName} (${agent.agentId})`,
     agent.practiceSummary ? `Practice: ${agent.practiceSummary}` : '',
-    `Room: ${roomSpec.label} (${opts.room} · ${scope.visibility})`,
-    roomSpec.whereAgentIs,
-    venue.body ? `\n### ACTIVE VENUE (${venue.id})\n${isPublic ? dropPrivateLinesForPublic(venue.body, recordDir) : venue.body}` : '',
+    venue ? `\n### VENUE\n${venue}` : '',
   ].filter(Boolean)
-  selfBlocks.push({ name: 'room-context', text: whereLines.join('\n') })
+  selfBlocks.push({ name: 'identity', text: identity.join('\n') })
   if (isPublic) selfBlocks.push({ name: 'visitor-limits', text: VISITOR_LIMITS })
 
   // 3. Standing rulings

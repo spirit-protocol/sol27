@@ -142,3 +142,13 @@ test('a being can think with a GPT model', async (t) => {
   assert.equal((await ask()).text, 'Good morning.')
   assert.deepEqual(asked.map((e) => [e.model, e.status, e.request.system]), [['gpt-6.3-astra', 200, 's']])
 })
+
+test('the first sentence says where it is and who is there, and nothing in a private room reads like the public door', (t) => {
+  const recordDir = being(t, 'whereami')
+  fs.writeFileSync(path.join(recordDir, 'venues/public.md'), 'Speak directly with visitors about the work.\n')
+  const people = loadAgentManifest(recordDir).personRooms
+  assert.match(wake(recordDir, people[0].id), new RegExp(`^You are in your private room with ${people[0].displayName}, your owner\\. Nobody else can hear`))
+  assert.match(wake(recordDir), /^You are in your studio, your own private room/)
+  assert.match(wake(recordDir, 'stranger'), /^You are at your public door[\s\S]*Speak directly with visitors/)
+  for (const room of ['studio', people[0].id]) assert.doesNotMatch(wake(recordDir, room), /visitor|VENUE|public room/i)
+})
