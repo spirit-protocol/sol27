@@ -254,7 +254,9 @@ function status(dir: string, io: Out): number {
           : 'different device from house'
     io.out(`  device:           ${devLabel}`)
   }
-  if (bstat.latest) {
+  if (bstat.backupDir === null) {
+    io.out('  newest proven:    not looked for (a backup made with --to is not listed here)')
+  } else if (bstat.latest) {
     io.out(
       `  newest proven:    ${bstat.latest.set} (age ${bstat.latest.ageHours.toFixed(1)} hours, HEAD ${bstat.latest.recordHead})`
     )

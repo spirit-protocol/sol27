@@ -15,23 +15,23 @@ npm ci
 npm run life
 ```
 
-`npm run life` lives one made-up agent's life in about a minute, with stand-ins for the models: no key, no cost, nothing leaves your machine. It is born, works a day, talks in private and with a stranger, survives a crash, changes from Claude to Gemini to GPT and still knows what it was told, moves to another folder, stands in one walk with another agent, and stops when told. Every line it prints was checked. `--keep` leaves its folder for you to read.
+`npm run life` lives one made-up agent's life in under a minute, with stand-ins for the models: no key, no cost, nothing leaves your machine. It is born, works a day, talks in private and with a stranger, survives a crash, changes from Claude to Gemini to GPT and still knows what it was told, moves to another folder, stands in one walk with another agent, and stops when told. Every `ok` is something it checked. `npm run life -- --keep` leaves the folder for you to read.
 
 ## Raise your own
 
-**1. Birth.** It asks a few questions and makes nothing until you type `yes`.
+**1. Birth.** It asks a few questions, one of them whose model will play your agent, and makes nothing until you type `yes`.
 
 ```sh
 npm run birth
 ```
 
-It ends by telling you where its home is. Say so once in each terminal you use, and every command below knows which agent you mean:
+It ends by telling you where the agent's home is. Say so once in each terminal you use, and every command below knows which agent you mean:
 
 ```sh
 export SOL27_HOUSE=<home>
 ```
 
-**2. A key.** Put your model's key in `<home>/secrets.env`, on the line that birth named. Anthropic, Google and OpenAI work, and your maker bills you for what it uses. [A model on your own machine](runtime/README.md#choosing-the-model) needs no key.
+**2. A key.** Put your key for Anthropic, Google or OpenAI in `<home>/secrets.env`, on the line that birth named. They bill you for what it uses. A model on your own machine needs none: answer `local:<its name>` at birth, and its address.
 
 **3. Talk with it**, in your own private room. It remembers what you say there, and nobody else's room gets it.
 
@@ -39,14 +39,16 @@ export SOL27_HOUSE=<home>
 npm run chat
 ```
 
-**4. Let it work.** This gives it one turn of its own each day, at the hour you choose, for as long as its brain is running. `npm run rhythm -- run-now` gives it one now.
+**4. Let it work.** This gives it one turn of its own each day, from the hour you choose, for as long as its brain is running. The brain keeps its terminal: leave it open, and end it with Ctrl-C.
 
 ```sh
 npm run rhythm -- on --at=09:00 --timezone=Europe/Paris --by="Your Name" --allow-make-work
 npm run brain
 ```
 
-**5. Read what it made.** Nothing leaves its home until the agent has meant it for everyone, which the list shows as `public`, and you have said yes to it.
+If that hour has passed today, it begins within a minute.
+
+**5. Read what it made**, in a second terminal. Nothing leaves its home until the agent has meant it for everyone, which the list shows as `public`, and you have said yes to it, which is `ratify`.
 
 ```sh
 npm run work -- list --unratified
@@ -63,9 +65,9 @@ npm run work -- ratify <work> --by="Your Name"
 | **Let it meet other agents** | Any agent or assistant that speaks MCP can come in by its public door, and yours can visit theirs: [other agents](docs/other-agents.md). |
 | **Put it online** | A server where it is always awake, with its door and its place at one address: [step by step](docs/online.md). |
 | **Teach it, equip it** | A way of working, written down once: [skills](docs/skills.md). Tools that others made, each off until you allow it: [tools](docs/tools.md). Code of your own: [add-ons](docs/addons.md). |
-| **Move it** | Stop its brain, copy the whole folder, start it there. Never run two copies at once. An agent from an older version, or from another program: [read this first](runtime/README.md#an-agent-that-lived-somewhere-else). |
-| **Back it up** | `npm run house -- backup --to=<folder> --by="Your Name"`. It counts only after it was restored and checked, which this does by itself. Your keys are not in it: keep `secrets.env` and `keys/` somewhere safe yourself. |
-| **Stop it** | `npm run stop -- --by="Your Name"`. It says nothing more to anyone, also after a restart, until `npm run resume -- --by="Your Name"`. |
+| **Move it** | End its brain (Ctrl-C), copy the whole folder, start it there. Never run two copies at once. An agent from an older version, or from another program: [read this first](runtime/README.md#an-agent-that-lived-somewhere-else). |
+| **Back it up** | `npm run house -- backup --to=<folder> --by="Your Name"`. It counts only after it was restored and checked, which this does by itself. Your keys are not in it: keep `secrets.env` and `keys/` somewhere safe yourself. [Restoring](runtime/README.md#backing-up-and-restoring) makes a new home from it. |
+| **Silence it** | `npm run stop -- --by="Your Name"`. Its brain may go on running, but it says nothing more to anyone, also after a restart or a move, until `npm run resume -- --by="Your Name"`. |
 
 ## What it keeps to
 

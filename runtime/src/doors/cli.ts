@@ -55,48 +55,40 @@ async function main() {
   console.log(`You are with ${agent.displayName}, ${personName ? `in its private room with ${personName}` : `in: ${label}`}${trial ? '. This is a trial: nothing is kept' : ''}.`)
   console.log('Type a message and press Enter. Type /exit to leave.\n')
 
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-  let turn: Promise<unknown> = Promise.resolve()
-  // The last turn may still be using a tool.
-  rl.on('close', () => void turn.catch(() => {}).then(() => mcp?.close()))
   // A private room remembers its own talk; a public room or a trial writes nothing, so it is kept here.
   const remembers = !trial && scopeForAgentRoom(room, agent).visibility === 'private'
   const history: ChatTurnInput[] = []
 
-  // The input can end (Ctrl-D, or a pipe) while an answer is on its way.
+  // Lines that come while an answer is on its way (pasted, or from a pipe) wait their turn; none is dropped.
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
   let ended = false
   rl.on('close', () => (ended = true))
-  const promptNext = () => {
-    if (ended) return
-    rl.question('> ', async (line) => {
-      const text = line.trim()
-      if (!text) return promptNext()
-      if (text === '/exit' || text === '/quit') {
-        rl.close()
-        return
-      }
-      history.push({ role: 'user', text })
-      try {
-        const answer = runTurn({
-          room,
-          history: remembers ? undefined : history.slice(-16),
-          userMessage: text,
-          modelId,
-          trial,
-          recordDir,
-        })
-        turn = answer
-        const res = await answer
-        history.push({ role: 'assistant', text: res.reply })
-        console.log(`\n${res.reply}\n`)
-      } catch (err) {
-        if (err instanceof HouseStopped) console.log(`\n${err.message}\n`)
-        else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}${err instanceof Error && err.message.endsWith(' is not set.') ? toMend : ''}\n`)
-      }
-      promptNext()
-    })
+  const lines = rl[Symbol.asyncIterator]()
+  for (;;) {
+    if (!ended) rl.prompt()
+    const next = await lines.next()
+    const text = next.done ? '/exit' : next.value.trim()
+    if (text === '/exit' || text === '/quit') break
+    if (!text) continue
+    history.push({ role: 'user', text })
+    try {
+      const res = await runTurn({
+        room,
+        history: remembers ? undefined : history.slice(-16),
+        userMessage: text,
+        modelId,
+        trial,
+        recordDir,
+      })
+      history.push({ role: 'assistant', text: res.reply })
+      console.log(`\n${res.reply}\n`)
+    } catch (err) {
+      if (err instanceof HouseStopped) console.log(`\n${err.message}\n`)
+      else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}${err instanceof Error && err.message.endsWith(' is not set.') ? toMend : ''}\n`)
+    }
   }
-  promptNext()
+  rl.close()
+  await mcp?.close()
 }
 
 if (isMainModule(import.meta)) {

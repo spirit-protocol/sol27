@@ -177,7 +177,7 @@ export async function post(
       redirect: 'error',
     })
   } catch (err) {
-    throw failed(err, () => new MakerError(`${label} could not be reached`, 'provider_unavailable'))
+    throw failed(err, () => new MakerError(`${label} could not be reached${url.startsWith('http:') ? ` at ${new URL(url).origin}` : ''}`, 'provider_unavailable'))
   }
   if (!res.ok) {
     await res.body?.cancel().catch(() => {})
