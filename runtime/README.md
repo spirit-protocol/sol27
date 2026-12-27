@@ -42,10 +42,10 @@ npm run brain
 
 - While `publicDoorsEnabled: false` (`lifecycle.stage: "gestation"`), all public doors (`/api/public/*`, `/.well-known/spirit-mind.json`, `/api/spirit-index/passport.json`) return `403 sheltered_gestation`.
 - Private steward access works during gestation via `POST /api/owner/chat` with `Authorization: Bearer <SOL27_ROOM_KEY_<ROOM>>` (or `SOL27_ADMIN_TOKEN`).
-- Supported model providers: Anthropic (`ANTHROPIC_API_KEY`), Google Gemini (`GOOGLE_AI_API_KEY`, sent via `x-goog-api-key` header), OpenAI (`OPENAI_API_KEY`, `gpt-*`), or any local OpenAI-compatible server (`SOL27_LOCAL_URL` + optional `SOL27_LOCAL_MODEL` / `SOL27_LOCAL_API_KEY`).
-- **Which model a being uses is written in its record**, in `agent.json`: `defaultModel` (private rooms), `chamberModel` and `publicChatModel`. A newborn names two Anthropic models there, so it needs `ANTHROPIC_API_KEY` until those three lines are changed. A name beginning `claude-` needs the Anthropic key, `gemini-` the Google key, and `local`, `qwen`, `llama` or `mistral` needs no key, only the local server's address. [Choosing the model](#choosing-the-model) shows the change.
+- Makers of models it can call: Anthropic (`ANTHROPIC_API_KEY`), Google (`GOOGLE_AI_API_KEY`), OpenAI (`OPENAI_API_KEY`), or a server on your own machine that speaks chat completions (`SOL27_LOCAL_URL`, optional `SOL27_LOCAL_MODEL` and `SOL27_LOCAL_API_KEY`). Every one of them gets all the being's tools. A maker is one file in `src/kernel/makers/`; adding one is that file and a line in its `index.ts`.
+- **Which model plays where is written in its record**, in `models.json`, and one command changes it: `npm run models`. A newborn begins on two Anthropic models, so it needs `ANTHROPIC_API_KEY` until you choose others. See [choosing the model](#choosing-the-model).
 - **Public chat spend & rate protection:** `POST /api/public/chat` enforces both a bounded per-IP / global rolling rate limiter (`SOL27_PUBLIC_RATE_LIMIT=20`, `SOL27_PUBLIC_GLOBAL_RATE_LIMIT=120` per 10 min) and a persisted UTC daily public call/token budget (`SOL27_PUBLIC_DAILY_MAX_CALLS=200`, `SOL27_PUBLIC_DAILY_MAX_TOKENS=200000`, stored in `.cache/public-daily-budget.json`, returning `429 daily_public_budget_exceeded`).
-  - **Budget limits to note:** one daily call slot is reserved atomically before each public turn (and counts failed turns too), and a single turn can execute up to 5 tool rounds with provider failover (up to 10 paid model requests per turn). There is no cross-process lock if two separate brain processes point at the same record directory. A corrupt, unreadable, or future-dated counter file fails closed (`429 daily_public_budget_exceeded`).
+  - **Budget limits to note:** one daily call slot is reserved atomically before each public turn (and counts failed turns too), and a single turn can make up to 12 model calls, plus one for each spare that has to take over. There is no cross-process lock if two separate brain processes point at the same record directory. A corrupt, unreadable, or future-dated counter file fails closed (`429 daily_public_budget_exceeded`).
 - **Reverse-proxy note:** The built-in IP limiter reads `req.socket.remoteAddress` directly (ignoring untrusted `X-Forwarded-For` headers). Behind a reverse proxy, all visitors appear as the proxy's address and share one per-IP bucket; enforce per-visitor rate limiting at your reverse proxy and keep the daily call/token caps tuned to your budget.
 
 #### Stopping
@@ -105,16 +105,16 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 - The doors answer `200` with `"silent": true` (`false` for an answered turn); the private door's `persisted` says whether the turn was written. Public rooms write nothing, as for any turn, and still mark the turn silent.
 - A turn whose provider threw is not a silent turn: it fails as before (the doors answer as they did), and it is never written as a silence.
 
-**When the house fails mid-turn.** If the model call fails in a private room (provider down with no fallback, a timeout, a stop that cuts the turn, a privacy or egress refusal), the person's words are still kept: their line is written to the transcript with `"houseFault": "<class>"` and there is **no line for the agent**, no silence row and no `silent` field, so it reads as a line left unanswered because the house failed, never as the agent's silence. The class is a fixed word, never error text: the provider reason (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`), `stopped` for a turn cut by a stop, or `turn_error` for anything else. The line is committed with the turn and recalled like any other line of theirs. Public rooms and trials write nothing; a turn with no words from the person writes nothing. A turn cut by a stop never fails over. One limit: the line is written when the failed call returns. If the process exits while the model call is still running (a stop whose deadline passed with the provider still not answering, or a kill), nothing of that turn is written.
+**When the house fails mid-turn.** If the model call fails in a private room (provider down with no spare, a timeout, a stop that cuts the turn, a privacy or egress refusal), the person's words are still kept: their line is written to the transcript with `"houseFault": "<class>"` and there is **no line for the agent**, no silence row and no `silent` field, so it reads as a line left unanswered because the house failed, never as the agent's silence. The class is a fixed word, never error text: the provider reason (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`, `refused`, `cut_short`), `stopped` for a turn cut by a stop, or `turn_error` for anything else. The line is committed with the turn and recalled like any other line of theirs. Public rooms and trials write nothing; a turn with no words from the person writes nothing. A turn cut by a stop never fails over. One limit: the line is written when the failed call returns. If the process exits while the model call is still running (a stop whose deadline passed with the provider still not answering, or a kill), nothing of that turn is written.
 
 ### Which Model Played a Turn
 
-- **The agent is told.** Every turn's context ends with the house's own line, `House: this turn is played by model <id>.` When the turn's model fails and the house hands the turn to its fallback, the fallback's context also says `House: model <fallback> took over this turn from model <asked> (<reason>).` In a public room a model name that matches one of the record's privacy markers is not named (`a model this room does not name`), so the public context, and the restore drill's marker scan of it, never carries a marker.
-- **A swap is a fact of the turn**: `swap: { asked, spoke, reason }`, where `reason` is a fixed class (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`). The provider's error text is never kept, returned, logged, or put in the agent's context: a failed provider call is reported by provider and status code only (`Anthropic API error (503)`).
+- **The agent is told.** Every turn's context ends with the house's own line, `House: this turn is played by model <id>.` When the turn's model fails and one of the being's own spares takes over, the spare's context also says `House: model <spare> took over this turn from model <asked> (<reason>).` In a public room a model name that matches one of the record's privacy markers is not named (`a model this room does not name`), so the public context, and the restore drill's marker scan of it, never carries a marker.
+- **A swap is a fact of the turn**: `swap: { asked, spoke, reason }`, where `reason` is a fixed class (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`, `refused`, `cut_short`). The provider's error text is never kept, returned, logged, or put in the agent's context: a failed provider call is reported by provider and status code only (`Anthropic API error (503)`).
 - In a private room the swap is on the agent's transcript row (next to `modelId`, which is always the model that spoke) and in a `model_swap` line in `receipts/<day>.jsonl`, both committed with the turn. Public rooms write nothing. Every room reports a swap as one stderr line: `[sol27] model swap in room "<room>": asked <asked>, spoke <spoke> (<reason>)`.
 - The chat doors return `swap` (`null` when the turn's own model spoke). The public door does not name a model the record's privacy markers match: its `modelId` is then `null`, and its `swap` carries `reason` alone unless both models may be named.
 - In a private room the agent can find out which model spoke a past turn with `recall`: a hit on one of its own transcript lines has the subtitle `model <id>`, or `model <spoke>, took over from <asked> (<reason>)`.
-- Privacy and egress refusals never fail over, and neither does a turn cut by a stop (no fallback call, no failure counted against the provider).
+- Privacy and egress refusals never fail over, and neither does a turn cut by a stop (no spare is called, no failure counted against the provider).
 
 ## Practice Rhythm
 
@@ -165,7 +165,7 @@ Each ledger line holds the local date, the attempt number, the trigger (`clock` 
 
 **Commits.** The switch, and each run's ledger line together with whatever the turn wrote, are committed through the per-turn memory commit (one commit per run, message `memory(<room>): practice rhythm`), with a manifest that keeps a clone verifying at every commit.
 
-**Cost.** Each run is a model call the keeper pays for: up to five tool rounds, a fallback provider if the first fails, and up to two retries on a day the house fails.
+**Cost.** Each run is a model call the keeper pays for: up to 12 model calls in the turn, a spare if the first model fails, and up to two retries on a day the house fails.
 
 **Known limits.**
 
@@ -237,7 +237,7 @@ An answer that is not the JSON asked for is a house fault for that room: nothing
 
 **One run at a time.** A run takes `.cache/dreaming.lock` (as the rhythm does with its own lock); a second process does not dream the record while the first holds it. A brain's stop halts new runs, waits for one in flight within the grace period, then cuts it; a room cut before its answer writes nothing and is dreamed at the next start.
 
-**Cost.** One model call per private room with new notes per night, paid by the keeper, with the room's own model. None for a room with no new notes. No fallback provider, and no retry the same night after a provider error or a bad answer. A night cut before its answer may be called once more that day, and never a third time.
+**Cost.** One model call per private room with new notes per night, paid by the keeper, with the room's own model, or the one `npm run models` gives to `dreaming`. None for a room with no new notes. The being's spares take over a failed call as in any turn; there is no retry the same night after a provider error or a bad answer. A night cut before its answer may be called once more that day, and never a third time.
 
 **Limits.**
 
@@ -260,7 +260,7 @@ Health reports; it never gates. Nothing in the house reads it to refuse work, an
 
 - `GET /healthz`: always `200 {"ok":true,"service":"sol27-open-runtime"}`, also while stopping. Unchanged.
 - `GET /health` without the admin bearer (or with a wrong one): `200 {"ok":true,"service":…,"uptimeSec":…}`, or `503` with `"stopping": true` while stopping. Unchanged, field for field, also for a sheltered being. A wrong token gets this answer, not an error.
-- `GET /health` with `Authorization: Bearer <SOL27_ADMIN_TOKEN>`: the same answer plus a `record` object, in counts, times, fixed words and true/false only. Never a room id, a name, a path, a work id or title, a note or transcript line, or error text.
+- `GET /health` with `Authorization: Bearer <SOL27_ADMIN_TOKEN>`: the same answer plus a `models` object (each place's model and whether it can be called, and the spares; a person's room appears as a fingerprint, not by name) and a `record` object, in counts, times, fixed words and true/false only. Never a room id, a name, a path, a work id or title, a note or transcript line, or error text.
 
 ```json
 "record": {
@@ -381,7 +381,7 @@ npm run house -- status --house=/srv/agent
   printf 'SOL27_ADMIN_TOKEN=%s\n' "$(openssl rand -hex 24)" >> /srv/agent/secrets.env
   ```
 
-- The key of each model provider the record names (see [choosing the model](#choosing-the-model)): a line such as `ANTHROPIC_API_KEY=...`, added with an editor.
+- The key of each maker whose models the being uses (see [choosing the model](#choosing-the-model)): a line such as `ANTHROPIC_API_KEY=...`, added with an editor.
 - Optionally a key for each private room, at least 8 characters, to hand to that room's person instead of the admin token. `status` prints the exact names, such as `SOL27_ROOM_KEY_STUDIO`; a co-creator's room is named after them. With the admin token in place, `status` no longer lists the room keys as missing.
 
 Run `status` again until it says `needed secrets: all present` and no longer says `missing for install and check`.
@@ -434,24 +434,42 @@ The restored house has the being's memory (its record and its sealed folder) and
 
 #### Choosing the model
 
-The record says which models the being uses, and the house must hold the key for each provider named there; `install` refuses until it does. To change them, open `agent.json` in the record with an editor and set `defaultModel`, `chamberModel` and `publicChatModel`. Then commit the change and seal it into the record's manifest, or the record's own check will report `agent.json` as changed:
-
 ```bash
-git -C /srv/agent/record add agent.json
-git -C /srv/agent/record commit -m "keeper: change the models"
-npm run spirit-record -- manifest --house=/srv/agent --commit
-npm run spirit-record -- verify --house=/srv/agent
+npm run models -- --house=/srv/agent                                  # every place, its model, why, and the spares
+npm run models -- --set studio=<model> --house=/srv/agent             # show what would move; nothing is written
+npm run models -- --set studio=<model> --apply --house=/srv/agent     # do it
+npm run models -- --set everything=<model> --apply --house=/srv/agent # every place at once
+npm run models -- --spares "<model>,<model>@maker-down" --apply --house=/srv/agent
+npm run models -- --back --apply --house=/srv/agent                   # the table before the last change
 ```
 
-To run with no paid key, set all three to a local model's name (one that begins `local`, `qwen`, `llama` or `mistral`), for example:
+The table is `models.json` in the record. `--apply` writes it, adds a line to `switches/model-switches.jsonl`, commits both, and reads the result back from the disk and from the running being. No restart is needed: the next turn uses the new model, and a turn already begun ends on the one it began with. (A key added to `secrets.env` does need one.) Without the file, the three model lines in `agent.json` are the table.
 
 ```json
-  "defaultModel": "llama3.2",
-  "chamberModel": "llama3.2",
-  "publicChatModel": "llama3.2",
+{
+  "default": "<model>",
+  "places": { "studio": "<model>" },
+  "spares": ["<model>", { "model": "<model>", "when": "maker-down" }],
+  "namedAlone": ["studio"]
+}
 ```
 
-Commit and seal as above, then tell the house where the local server is: `npm run house -- set localModelUrl http://127.0.0.1:11434 --by="keeper" --house=/srv/agent`, and `set localModel <name>` if the server wants another name than the one in the record. A house with no reachable model still installs, starts and answers its health checks; it cannot hold a conversation.
+- **A place** is one of the being's rooms, or a job that is switched on (`dreaming`, for one). A place with no line uses the default; dreaming uses each room's own model. `--set studio=default` takes a line away.
+- **Spares** take over when a call fails, in your order, even in the middle of a turn; no tool runs twice. With none named, the turn fails and says so. `@maker-down` means only when the first model's maker is itself down (a 5xx answer, no connection, no answer in time), not for a missing key or a refusal. What one maker refuses is never passed to another.
+- **`namedAlone`** (written by hand) lists places that `default` and `everything` do not move.
+- A model that cannot do what a place needs, or whose maker's key is missing, is refused with the reason. `install` also refuses while a key is missing.
+- If the file is broken, the last good table stands and the admin `/health` says `ok: false` under `models`. With no good copy, no model is called.
+
+To run with no paid key, use a model on your own machine. Its id is `local:` and the name its server knows it by:
+
+```bash
+npm run house -- set localModelUrl http://127.0.0.1:11434 --by="keeper" --house=/srv/agent
+npm run models -- --set everything=local:<name> --apply --house=/srv/agent
+```
+
+A house with no reachable model still installs, starts and answers its health checks; it cannot hold a conversation.
+
+**Trying it with no key and no cost.** `runtime/stand-ins/` answers for the makers in their own formats, and lets nothing off the machine: `STAND_IN_MIND=<file> node --import ./runtime/stand-ins/preload.mjs runtime/src/brain-service.ts --house=<home>`, where the file says what "the model" answers (see `stand-ins/makers.mjs`).
 
 ### Installing a release
 
