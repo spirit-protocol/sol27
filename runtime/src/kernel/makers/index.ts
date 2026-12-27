@@ -13,7 +13,9 @@ export * from './maker.ts'
 
 /** A maker's model that is not in the list (newer than this program, or older): called by its name, with careful limits. */
 const byName = (family: RegExp) => (id: string): Model | null =>
-  family.test(id) ? { id, label: id, maxOutput: 16_000, seesImages: true, takesTools: true, price: null, notes: 'Not in the list' } : null
+  family.test(id)
+    ? { id, label: id, maxOutput: 16_000, seesImages: true, price: null, notes: 'Not in the list', ...(/image|banana/.test(id) ? { takesTools: false, draws: true } : { takesTools: true }) }
+    : null
 
 const list: Maker[] = [
   { ...anthropic, models: MODELS.anthropic, find: byName(/^claude-./) },

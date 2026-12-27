@@ -134,6 +134,7 @@ test('what cannot be shown is said in one sentence, and nothing of it is kept', 
   assert.ok(!JSON.stringify(asked).includes(PIXEL))
   assert.deepEqual(asked.at(-1).tools.map((tool) => tool.name), ['recall'])
   assert.deepEqual(kept('stranger'), [])
+  assert.deepEqual(asked.at(-1).tools.map((tool) => tool.name), ['recall'])
 })
 
 const part = (kind, words) => Buffer.concat([Buffer.from([0xff, kind, (words.length + 2) >> 8, (words.length + 2) & 255]), Buffer.from(words, 'latin1')])

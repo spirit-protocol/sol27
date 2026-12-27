@@ -32,6 +32,8 @@ export interface RoomTurn {
   words: string | null
   /** What came with the words, by name. */
   shown: Array<{ name: string; file: string }>
+  /** The pictures the agent made in this turn. */
+  made: Array<{ name: string; file: string }>
   speaker: string | null
   /** The agent's words, or null when it sent none. */
   answer: string | null
@@ -80,15 +82,15 @@ function groupTurns(rows: Row[]): RoomTurn[] {
     const turnId = typeof r.turnId === 'string' ? r.turnId : null
     let turn = turnId ? byId.get(turnId) : r.role === 'user' ? undefined : olderOpen
     if (!turn) {
-      turn = { turnId, at: when(r), words: null, shown: [], speaker: null, answer: null, silent: false, fault: null, modelId: null, swap: null }
+      turn = { turnId, at: when(r), words: null, shown: [], made: [], speaker: null, answer: null, silent: false, fault: null, modelId: null, swap: null }
       turns.push(turn)
       if (turnId) byId.set(turnId, turn)
     }
     if (!turnId) olderOpen = r.role === 'user' ? turn : null
     const text = typeof r.text === 'string' && r.text ? r.text : null
+    if (Array.isArray(r.shown)) turn[r.role === 'user' ? 'shown' : 'made'] = r.shown as RoomTurn['shown']
     if (r.role === 'user') {
       turn.words = text
-      if (Array.isArray(r.shown)) turn.shown = r.shown as RoomTurn['shown']
       turn.speaker = typeof r.speaker === 'string' ? r.speaker : null
     } else if (r.role === 'assistant') {
       turn.answer = text
@@ -129,6 +131,8 @@ type Said = RoomTurn & { fromHouse: boolean }
 /** Its name was given by whoever made the file, so it stands with the person's words, and not in the house's line. */
 const shownWith = (shown: RoomTurn['shown']): string =>
   shown.length > 0 ? `\n${shown.map((s) => `"${s.name}"`).join(', ')}\n[House: shown with this, and kept here as ${shown.map((s) => s.file).join(', ')}. look_at brings one back.]` : ''
+/** The names of these are its own words. */
+const madeThere = (made: RoomTurn['made']): string => `[House: made by you in that turn: ${made.map((s) => `"${s.name}" (${s.file})`).join(', ')}. look_at brings one back.]`
 
 function turnLines(turn: Said, max: number): ChatTurnInput[] {
   const cut = (text: string) => (text.length > max ? `${text.slice(0, max)} [House: cut here; the whole line is in the transcript.]` : text)
@@ -147,6 +151,7 @@ function turnLines(turn: Said, max: number): ChatTurnInput[] {
         : 'no answer to this is on record.'
     lines.push({ role: 'user', text: `[House: ${note}]` })
   }
+  if (turn.made.length > 0) lines.push({ role: 'user', text: madeThere(turn.made) })
   return lines
 }
 

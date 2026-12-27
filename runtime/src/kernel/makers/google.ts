@@ -151,4 +151,4 @@ async function ask(request: AskRequest): Promise<Answer> {
   }
 }
 
-export const google: Omit<Maker, 'models'> = { id: 'google', label: LABEL, key: 'GOOGLE_AI_API_KEY', ask }
+export const google: Omit<Maker, 'models'> = { id: 'google', label: LABEL, key: 'GOOGLE_AI_API_KEY', ask, draw: async (r) => (await import('./draw.ts')).drawWithGoogle(r) }

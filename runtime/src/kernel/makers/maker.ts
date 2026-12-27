@@ -12,6 +12,8 @@ export interface Model {
   maxOutput: number
   seesImages: boolean
   takesTools: boolean
+  /** It makes pictures (`draw`) and does not write (`ask`). */
+  draws?: true
   /** US dollars per million tokens, or null when it costs nothing per token, or the price is not known. */
   price: { in: number; out: number } | null
   /** How hard it is asked to think, in the maker's own word, where it has such a setting. */
@@ -32,6 +34,8 @@ export interface Maker {
   find?(id: string): Model | null
   /** One round: one request, one answer. Throws a `MakerError`, or the caller's own abort. */
   ask(request: AskRequest): Promise<Answer>
+  /** One picture, for a model that `draws` (`draw.ts`). Throws like `ask`. */
+  draw?(request: import('./draw.ts').DrawRequest): Promise<import('./draw.ts').Drawing>
 }
 
 export interface ToolDef {
@@ -173,7 +177,7 @@ async function readEvents(body: ReadableStream<Uint8Array>, take: Take): Promise
  * caller is thrown as it is.
  */
 export async function post(
-  request: AskRequest,
+  request: Pick<AskRequest, 'fetchImpl' | 'signal'>,
   label: string,
   url: string,
   headers: Record<string, string>,

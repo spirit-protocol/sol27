@@ -6,6 +6,7 @@
  *   --set <place>=<model>           one room or job; `--set <place>=default` takes its own line away
  *   --set default=<model>           every place that has no line of its own
  *   --set everything=<model>        every place
+ *   --set picture=<model>           lets it make pictures with that model; `picture=default` ends it
  *   --spares "<model>,<model>@maker-down"   who takes over when a call fails, in this order; "none" for nobody
  *   --back                          the table as it was before the last change
  *   --apply                         do it; without this nothing is written
@@ -25,6 +26,7 @@ import { closeSharedDb } from '../src/kernel/index.ts'
 import { findModel, hasKey, isRecord, listedModels, unknownModel } from '../src/kernel/makers/index.ts'
 import {
   healthName,
+  jobs,
   MODELS_FILE,
   ModelTableError,
   parseTable,
@@ -119,6 +121,8 @@ function change(recordDir: string, table: ModelTable, args: Args): ModelTable {
       if (line) kept[alone] = line.id
       else throw new Refused(`${alone} is named alone but follows the rooms. Give it a line of its own first: --set ${alone}=<model>`)
     }
+    // What makes pictures cannot write, nor the other way round: these keep their own line too.
+    for (const job of jobs()) if (job.needs?.draws && next.places[job.id]) kept[job.id] = next.places[job.id]
     next.places = place === 'everything' ? kept : { ...next.places, ...kept }
     next.default = id
   }
@@ -150,14 +154,15 @@ function lastSwitch(recordDir: string): SwitchLine {
   }
 }
 
-const modelText = (m: string | null): string => m ?? "each room's own model"
+/** Its model, or what it has instead of one. */
+const modelText = (p: PlaceReport | undefined): string => p?.model ?? p?.why ?? 'nothing'
 
 function showTable(places: PlaceReport[], table: ModelTable, io: Out): void {
   const wide = Math.max(...places.map((p) => p.place.length))
-  const wideModel = Math.max(...places.map((p) => modelText(p.model).length))
+  const wideModel = Math.max(...places.map((p) => modelText(p).length))
   for (const p of places) {
     const why = p.model === null ? p.what : `${p.why}; ${p.what}${table.namedAlone.includes(p.place) ? '; named alone' : ''}`
-    io.out(`  ${p.place.padEnd(wide)}  ${modelText(p.model).padEnd(wideModel)}  ${why}`)
+    io.out(`  ${p.place.padEnd(wide)}  ${modelText(p).padEnd(wideModel)}  ${why}`)
     if (p.problem) io.out(`  ${' '.repeat(wide)}  Not working: ${p.problem}`)
   }
 }
@@ -225,11 +230,11 @@ async function askRunning(want: PlaceReport[], get: LoopbackGet, io: Out): Promi
     const said = places[healthName(p.place, p.kind)]
     return isRecord(said) ? said : null
   }
-  const other = want.filter((p) => says(p)?.model !== p.model)
-  for (const p of other) io.err(`The running agent does not have ${modelText(p.model)} for ${p.place}. Restart it, then look again.`)
+  const other = want.filter((p) => (says(p)?.model ?? null) !== p.model)
+  for (const p of other) io.err(`The running agent does not have ${modelText(p)} for ${p.place}. Restart it, then look again.`)
   if (other.length > 0) return false
   // Its keys were read when it started, so one added since is not there yet.
-  const lacking = want.filter((p) => !p.problem && says(p)?.ready !== true)
+  const lacking = want.filter((p) => !p.problem && says(p)?.ready === false)
   for (const p of lacking) io.err(`The running agent cannot call ${p.model} for ${p.place} yet: it has not read the key. Restart it.`)
   if (lacking.length > 0) return false
   io.out('The running agent has these models now. A turn already begun ends on the model it began with.')
@@ -296,7 +301,7 @@ async function run(args: Args, io: Out, get: LoopbackGet): Promise<number> {
   const stops = places.filter((p) => p.problem && (isMoved(p) || was(p.place)?.problem !== p.problem))
 
   io.out(args.apply ? 'Moves:' : 'Would move:')
-  for (const m of moved) io.out(`  ${m.place}: ${modelText(m.from)} -> ${modelText(m.to)}`)
+  for (const m of moved) io.out(`  ${m.place}: ${modelText(was(m.place))} -> ${modelText(places.find((p) => p.place === m.place))}`)
   if (moved.length === 0) io.out('  no place')
   const stay = places.filter((p) => !isMoved(p) && after.namedAlone.includes(p.place))
   if (stay.length > 0) io.out(`Named alone, so not moved: ${stay.map((p) => p.place).join(', ')}`)

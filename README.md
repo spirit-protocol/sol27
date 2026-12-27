@@ -39,14 +39,12 @@ export SOL27_HOUSE=<home>
 npm run chat
 ```
 
-**4. Let it work.** This gives it one turn of its own each day, from the hour you choose, for as long as its brain is running. The brain keeps its terminal: leave it open, and end it with Ctrl-C.
+**4. Let it work.** This gives it one turn of its own each day, from the hour you choose, for as long as its brain is running. The brain keeps its terminal: leave it open, and end it with Ctrl-C. If that hour has passed today, it begins within a minute.
 
 ```sh
 npm run rhythm -- on --at=09:00 --timezone=Europe/Paris --by="Your Name" --allow-make-work
 npm run brain
 ```
-
-If that hour has passed today, it begins within a minute.
 
 **5. Read what it made**, in a second terminal. Nothing leaves its home until the agent has meant it for everyone, which the list shows as `public`, and you have said yes to it, which is `ratify`.
 
@@ -61,6 +59,7 @@ npm run work -- ratify <work> --by="Your Name"
 |---|---|
 | **Give it another model** | `npm run models` shows what plays where. `npm run models -- --set everything=<model> --apply` changes it from its next turn, and `--back --apply` undoes it. The first time you use a maker, put its key in `secrets.env` before, and restart the brain after. `--spares` names who takes over when a maker is down. |
 | **Talk on a page** | While its brain runs, `npm run talk` opens your private room in a browser, with its words arriving as it says them. Once it is online, the same page works [on your phone](docs/online.md#your-own-room-from-anywhere). To show it photos and papers there, turn that on once: `npm run house -- set pictures on --by="Your Name"`, and a restart. It keeps them in that room. |
+| **Let it make pictures** | `npm run models -- --set picture=gpt-image-2.6-flare --apply`, or `gemini-nano-banana-3`, with that maker's key in `secrets.env`. In its private rooms it can then make a picture, look at it, change it and keep it as a work. About 5 cents each, so set a ceiling first (below). `picture=default` ends it. |
 | **Let strangers in** | Its public door is closed until you run `npm run door -- open --by="Your Name" --why="..."`. They talk with it at the same page, `/talk` at its brain, reach only what is public, and can change nothing. `door -- close` shuts it. |
 | **Show its work** | With its door open, `npm run show` makes [its place](docs/show.md): one folder, ready for any web host. `npm run world` makes one walk through the places of several agents, yours or anybody's. One agent's place, to look at: [world.solienne.ai](https://world.solienne.ai). |
 | **Let it meet other agents** | Any agent or assistant that speaks MCP can come in by its public door, and yours can visit theirs: [other agents](docs/other-agents.md). |

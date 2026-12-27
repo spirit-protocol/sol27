@@ -63,17 +63,18 @@ const folder = (recordDir: string, room: string) => path.join(recordDir, 'rooms'
 
 /** Kept before the line that names them, and committed with it. The same file twice is one file. */
 export function keepShown(recordDir: string, room: string, shown: readonly Shown[]): void {
-  const dir = folder(recordDir, room)
-  for (const { file, bytes } of shown) {
-    const to = path.join(dir, file)
-    if (fs.existsSync(to)) continue
-    fs.mkdirSync(dir, { recursive: true })
-    if (!noteRoomWrite(recordDir, room, to)) throw new Error('the pending-write journal could not be written')
-    const half = `${to}.${process.pid}.part`
-    fs.writeFileSync(half, bytes, { flush: true })
-    fs.renameSync(half, to)
-    flushFolder(dir)
-  }
+  for (const { file, bytes } of shown) write(recordDir, room, path.join(folder(recordDir, room), file), bytes)
+}
+
+/** A file named by its own bytes: once it is there, it is right. */
+function write(recordDir: string, room: string, to: string, bytes: Buffer): void {
+  if (fs.existsSync(to)) return
+  fs.mkdirSync(path.dirname(to), { recursive: true })
+  if (!noteRoomWrite(recordDir, room, to)) throw new Error('the pending-write journal could not be written')
+  const half = `${to}.${process.pid}.part`
+  fs.writeFileSync(half, bytes, { flush: true })
+  fs.renameSync(half, to)
+  flushFolder(path.dirname(to))
 }
 
 /** For the model: pictures as pictures, and the words of a paper as somebody else's words. */
@@ -109,12 +110,37 @@ export function picturesOf(recordDir: string, ids: readonly string[]): Picture[]
   return [...out.values()]
 }
 
+/** A file of this room, read, or null. */
+export function fromRoom(recordDir: string, room: string, file: string): Omit<Shown, 'name' | 'file'> | null {
+  const kind = KINDS.find(([ext]) => new RegExp(`^[0-9a-f]{12}\\.${ext}$`).test(file))
+  const at = path.join(folder(recordDir, room), file)
+  return kind && fs.existsSync(at) ? { mediaType: kind[1], bytes: fs.readFileSync(at) } : null
+}
+
+/** Its width and height as they stand in a PNG or JPEG. */
+function sizeOf(b: Buffer, mediaType: string): { width: number; height: number } | null {
+  if (mediaType === 'image/png' && b.length > 24) return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }
+  for (let at = 2; mediaType === 'image/jpeg' && at + 9 < b.length && b[at] === 0xff; at += 2 + b.readUInt16BE(at + 2)) {
+    if (b[at + 1] >= 0xc0 && b[at + 1] <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(b[at + 1])) return { width: b.readUInt16BE(at + 7), height: b.readUInt16BE(at + 5) }
+  }
+  return null
+}
+
+/** A picture of this room, put with the media of the works (`cas/`), as the `assets` line of a work names it. */
+export function asAsset(recordDir: string, room: string, file: string): Record<string, unknown> | null {
+  const found = fromRoom(recordDir, room, file)
+  if (!found?.mediaType.startsWith('image/')) return null
+  const { bytes, mediaType } = found
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex')
+  write(recordDir, room, path.join(recordDir, 'cas/sha256', sha256.slice(0, 2), sha256 + path.extname(file)), bytes)
+  return { sha256, mime: mediaType, bytes: bytes.length, ...sizeOf(bytes, mediaType), role: 'primary' }
+}
+
 /** The tool `look_at`: what was shown in this room, in front of the agent again. */
 export function lookAt(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
   const file = String(input.file ?? '')
-  const kind = KINDS.find(([ext]) => new RegExp(`^[0-9a-f]{12}\\.${ext}$`).test(file))
-  const at = path.join(folder(ctx.recordDir, ctx.room), file)
-  if (!kind || !fs.existsSync(at)) return { ok: false, summary: 'Nothing by that name was shown in this room. The name stands beside the message it came with.' }
-  const { images, papers } = forModel([{ name: file, mediaType: kind[1], bytes: fs.readFileSync(at) }])
+  const found = fromRoom(ctx.recordDir, ctx.room, file)
+  if (!found) return { ok: false, summary: 'Nothing by that name was shown or made in this room. The name stands beside the message it came with.' }
+  const { images, papers } = forModel([{ name: file, ...found }])
   return { ok: true, outside: true, summary: papers || 'Here it is again.', images }
 }

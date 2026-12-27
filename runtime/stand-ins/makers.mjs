@@ -14,6 +14,8 @@
  *                  { text?, calls?: [{ name, input }], stop?: 'length' | 'refused', garbled?: true,
  *                  breaks?: 'error' | 'end' }. Asked for pieces, it answers in pieces; one that `breaks`
  *                  gives half of them, and then the maker's error, or nothing more.
+ *   draw(request)  makes "the picture": { maker, model, prompt, images, shape } in, base64 out, or 'refused'.
+ *                  Left out, it is one point and a mark of the request, so another request gives another.
  *   log(entry)     is given each request: { maker, model, status, problem?, request?, body }.
  *   down           { [maker or model id]: how } or a function ({ maker, model }) => how, where `how` is
  *                  a status such as 503, 'unreachable', or 'hang' (no answer until the caller gives up).
@@ -446,7 +448,42 @@ function inPieces(events, signal) {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
-export function standInFetch({ mind, log = () => {}, down = {} }) {
+const POINT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+const aPoint = (request) => Buffer.concat([POINT, Buffer.from(hash(request))]).toString('base64')
+
+/** A request for a picture, read, or null when it is one for words. */
+function painting(maker, model, url, headers, body) {
+  if (maker === 'openai' && url.pathname.startsWith('/v1/images/')) {
+    const edits = url.pathname === '/v1/images/edits'
+    need(edits || url.pathname === '/v1/images/generations', `no such address ${url.pathname}`)
+    need(/^Bearer .+/.test(headers.get('authorization') ?? ''), 'Missing bearer authentication in header')
+    only('body', body, ['model', 'prompt', 'size', 'quality', 'output_format', ...(edits ? ['images'] : [])])
+    need(findModel(String(model))?.model.draws && isText(body.prompt), 'a picture model and a prompt are required')
+    const shape = { '1024x1024': 'square', '1536x1024': 'wide', '1024x1536': 'tall' }[body.size]
+    need(shape && body.quality === 'medium' && body.output_format === 'jpeg', 'size, quality or output_format: unknown value')
+    need(!edits || body.images?.length > 0, 'images: at least one is required')
+    const images = (body.images ?? []).map((i) => picture('images', ...(i.image_url?.match(/^data:([^;]+);base64,(.*)$/)?.slice(1) ?? [])))
+    return { maker, model, prompt: body.prompt, images, shape }
+  }
+  if (maker !== 'google' || !findModel(String(model))?.model.draws) return null
+  only('body', body, ['contents', 'generationConfig'])
+  need(isText(headers.get('x-goog-api-key')), 'x-goog-api-key header is required')
+  const { responseModalities, imageConfig } = body.generationConfig ?? {}
+  const shape = { '1:1': 'square', '3:2': 'wide', '2:3': 'tall' }[imageConfig?.aspectRatio]
+  need(responseModalities?.join() === 'IMAGE' && shape && imageConfig.imageSize === '1K', 'generationConfig: unknown value')
+  const parts = body.contents?.[0]?.parts ?? []
+  need(isText(parts.at(-1)?.text), 'contents: a prompt is required')
+  return { maker, model, prompt: parts.at(-1).text, images: parts.slice(0, -1).map((p) => picture('contents', p.inlineData?.mimeType, p.inlineData?.data)), shape }
+}
+
+function painted({ maker, prompt }, data) {
+  const [read, wrote] = [tokens(prompt), 1449]
+  if (maker === 'openai') return data === 'refused' ? null : { created: 1, data: [{ b64_json: data }], usage: { input_tokens: read, output_tokens: wrote, total_tokens: read + wrote } }
+  const candidate = data === 'refused' ? { finishReason: 'PROHIBITED_CONTENT' } : { content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data } }] }, finishReason: 'STOP' }
+  return { candidates: [candidate], usageMetadata: { promptTokenCount: read, candidatesTokenCount: data === 'refused' ? 0 : wrote } }
+}
+
+export function standInFetch({ mind, draw = aPoint, log = () => {}, down = {} }) {
   const realFetch = globalThis.fetch
   const hosts = new Map([
     ['api.anthropic.com', ['anthropic', anthropic()]],
@@ -480,6 +517,12 @@ export function standInFetch({ mind, log = () => {}, down = {} }) {
     let request
     try {
       need(init.method === 'POST', 'only POST is answered')
+      const wanted = painting(maker, model, url, new Headers(init.headers), body)
+      if (wanted) {
+        const answer = painted(wanted, await draw(wanted))
+        log({ maker, model, status: answer ? 200 : 400, request: wanted, body })
+        return answer ? reply(200, answer) : reply(400, wire.error(400, 'moderation_blocked'))
+      }
       request = { maker, ...wire.read(url, new Headers(init.headers), body) }
       pairs(request.messages)
     } catch (err) {

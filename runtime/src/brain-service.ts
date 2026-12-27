@@ -542,6 +542,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           silent: result.silent,
           modelId: result.modelId,
           swap: result.swap,
+          made: result.made,
           persisted: result.persisted,
           durationMs: result.durationMs,
         })

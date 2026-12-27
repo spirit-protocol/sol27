@@ -180,4 +180,4 @@ async function ask(request: AskRequest): Promise<Answer> {
   }
 }
 
-export const openai: Omit<Maker, 'models'> = { id: 'openai', label: LABEL, key: 'OPENAI_API_KEY', ask }
+export const openai: Omit<Maker, 'models'> = { id: 'openai', label: LABEL, key: 'OPENAI_API_KEY', ask, draw: async (r) => (await import('./draw.ts')).drawWithOpenAI(r) }
