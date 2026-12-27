@@ -62,7 +62,7 @@ export function sendPage(res: http.ServerResponse): void {
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-cache',
-    'Content-Security-Policy': `default-src 'none'; connect-src 'self'; script-src ${hash('script')}; style-src ${hash('style')}; base-uri 'none'; form-action 'none'`,
+    'Content-Security-Policy': `default-src 'none'; connect-src 'self'; img-src blob:; script-src ${hash('script')}; style-src ${hash('style')}; base-uri 'none'; form-action 'none'`,
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
     'X-Robots-Tag': 'noindex',
@@ -73,8 +73,14 @@ export function sendPage(res: http.ServerResponse): void {
 /** What the page shows when a private room is opened: with whom, and what was said there last. */
 export function roomForPage(recordDir: string, room: string, agent: AgentManifest): Record<string, unknown> {
   const { personName, label } = resolveRoomSpecForAgent(room, agent)
-  const turns = recentTurns(recordDir, room).map((t) => ({ id: t.turnId, you: t.fromHouse ? null : t.words, shown: t.shown.map((s) => s.name), it: t.answer, silent: t.silent }))
+  const turns = recentTurns(recordDir, room).map((t) => ({ id: t.turnId, you: t.fromHouse ? null : t.words, shown: t.shown.map((s) => s.name), it: t.answer, made: t.made.map((m) => ({ file: m.file, label: m.name })), silent: t.silent }))
   return { ok: true, room, displayName: agent.displayName, with: personName ?? null, label, pictures: mayBeShown(), turns }
+}
+
+/** A picture of that room, for the page that holds its key: the page asks for it by the name the room gave it. */
+export function sendPicture(res: http.ServerResponse, picture: { mediaType: string; bytes: Buffer }): void {
+  res.writeHead(200, { 'Content-Type': picture.mediaType, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+  res.end(picture.bytes)
 }
 
 /** How often a line that has nothing to say yet is kept open: some fronts hang up on a silent one. */

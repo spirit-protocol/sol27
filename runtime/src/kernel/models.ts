@@ -56,7 +56,10 @@ export interface Job {
   what: string
   /** The place whose model it uses when it has no line of its own (or `EACH_ROOM`). */
   follows?: string
-  needs?: { tools?: boolean; images?: boolean }
+  /** `draws`: a model that makes pictures. `searches`: one of a maker whose web search this program can use. */
+  needs?: { tools?: boolean; images?: boolean; draws?: boolean; searches?: boolean }
+  /** Off until it has a line of its own: no default and no "everything" gives it a model. */
+  offUntilNamed?: boolean
   /** The place whose work it checks: it must then run on another maker's model than that place. */
   checks?: string
   /** Whether it is switched on for this agent. A job that is off has no say in any change. */
@@ -71,6 +74,9 @@ export function registerJob(job: Job): void {
 }
 
 export const jobs = (): Job[] => [...registered.values()]
+
+registerJob({ id: 'picture', what: 'makes its pictures', needs: { draws: true }, offUntilNamed: true, active: () => true })
+registerJob({ id: 'search', what: 'searches the web for it', needs: { searches: true }, offUntilNamed: true, active: () => true })
 
 const PUBLIC_ROOMS = ['stranger', 'chamber']
 const roomsOf = (recordDir: string): string[] => [...getStudioRoomIds(loadAgentManifest(recordDir)), ...PUBLIC_ROOMS]
@@ -199,10 +205,11 @@ function parseJson(raw: string): unknown {
 
 // ── A place's model ─────────────────────────────────────────────────────────────────────────────
 
-/** The model id a place has in `table` and why. Null for a job on each room's own model. */
+/** The model id a place has in `table` and why. Null for a job on each room's own model, and for one that is off until it is given a model. */
 export function placeLine(table: ModelTable, place: string, forRoom?: string): { id: string; why: string } | null {
   if (Object.hasOwn(table.places, place)) return { id: table.places[place], why: 'its own line' }
-  const follows = registered.get(place)?.follows
+  const { follows, offUntilNamed } = registered.get(place) ?? {}
+  if (offUntilNamed) return null
   if (follows === EACH_ROOM) return forRoom ? placeLine(table, forRoom) : null
   if (follows && Object.hasOwn(table.places, follows)) return { id: table.places[follows], why: `follows ${follows}` }
   return { id: table.default, why: 'the default' }
@@ -213,6 +220,10 @@ export function unsuitable(table: ModelTable, place: string, id: string): string
   const found = findModel(id)
   if (!found) return unknownModel(id)
   const job = registered.get(place)
+  if (Boolean(found.model.draws) !== Boolean(job?.needs?.draws)) {
+    return found.model.draws ? `${place} needs a model that writes, and ${id} only makes pictures.` : `${place} needs a model that makes pictures, and ${id} does not.`
+  }
+  if (job?.needs?.searches && !found.maker.search) return `${place} needs a model with a web search this program can use, and ${id} has none.`
   // A room always has at least one tool: the agent can look things up in its own record.
   if ((job ? job.needs?.tools : true) && !found.model.takesTools) return `${place} needs a model that can use tools, and ${id} cannot.`
   if (job?.needs?.images && !found.model.seesImages) return `${place} needs a model that sees images, and ${id} does not.`
@@ -229,7 +240,7 @@ export function unsuitable(table: ModelTable, place: string, id: string): string
 export function modelFor(recordDir: string, place: string, forRoom?: string): FoundModel {
   const { table } = readTable(recordDir)
   const line = placeLine(table, place, forRoom)
-  if (!line) throw new ModelTableError(`${place} works for one room at a time; say which.`)
+  if (!line) throw new ModelTableError(registered.get(place)?.offUntilNamed ? `${place} has no model. Give it one with: npm run models -- --set ${place}=<model>` : `${place} works for one room at a time; say which.`)
   const problem = unsuitable(table, place, line.id)
   if (problem) throw new ModelTableError(`${problem} Choose another with: npm run models`)
   return getModel(line.id)
@@ -244,11 +255,13 @@ export function modelNameFor(recordDir: string, place: string): string | undefin
   }
 }
 
+const OFF = 'off, no model'
+
 export interface PlaceReport {
   place: string
   kind: Place['kind']
   what: string
-  /** Null: a job that uses each room's own model. */
+  /** Null: a job that uses each room's own model, or one that has none and is off. `why` says it. */
   model: string | null
   why: string
   /** What keeps it from working here and now, or null. Names only. */
@@ -257,9 +270,9 @@ export interface PlaceReport {
 
 /** Every active place with its model under `table`, and what is wrong with it given the keys in `env`. */
 export function placeReports(recordDir: string, table: ModelTable, env: NodeJS.ProcessEnv = process.env): PlaceReport[] {
-  return placesOf(recordDir).map(({ id, kind, what }) => {
+  return placesOf(recordDir).map(({ id, kind, what, job }) => {
     const line = placeLine(table, id)
-    if (!line) return { place: id, kind, what, model: null, why: "each room's own model", problem: null }
+    if (!line) return { place: id, kind, what, model: null, why: job?.offUntilNamed ? OFF : "each room's own model", problem: null }
     const found = findModel(line.id)
     const problem = unsuitable(table, id, line.id) ?? (found && !hasKey(found.maker, env) ? `${found.maker.key} is not set.` : null)
     return { place: id, kind, what, model: line.id, why: line.why, problem }
@@ -279,7 +292,7 @@ export const healthName = (place: string, kind: Place['kind']): string =>
 export function modelsHealth(recordDir: string): Record<string, unknown> {
   try {
     const { table, from, problem } = readTable(recordDir)
-    const places = placeReports(recordDir, table)
+    const places = placeReports(recordDir, table).filter((p) => p.why !== OFF)
     return {
       ok: !problem && places.every((p) => p.problem === null),
       from,

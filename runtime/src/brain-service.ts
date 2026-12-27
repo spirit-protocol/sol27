@@ -62,7 +62,7 @@ import {
   verifyRoomAuth,
 } from './doors/http-helpers.ts'
 import { createFrontDoor, NotNow } from './doors/front-door.ts'
-import { inPieces, openLink, PAGE_PATH, roomForPage, roomOfKey, sendPage } from './doors/talk.ts'
+import { inPieces, openLink, PAGE_PATH, roomForPage, roomOfKey, sendPage, sendPicture } from './doors/talk.ts'
 
 export interface BrainServiceOptions {
   recordDir?: string
@@ -490,6 +490,15 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         return
       }
 
+      if (req.method === 'GET' && pathname === '/talk/picture') {
+        const room = roomOfKey('page', req, agent ?? loadAgentManifest(recordDir))
+        const picture = room && (await import('./kernel/shown.ts')).fromRoom(recordDir, room, url.searchParams.get('file') ?? '')
+        if (!room) sendJson(res, 401, { error: 'unauthorized' }, cors)
+        else if (!picture || !picture.mediaType.startsWith('image/')) sendJson(res, 404, { error: 'not_found' }, cors)
+        else sendPicture(res, picture)
+        return
+      }
+
       // Private owner/studio chat (strictly room-key or admin-bearer gated; works during sheltered gestation!)
       const fromPage = pathname === '/talk/say'
       if (req.method === 'POST' && (fromPage || pathname === '/api/owner/chat' || pathname === '/api/studio/chat')) {
@@ -542,6 +551,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           silent: result.silent,
           modelId: result.modelId,
           swap: result.swap,
+          made: result.made,
           persisted: result.persisted,
           durationMs: result.durationMs,
         })

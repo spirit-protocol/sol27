@@ -157,6 +157,7 @@ async function main() {
       // In a public room its last words come only now; a model that knows no pieces says all of it now.
       const said = shown.trimStart()
       console.log(said && res.reply.startsWith(said.trimEnd()) ? `${res.reply.slice(said.length)}\n` : `\n${res.reply}\n`)
+      for (const { file } of res.made) console.log(`It made a picture: ${path.join(recordDir, 'rooms', room, 'shown', file)}\n`)
     } catch (err) {
       if (err instanceof HouseStopped) console.log(`\n${err.message}\n`)
       else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}${err instanceof Error && err.message.endsWith(' is not set.') ? toMend : ''}\n`)

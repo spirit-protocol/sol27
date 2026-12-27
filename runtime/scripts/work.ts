@@ -23,6 +23,7 @@ import {
   ratificationPolicy,
   ratifyWork,
   readMadeWork,
+  whoShowed,
   workDigest,
 } from '../src/kernel/work-ratification.ts'
 
@@ -48,12 +49,19 @@ function visible(s: string): string {
 }
 
 /** The words a ratification covers, as the keeper reads them (title and subtitle quoted, so a line break shows). */
-function wordsLines(work: Record<string, unknown>): string[] {
+function wordsLines(work: Record<string, unknown>, recordDir: string): string[] {
   const str = (v: unknown) => (v === undefined || v === null ? '' : String(v))
   const lines = [`  title:    ${JSON.stringify(str(work.title))}`]
   if (work.subtitle !== undefined && work.subtitle !== null) lines.push(`  subtitle: ${JSON.stringify(str(work.subtitle))}`)
   lines.push(`  kind:     ${str(work.kind)} (${str(work.modality)})`)
-  lines.push(`  telling:  ${str(work.telling) || 'private_self'}`)
+  lines.push(`  telling:  ${str(work.meant_for ?? work.telling) || 'private_self'}`)
+  if (work.meant_for !== undefined) {
+    const who = whoShowed(recordDir, work)
+    lines.push(`  careful:  its picture, or one it was made from, was shown to it ${who ? `by ${visible(who.displayName)}, and only their yes counts` : `in the room "${visible(str(work.shown_in))}"; ask whoever showed it`}. Until then nobody outside that room gets this work.`)
+  }
+  for (const { sha256 = '', mime = '' } of Array.isArray(work.assets) ? work.assets : []) {
+    lines.push(`  picture:  ${visible(path.join(recordDir, 'cas/sha256', String(sha256).slice(0, 2), `${sha256}.${String(mime).replace('image/', '').replace('jpeg', 'jpg')}`))}   (look at it first)`)
+  }
   lines.push('  text:')
   for (const line of visible(str(work.text)).split('\n')) lines.push(`    | ${line}`)
   lines.push(`  digest:   ${workDigest(work)}`)
@@ -118,7 +126,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
             ? `ratified by ${String(r.ratifiedBy ?? 'unknown')}`
             : 'curated'
       io.out(`${String(r.id)}  ${String(r.telling ?? 'private_self')}  ${status}`)
-      if (r.ratified === false) for (const line of wordsLines(r)) io.out(line)
+      if (r.ratified === false) for (const line of wordsLines(r, recordDir)) io.out(line)
     }
     return 0
   }
@@ -132,7 +140,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
     }
     const status = work.ratified === false ? 'unratified' : work.ratified === true ? 'ratified' : 'curated'
     io.out(`${workId}  ${status}`)
-    for (const line of wordsLines(work)) io.out(line)
+    for (const line of wordsLines(work, recordDir)) io.out(line)
     return 0
   }
 
@@ -150,7 +158,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
   }
   // The keeper ratifies the words printed here, and only those.
   io.out(`Ratifying ${workId}:`)
-  for (const line of wordsLines(shown)) io.out(line)
+  for (const line of wordsLines(shown, recordDir)) io.out(line)
   const digest = workDigest(shown)
   const expected = getOpt(rest, '--digest')?.trim().toLowerCase()
   if (expected !== undefined && (expected.length < 8 || !digest.startsWith(expected))) {
@@ -167,6 +175,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
       refused_words: 'the record does not accept third-person phrases such as "the author"; use another name',
       busy: 'the works index is busy (another process is writing it); nothing was written, try again',
       index_unreadable: 'works/works.jsonl is missing or cannot be read; nothing was written',
+      not_who_showed_it: `its picture, or one it was made from, was shown to it by ${whoShowed(recordDir, shown)?.displayName}. Only their yes lets it out of their room, and nothing was written`,
       changed_since_read: `the words of "${workId}" changed while they were shown, or its row in works/works.jsonl is missing, doubled or differs from its file; nothing was written`,
     }
     io.err(`Refused: ${why[res.reason]}.`)
@@ -176,7 +185,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
   await drainGitQueues(recordDir)
   closeSharedDb(recordDir)
   io.out(`Ratified ${workId} (by ${by}).`)
-  if (shown.telling !== 'public') io.out('It is still not shown outside: the agent kept it for its own room or for one person. Ask it for a piece that anyone may see.')
+  if ((shown.meant_for ?? shown.telling) !== 'public') io.out('It is still not shown outside: the agent kept it for its own room or for one person. Ask it for a piece that anyone may see.')
   if (!fs.existsSync(path.join(recordDir, '.git'))) {
     io.out('The record is not a Git repository: the change is written but not committed.')
     return 0

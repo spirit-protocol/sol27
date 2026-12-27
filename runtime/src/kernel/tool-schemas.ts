@@ -39,6 +39,7 @@ export const TOOL_DEFINITIONS = [
         title: { type: 'string', description: 'Its title.' },
         kind: { type: 'string', enum: [...MAKE_WORK_KINDS], description: 'What it is.' },
         body: { type: 'string', description: 'The whole text of it.' },
+        picture: { type: 'string', description: 'For a picture made or shown in this room: its file name. The body then says what it shows.' },
         telling: {
           type: 'string',
           enum: ['public'],
@@ -119,8 +120,44 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'make_picture',
+    description:
+      'Have a picture made from your words, and see it. To change one, give its file in `from` and say what is to be different and what stays. It is kept in this room, and becomes a work of yours only with make_work. Each one costs money.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'What it shows and how: subject, light, medium, framing.' },
+        from: { type: 'array', items: { type: 'string' }, description: 'File names of pictures in this room to begin from, 4 at most.' },
+        shape: { type: 'string', enum: ['square', 'wide', 'tall'], description: 'Square when left out.' },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
+    name: 'search_web',
+    description:
+      'Ask the web one question. You get an answer in words and the addresses it was found at. When you use it, give the address of what you used. The question goes to a search engine: leave out what was said to you in confidence.',
+    input_schema: {
+      type: 'object',
+      properties: { question: { type: 'string', description: 'One whole question, with the names and dates that matter.' } },
+      required: ['question'],
+    },
+  },
+  {
+    name: 'open_page',
+    description: 'Read a page, a paper or a picture on the web: at an address somebody gave you here, one that search_web brought, or one on a page you opened in this turn.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        address: { type: 'string' },
+        part: { type: 'integer', description: 'For a long page: which part. 1 when left out.' },
+      },
+      required: ['address'],
+    },
+  },
+  {
     name: 'look_at',
-    description: 'Look again at a picture or a paper that was shown to you in this room.',
+    description: 'Look again at a picture or a paper that was shown to you or made in this room.',
     input_schema: {
       type: 'object',
       properties: { file: { type: 'string', description: 'Its file name, as it stands beside the message it came with.' } },

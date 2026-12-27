@@ -5,6 +5,13 @@
  * maker and answers `ask` for ONE round. The tool loop lives in `mind.ts` and knows no maker.
  */
 
+/** `long`: what everything costs in a request that reads more than `over` tokens, where a maker asks more for it. */
+export interface Price {
+  in: number
+  out: number
+  long?: { over: number; in: number; out: number }
+}
+
 export interface Model {
   id: string
   label: string
@@ -12,8 +19,10 @@ export interface Model {
   maxOutput: number
   seesImages: boolean
   takesTools: boolean
+  /** It makes pictures (`draw`) and does not write (`ask`). */
+  draws?: true
   /** US dollars per million tokens, or null when it costs nothing per token, or the price is not known. */
-  price: { in: number; out: number } | null
+  price: Price | null
   /** How hard it is asked to think, in the maker's own word, where it has such a setting. */
   effort?: string
   notes: string
@@ -32,6 +41,10 @@ export interface Maker {
   find?(id: string): Model | null
   /** One round: one request, one answer. Throws a `MakerError`, or the caller's own abort. */
   ask(request: AskRequest): Promise<Answer>
+  /** One picture, for a model that `draws` (`draw.ts`). Throws like `ask`. */
+  draw?(request: import('./draw.ts').DrawRequest): Promise<string>
+  /** One question, answered from the web (`search.ts`). Throws like `ask`. */
+  search?(request: import('./search.ts').SearchRequest): Promise<import('./search.ts').Found>
 }
 
 export interface ToolDef {
@@ -173,7 +186,7 @@ async function readEvents(body: ReadableStream<Uint8Array>, take: Take): Promise
  * caller is thrown as it is.
  */
 export async function post(
-  request: AskRequest,
+  request: Pick<AskRequest, 'fetchImpl' | 'signal'>,
   label: string,
   url: string,
   headers: Record<string, string>,

@@ -14,6 +14,9 @@
  *                  { text?, calls?: [{ name, input }], stop?: 'length' | 'refused', garbled?: true,
  *                  breaks?: 'error' | 'end' }. Asked for pieces, it answers in pieces; one that `breaks`
  *                  gives half of them, and then the maker's error, or nothing more.
+ *   draw(request)  makes "the picture": { maker, model, prompt, images, shape } in, base64 out, or 'refused'.
+ *                  Left out, it is one point and a mark of the request, so another request gives another.
+ *   web(request)   is "the web": { maker, model, question } in, { text, links: [{ title, url }] } out, or 'refused'.
  *   log(entry)     is given each request: { maker, model, status, problem?, request?, body }.
  *   down           { [maker or model id]: how } or a function ({ maker, model }) => how, where `how` is
  *                  a status such as 503, 'unreachable', or 'hang' (no answer until the caller gives up).
@@ -446,7 +449,87 @@ function inPieces(events, signal) {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
-export function standInFetch({ mind, log = () => {}, down = {} }) {
+const POINT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+const aPoint = (request) => Buffer.concat([POINT, Buffer.from(hash(request))]).toString('base64')
+
+/** A request for a picture, read, or null when it is one for words. */
+function painting(maker, model, url, headers, body) {
+  if (maker === 'openai' && url.pathname.startsWith('/v1/images/')) {
+    const edits = url.pathname === '/v1/images/edits'
+    need(edits || url.pathname === '/v1/images/generations', `no such address ${url.pathname}`)
+    need(/^Bearer .+/.test(headers.get('authorization') ?? ''), 'Missing bearer authentication in header')
+    only('body', body, ['model', 'prompt', 'size', 'quality', 'output_format', ...(edits ? ['images'] : [])])
+    need(findModel(String(model))?.model.draws && isText(body.prompt), 'a picture model and a prompt are required')
+    const shape = { '1024x1024': 'square', '1536x1024': 'wide', '1024x1536': 'tall' }[body.size]
+    need(shape && body.quality === 'medium' && body.output_format === 'jpeg', 'size, quality or output_format: unknown value')
+    need(!edits || body.images?.length > 0, 'images: at least one is required')
+    const images = (body.images ?? []).map((i) => picture('images', ...(i.image_url?.match(/^data:([^;]+);base64,(.*)$/)?.slice(1) ?? [])))
+    return { maker, model, prompt: body.prompt, images, shape }
+  }
+  if (maker !== 'google' || !findModel(String(model))?.model.draws) return null
+  only('body', body, ['contents', 'generationConfig'])
+  need(isText(headers.get('x-goog-api-key')), 'x-goog-api-key header is required')
+  const { responseModalities, imageConfig } = body.generationConfig ?? {}
+  const shape = { '1:1': 'square', '3:2': 'wide', '2:3': 'tall' }[imageConfig?.aspectRatio]
+  need(responseModalities?.join() === 'IMAGE' && shape && imageConfig.imageSize === '1K', 'generationConfig: unknown value')
+  const parts = body.contents?.[0]?.parts ?? []
+  need(isText(parts.at(-1)?.text), 'contents: a prompt is required')
+  return { maker, model, prompt: parts.at(-1).text, images: parts.slice(0, -1).map((p) => picture('contents', p.inlineData?.mimeType, p.inlineData?.data)), shape }
+}
+
+function painted({ maker, prompt }, data) {
+  const [read, wrote] = [tokens(prompt), 1449]
+  if (maker === 'openai') return data === 'refused' ? null : { created: 1, data: [{ b64_json: data }], usage: { input_tokens: read, output_tokens: wrote, total_tokens: read + wrote } }
+  const candidate = data === 'refused' ? { finishReason: 'PROHIBITED_CONTENT' } : { content: { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data } }] }, finishReason: 'STOP' }
+  return { candidates: [candidate], usageMetadata: { promptTokenCount: read, candidatesTokenCount: data === 'refused' ? 0 : wrote } }
+}
+
+/** A question for the web, read, or null when it is none. */
+function searching(maker, model, url, headers, body) {
+  const tool = body.tools?.[0]
+  if (!/^web_search/.test(tool?.type ?? '')) return null
+  if (maker === 'anthropic') {
+    need(url.pathname === '/v1/messages' && isText(headers.get('x-api-key')) && headers.get('anthropic-version') === '2026-10-21', 'x-api-key and anthropic-version headers are required')
+    only('body', body, ['model', 'max_tokens', 'system', 'messages', 'tools', 'output_config'])
+    only('tools.0', tool, ['type', 'name', 'max_uses'])
+    need(tool.type === 'web_search_20250305' && tool.name === 'web_search', 'tools.0: unknown tool')
+    limits(maker, model, body.max_tokens)
+    const [first, ...paused] = body.messages
+    need(isText(first?.content) && paused.every((m) => m.role === 'assistant' && m.content.length > 0), 'messages: a question is required')
+    return { maker, model, question: first.content, paused: paused.length }
+  }
+  need(maker === 'openai' && url.pathname === '/v1/responses' && /^Bearer .+/.test(headers.get('authorization') ?? ''), 'no web search here')
+  only('body', body, ['model', 'instructions', 'input', 'tools', 'max_tool_calls', 'reasoning', 'store', 'max_output_tokens'])
+  only('tools.0', tool, ['type'])
+  need(tool.type === 'web_search' && body.store === false && isText(body.input), 'input: a question is required')
+  limits(maker, model, body.max_output_tokens, 16)
+  return { maker, model, question: body.input, paused: 0 }
+}
+
+function searched({ maker, question }, what) {
+  const { text, links = [] } = what === 'refused' ? { text: '' } : what
+  const usage = { input_tokens: tokens(question) + 2_000, output_tokens: tokens(text) }
+  if (maker === 'openai') {
+    const said = what === 'refused' ? { type: 'refusal', refusal: 'I cannot help with that.' } : { type: 'output_text', text, annotations: links.map((l) => ({ type: 'url_citation', start_index: 0, end_index: 1, title: l.title, url: `${l.url}${l.url.includes('?') ? '&' : '?'}utm_source=openai` })) }
+    return { id: newId('resp_'), status: 'completed', output: [{ id: newId('ws_'), type: 'web_search_call', status: 'completed', action: { type: 'search', queries: [question] } }, { id: newId('msg_'), type: 'message', role: 'assistant', content: [said] }], usage }
+  }
+  if (what === 'refused') return { type: 'message', role: 'assistant', content: [], stop_reason: 'refusal', usage }
+  const id = newId('srvtoolu_')
+  return {
+    type: 'message',
+    role: 'assistant',
+    content: [
+      { type: 'text', text: 'I will look for it.' },
+      { type: 'server_tool_use', id, name: 'web_search', input: { query: question } },
+      { type: 'web_search_tool_result', tool_use_id: id, content: links.map((l) => ({ type: 'web_search_result', ...l, encrypted_content: 'made-up' })) },
+      { type: 'text', text, ...(links.length > 0 ? { citations: links.map((l) => ({ type: 'web_search_result_location', ...l, cited_text: text.slice(0, 150), encrypted_index: 'made-up' })) } : {}) },
+    ],
+    stop_reason: what.paused ? 'pause_turn' : 'end_turn',
+    usage: { ...usage, server_tool_use: { web_search_requests: 1 } },
+  }
+}
+
+export function standInFetch({ mind, draw = aPoint, web = () => ({ text: 'Nothing is known of it.' }), log = () => {}, down = {} }) {
   const realFetch = globalThis.fetch
   const hosts = new Map([
     ['api.anthropic.com', ['anthropic', anthropic()]],
@@ -480,6 +563,17 @@ export function standInFetch({ mind, log = () => {}, down = {} }) {
     let request
     try {
       need(init.method === 'POST', 'only POST is answered')
+      const wanted = painting(maker, model, url, new Headers(init.headers), body)
+      if (wanted) {
+        const answer = painted(wanted, await draw(wanted))
+        log({ maker, model, status: answer ? 200 : 400, request: wanted, body })
+        return answer ? reply(200, answer) : reply(400, wire.error(400, 'moderation_blocked'))
+      }
+      const asked = searching(maker, model, url, new Headers(init.headers), body)
+      if (asked) {
+        log({ maker, model, status: 200, request: asked, body })
+        return reply(200, searched(asked, await web(asked)))
+      }
       request = { maker, ...wire.read(url, new Headers(init.headers), body) }
       pairs(request.messages)
     } catch (err) {

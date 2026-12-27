@@ -18,7 +18,9 @@ const today = (recordDir: string): string => path.join(recordDir, '.cache', 'spe
 export function costOf({ maker, model }: FoundModel, used: Usage): number {
   if (!model.price && maker.keyOptional) return 0
   const dearest = (side: 'in' | 'out') => Math.max(...listedModels().map((m) => m.model.price?.[side] ?? 0))
-  const price = model.price ?? { in: dearest('in'), out: dearest('out') }
+  const long = model.price?.long
+  const isLong = long && used.inputTokens + used.cacheReadTokens + used.cacheWriteTokens > long.over
+  const price = isLong ? long : model.price ?? { in: dearest('in'), out: dearest('out') }
   // Reading again from a maker's cache costs about a tenth, writing to it a quarter more.
   const read = used.inputTokens + used.cacheReadTokens * 0.1 + used.cacheWriteTokens * 1.25
   return (read * price.in + used.outputTokens * price.out) / 1_000_000

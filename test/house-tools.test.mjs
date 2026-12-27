@@ -26,7 +26,7 @@ function house(t) {
     fs.rmSync(root, { recursive: true, force: true })
   })
   const scope = (room) => scopeForAgentRoom(room, loadAgentManifest(recordDir))
-  const use = (room, name, input) => runTool(name, input, { room, scope: scope(room), modelId: 'stand-in', trial: false, recordDir })
+  const use = (room, name, input, trial = false) => runTool(name, input, { room, scope: scope(room), modelId: 'stand-in', trial, recordDir, fetchImpl: standInFetch({ mind: () => '' }) })
   const finds = (room, query) => scopedRecall(scope(room), { query }, recordDir).hits.length > 0
   return { recordDir, use, finds }
 }
@@ -39,7 +39,9 @@ test('every tool a model is told of is there, and works with only what it is tol
   for (const list of [p.capabilities, p.roomCapabilities.clara]) list.push('keep_draft')
   fs.writeFileSync(practice, JSON.stringify(p))
   process.env.SOL27_PICTURES = '1'
-  t.after(() => delete process.env.SOL27_PICTURES)
+  fs.writeFileSync(path.join(recordDir, 'models.json'), JSON.stringify({ default: 'claude-opus-5-5', places: { picture: 'gpt-image-2.6-flare', search: 'gpt-6-luna' } }))
+  process.env.OPENAI_API_KEY = 'made-up'
+  t.after(() => ['SOL27_PICTURES', 'OPENAI_API_KEY'].forEach((k) => delete process.env[k]))
   const shown = '0123456789ab.txt'
   fs.mkdirSync(path.join(recordDir, 'rooms/clara/shown'), { recursive: true })
   fs.writeFileSync(path.join(recordDir, 'rooms/clara/shown', shown), 'High water at noon.')
@@ -48,8 +50,9 @@ test('every tool a model is told of is there, and works with only what it is tol
   for (const { name, input_schema } of TOOL_DEFINITIONS) {
     const required = input_schema.required ?? (name === 'read_skill' ? ['name'] : ['query'])
     // A skill is asked for by its name, which has a shape, and a picture by its file.
-    const input = Object.fromEntries(required.map((k) => [k, k === 'name' ? 'low-water' : k === 'file' ? shown : input_schema.properties[k].enum?.[0] ?? `The slipway at low water (${k}).`]))
-    const out = await use('clara', name, input)
+    const input = Object.fromEntries(required.map((k) => [k, k === 'name' ? 'low-water' : k === 'file' ? shown : k === 'address' ? 'https://harbour.example/' : input_schema.properties[k].enum?.[0] ?? `The slipway at low water (${k}).`]))
+    // No page can be opened here (`web.test.mjs` opens some of its own).
+    const out = await use('clara', name, input, name === 'open_page')
     assert.equal(out.ok, true, `${name}: ${out.summary}`)
     // Reading no skill in particular gives the list of them.
     assert.equal((await use('clara', name, {})).ok, name === 'read_skill', `${name} with nothing given`)

@@ -356,7 +356,7 @@ test('a sheltered being refuses the same paths while stopping as before', async 
   assert.deepEqual(
     SHELTERED_ALLOWED_EXACT.map((e) => `${e.method} ${e.path}`),
     ['GET /health', 'GET /healthz', 'GET /api/manifest', 'POST /api/owner/chat', 'POST /api/studio/chat',
-      'GET /talk', 'GET /talk/room', 'POST /talk/enter', 'POST /talk/say'],
+      'GET /talk', 'GET /talk/room', 'GET /talk/picture', 'POST /talk/enter', 'POST /talk/say'],
     'nothing passes a closed door but liveness, the private rooms, and a page that names nobody'
   )
 

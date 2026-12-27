@@ -65,7 +65,10 @@ export interface RunTurnResult extends Omit<SpeakResult, 'composed' | 'provider'
   silent: boolean
   /** The house swapped models inside this turn (asked, spoke, reason class), or null. */
   swap: ModelSwap | null
+  /** The pictures the agent made in this turn. They lie in `rooms/<room>/shown/`. */
+  made: Array<{ file: string; mediaType: string; label: string }>
 }
+const asMade = ({ name, file }: { name: string; file: string }): RunTurnResult['made'][number] => ({ file, mediaType: `image/${path.extname(file).slice(1).replace('jpg', 'jpeg')}`, label: name })
 
 /** A turn the house would not begin. No model was called. The message is meant for the person. */
 export class TurnRefused extends Error {
@@ -127,6 +130,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
         ...{ turnId, room, reply: before.answer ?? '', silent: before.silent, persisted: true, trial: false, tools: [], durationMs: 0 },
         modelId: before.modelId ?? modelId ?? '',
         swap: before.swap as ModelSwap | null,
+        made: before.made.map(asMade),
         usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 },
       }
     }
@@ -201,15 +205,16 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
 
     const silent = !result.reply.trim()
     const swap = result.swap ?? null
+    const made = (result.tools ?? []).flatMap((t) => (t.name === 'make_picture' && t.ok && t.data?.file ? [t.data as { name: string; file: string }] : []))
     if (keeps) {
       // A silent turn keeps the agent's side as a silence row: it names the model and holds no text.
-      appendTranscriptTurn({ ...line, role: 'assistant', text: result.reply, silent, speaker: agent.agentId, modelId: result.modelId, swap })
+      appendTranscriptTurn({ ...line, role: 'assistant', text: result.reply, silent, speaker: agent.agentId, modelId: result.modelId, swap, shown: made })
       // The swap is also a fact of the turn in the record's receipts, committed with the turn.
       if (swap) {
         appendReceipt(recordDir, { event: 'model_swap', room, turnId, asked: swap.asked, spoke: swap.spoke, reason: swap.reason }, room)
       }
     }
-    return { ...result, turnId, persisted: keeps, silent, swap }
+    return { ...result, turnId, persisted: keeps, silent, swap, made: made.map(asMade) }
   })()
 
   answering.set(running, answer)

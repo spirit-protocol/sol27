@@ -24,6 +24,7 @@ import { writeFileAtomic } from './house.ts'
 import { draftItem, indexItemIncremental, noteItem, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
 import type { Picture } from './makers/index.ts'
 import { asMaterial } from './material.ts'
+import { modelNameFor } from './models.ts'
 import { loadAgentManifest, ORIGIN_LETTER, roomHasCapability, waitsForItsWriters, type PracticeCapability } from './protocol.ts'
 import {
   defaultGitAuthorForAgent,
@@ -57,6 +58,15 @@ export interface ToolContext {
   heardOutside: boolean
   /** Ends with the turn. */
   signal?: AbortSignal
+  fetchImpl?: typeof fetch
+  /** How many pictures were made in this turn, how many times it searched, and how many pages it opened. */
+  drawn?: number
+  searched?: number
+  opened?: number
+  /** What the person said in this talk. */
+  said?: readonly string[]
+  /** The web addresses it may open (`web.ts`). */
+  addresses?: Set<string>
 }
 
 export interface ToolOutcome {
@@ -686,7 +696,7 @@ export function appendTranscriptTurn(opts: {
   modelId?: string
   /** The house swapped models inside this turn: which was asked, which spoke, and a reason class. */
   swap?: { asked: string; spoke: string; reason: string } | null
-  /** What the person showed with these words (`shown.ts`). */
+  /** What the person showed with these words, or the pictures the agent made in its turn (`shown.ts`). */
   shown?: Array<{ name: string; file: string }>
   /** Why the house failed the turn: a fixed class word, never error text. */
   houseFault?: string
@@ -794,6 +804,9 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
 /** A title stands in its later instructions, so it is one line of words, whatever it was made from. */
 const oneLine = (title: unknown): string => String(title ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200)
 
+/** It makes pictures where it may make works, once its table names what makes them. */
+const mayDraw = (room: string, recordDir: string): boolean => modelNameFor(recordDir, 'picture') !== undefined && roomHasCapability(room, 'make_work', { recordDir })
+
 const wakesWithLetter = (recordDir: string): boolean => {
   const letter = path.join(recordDir, ORIGIN_LETTER)
   return Boolean(loadAgentManifest(recordDir).wakesWith?.includes(ORIGIN_LETTER)) && fs.existsSync(letter) && !waitsForItsWriters(fs.readFileSync(letter, 'utf8'))
@@ -803,18 +816,20 @@ const wakesWithLetter = (recordDir: string): boolean => {
 export function mayUse(name: string, room: string, recordDir: string): boolean {
   // Every private room may read its skills, which are the agent's, like its page, and look at what was shown there.
   if (name === 'recall' || name === 'read_skill') return true
-  if (name === 'look_at') return mayBeShown()
+  if (name === 'make_picture') return mayDraw(room, recordDir)
+  if (name === 'search_web' || name === 'open_page') return modelNameFor(recordDir, 'search') !== undefined
+  if (name === 'look_at') return mayBeShown() || mayDraw(room, recordDir)
   if (name === 'put_away_letter') return wakesWithLetter(recordDir)
   return roomHasCapability(room, name as PracticeCapability, { recordDir })
 }
 
-function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
+async function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   const title = oneLine(input.title)
   const rawKind = String(input.kind ?? 'writing').trim().toLowerCase()
   const text = String(input.text ?? input.body ?? '').trim()
   if (!title) return { ok: false, summary: 'make_work requires a title' }
   const modality = normalizeWorkModality(rawKind)
-  const telling =
+  const meant =
     typeof input.telling === 'string' && ctx.scope.allowedTellings.includes(input.telling)
       ? input.telling
       : ctx.scope.defaultWriteTelling
@@ -826,6 +841,12 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
   const agent = loadAgentManifest(ctx.recordDir)
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'work'
   const workId = `${agent.agentId}-${day}-${slug}-${crypto.randomUUID().slice(0, 6)}`
+  const shown = input.picture ? await import('./shown.ts') : null
+  const asset = shown?.asAsset(ctx.recordDir, ctx.room, String(input.picture))
+  if (input.picture && !asset) return { ok: false, summary: `make_work: there is no picture "${String(input.picture)}" in this room. Nothing was kept.` }
+  // A picture somebody showed it stays in that room, whatever the work is meant for, until whoever showed it says yes.
+  const waits = Boolean(shown) && meant !== ctx.scope.defaultWriteTelling && !shown!.isItsOwn(ctx.recordDir, ctx.room, String(input.picture))
+  const telling = waits ? ctx.scope.defaultWriteTelling : meant
   const newDir = path.join(ctx.recordDir, 'works', 'new')
   const workRecord = {
     id: workId,
@@ -834,9 +855,11 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
     modality,
     date: day,
     telling,
+    ...(waits ? { meant_for: meant, shown_in: ctx.room } : {}),
     written_by: 'self',
     ratified: false,
     text,
+    ...(asset ? { assets: [asset] } : {}),
     createdAt: utcNow(),
     ...(ctx.heardOutside ? { heard_outside: true } : {}),
   }
@@ -883,7 +906,7 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
   // Made works stay out of public surfaces until ratified; a second reader, if the record names one,
   // runs in the background.
   afterWorkMade(ctx.recordDir, workId)
-  return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).`, data: { workId, modality, telling } }
+  return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).${waits ? ' Somebody showed you its picture here, or what it was made from: until they say yes to it, it stays in this room.' : ''}`, data: { workId, modality, telling } }
 }
 
 function executeKeepDraft(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
@@ -955,7 +978,10 @@ export const HOUSE_TOOLS = new Map<string, HouseTool>([
   ['propose_page_edit', { run: executeProposePageEdit }],
   ['put_away_letter', { sends: true, run: async (input, ctx) => executePutAwayLetter(input, ctx) }],
   ['read_skill', { run: async (input, ctx) => (await import('./skills.ts')).readSkill(input, ctx) }],
+  ['make_picture', { run: async (input, ctx) => (await import('./pictures.ts')).makePicture(input, ctx) }],
   ['look_at', { run: async (input, ctx) => (await import('./shown.ts')).lookAt(input, ctx) }],
+  ['search_web', { run: async (input, ctx) => (await import('./web.ts')).searchWeb(input, ctx) }],
+  ['open_page', { run: async (input, ctx) => (await import('./web.ts')).openPage(input, ctx) }],
   ['write_skill', { sends: true, run: async (input, ctx) => (await import('./skills.ts')).writeSkill(input, ctx) }],
 ])
 

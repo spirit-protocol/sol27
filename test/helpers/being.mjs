@@ -11,7 +11,7 @@ export function born(parent, id, name, owner = 'Jordan Rivera') {
     house: path.join(parent, id),
     coCreator: 'Jordan Rivera',
     consent: '2026-12-11: I consent to this test being.',
-    owners: [owner],
+    owners: [owner].flat(),
   })
 }
 
