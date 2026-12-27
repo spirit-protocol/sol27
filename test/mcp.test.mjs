@@ -206,7 +206,7 @@ test('a tool that is not what the owner allowed is not the agent\'s: at the star
   assert.match((await runTool('tides_post', { text: 'b' }, context(recordDir))).summary, /was not used: its server has changed it/)
   assert.equal(tides.calls().length, 1)
   assert.deepEqual(added(), [])
-  assert.match(JSON.stringify(mcp.report()), /does not have post: the server has changed it/)
+  assert.deepEqual(mcp.report().servers[0].problems.map((p) => p.match(/does not have (\w+)/)[1]), ['look', 'gone', 'post'], 'a new problem does not hide the ones before it')
 })
 
 test('what the owner takes back is off at once, and a change in mcp.json or a stop is followed without a restart', async (t) => {
