@@ -22,7 +22,6 @@ import {
   type RoomSpec,
   type ScopeToken,
 } from './config.ts'
-import type { VideoEngine } from './media-cas.ts'
 
 export const RESERVED_PROTO_IDS = new Set([
   '__proto__',
@@ -161,7 +160,7 @@ export interface PracticeManifest {
   capabilities: PracticeCapability[]
   roomCapabilities: Record<string, PracticeCapability[]>
   stillEngines: string[]
-  videoEngines: VideoEngine[]
+  videoEngines: string[]
   tasteDigestLabel: string
   mcpServers: Array<{ name: string; transport: 'stdio' | 'http'; enabled: boolean }>
   studioPolicy?: Partial<StudioPolicy>

@@ -4,10 +4,9 @@
  * Nothing is stored with them (`store: false`), so the reasoning comes back encrypted and the whole
  * `output` of an answer goes back into `input` as it came.
  */
-import { count, isRecord, keyOf, MakerError, post, readInput, unreadable, type Answer, type AskRequest, type Maker, type Message, type ToolDef } from './maker.ts'
+import { count, isRecord, keyOf, MakerError, post, readInput, unreadable, type Answer, type AskRequest, type Maker, type Message, type Picture, type ToolDef } from './maker.ts'
 
 const LABEL = 'OpenAI'
-const all = { maxOutput: 128_000, seesImages: true, takesTools: true }
 
 type Schema = Record<string, unknown>
 
@@ -78,9 +77,19 @@ function toolToWire(t: ToolDef): Record<string, unknown> {
   return { type: 'function', name: t.name, description: t.description, parameters: strict ?? t.schema, strict: strict !== null }
 }
 
+const words = (text: string): Schema => ({ type: 'input_text', text })
+const pictures = (images: Picture[]): Schema[] =>
+  images.flatMap((p) => [words(p.label), { type: 'input_image', image_url: `data:${p.mediaType};base64,${p.data}` }])
+
 function toWire(m: Message): Array<Record<string, unknown>> {
-  if (m.role === 'person') return [{ role: 'user', content: m.text }]
-  if (m.role === 'tools') return m.results.map((r) => ({ type: 'function_call_output', call_id: r.id.slice(0, 64), output: r.content }))
+  if (m.role === 'person') return [{ role: 'user', content: m.images?.length ? [...pictures(m.images), words(m.text)] : m.text }]
+  if (m.role === 'tools') {
+    return m.results.map((r) => ({
+      type: 'function_call_output',
+      call_id: r.id.slice(0, 64),
+      output: r.images?.length ? [words(r.content), ...pictures(r.images)] : r.content,
+    }))
+  }
   if (m.carry) return m.carry as Array<Record<string, unknown>>
   return [
     ...(m.text ? [{ role: 'assistant', content: m.text }] : []),
@@ -129,7 +138,9 @@ async function ask(request: AskRequest): Promise<Answer> {
   const cut = data.status === 'incomplete'
   const why = cut && isRecord(data.incomplete_details) ? data.incomplete_details.reason : null
   const usage = isRecord(data.usage) ? data.usage : {}
-  const cached = isRecord(usage.input_tokens_details) ? count(usage.input_tokens_details.cached_tokens) : 0
+  const details = isRecord(usage.input_tokens_details) ? usage.input_tokens_details : {}
+  const cached = count(details.cached_tokens)
+  const written = count(details.cache_write_tokens)
   return {
     text: said
       .filter((c) => c.type === 'output_text' && typeof c.text === 'string')
@@ -147,23 +158,12 @@ async function ask(request: AskRequest): Promise<Answer> {
             ? 'tools'
             : 'end',
     usage: {
-      inputTokens: Math.max(0, count(usage.input_tokens) - cached),
+      inputTokens: Math.max(0, count(usage.input_tokens) - cached - written),
       outputTokens: count(usage.output_tokens),
       cacheReadTokens: cached,
-      cacheWriteTokens: 0,
+      cacheWriteTokens: written,
     },
   }
 }
 
-export const openai: Maker = {
-  id: 'openai',
-  label: LABEL,
-  key: 'OPENAI_API_KEY',
-  models: [
-    { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', ...all, price: { in: 8, out: 40 }, effort: 'medium', notes: 'The hardest reasoning; slower' },
-    { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', ...all, price: { in: 2, out: 10 }, effort: 'medium', notes: 'Everyday work' },
-    { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', ...all, price: { in: 1, out: 5 }, effort: 'medium', notes: 'Cheaper everyday work' },
-    { id: 'gpt-6-luna', label: 'GPT-6 Luna', ...all, price: { in: 0.1, out: 0.5 }, effort: 'medium', notes: 'Fastest and cheapest' },
-  ],
-  ask,
-}
+export const openai: Omit<Maker, 'models'> = { id: 'openai', label: LABEL, key: 'OPENAI_API_KEY', ask }

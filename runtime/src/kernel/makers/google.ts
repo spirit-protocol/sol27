@@ -6,10 +6,9 @@
  * first call of every step must carry one, or the API answers 400.
  */
 import { randomUUID } from 'node:crypto'
-import { count, isRecord, keyOf, MakerError, post, unreadable, type Answer, type AskRequest, type Maker, type Message, type ToolCall } from './maker.ts'
+import { count, isRecord, keyOf, MakerError, post, unreadable, type Answer, type AskRequest, type Maker, type Message, type Picture, type ToolCall } from './maker.ts'
 
 const LABEL = 'Google'
-const all = { maxOutput: 65_536, seesImages: true, takesTools: true }
 
 /** What the docs give for a call another maker's model made, which has no signature of theirs. */
 const NO_SIGNATURE = 'skip_thought_signature_validator'
@@ -22,13 +21,22 @@ function resultObject(content: string, ok: boolean): Record<string, unknown> {
   return ok ? { result: content } : { error: content }
 }
 
+const picture = (p: Picture) => ({ inlineData: { mimeType: p.mediaType, data: p.data } })
+
 function toWire(m: Message): Record<string, unknown> {
-  if (m.role === 'person') return { role: 'user', parts: [{ text: m.text }] }
+  if (m.role === 'person') {
+    return { role: 'user', parts: [...(m.images ?? []).flatMap((p) => [{ text: p.label }, picture(p)]), { text: m.text }] }
+  }
   if (m.role === 'tools') {
     return {
       role: 'user',
       parts: m.results.map((r) => ({
-        functionResponse: { ...idPart(r.id), name: r.name, response: resultObject(r.content, r.ok) },
+        functionResponse: {
+          ...idPart(r.id),
+          name: r.name,
+          response: resultObject([r.content, ...(r.images ?? []).map((p) => p.label)].join('\n'), r.ok),
+          ...(r.images?.length ? { parts: r.images.map(picture) } : {}),
+        },
       })),
     }
   }
@@ -119,14 +127,4 @@ async function ask(request: AskRequest): Promise<Answer> {
   }
 }
 
-export const google: Maker = {
-  id: 'google',
-  label: LABEL,
-  key: 'GOOGLE_AI_API_KEY',
-  models: [
-    { id: 'gemini-4-neon', label: 'Gemini 4 Neon', ...all, price: { in: 3, out: 15 }, effort: 'medium', notes: 'Strong with images' },
-    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', ...all, price: { in: 4, out: 20 }, effort: 'medium', notes: 'The larger Gemini 4' },
-    { id: 'gemini-helium', label: 'Gemini Helium', ...all, price: { in: 1.5, out: 7.5 }, effort: 'medium', notes: 'Fast and cheaper' },
-  ],
-  ask,
-}
+export const google: Omit<Maker, 'models'> = { id: 'google', label: LABEL, key: 'GOOGLE_AI_API_KEY', ask }

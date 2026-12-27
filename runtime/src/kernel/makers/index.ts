@@ -1,16 +1,22 @@
 /**
  * Every maker this program can call (`runtime/src/kernel/makers/index.ts`). To add one: write its
- * file, and add it to the list.
+ * file, name its models in `list.ts`, and add both here.
  */
 import { anthropic } from './anthropic.ts'
 import { google } from './google.ts'
+import { MODELS } from './list.ts'
 import { local } from './local.ts'
 import { MakerError, type Maker, type Model } from './maker.ts'
 import { openai } from './openai.ts'
 
 export * from './maker.ts'
 
-const list: Maker[] = [anthropic, google, openai, local]
+const list: Maker[] = [
+  { ...anthropic, models: MODELS.anthropic },
+  { ...google, models: MODELS.google },
+  { ...openai, models: MODELS.openai },
+  local,
+]
 
 /** What a newborn starts with, until its owner chooses. */
 export const FIRST_MODELS = { ownWork: 'claude-opus-5-5', publicDoor: 'claude-sonnet-5-5' } as const

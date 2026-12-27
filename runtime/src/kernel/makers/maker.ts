@@ -48,19 +48,32 @@ export interface ToolCall {
   input: Record<string, unknown> | null
 }
 
+/** A picture, with the line of text that goes before it. */
+export interface Picture {
+  label: string
+  mediaType: string
+  /** Base64. */
+  data: string
+}
+
 export type Message =
-  | { role: 'person'; text: string }
+  | { role: 'person'; text: string; images?: Picture[] }
   /**
    * What the agent said and asked for. `carry` is the maker's own content of that answer, given back
    * untouched in later rounds; without it the answer is told from `text` and `calls`.
    */
   | { role: 'agent'; text: string; calls?: ToolCall[]; carry?: unknown }
   /** Every result of one round, in the order of the calls. */
-  | { role: 'tools'; results: Array<{ id: string; name: string; ok: boolean; content: string }> }
+  | { role: 'tools'; results: Array<{ id: string; name: string; ok: boolean; content: string; images?: Picture[] }> }
 
 export interface AskRequest {
   model: Model
   system: string
+  /**
+   * How many characters at the start of `system` stay the same from one turn to the next. For a maker
+   * whose cache has to be told where to look.
+   */
+  steady?: number
   messages: Message[]
   tools: ToolDef[]
   /**

@@ -8,7 +8,13 @@
 import { count, isRecord, MakerError, post, readInput, unreadable, type Answer, type AskRequest, type Maker, type Message, type Model } from './maker.ts'
 
 function toWire(m: Message): Array<Record<string, unknown>> {
-  if (m.role === 'person') return [{ role: 'user', content: m.text }]
+  if (m.role === 'person') {
+    const pictures = (m.images ?? []).flatMap((p) => [
+      { type: 'text', text: p.label },
+      { type: 'image_url', image_url: { url: `data:${p.mediaType};base64,${p.data}` } },
+    ])
+    return [{ role: 'user', content: pictures.length > 0 ? [...pictures, { type: 'text', text: m.text }] : m.text }]
+  }
   if (m.role === 'tools') return m.results.map((r) => ({ role: 'tool', tool_call_id: r.id, content: r.content }))
   if (m.carry) return [m.carry as Record<string, unknown>]
   const calls = (m.calls ?? []).map((c) => ({

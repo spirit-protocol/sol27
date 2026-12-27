@@ -21,6 +21,7 @@ import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './co
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
 import { indexItemIncremental, noteItem, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
+import type { Picture } from './makers/index.ts'
 import { asMaterial } from './material.ts'
 import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
 import {
@@ -58,6 +59,8 @@ export interface ToolOutcome {
   ok: boolean
   summary: string
   data?: Record<string, unknown>
+  /** Pictures the tool brought back, shown to a model that sees. */
+  images?: Picture[]
   /** What the tool brought back is somebody else's words. */
   outside?: boolean
 }

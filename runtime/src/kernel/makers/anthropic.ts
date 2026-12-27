@@ -6,23 +6,28 @@
  * carried. Sampling settings, a fixed thinking budget and a forced tool choice are refused by the API
  * and never sent.
  */
-import { count, isRecord, keyOf, post, unreadable, type Answer, type AskRequest, type Maker, type Message } from './maker.ts'
+import { count, isRecord, keyOf, post, unreadable, type Answer, type AskRequest, type Maker, type Message, type Picture } from './maker.ts'
 
 const LABEL = 'Anthropic'
-const all = { maxOutput: 128_000, seesImages: true, takesTools: true }
 
 /** A call id made by another maker, in the letters this API takes. */
 const ownId = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '_')
 
+const pictures = (images: Picture[]): Array<Record<string, unknown>> =>
+  images.flatMap((p) => [
+    { type: 'text', text: p.label },
+    { type: 'image', source: { type: 'base64', media_type: p.mediaType, data: p.data } },
+  ])
+
 function toWire(m: Message): Record<string, unknown> {
-  if (m.role === 'person') return { role: 'user', content: m.text }
+  if (m.role === 'person') return { role: 'user', content: m.images?.length ? [...pictures(m.images), { type: 'text', text: m.text }] : m.text }
   if (m.role === 'tools') {
     return {
       role: 'user',
       content: m.results.map((r) => ({
         type: 'tool_result',
         tool_use_id: ownId(r.id),
-        content: r.content,
+        content: r.images?.length ? [{ type: 'text', text: r.content }, ...pictures(r.images)] : r.content,
         ...(r.ok ? {} : { is_error: true }),
       })),
     }
@@ -44,6 +49,21 @@ const STOPS: Record<string, Answer['stop']> = {
   refusal: 'refused',
 }
 
+/**
+ * What is read again costs a tenth or less, what is written to the cache a quarter more. So it is
+ * asked for where a second reading is likely: in a turn with tools, up to the last message, and at the
+ * end of what stays the same from turn to turn.
+ */
+const CACHE = { cache_control: { type: 'ephemeral' } }
+
+function systemToWire({ system, steady, tools }: AskRequest): unknown {
+  if (tools.length === 0 || !steady || !system.slice(0, steady).trim() || !system.slice(steady).trim()) return system
+  return [
+    { type: 'text', text: system.slice(0, steady), ...CACHE },
+    { type: 'text', text: system.slice(steady) },
+  ]
+}
+
 async function ask(request: AskRequest): Promise<Answer> {
   const { model, tools } = request
   const data = await post(
@@ -54,7 +74,8 @@ async function ask(request: AskRequest): Promise<Answer> {
     {
       model: model.id,
       max_tokens: request.maxTokens,
-      system: request.system,
+      system: systemToWire(request),
+      ...(tools.length > 0 ? CACHE : {}),
       messages: request.messages.map(toWire),
       ...(tools.length > 0
         ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })) }
@@ -86,16 +107,4 @@ async function ask(request: AskRequest): Promise<Answer> {
   }
 }
 
-export const anthropic: Maker = {
-  id: 'anthropic',
-  label: LABEL,
-  key: 'ANTHROPIC_API_KEY',
-  models: [
-    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', ...all, price: { in: 4, out: 20 }, effort: 'medium', notes: 'Long work and close conversation' },
-    { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', ...all, price: { in: 4, out: 20 }, effort: 'medium', notes: 'The newer Opus' },
-    { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', ...all, price: { in: 8, out: 40 }, effort: 'high', notes: 'The hardest reasoning; slower' },
-    { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', ...all, price: { in: 2, out: 10 }, effort: 'medium', notes: 'Fast; good at a public door' },
-    { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', ...all, price: { in: 0.1, out: 0.5 }, effort: 'medium', notes: 'Fastest and cheapest' },
-  ],
-  ask,
-}
+export const anthropic: Omit<Maker, 'models'> = { id: 'anthropic', label: LABEL, key: 'ANTHROPIC_API_KEY', ask }

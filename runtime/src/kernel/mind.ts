@@ -11,8 +11,7 @@
 import { composeContext, scanPublicEgress, type ComposedContext } from './compose.ts'
 import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, isMakerDown, sharedBreaker, swapReasonFor, type ProviderCircuitBreaker } from './failover.ts'
-import { getModel, hasKey, MakerError, type Answer, type FailureReason, type FoundModel, type Message, type ToolDef, type Usage } from './makers/index.ts'
-import type { EncodedImage } from './media-cas.ts'
+import { getModel, hasKey, MakerError, type Answer, type FailureReason, type FoundModel, type Message, type Picture, type ToolDef, type Usage } from './makers/index.ts'
 import { modelFor, readTable, unsuitable } from './models.ts'
 import { loadAgentManifest, roomHasCapability, scopeForAgentRoom, type PracticeCapability } from './protocol.ts'
 import { runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
@@ -20,7 +19,7 @@ import { runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from '.
 export interface ChatTurnInput {
   role: 'user' | 'assistant'
   text: string
-  images?: Array<{ label: string; image: EncodedImage }>
+  images?: Picture[]
 }
 
 export interface ToolTrace {
@@ -86,6 +85,21 @@ function toolsForRoom(room: RoomId, recordDir: string): ToolDef[] {
   ).map((def) => ({ name: def.name, description: def.description, schema: def.input_schema }))
 }
 
+/** The system text, and how much of its beginning stays the same from turn to turn. */
+interface SystemText {
+  system: string
+  steady?: number
+}
+
+/** For a model that does not see: the line that went with each picture, and that there was one. */
+function inWords(m: Message): Message {
+  const told = (text: string, images: Picture[] = []) =>
+    [text, ...images.map((p) => `[A picture you cannot see: ${p.label}]`)].join('\n')
+  if (m.role === 'person') return { role: 'person', text: told(m.text, m.images) }
+  if (m.role === 'tools') return { role: 'tools', results: m.results.map(({ images, ...r }) => ({ ...r, content: told(r.content, images) })) }
+  return m
+}
+
 interface Played {
   text: string
   by: FoundModel
@@ -101,7 +115,7 @@ async function play(opts: {
   /** Null: no table to take spares from. */
   recordDir: string | null
   /** The system text for the model about to play, told whom it took over from. */
-  systemFor: (modelId: string, takeover?: { from: string; reason: SwapReason }) => string
+  systemFor: (modelId: string, takeover?: { from: string; reason: SwapReason }) => SystemText
   history: Message[]
   tools: ToolDef[]
   useTool: (name: string, input: Record<string, unknown>, modelId: string) => Promise<ToolOutcome>
@@ -161,8 +175,8 @@ async function play(opts: {
     try {
       answer = await by.maker.ask({
         model: by.model,
-        system,
-        messages,
+        ...system,
+        messages: by.model.seesImages ? messages : messages.map(inWords),
         tools,
         mayCall: round < MAX_ROUNDS,
         maxTokens: Math.min(opts.maxTokens, by.model.maxOutput),
@@ -203,7 +217,8 @@ async function play(opts: {
         ? await opts.useTool(call.name, call.input, by.model.id)
         : { ok: false, summary: 'The input of this call could not be read. Nothing was done.' }
       traces.push({ name: call.name, input: call.input ?? {}, ok: out.ok, summary: out.summary, data: out.data })
-      results.push({ id: call.id, name: call.name, ok: out.ok, content: JSON.stringify(out) })
+      const { images, ...told } = out
+      results.push({ id: call.id, name: call.name, ok: out.ok, content: JSON.stringify(told), ...(images?.length ? { images } : {}) })
     }
     messages.push({ role: 'agent', text: answer.text, calls: answer.calls, carry: answer.carry }, { role: 'tools', results })
     round++
@@ -214,7 +229,7 @@ async function play(opts: {
 function talk(history: ChatTurnInput[]): Message[] {
   const said = history
     .filter((h) => h.text.trim())
-    .map((h): Message => ({ role: h.role === 'user' ? 'person' : 'agent', text: h.text }))
+    .map((h): Message => (h.role === 'user' ? { role: 'person', text: h.text, images: h.images } : { role: 'agent', text: h.text }))
   const start = said.findIndex((m) => m.role === 'person')
   return start < 0 ? said : said.slice(start)
 }
@@ -226,9 +241,9 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
   const trial = Boolean(params.trial)
   const first = params.modelId ? getModel(params.modelId) : modelFor(recordDir, room)
   let composed!: ComposedContext
-  const systemFor = (modelId: string, takeover?: { from: string; reason: SwapReason }): string => {
+  const systemFor = (modelId: string, takeover?: { from: string; reason: SwapReason }): SystemText => {
     composed = composeContext({ room, modelId, trial, compound: params.compound, declaredSpeaker: params.declaredSpeaker, takeover, recordDir })
-    return composed.systemPrompt
+    return { system: composed.systemPrompt, steady: composed.stableSystemPrompt.length }
   }
   const scope = scopeForAgentRoom(room, loadAgentManifest(recordDir), { compound: params.compound })
   const isPublic = scope.visibility === 'public'
@@ -300,7 +315,7 @@ export async function askAlone(params: AskAloneParams): Promise<{ text: string; 
     place: params.job?.place ?? 'alone',
     first: getModel(params.modelId),
     recordDir: params.job?.recordDir ?? null,
-    systemFor: () => params.system,
+    systemFor: () => ({ system: params.system }),
     history: [{ role: 'person', text: params.prompt }],
     tools: [],
     useTool: async () => ({ ok: false, summary: 'No tools here.' }),

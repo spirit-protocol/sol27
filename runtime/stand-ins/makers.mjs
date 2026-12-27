@@ -9,7 +9,8 @@
  *
  *   mind(request)  decides what "the model" does, the same for every maker. It is given
  *                  { maker, model, system, messages, tools, mayCall, maxTokens } with the messages in
- *                  the program's own neutral shape, and returns a text, or
+ *                  the program's own neutral shape
+ *                  (a picture as `images` on its message or result) and returns a text, or
  *                  { text?, calls?: [{ name, input }], stop?: 'length' | 'refused', garbled?: true }.
  *   log(entry)     is given each request: { maker, model, status, problem?, request?, body }.
  *   down           { [maker or model id]: how } or a function ({ maker, model }) => how, where `how` is
@@ -37,6 +38,14 @@ function limits(maker, id, max, least = 1) {
   need(Number.isInteger(max) && max >= least && max <= found.model.maxOutput, `the output limit must be from ${least} to ${found.model.maxOutput}`)
 }
 
+/** A picture as the program knows it, less its label: its kind, and its bytes in base64. */
+function picture(at, mediaType, data) {
+  need(/^image\/(png|jpeg|webp)$/.test(mediaType ?? ''), `${at}: this kind of picture is not supported`)
+  need(isText(data) && Buffer.from(data, 'base64').toString('base64') === data, `${at}: the picture is not valid base64`)
+  return { mediaType, data }
+}
+const withPictures = (images) => (images.length > 0 ? { images } : {})
+
 /** Each step's results must answer exactly its calls, in the very next message. */
 function pairs(messages) {
   const open = new Map()
@@ -61,13 +70,28 @@ function anthropic() {
   /** Thinking signature → the whole content it came in. Call id → the model that made it. */
   const issued = new Map()
   const madeBy = new Map()
+  const cacheable = (at, o) => need(o.cache_control === undefined || o.cache_control?.type === 'ephemeral', `${at}.cache_control: unknown value`)
+  /** The words and the pictures of a content. */
+  const parts = (at, content) => {
+    const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content
+    need(Array.isArray(blocks) && blocks.length > 0, `${at}: content must not be empty`)
+    for (const b of blocks) if (b.type === 'text') need(isText(b.text), `${at}: text must not be empty`)
+    return {
+      blocks,
+      text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n'),
+      ...withPictures(blocks.filter((b) => b.type === 'image').map((b) => picture(at, b.source?.type === 'base64' && b.source.media_type, b.source?.data))),
+    }
+  }
   const signature = (body, before) => hash([body.model, body.system, body.tools ?? [], before])
   return {
     read(url, headers, body) {
       need(url.pathname === '/v1/messages', `no such address ${url.pathname}`)
       need(isText(headers.get('x-api-key')) && !headers.has('authorization'), 'x-api-key header is required')
       need(/^\d{4}-\d\d-\d\d$/.test(headers.get('anthropic-version') ?? ''), 'anthropic-version header is required')
-      only('body', body, ['model', 'max_tokens', 'system', 'messages', 'tools', 'tool_choice', 'output_config'])
+      only('body', body, ['model', 'max_tokens', 'system', 'messages', 'tools', 'tool_choice', 'output_config', 'cache_control'])
+      cacheable('body', body)
+      const system = parts('system', body.system)
+      for (const b of system.blocks) cacheable('system', b)
       limits('anthropic', body.model, body.max_tokens)
       if (body.output_config) only('output_config', body.output_config, ['effort'])
       if (body.output_config) need(['low', 'medium', 'high', 'max'].includes(body.output_config.effort), 'output_config.effort: unknown value')
@@ -80,15 +104,15 @@ function anthropic() {
       need(body.messages?.[0]?.role === 'user', 'messages: the first message must be the user\'s')
       const messages = body.messages.map((m, i) => {
         only(`messages.${i}`, m, ['role', 'content'])
-        const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content
-        need(Array.isArray(blocks) && blocks.length > 0, `messages.${i}: content must not be empty`)
-        for (const b of blocks) if (b.type === 'text') need(isText(b.text), `messages.${i}: text must not be empty`)
-        const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n')
+        const { blocks, text, ...seen } = parts(`messages.${i}`, m.content)
         if (m.role === 'user') {
           const results = blocks.filter((b) => b.type === 'tool_result')
-          if (results.length === 0) return { role: 'person', text }
+          if (results.length === 0) return { role: 'person', text, ...seen }
           need(results.length === blocks.length, `messages.${i}: tool results and text are mixed`)
-          return { role: 'tools', results: results.map((r) => ({ id: r.tool_use_id, ok: r.is_error !== true, content: r.content })) }
+          return { role: 'tools', results: results.map((r) => {
+            const { text: content, blocks: _, ...images } = parts(`messages.${i}`, r.content)
+            return { id: r.tool_use_id, ok: r.is_error !== true, content, ...images }
+          }) }
         }
         need(m.role === 'assistant', `messages.${i}: unknown role`)
         const calls = blocks.filter((b) => b.type === 'tool_use')
@@ -106,7 +130,7 @@ function anthropic() {
       need(body.tools?.length > 0 || !messages.some((m) => m.role === 'tools'), 'tools: required when messages hold tool blocks')
       return {
         model: body.model,
-        system: body.system,
+        system: system.blocks.map((b) => b.text).join(''),
         messages,
         tools: (body.tools ?? []).map((t) => ({ name: t.name, description: t.description, schema: t.input_schema })),
         mayCall: (body.tools ?? []).length > 0 && kind !== 'none',
@@ -173,14 +197,14 @@ function google() {
           const results = c.parts.filter((p) => p.functionResponse)
           if (results.length === 0) {
             need(isText(text), `contents.${i}: text must not be empty`)
-            return { role: 'person', text }
+            return { role: 'person', text, ...withPictures(c.parts.filter((p) => p.inlineData).map((p) => picture(`contents.${i}`, p.inlineData.mimeType, p.inlineData.data))) }
           }
           return {
             role: 'tools',
             results: results.map(({ functionResponse: r }) => {
-              only(`contents.${i}.functionResponse`, r, ['id', 'name', 'response'])
+              only(`contents.${i}.functionResponse`, r, ['id', 'name', 'response', 'parts'])
               need(r.response && typeof r.response === 'object', `contents.${i}: functionResponse.response must be an object`)
-              return { id: r.id, name: r.name, ok: !('error' in r.response), content: r.response.result ?? r.response.error }
+              return { id: r.id, name: r.name, ok: !('error' in r.response), content: r.response.result ?? r.response.error, ...withPictures((r.parts ?? []).map((p) => picture(`contents.${i}`, p.inlineData?.mimeType, p.inlineData?.data))) }
             }),
           }
         }
@@ -275,6 +299,13 @@ function openai() {
         return messages.at(-1)
       }
       const seen = new Set()
+      /** The words and the pictures of a text, or of a list of input parts. */
+      const parts = (at, content) => {
+        const list = typeof content === 'string' ? [{ type: 'input_text', text: content }] : content
+        for (const p of list) need(p.type === 'input_image' || (p.type === 'input_text' && isText(p.text)), `${at}: text must not be empty`)
+        const images = list.filter((p) => p.type === 'input_image').map((p) => picture(at, ...(p.image_url?.match(/^data:([^;]+);base64,(.*)$/)?.slice(1) ?? [])))
+        return { text: list.filter((p) => p.type === 'input_text').map((p) => p.text).join('\n'), ...withPictures(images) }
+      }
       for (const [i, item] of body.input.entries()) {
         const reasoning = neededBy.get(item.id)
         need(!reasoning || seen.has(reasoning), `Item '${item.id}' was provided without its required 'reasoning' item`)
@@ -289,14 +320,10 @@ function openai() {
         } else if (item.type === 'function_call_output') {
           only(`input.${i}`, item, ['type', 'call_id', 'output'])
           if (messages.at(-1)?.role !== 'tools') messages.push({ role: 'tools', results: [] })
-          let ok = true
-          try {
-            ok = JSON.parse(item.output).ok !== false
-          } catch {}
-          messages.at(-1).results.push({ id: item.call_id, ok, content: item.output })
+          const { text: content, ...images } = parts(`input.${i}`, item.output)
+          messages.at(-1).results.push({ id: item.call_id, ok: !/^\{"ok":false\b/.test(content), content, ...images })
         } else if (item.role === 'user') {
-          need(isText(item.content), `input.${i}: text must not be empty`)
-          messages.push({ role: 'person', text: item.content })
+          messages.push({ role: 'person', ...parts(`input.${i}`, item.content) })
         } else {
           need(item.role === 'assistant', `input.${i}: unknown item`)
           const said = typeof item.content === 'string' ? item.content : item.content.map((c) => c.text).join('\n')
