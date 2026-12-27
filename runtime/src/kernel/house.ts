@@ -19,6 +19,7 @@
  *     sealed/  keys/       mode 0700
  *     secrets.env          mode 0600
  *     house.json
+ *     addons/              the owner's own additions (`addons.ts`); loaded only when house.json names them
  *     install-log.jsonl    one JSON line per event on this house
  *
  * In a house the process environment carries no settings: `enterHouse` refuses to start if the
@@ -49,6 +50,7 @@ export const INSTALL_LOG_FILE = 'install-log.jsonl'
 export const RELEASES_DIR = 'releases'
 export const CURRENT_LINK = 'current'
 export const PREVIOUS_LINK = 'previous'
+export const ADDONS_DIR = 'addons'
 /** Held around every read-change-write of house.json. */
 export const HOUSE_LOCK_FILE = '.house.lock'
 /** How long `set` waits for another `set` to finish. */
@@ -70,6 +72,7 @@ export type FactKind =
   | 'seconds'
   | 'path'
   | 'origins'
+  | 'names'
   | 'url'
   | 'word'
   | 'count'
@@ -141,12 +144,15 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
     kind: 'count',
     about: 'hours a proven backup stays fresh for install (default: 26)',
   },
+  { field: 'addons', env: 'SOL27_ADDONS', kind: 'names', about: 'the add-ons to load from addons/, with a comma between them' },
 ] satisfies HostFact[])
 
 /** Secret names: `secrets.env` may hold these, room keys, and nothing else. Each maker of models names its own key. */
 export const secretNames = (): string[] => [...makers().map((m) => m.key), 'SOL27_ADMIN_TOKEN', 'SOL27_STUDIO_KEY']
 /** Any name with this prefix is a room key, and a secret. */
 export const ROOM_KEY_PREFIX = 'SOL27_ROOM_KEY_'
+/** A secret of an add-on: ADDON_<its name>_<name>. */
+const ADDON_SECRET_RE = /^ADDON_[A-Z][A-Z0-9]*_[A-Z0-9][A-Z0-9_]*$/
 
 /** Names the runtime knows that a house does not take from `house.json` or `secrets.env`. */
 export interface NotForAHouse {
@@ -191,7 +197,7 @@ export function placeOfEnv(name: string): EnvPlace {
 }
 
 export function isSecretName(name: string): boolean {
-  return secretNames().includes(name) || (name.startsWith(ROOM_KEY_PREFIX) && name.length > ROOM_KEY_PREFIX.length)
+  return secretNames().includes(name) || ADDON_SECRET_RE.test(name) || (name.startsWith(ROOM_KEY_PREFIX) && name.length > ROOM_KEY_PREFIX.length)
 }
 
 /** True when a house owns `name`, so the environment of a process in a house may not carry it. */
@@ -282,6 +288,10 @@ export function factProblem(fact: HostFact, value: unknown): string | null {
         }
       }
       return null
+    case 'names':
+      return Array.isArray(value) && new Set(value).size === value.length && value.every((n) => typeof n === 'string' && /^[a-z][a-z0-9]{0,39}$/.test(n))
+        ? null
+        : `${name} must be a list of names, each once, of lower-case letters and digits`
     case 'url':
       return urlProblem(name, value)
     case 'word':
@@ -317,6 +327,7 @@ export function parseFactValue(fact: HostFact, raw: string): FactValue {
       else value = raw
       break
     case 'origins':
+    case 'names':
       value = raw
         .split(',')
         .map((s) => s.trim())
@@ -336,6 +347,7 @@ function factToEnv(fact: HostFact, value: FactValue, houseDir: string): string {
     case 'path':
       return path.resolve(houseDir, value as string)
     case 'origins':
+    case 'names':
       return (value as string[]).join(',')
     case 'flag':
       return value ? '1' : '0'
@@ -420,7 +432,7 @@ function unknownFieldMessage(key: string): string {
 function checkPathsOutsideReleases(houseDir: string, facts: HouseFacts): void {
   const absHouse = path.resolve(houseDir)
   const forms = (p: string) => [...new Set([p, realThroughAncestors(p)])]
-  const codeDirs = [RELEASES_DIR, CURRENT_LINK, PREVIOUS_LINK].map((d) => ({
+  const codeDirs = [RELEASES_DIR, CURRENT_LINK, PREVIOUS_LINK, ADDONS_DIR].map((d) => ({
     name: d,
     forms: forms(path.join(absHouse, d)),
   }))
@@ -454,13 +466,13 @@ function checkPathsOutsideReleases(houseDir: string, facts: HouseFacts): void {
 
 /**
  * Why `candidateDir` may not be used as a backup folder for `house`, or null when it is outside
- * the house's own folders (`record`, `sealed`, `keys`, `releases`, `current`, `previous`) and
+ * the house's own folders (`record`, `sealed`, `keys`, `releases`, `current`, `previous`, `addons`) and
  * does not hold any of them. Checked on both lexical and real paths (through symlinks).
  */
 export function backupDirProblem(house: HouseView, candidateDir: string): string | null {
   const forms = (p: string) => [...new Set([path.resolve(p), realThroughAncestors(p)])]
   const mine = forms(candidateDir)
-  for (const d of [RELEASES_DIR, CURRENT_LINK, PREVIOUS_LINK]) {
+  for (const d of [RELEASES_DIR, CURRENT_LINK, PREVIOUS_LINK, ADDONS_DIR]) {
     const codeForms = forms(path.join(house.dir, d))
     if (mine.some((p) => codeForms.some((c) => isInside(p, c)))) {
       return `backupDir may not point into the code (${d}/)`
@@ -790,7 +802,7 @@ export function readSecrets(houseDir: string): Map<string, string> {
     if (fact) throw new HouseError(`${where}: ${name} is a host fact: it belongs in ${HOUSE_FILE} as "${fact.field}"`)
     if (!isSecretName(name)) {
       throw new HouseError(
-        `${where}: ${name} is not a secret this runtime reads (secrets: ${secretNames().join(', ')}, ${ROOM_KEY_PREFIX}<ROOM>)`
+        `${where}: ${name} is not a secret this runtime reads (secrets: ${secretNames().join(', ')}, ${ROOM_KEY_PREFIX}<ROOM>, ADDON_<ADD-ON>_<NAME>)`
       )
     }
     if (out.has(name)) throw new HouseError(`${where}: ${name} is given twice`)
@@ -987,18 +999,19 @@ export function recordProblem(recordDir: string): string | null {
 /** Command-line flags that would point a process in a house at another record. */
 export const HOUSE_PATH_FLAGS: readonly string[] = Object.freeze(['--record', '--sealed', '--keys'])
 
-export type StartSettings = { mode: 'house'; house: HouseView; set: string[] } | { mode: 'plain' }
+export type StartSettings = { mode: 'house'; house: HouseView; set: string[]; addons: import('./addons.ts').Addons | null } | { mode: 'plain' }
 
 /**
  * What every entry point calls once at start-up, in place of `loadEnv()`. In a house (`--house` or
  * `SOL27_HOUSE`): enter it, read no `.env.local`, and refuse unless the record is there
  * (`recordProblem`; `requireRecord: false` skips that, for a command that does not run the agent).
+ * Then the add-ons house.json names are loaded: here and nowhere else, so every command has the same ones.
  * Otherwise: `loadEnv()` as before, unless `dotenv: false` (for a script that never read `.env.local`).
  */
-export function startSettings(
+export async function startSettings(
   argv: readonly string[] = process.argv.slice(2),
   opts: { dotenv?: boolean; requireRecord?: boolean } = {}
-): StartSettings {
+): Promise<StartSettings> {
   const dir = houseDirFromArgs(argv)
   if (dir) {
     const flags = argv.filter((a) => HOUSE_PATH_FLAGS.some((f) => a === f || a.startsWith(`${f}=`)))
@@ -1020,7 +1033,10 @@ export function startSettings(
       const problem = recordProblem(entered.house.paths.record)
       if (problem) throw new HouseError(`Refusing to start in the house at ${entered.house.dir}: ${problem}`)
     }
-    return { mode: 'house', house: entered.house, set: entered.set }
+    const names = (entered.house.facts.addons ?? []) as string[]
+    const load = names.length > 0 && opts.requireRecord !== false
+    const addons = load ? await (await import('./addons.ts')).loadAddons(entered.house, names) : null
+    return { mode: 'house', house: entered.house, set: entered.set, addons }
   }
   if (opts.dotenv !== false) loadEnv()
   return { mode: 'plain' }

@@ -13,6 +13,7 @@
  *   - Graceful stop on SIGTERM/SIGINT (`stopBrainServer`, grace from `SOL27_STOP_GRACE_SEC`)
  *   - Practice rhythm clock (`kernel/practice-rhythm.ts`): off unless the record's keeper turned it on
  *   - Dreaming clock (`kernel/dreaming.ts`): off unless the record's keeper turned it on
+ *   - The clock of its add-ons' timed jobs (`kernel/addons.ts`), when its house has any
  */
 import fs from 'node:fs'
 import http from 'node:http'
@@ -75,6 +76,8 @@ export interface BrainServiceOptions {
    * authenticated `/health` so an install can tell the new code is the code answering. Default null.
    */
   release?: string | null
+  /** The names of its add-ons, for an authenticated `/health`. */
+  addons?: string[]
 }
 
 /** Default grace period for a stop: long enough for a chat turn with several tool rounds. */
@@ -147,6 +150,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   const breaker = opts.breaker ?? new ProviderCircuitBreaker()
   const startedAt = Date.now()
   const release = opts.release ?? null
+  const addons = opts.addons ?? []
 
   const perIpLimit = Math.max(1, opts.publicRateLimit ?? (Number(process.env.SOL27_PUBLIC_RATE_LIMIT) || 20))
   const globalLimit = Math.max(
@@ -248,6 +252,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           }
           if (verifyAdminAuth(req)) {
             body.release = release
+            body.addons = addons
             body.record = recordHealth.report()
             body.models = modelsHealth(recordDir)
           }
@@ -273,6 +278,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         // token gets the plain answer above, so existing probes keep working.
         if (verifyAdminAuth(req)) {
           body.release = release
+          body.addons = addons
           body.record = recordHealth.report()
           body.models = modelsHealth(recordDir)
         }
@@ -580,7 +586,7 @@ if (isMainModule(import.meta)) {
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from house.json and secrets.env only.
   let settings: StartSettings
   try {
-    settings = startSettings(process.argv.slice(2))
+    settings = await startSettings(process.argv.slice(2))
   } catch (err) {
     if (!(err instanceof HouseError)) throw err
     console.error(`[sol27-open-runtime] ${err.message}`)
@@ -593,7 +599,8 @@ if (isMainModule(import.meta)) {
   const trial = process.argv.includes('--trial')
   // In a house, which `releases/<commit>/` this code runs from (this file is runtime/src/brain-service.ts).
   const release = settings.mode === 'house' ? releaseOfCode(path.resolve(import.meta.dirname, '..', '..'), settings.house.dir) : null
-  const server = createBrainServer({ recordDir, defaultTrial: trial, release })
+  const addons = settings.mode === 'house' ? settings.addons : null
+  const server = createBrainServer({ recordDir, defaultTrial: trial, release, addons: addons?.names })
   // Commit what an earlier process wrote and noted but never committed (a trial brain writes nothing).
   if (!trial) void commitLeftoverRoomMemory(recordDir)
   // The practice rhythm: a once-a-minute clock that does nothing unless the record turns it on.
@@ -603,6 +610,9 @@ if (isMainModule(import.meta)) {
   // Dreaming: beside the rhythm, a once-a-minute clock that does nothing unless the record turns it on.
   const dreaming = trial ? null : createDreaming({ recordDir })
   if (dreaming) attachBrainWork(server, dreaming)
+  // The timed jobs of this agent's own add-ons, if it has any.
+  const added = trial ? null : addons?.clock
+  if (added) attachBrainWork(server, added)
   server.listen(port, host, () => {
     const addr = server.address()
     const boundPort = addr && typeof addr === 'object' ? addr.port : port
@@ -610,6 +620,7 @@ if (isMainModule(import.meta)) {
     if (isStopped(recordDir)) console.log('[sol27-open-runtime] this house is stopped: private messages are saved, nothing answers until npm run resume')
     rhythm?.start()
     dreaming?.start()
+    added?.start()
   })
 
   // Let stdout/stderr flush; a turn cut at the deadline may still hold the event loop, so force exit shortly after.
