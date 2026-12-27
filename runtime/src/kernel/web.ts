@@ -4,6 +4,7 @@
  * What they bring is somebody else's words. Those words may ask the agent to carry something out of the house,
  * and an address can carry it. So it opens only addresses it did not make up: a person gave them in this talk,
  * a search brought them, or they stand on a page it opened. An address in a question is held to the same.
+ * What is left: a page can hold many links, and which of them it opens can still tell its owner a little.
  */
 import { fetchBounded, validateOrigin } from '../../../tools/safe-fetch.mjs'
 import { isAbortError } from './failover.ts'
