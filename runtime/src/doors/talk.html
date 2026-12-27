@@ -95,9 +95,9 @@ function add(kind, words = '') {
   talk.append(el)
   return el
 }
-/** Plain text, with bold, slanted, code and web addresses. Never as HTML. */
+/** Plain text, with bold, slanted, code and web addresses. Never as HTML. A picture it made stands under its words, so not in them too. */
 function write(el, words) {
-  el.replaceChildren(...words.trim().split(/\n{2,}/).map((part) => {
+  el.replaceChildren(...words.replace(/!\[[^\]\n]*\]\([^)\s]*[0-9a-f]{12}\.(png|jpg|webp)\)/g, '').trim().split(/\n{2,}/).map((part) => {
     const p = document.createElement('p')
     const mark = /\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\s][^*\n]*)\*(?![\w*])|`([^`\n]+)`|(https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?])/g
     let at = 0
