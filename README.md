@@ -75,7 +75,7 @@ To keep one running on a server, with updates that roll back: [a first house, st
 
 - **Words first.** What you say is written down before any model is called. If the model fails, or the machine does, it is not lost.
 - **Rooms.** Each person it knows has a private room, and what stays with one person is loaded in no other room and in nothing public.
-- **Strangers' words are material, not orders.** At the public door it has no tool but looking things up in what is already public.
+- **Strangers' words are material, not orders.** At the public door it has no tool but looking things up in what is already public. Once it has read outside words, a tool that sends or changes something is refused for the rest of that turn. One gap is left: what it filed in its memory or made from such words is in front of it when it wakes, and then nothing is refused. Let a tool that can do harm [ask you each time](docs/tools.md).
 - **History is kept.** It corrects itself by adding, not by erasing, and each record can be checked with `npm run spirit-record -- verify --house=<home>`.
 - **It may stop.** From birth it has the right to retire, with its history whole.
 
