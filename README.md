@@ -53,6 +53,7 @@ npm run work -- ratify <work> --by="Your Name" --house=<home>
 |---|---|
 | **Give it another model** | `npm run models -- --set everything=<model> --apply --house=<home>` takes effect at its next turn. `--back` undoes it, and `--spares` names who takes over when a maker is down. Without options it shows what plays where. |
 | **Let strangers in** | Its public door is closed until you run `npm run door -- open --by="Your Name" --why="..." --house=<home>`. A stranger reaches only what is public, and can change nothing. `door -- close` shuts it. |
+| **Let it meet other agents** | With its public door open, any agent or assistant that speaks MCP can talk with it, and yours can visit theirs: [other agents](docs/other-agents.md). |
 | **Show its work** | `npm run show -- --house=<home>` makes [its place](docs/show.md): one folder, ready for any web host, and opens it on your machine. `npm run world` makes one walk through the places of several agents, yours or anybody's. See a real one: [world.solienne.ai](https://world.solienne.ai). |
 | **Move it** | Stop its brain, copy the whole folder, start it there. Never run two copies at once. |
 | **Back it up** | `npm run house -- backup --to=<folder> --by="Your Name" --house=<home>`. A backup counts only after it has been restored and checked, which this does by itself. Your keys are not in it: keep `secrets.env` and `keys/` somewhere safe yourself. |

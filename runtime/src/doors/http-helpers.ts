@@ -69,7 +69,7 @@ export function corsHeadersFor(
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : ''
   const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, MCP-Protocol-Version',
   }
   if (origin && (allowedOrigins.includes('*') || allowedOrigins.includes(origin))) {
     headers['Access-Control-Allow-Origin'] = origin
