@@ -34,6 +34,22 @@ function run(script, args, cwd, input) {
   })
   return { ok: res.status === 0, said: `${res.stdout}${res.stderr}` }
 }
+/** Answer the questions of a birth: `pasted` at once, then each of `typed` by itself, once it is asked for a yes. */
+async function answered(cwd, pasted, ...typed) {
+  const child = spawn(process.execPath, [path.join(RUNTIME, 'scripts/birth.ts')], { cwd, env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: os.tmpdir() } })
+  let said = ''
+  let asked = 0
+  child.stderr.on('data', (d) => (said += d))
+  child.stdout.on('data', (d) => {
+    said += d
+    if ((said.match(/Type yes/g) ?? []).length <= asked) return
+    asked++
+    setTimeout(() => (typed.length > 0 ? child.stdin.write(typed.shift()) : child.stdin.end()), 200)
+  })
+  child.stdin.write(pasted)
+  const code = await new Promise((r) => child.once('close', r))
+  return { ok: code === 0, said }
+}
 const makeReed = (cwd, ...more) => run('birth.ts', [...REED, `--co-creator-consent=${CONSENT}`, '--house=./reed', ...more], cwd)
 
 const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
@@ -232,19 +248,22 @@ test('a birth that fails halfway takes everything back', (t) => {
   assert.deepEqual(fs.readdirSync(keep), [])
 })
 
-test('without options it asks; only a plain yes makes the being, in the default folder', (t) => {
+test('without options it asks; only a yes typed by itself makes the being, in the default folder', async (t) => {
   const dir = scratch(t)
-  const answers = (last) => ['reed', 'Reed Marsh', 'Tide tables.', 'Jordan Rivera', '', 'openai', last, ''].join('\n')
-  const no = run('birth.ts', [], dir, answers('no'))
+  const answers = ['reed', 'Reed Marsh', 'Tide tables.', 'Jordan Rivera', '', 'openai', ''].join('\n')
+  const no = await answered(dir, answers, 'no\n')
   assert.match(no.said, /Cancelled\. Nothing was created\./)
   assert.ok(!run('birth.ts', [], dir, 'reed\nReed Marsh\n').ok, 'an input that ends early makes nothing')
   assert.deepEqual(fs.readdirSync(dir), [])
-  const yes = run('birth.ts', [], dir, answers('yes'))
+  const pasted = await answered(dir, `${answers}yes\n`, 'yes\nand more\n')
+  assert.match(pasted.said, /That yes came together with other lines\. Type yes, by itself:[\s\S]*Cancelled\. Nothing was created\./)
+  assert.deepEqual(fs.readdirSync(dir), [], 'a yes inside a pasted text makes nothing')
+  const yes = await answered(dir, `${answers}yes\n`, 'yes\n')
   assert.ok(yes.ok, yes.said)
   assert.match(yes.said, /in the line OPENAI_API_KEY=/)
   assertVerifies(path.join(dir, '.sol27', 'beings', 'reed'))
 
-  const own = run('birth.ts', [], scratch(t), ['wren', 'Wren', 'Birds.', 'Jordan Rivera', path.join(dir, 'wren'), 'local:tide', 'http://127.0.0.1:9', 'yes', ''].join('\n'))
+  const own = await answered(scratch(t), ['wren', 'Wren', 'Birds.', 'Jordan Rivera', path.join(dir, 'wren'), 'local:tide', 'http://127.0.0.1:9', ''].join('\n'), 'yes\n')
   assert.match(own.said, /tide \(local\) plays it, and needs no key/)
   assert.equal(readJson(dir, 'wren', 'house.json').localModelUrl, 'http://127.0.0.1:9')
   assert.match(run('../src/doors/cli.ts', [`--house=${path.join(dir, 'wren')}`], dir, 'One.\nTwo.\n').said, /Local model could not be reached at http:\/\/127\.0\.0\.1:9/)

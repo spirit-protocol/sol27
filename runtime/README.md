@@ -719,6 +719,7 @@ Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_fa
 - A lock under `.cache/` is made with a hard link, so a record on a filesystem without hard links cannot take one.
 - After a house fault the HTTP door answers 500 and does not say that the person's words were kept. A client that sends the same message again gets it written again: the first row carries the house-fault mark, the second is the turn that was answered.
 - The commit queue's `failed` count is not reset while the process lives, even after later commits succeed.
+- A note that another program writes with `remember` through the local MCP server, holding a room's key, counts as written in that room. It is not marked as written after outside words, so looking it up later closes nothing.
 - The practice rhythm's ledger records which model spoke a run, but not a swap; the swap is in that turn's transcript row and receipt.
 
 The practice rhythm has its own short list (see Practice Rhythm).
