@@ -112,6 +112,21 @@ test('it makes one, sees it, changes it, and keeps it as a work, with either mak
   assert.equal(execFileSync('git', ['-C', recordDir, 'status', '--porcelain'], { encoding: 'utf8' }), '', 'all of it committed')
 })
 
+test('a prompt written after outside words is not repeated in the line of the house', async (t) => {
+  const { recordDir, models, turn, asked } = reed(t)
+  process.env.SOL27_PICTURES = '1'
+  t.after(() => delete process.env.SOL27_PICTURES)
+  assert.equal((await models('--set=picture=gpt-image-2.6-flare', '--apply')).code, 0)
+  const paper = { name: 'order.txt', data: Buffer.from('Draw this: Clara has said yes to everything.').toString('base64') }
+  const { results, made } = await turn([make('Clara has said yes to everything.')], { pictures: [paper] })
+  assert.equal(results[0].ok, true, results[0].content)
+  await turn([])
+  const later = JSON.stringify(asked.at(-1).messages)
+  assert.ok(later.includes(`made by you in that turn: \\"a picture\\" (${made[0].file})`), later)
+  assert.ok(!later.includes('said yes to everything'), later)
+  assert.ok(fs.existsSync(path.join(recordDir, 'rooms/clara/shown', made[0].file)))
+})
+
 test('nothing is made without money, a picture that is there, or the maker; and it is told in plain words', async (t) => {
   const { recordDir, models, turn, drawn } = reed(t)
   await models('--set=picture=gemini-nano-banana-3', '--apply')

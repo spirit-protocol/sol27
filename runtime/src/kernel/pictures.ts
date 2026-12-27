@@ -41,7 +41,8 @@ export async function makePicture(input: Record<string, unknown>, ctx: ToolConte
     const data = await counted(ctx.recordDir, painter, costOf(painter, mostUsed(from.length)), ctx.fetchImpl ?? globalThis.fetch, (paying) =>
       painter.maker.draw!({ model: painter.model, prompt, from, shape, signal, ...paying })
     )
-    const made = openShown([{ name: prompt.slice(0, 80), data }], true)
+    // Later turns name it in the house's own line, where nothing that came from outside may stand.
+    const made = openShown([{ name: ctx.heardOutside ? 'a picture' : prompt.slice(0, 80), data }], true)
     if (typeof made === 'string') return no(`A picture was made and could not be kept: ${made}`)
     keepShown(ctx.recordDir, ctx.room, made)
     const [{ name, file, mediaType }] = made
