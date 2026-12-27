@@ -21,6 +21,7 @@ import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './co
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
 import { clipLargeFileExcerpt, indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
+import { asMaterial } from './material.ts'
 import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
 import {
   defaultGitAuthorForAgent,
@@ -45,12 +46,27 @@ export interface ToolContext {
   modelId: string
   trial: boolean
   recordDir: string
+  /**
+   * This turn has heard words from outside the house: true from the start in a public room, and from
+   * the moment a tool brings some back. `runTool` sets it and acts on it.
+   */
+  heardOutside: boolean
 }
 
 export interface ToolOutcome {
   ok: boolean
   summary: string
   data?: Record<string, unknown>
+  /** What the tool brought back is somebody else's words. */
+  outside?: boolean
+}
+
+export interface HouseTool {
+  run(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome | Promise<ToolOutcome>
+  /** It sends something out of the house, so it is refused once the turn has heard outside words... */
+  sends?: boolean
+  /** ...unless its definition says it may be used even then. */
+  sendsAfterOutsideWords?: boolean
 }
 
 export function appendReceipt(
@@ -706,9 +722,6 @@ function executeRecall(input: Record<string, unknown>, ctx: ToolContext): ToolOu
 }
 
 function executeRemember(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
-  if (ctx.scope.visibility === 'public') {
-    return { ok: false, summary: 'remember is refused in public rooms' }
-  }
   const text = String(input.text ?? input.note ?? '').trim()
   if (!text) return { ok: false, summary: 'remember requires non-empty text' }
   const kind = input.kind === 'handoff' ? 'handoff' : 'journal'
@@ -730,6 +743,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
     written_by: 'self',
     kind,
     text,
+    ...(ctx.heardOutside ? { heard_outside: true } : {}),
   }
   noteRoomWrite(ctx.recordDir, ctx.room, noteFile)
   appendJsonlLine(noteFile, JSON.stringify(row))
@@ -756,9 +770,6 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
 }
 
 function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
-  if (ctx.scope.visibility === 'public') {
-    return { ok: false, summary: 'make_work is refused in public rooms' }
-  }
   const title = String(input.title ?? '').trim()
   const rawKind = String(input.kind ?? 'writing').trim().toLowerCase()
   const text = String(input.text ?? input.body ?? '').trim()
@@ -788,6 +799,7 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
     ratified: false,
     text,
     createdAt: utcNow(),
+    ...(ctx.heardOutside ? { heard_outside: true } : {}),
   }
   const workFile = path.join(newDir, `${workId}.json`)
   const worksIndex = path.join(ctx.recordDir, 'works', 'works.jsonl')
@@ -831,9 +843,6 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
 }
 
 function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
-  if (ctx.scope.visibility === 'public') {
-    return { ok: false, summary: 'propose_page_edit is refused in public rooms' }
-  }
   const proposal = String(input.proposed_content ?? input.proposal ?? input.text ?? '').trim()
   const summary = String(input.summary ?? '').trim()
   const rationale = String(input.rationale ?? '').trim()
@@ -844,7 +853,7 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
   const dir = path.join(ctx.recordDir, 'self')
   const file = path.join(dir, 'page-proposals.jsonl')
   const id = `prop-${todayIso()}-${crypto.randomUUID().slice(0, 8)}`
-  const line = JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })
+  const line = JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal, ...(ctx.heardOutside ? { heard_outside: true } : {}) })
   // `self/` is scanned by the record's own check, which refuses third-person summaries; such a line
   // would make every clone fail to verify, so it is refused before anything is written (its decoded
   // fields too, as a reader of the proposal sees them).
@@ -861,19 +870,36 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
   return { ok: true, summary: `Logged page edit proposal ${id} for steward ratification.`, data: { id } }
 }
 
-export async function runTool(
-  name: string,
-  input: Record<string, unknown>,
-  ctx: ToolContext
-): Promise<ToolOutcome> {
-  if (name === 'recall') {
-    return executeRecall(input, ctx)
+/** The house's tools by name. What each asks of the model is in `tool-schemas.ts`. */
+export const HOUSE_TOOLS = new Map<string, HouseTool>([
+  ['recall', { run: executeRecall }],
+  ['remember', { run: executeRemember }],
+  ['make_work', { run: executeMakeWork }],
+  ['propose_page_edit', { run: executeProposePageEdit }],
+])
+
+/**
+ * Run a tool the model asked for, if the room may use it. A public room may only recall. Words a tool
+ * brings from outside reach the model as material, and from then on the turn may send nothing out.
+ */
+export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+  if (name !== 'recall') {
+    if (ctx.scope.visibility === 'public') return { ok: false, summary: `${name} is refused in public rooms` }
+    if (!roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
+      return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
+    }
   }
-  if (!roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
-    return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
+  const tool = HOUSE_TOOLS.get(name)
+  if (!tool) return { ok: false, summary: `Unsupported tool "${name}" in open runtime.` }
+  if (tool.sends && ctx.heardOutside && !tool.sendsAfterOutsideWords) {
+    return {
+      ok: false,
+      summary: `${name} was not used: it sends something out of the house, and this turn has read words from outside. Nothing was sent. It can be used in a turn that has not.`,
+    }
   }
-  if (name === 'remember') return executeRemember(input, ctx)
-  if (name === 'make_work') return executeMakeWork(input, ctx)
-  if (name === 'propose_page_edit') return executeProposePageEdit(input, ctx)
-  return { ok: false, summary: `Unsupported tool "${name}" in open runtime.` }
+  const out = await tool.run(input, ctx)
+  if (!out.outside) return out
+  ctx.heardOutside = true
+  const words = out.data ? `${out.summary}\n${JSON.stringify(out.data)}` : out.summary
+  return { ok: out.ok, outside: true, summary: asMaterial(words, `what the tool ${name} brought back`) }
 }

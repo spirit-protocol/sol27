@@ -28,6 +28,7 @@ import {
 import { HouseError, releaseOfCode, startSettings, type StartSettings } from './kernel/house.ts'
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
+import { heardTalk, PUBLIC_LINE_CHARS, signTalk, visitorMessage } from './kernel/material.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
 import { createDreaming } from './kernel/dreaming.ts'
@@ -39,6 +40,7 @@ import {
   loadVenueConfig,
   type AgentManifest,
 } from './kernel/protocol.ts'
+import { alternating } from './kernel/room-talk.ts'
 import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
 import { runTurn, TurnRefused } from './kernel/turn.ts'
 import { createWorkReaderWork } from './kernel/work-ratification.ts'
@@ -317,7 +319,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           sendJson(res, parsed.status, { error: parsed.error }, cors)
           return
         }
-        const message = String(parsed.body.message ?? '').trim()
+        const message = String(parsed.body.message ?? '').trim().slice(0, PUBLIC_LINE_CHARS)
         if (!message) {
           sendJson(res, 400, { error: 'message is required' }, cors)
           return
@@ -333,17 +335,14 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           )
           return
         }
-        const prior = Array.isArray(parsed.body.history)
-          ? (parsed.body.history as Array<{ role?: string; text?: string }>)
-              .filter((h) => (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
-              .slice(-12)
-              .map((h): ChatTurnInput => ({ role: h.role as 'user' | 'assistant', text: String(h.text).slice(0, 4000) }))
-          : []
+        // The visitor's client brings the talk back; only lines under the house's own token are real turns.
+        const { real, claimed } = heardTalk('stranger', parsed.body.history, parsed.body.talkToken)
+        const spoken: ChatTurnInput = { role: 'user', text: visitorMessage(message, claimed) }
         const result = await runTurn(
           {
             room: 'stranger',
-            history: [...prior, { role: 'user', text: message.slice(0, 4000) }],
-            userMessage: message.slice(0, 4000),
+            history: alternating([...real, spoken]),
+            userMessage: message,
             trial: defaultTrial,
             recordDir,
             breaker,
@@ -370,6 +369,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             room: 'stranger',
             reply: result.reply,
             silent: result.silent,
+            talkToken: signTalk('stranger', [...real, { role: 'user', text: message }, { role: 'assistant', text: result.reply }]),
             modelId: named(result.modelId) ? result.modelId : null,
             swap: publicSwap,
             durationMs: result.durationMs,

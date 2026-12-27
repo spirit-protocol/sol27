@@ -557,12 +557,16 @@ export function scopeForAgentRoom(
   throw new Error(`Unsupported room cardinality for "${room}" on agent "${agent.agentId}"`)
 }
 
-/** Check whether `capability` is enabled for `room` in this agent's `practice.json`. */
+/**
+ * Check whether `capability` is enabled for `room` in this agent's `practice.json`. A public room can
+ * look things up and nothing more, whatever `practice.json` says.
+ */
 export function roomHasCapability(
   room: string,
   capability: PracticeCapability,
   opts: { spokenVoice?: boolean; recordDir?: string } = {}
 ): boolean {
+  if (Object.hasOwn(ROOMS, room) && ROOMS[room as BuiltinRoomId].visibility === 'public' && capability !== 'recall') return false
   const practice = loadPracticeManifest(opts.recordDir)
   if (!practice.capabilities.includes(capability)) return false
   const allowed = Object.hasOwn(practice.roomCapabilities, room) ? practice.roomCapabilities[room] : []
