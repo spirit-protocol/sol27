@@ -611,6 +611,22 @@ test('first install with no old release: good, and bad (current stays on it and 
 })
 
 // ── rollback ──
+test('an update that went back by itself leaves the way back to the release before', async (t) => {
+  const { dir, k, keeper } = await houseOnGood(t)
+  const install = async (commit) => {
+    const { deps: d } = deps(keeper, { waitMs: 3_000 })
+    return (await installRelease(dir, { source: k.dir, commit, by: 'keeper' }, d)).outcome
+  }
+  assert.equal(await install(k.bad), 'install_rolled_back')
+  assert.equal(linkOf(dir, 'previous'), null, 'there was none before it')
+  assert.equal(await install(k.good2), 'installed')
+  assert.equal(await install(k.bad), 'install_rolled_back')
+  assert.deepEqual([linkOf(dir, 'current'), linkOf(dir, 'previous')], [k.good2, k.good].map((c) => path.join('releases', c)))
+  const { deps: d, lines } = deps(keeper)
+  assert.equal((await rollbackRelease(dir, { by: 'keeper' }, d)).outcome, 'rolled_back', lines.join('\n'))
+  assert.equal((await health(dir)).body.release, k.good)
+})
+
 test('rollback swaps current and previous, restarts and walks; it refuses with nothing to go back to', async (t) => {
   const { dir, k, keeper } = await houseOnGood(t)
   const none = deps(keeper)

@@ -30,7 +30,7 @@ Behind an `https` front all callers come from the front's one address, and would
 npm run house -- set trustedFront 127.0.0.1 --by="Your Name" --house=<home>
 ```
 
-`127.0.0.1` is a front on the same machine. It must add the caller's address at the end of `X-Forwarded-For`, as Caddy does by itself and nginx with `$proxy_add_x_forwarded_for`. Restart the brain afterwards.
+`127.0.0.1` is a front on the same machine. It must add the caller's address at the end of `X-Forwarded-For`, as Caddy does by itself and nginx with `$proxy_add_x_forwarded_for`. Restart the brain afterwards. Only one front is seen through: with a second before it (Cloudflare, for example), all callers count as that one again, unless the inner front is set to pass on the address the outer one gives.
 
 ## Sending yours out
 

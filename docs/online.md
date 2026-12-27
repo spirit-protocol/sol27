@@ -19,7 +19,7 @@ On the server, as `root`. This puts Node, Git and Caddy there (Caddy is the `htt
 
 ```sh
 curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
-apt-get install -y nodejs git caddy
+apt-get install -y nodejs git caddy rsync polkitd
 adduser --disabled-password --gecos "" agent
 install -d -o agent -g agent -m 700 /srv/fern
 install -d -o agent -g agent /srv/places
@@ -42,7 +42,7 @@ git clone https://github.com/spirit-protocol/sol27.git && cd sol27 && npm ci
 npm run house -- status --house=/srv/fern
 ```
 
-`status` must say `needed secrets: all present`. The keys came along in `secrets.env`. If a model on your own machine plays it, that model has to run on the server too, or [choose another](../runtime/README.md#choosing-the-model).
+`status` must say `needed secrets: all present`. The keys came along in `secrets.env`. If a model on your own machine plays it, that model has to run on the server too, or [choose another](../runtime/README.md#choosing-the-model). The same goes for add-ons, and for tools in `mcp.json` that start a program: a path from your machine has to exist here too.
 
 ## 3. Its brain
 
@@ -84,10 +84,11 @@ npm run show -- --out=/srv/places/fern --no-open --house=/srv/fern
 As `root` (`exit`):
 
 ```sh
-cat > /etc/caddy/Caddyfile <<'CADDY'
+port=$(node -p 'JSON.parse(fs.readFileSync("/srv/fern/house.json", "utf8")).port ?? 2727')
+cat > /etc/caddy/Caddyfile <<CADDY
 fern.example.com {
 	@door path /mcp /api/public/*
-	reverse_proxy @door 127.0.0.1:2727
+	reverse_proxy @door 127.0.0.1:$port
 	root * /srv/places/fern
 	file_server
 	header X-Robots-Tag "noai, noimageai"
@@ -95,6 +96,8 @@ fern.example.com {
 CADDY
 systemctl reload caddy
 ```
+
+The first line takes the port from its home. If you change it there one day, do this step again.
 
 Only the public door is reached from outside. Its private rooms are not: to talk with it in yours, enter the server and run `npm run chat -- --house=/srv/fern` as `agent`.
 
