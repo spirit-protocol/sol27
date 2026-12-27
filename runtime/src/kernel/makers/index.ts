@@ -25,7 +25,7 @@ const list: Maker[] = [
 ]
 
 /** What a newborn starts with, until its owner chooses. */
-export const FIRST_MODELS = { ownWork: 'claude-opus-5-5', publicDoor: 'claude-sonnet-5-5' } as const
+export const FIRST_MODELS = { ownWork: 'claude-opus-5-6', publicDoor: 'claude-sonnet-5-5' } as const
 
 export const makers = (): readonly Maker[] => list
 

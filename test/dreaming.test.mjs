@@ -383,7 +383,7 @@ test('the private room loads its memory; a public room does not; public recall f
   assert.equal(pub2.systemPrompt.includes(ROW_TEXT_1), false)
   // A direct lookup by id in public is refused too.
   const memId = edited.find((r) => r.kind === 'memory').id
-  const direct = scopedRecall(scopeForAgentRoom('stranger', agent), { sourceId: `room:${ROOM}:mem:${memId}` }, recordDir).hits
+  const direct = scopedRecall(scopeForAgentRoom('stranger', agent), { ids: [`room:${ROOM}:mem:${memId}`] }, recordDir).hits
   assert.equal(direct.length, 0)
 })
 

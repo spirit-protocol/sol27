@@ -188,7 +188,7 @@ test('private silent turn: the words are kept, a silence row follows, the door s
   assert.equal(silence.role, 'assistant')
   assert.equal(silence.silent, true, 'the row says plainly that nothing was sent')
   assert.equal(silence.text, null, 'a silence is not an empty string and holds no invented text')
-  assert.equal(silence.modelId, 'claude-opus-5-5', 'the silence names the model that played the turn')
+  assert.equal(silence.modelId, 'claude-opus-5-6', 'the silence names the model that played the turn')
   assert.equal(silence.speaker, 'quietp')
   // An answered turn's row has no `silent` field at all.
   assert.equal('silent' in user, false)

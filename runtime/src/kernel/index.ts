@@ -999,8 +999,7 @@ export function scopedRecall(
     query?: string
     shelves?: Shelf[]
     rulingRef?: string
-    workIds?: string[]
-    sourceId?: string
+    ids?: string[]
     limit?: number
   },
   recordDir = RECORD_DIR
@@ -1049,16 +1048,9 @@ export function scopedRecall(
       snippet,
       rank: Number(r.rank ?? 0),
       meta,
-      ...(meta?.has_large_file === true || safeFull?.clipped ? { clipped: true, ...(largeFullChars ? { fullChars: largeFullChars } : {}) } : {}),
+      // Only the part around the words, or a text too long to give: an agent asks for the rest by its id.
+      ...(meta?.has_large_file === true || safeFull?.clipped || (!safeFull && rawBody.length > 900) ? { clipped: true, ...(largeFullChars ? { fullChars: largeFullChars } : {}) } : {}),
     })
-  }
-
-  // Direct source_id lookup (e.g. following a dossier or thread provenance link straight to verbatim text)
-  if (opts.sourceId) {
-    const row = db
-      .prepare(`SELECT *, 0.0 AS rank FROM items WHERE id = ? AND telling IN (${tellPh})`)
-      .get(opts.sourceId.trim(), ...allowed) as Record<string, unknown> | undefined
-    if (row) pushRow(row, true)
   }
 
   // Direct ruling fetch by ref (whole text)
@@ -1069,15 +1061,12 @@ export function scopedRecall(
     if (row) pushRow(row, true)
   }
 
-  // Direct work lookup by work_ids (whole text + image_path)
-  if (opts.workIds?.length) {
-    for (const wid of opts.workIds) {
-      const cleanId = wid.startsWith('work:') ? wid : `work:${wid}`
-      const row = db
-        .prepare(`SELECT *, 0.0 AS rank FROM items WHERE id = ? AND telling IN (${tellPh})`)
-        .get(cleanId, ...allowed) as Record<string, unknown> | undefined
-      if (row) pushRow(row, true)
-    }
+  // Anything by its id, whole: the id of a hit, or a work's own without its "work:"
+  for (const id of opts.ids ?? []) {
+    const row = db
+      .prepare(`SELECT *, 0.0 AS rank FROM items WHERE id IN (?, ?) AND telling IN (${tellPh})`)
+      .get(id.trim(), `work:${id.trim()}`, ...allowed) as Record<string, unknown> | undefined
+    if (row) pushRow(row, true)
   }
 
   const shelves: Shelf[] =
@@ -1122,7 +1111,7 @@ export function scopedRecall(
       const orRows = db.prepare(sql).all(ftsQuery, ...shelves, ...allowed, limit) as Record<string, unknown>[]
       appendRows(orRows)
     }
-  } else if (!opts.rulingRef && !opts.workIds?.length && !opts.sourceId) {
+  } else if (!opts.rulingRef && !opts.ids?.length) {
     const sql = `
       SELECT i.*, 0.0 AS rank
       FROM items i

@@ -168,7 +168,7 @@ test('it can recall, remember, make, keep drafts, propose and write skills in ev
 test('the models of a newborn stand in models.json alone: the first ones, or the one the owner names', (t) => {
   const dir = scratch(t)
   assert.ok(makeReed(dir).ok)
-  assert.deepEqual(readJson(dir, 'reed', 'record', 'models.json'), { default: 'claude-opus-5-5', places: { stranger: 'claude-sonnet-5-5' } })
+  assert.deepEqual(readJson(dir, 'reed', 'record', 'models.json'), { default: 'claude-opus-5-6', places: { stranger: 'claude-sonnet-5-5' } })
   fs.rmSync(path.join(dir, 'reed'), { recursive: true })
   assert.ok(makeReed(dir, '--model=local:invented-1').ok)
   assert.deepEqual(readJson(dir, 'reed', 'record', 'models.json'), { default: 'local:invented-1' })

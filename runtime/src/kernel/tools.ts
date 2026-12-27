@@ -729,10 +729,10 @@ export function appendTranscriptTurn(opts: {
 async function executeRecall(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   const query = String(input.query ?? '').trim()
   const rulingRef = typeof input.ruling_ref === 'string' && input.ruling_ref.trim() ? input.ruling_ref : undefined
-  const workIds = Array.isArray(input.work_ids) && input.work_ids.length > 0 ? input.work_ids.map(String) : undefined
+  const ids = Array.isArray(input.ids) && input.ids.length > 0 ? input.ids.map(String) : undefined
   const asked = Array.isArray(input.shelves) ? (input.shelves.filter((s) => typeof s === 'string') as Shelf[]) : []
   const shelves = asked.length > 0 ? asked : undefined
-  if (!query && !rulingRef && !workIds && !shelves) return { ok: false, summary: 'recall needs something to look for: a query, shelves, a ruling_ref or work_ids.' }
+  if (!query && !rulingRef && !ids && !shelves) return { ok: false, summary: 'recall needs something to look for: a query, shelves, a ruling_ref or ids.' }
   const limit = Math.max(1, Math.min(20, Number(input.limit) || 8))
   const result = scopedRecall(
     ctx.scope,
@@ -740,7 +740,7 @@ async function executeRecall(input: Record<string, unknown>, ctx: ToolContext): 
       query,
       shelves,
       rulingRef,
-      workIds,
+      ids,
       limit,
     },
     ctx.recordDir || RECORD_DIR
@@ -748,7 +748,7 @@ async function executeRecall(input: Record<string, unknown>, ctx: ToolContext): 
   // What the agent wrote after reading outside words may hold them, so a turn that looks it up has heard them too.
   if (result.hits.some((h) => h.meta?.heard_outside === true)) ctx.heardOutside = true
   // Works asked for by their ids come with their pictures.
-  const seen = workIds && ctx.scope.visibility === 'private' && mayBeShown() ? result.hits.filter((h) => h.id.startsWith('work:')).map((h) => h.id.slice(5)) : []
+  const seen = ids && ctx.scope.visibility === 'private' && mayBeShown() ? result.hits.filter((h) => h.id.startsWith('work:')).map((h) => h.id.slice(5)) : []
   const images = seen.length > 0 ? (await import('./shown.ts')).picturesOf(ctx.recordDir, seen) : []
   return {
     ok: true,

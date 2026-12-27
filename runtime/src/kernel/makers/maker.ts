@@ -126,6 +126,9 @@ export type FailureReason =
   | 'refused'
   | 'cut_short'
 
+/** What is said of a key that its maker does not know, after the maker's name. */
+export const NOT_ACCEPTED = 'does not accept the key it was given'
+
 export class MakerError extends Error {
   readonly reason: FailureReason
   constructor(message: string, reason: FailureReason) {
@@ -182,7 +185,8 @@ async function readEvents(body: ReadableStream<Uint8Array>, take: Take): Promise
 /**
  * POST JSON and read a JSON object back. With `pieces`, an answer that comes as events goes to
  * `pieces.take`, and `pieces.whole` gives the object they make, or null when the end of it never came. An error body can echo the request, an address or a key, so
- * it is dropped unread: the error carries the maker's label and the status code only. An abort by the
+ * nothing of it is passed on: the error carries the maker's label and the status code only. Google says with a 400 that
+ * a key is wrong, so a 400 is searched for that one word. An abort by the
  * caller is thrown as it is.
  */
 export async function post(
@@ -214,7 +218,8 @@ export async function post(
     throw failed(err, () => new MakerError(`${label} could not be reached${url.startsWith('http:') ? ` at ${new URL(url).origin}` : ''}`, 'provider_unavailable'))
   }
   if (!res.ok) {
-    await res.body?.cancel().catch(() => {})
+    const said = res.status === 400 ? await res.text().catch(() => '') : void (await res.body?.cancel().catch(() => {}))
+    if (res.status === 401 || said?.includes('"API_KEY_INVALID"')) throw new MakerError(`${label} ${NOT_ACCEPTED} (${res.status}).`, 'not_configured')
     const reason: FailureReason =
       res.status === 429 ? 'rate_limited' : res.status >= 500 ? 'provider_unavailable' : 'provider_error'
     throw new MakerError(`${label} API error (${res.status})`, reason)

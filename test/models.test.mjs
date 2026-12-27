@@ -22,7 +22,7 @@ import { born } from './helpers/being.mjs'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 
 stayOffline()
-const OPUS = 'claude-opus-5-5'
+const OPUS = 'claude-opus-5-6'
 const SONNET = 'claude-sonnet-5-5'
 const GPT = 'gpt-6.3-astra'
 const GEMINI = 'gemini-4-neon'
@@ -89,12 +89,12 @@ test('the command: a dry run writes nothing; --apply writes, commits, and reads 
   const born = table(recordDir)
   const show = await models(recordDir)
   assert.equal(show.code, 0)
-  for (const line of [/studio +claude-opus-5-5 +the default/, /stranger +claude-sonnet-5-5 +its own line/, /Spares: none/]) assert.match(show.text, line)
+  for (const line of [/studio +claude-opus-5-6 +the default/, /stranger +claude-sonnet-5-5 +its own line/, /Spares: none/]) assert.match(show.text, line)
   assert.ok(!show.text.includes('dreaming'), 'a job that is off is not a place')
 
   const dry = await models(recordDir, `--set=studio=${GPT}`, '--spares', `${SONNET},${GPT}@maker-down`)
   assert.equal(dry.code, 0)
-  assert.match(dry.text, /Would move:\n {2}studio: claude-opus-5-5 -> gpt-6\.3-astra\n/)
+  assert.match(dry.text, /Would move:\n {2}studio: claude-opus-5-6 -> gpt-6\.3-astra\n/)
   assert.match(dry.text, /Nothing was written/)
   assert.deepEqual(table(recordDir), born)
   assert.equal(git(recordDir, 'rev-parse', 'HEAD'), start)
@@ -119,7 +119,7 @@ test('the command: a dry run writes nothing; --apply writes, commits, and reads 
   assert.equal(own.code, 0)
   assert.equal(modelFor(recordDir, 'studio').model.id, OPUS)
   const back = await models(recordDir, '--back')
-  assert.match(back.text, /studio: claude-opus-5-5 -> gpt-6\.3-astra/)
+  assert.match(back.text, /studio: claude-opus-5-6 -> gpt-6\.3-astra/)
   assert.equal(modelFor(recordDir, 'studio').model.id, OPUS, 'a dry --back writes nothing')
   assert.equal((await models(recordDir, '--back', '--apply')).code, 0)
   assert.equal(modelFor(recordDir, 'studio').model.id, GPT)
@@ -175,7 +175,7 @@ test('a model that is not in the list is asked for by its name, and an older rec
   assert.match(newer.text, /claude-opus-9 is not in this program's list\. .*Check the spelling/)
 })
 
-test('without a key the owner is told which one, and a stranger that it is resting', async (t) => {
+test('without a key that works the owner is told which one, and a stranger that it is resting', async (t) => {
   const recordDir = reed(t, [])
   const agentFile = path.join(recordDir, 'agent.json')
   const agent = JSON.parse(fs.readFileSync(agentFile, 'utf8'))
@@ -196,6 +196,18 @@ test('without a key the owner is told which one, and a stranger that it is resti
   assert.equal(outside, 503)
   assert.match(said, /resting/)
   assert.doesNotMatch(said, /ANTHROPIC/)
+
+  // Nor with a key its maker does not know.
+  process.env.ANTHROPIC_API_KEY = 'made-up'
+  const real = globalThis.fetch
+  globalThis.fetch = standInFetch({ mind: () => '{}', down: { anthropic: 401 } })
+  t.after(() => {
+    globalThis.fetch = real
+    delete process.env.ANTHROPIC_API_KEY
+  })
+  assert.deepEqual(await post('owner', { room: 'studio', message: 'Hello again' }), [503, '{"error":"no_model","message":"Anthropic does not accept the key it was given (401)."}'])
+  const [shut, rests] = await post('public', { message: 'Hello again' })
+  assert.deepEqual([shut, rests.includes('resting'), rests.includes('Anthropic')], [503, true, false])
 })
 
 test('a stranger\'s turn that fails half way still counts what it used against the day', async (t) => {
@@ -223,7 +235,7 @@ test('a job that is off has no say; one that is on is held to what it needs', as
 
   fs.writeFileSync(path.join(recordDir, 'proofreader-on'), '')
   // The default is the studio's own maker: an error in plain words, never another model in its place.
-  assert.throws(() => modelFor(recordDir, 'proofreader'), /proofreader checks the work of studio, so it needs a model of another maker than claude-opus-5-5/)
+  assert.throws(() => modelFor(recordDir, 'proofreader'), /proofreader checks the work of studio, so it needs a model of another maker than claude-opus-5-6/)
   assert.match((await models(recordDir, '--set=proofreader=local:small')).text, /Refused, proofreader: proofreader needs a model that sees images/)
   assert.equal((await models(recordDir, `--set=proofreader=${GPT}`, '--apply')).code, 0)
   // Moving the studio onto the checker's maker is refused too, and so is moving everything.
