@@ -216,11 +216,14 @@ test('the reading wall only hangs public standing decisions, in release order', 
   const open = fixture(t,{archive:false})
   mkdirSync(join(open.recordDir,'rulings'),{recursive:true})
   const rows = ['east','west','north','south','old','other'].map(id=>({
-    date,id,ratified:true,written_by:'self',standing:id!=='old',telling:id==='other'?'stewards':'public',fact:'Read '+id,
+    date,id,ratified:true,written_by:'self',...(id==='old'?{superseded_by:'east'}:{}),standing:id!=='old',telling:id==='other'?'stewards':'public',fact:'Read '+id,
   }))
   writeFileSync(join(open.recordDir,'rulings/register.jsonl'),rows.map(r=>JSON.stringify(r)).join('\n')+'\n')
   const rec = open({...root,readingIds:['south','east']}).getRecord().rec
   const wall = rec.places.find(p=>p.id==='reading-room').readingLayers.filter(l=>l.entityKind==='ruling')
+  const revision = rec.places.find(p=>p.id==='reading-room').selfRevisions[0]
+  assert.equal(revision.entityId,'east')
+  assert.equal(revision.supersededEntityId,'old')
   assert.deepEqual(wall.map(l=>l.text),['Read south','Read east'])
   for (const readingIds of [['unknown'],['east','east'],['other'],['old']])
     assert.throws(()=>open({...root,readingIds}).getRecord(),/Invalid public release/)

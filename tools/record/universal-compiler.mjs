@@ -3013,6 +3013,17 @@ export function loadGitAgentRecord({
         text: r.ruling, fullText: r.ruling, written_by: r.written_by, byPersonId: r.byPersonId,
       }
     })
+    for (const rev of selfRevisions) {
+      const prior = resolvePublicRuling(rev.entityId)
+      const next = prior?.supersededBy && resolvePublicRuling(prior.supersededBy)
+      if (!next) continue
+      Object.assign(rev, {
+        date: prior.date, supersededDate: prior.date, supersededOn: next.date,
+        beforeTitle: prior.title, beforeText: prior.ruling, afterDate: next.date,
+        afterTitle: next.title, afterText: next.ruling, sinceDate: next.date,
+        entityId: next.id, supersededEntityId: prior.id,
+      })
+    }
     const front = readingInsideLayers.filter(l => l.entityKind !== 'ruling')
     if (front.length + layers.length > 6) throw new Error('Invalid public release: too many readings')
     readingInsideLayers.splice(0, readingInsideLayers.length, ...front, ...layers)
