@@ -131,11 +131,11 @@ function makePlaceholderTex(label, skin, scope) {
 export function archiveApproach() {
   const pending = new Map()
   return {
-    defer(z, load) { pending.set(load, z) },
+    defer(z, load, distance = 3) { pending.set(load, {z, distance}) },
     visit(z) {
       if (!Number.isFinite(z)) return
       for (const [load, bay] of pending) {
-        if (Math.abs(bay - z) > 3) continue
+        if (Math.abs(bay.z - z) > bay.distance) continue
         pending.delete(load)
         load()
       }
@@ -155,10 +155,12 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   const scope = createRoomScope()
   const approach = archiveApproach()
   scope.onDispose(approach.clear)
-  const nearby = z => ({ defer: load => approach.defer(z, load) })
+  // Include bays just inside the forward field of view as well as the ones at the shoulder.
+  const nearby = z => ({ defer: load => approach.defer(z, load, 6.8) })
 
   const months = genSummary?.months ?? []
-  const promptedMonths = months.filter((m) => m.promptedSamples?.length > 0)
+  const showMonths = placeDef.monthlyWall !== false
+  const promptedMonths = showMonths ? months.filter((m) => m.promptedSamples?.length > 0) : []
 
   // Left wall: prompted Studio & Chat bays when present, else public illustrated manifestos & prompts
   const leftBays = []
@@ -203,7 +205,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   })
 
   // Right wall: every month across the entire archive
-  const rightBays = months.filter((m) => m.samples?.length > 0)
+  const rightBays = showMonths ? months.filter((m) => m.samples?.length > 0) : []
 
   const slots = Math.max(leftBays.length, rightBays.length, 6)
   const W = placeDef.geometry?.width ?? 6.8
@@ -241,7 +243,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   }
 
   // Far-wall title & honest public-scope wall legend
-  const bannerLegend = hasStudioChatPrompts
+  const bannerLegend = !showMonths ? 'ILLUSTRATED MANIFESTOS' : hasStudioChatPrompts
     ? 'LEFT: STUDIO & CHAT WITH PROMPTS · RIGHT: CHRONOLOGICAL STUDIO ARCHIVE'
     : 'LEFT: ILLUSTRATED MANIFESTOS & PROMPTS · RIGHT: CHRONOLOGICAL STUDIO ARCHIVE'
   const bannerTex = makeCanvasTexture(1080, 220, (ctx, w, h) => {
@@ -329,7 +331,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
 
     ctx.fillStyle = '#9aa0aa'
     ctx.font = `17px ${skin.fontBody}`
-    ctx.fillText(fitCanvasLine(ctx, 'Click any bay to explore prompts and monthly contact sheets.', maxW), w / 2, 326)
+    ctx.fillText(fitCanvasLine(ctx, showMonths ? 'Click any bay to explore prompts and monthly contact sheets.' : 'Click any picture to open its text.', maxW), w / 2, 326)
     ctx.fillText(fitCanvasLine(ctx, 'Press [V] anytime to browse Images, Films & Motion, and Dispatches.', maxW), w / 2, 368)
     ctx.textAlign = 'left'
     ctx.restore()
@@ -413,7 +415,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
       ctx.font = `21px ${skin.fontBody}`
       wrapCanvasText(
         ctx,
-        'Studio output — prompt not in public archive. Browse monthly visual contact sheets along the opposite wall or open Studio Archive [V].',
+        showMonths ? 'Studio output — prompt not in public archive. Browse monthly visual contact sheets along the opposite wall or open Studio Archive [V].' : 'Open Studio Archive [V].',
         36,
         214,
         w - 72,

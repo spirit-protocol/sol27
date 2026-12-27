@@ -258,3 +258,15 @@ test('one open exposes the earlier public decisions, nearest first, without dupl
   assert.deepEqual(earlierDecisions(rows,current).map(d=>d.id),['b','a','c'])
   assert.deepEqual(earlierDecisions([rows[0],current],current),[])
 })
+
+test('a monthly hanging is a room setting and cannot modify the flat index', async () => {
+  const { hangRooms } = await import('../tools/record/release.mjs')
+  const rooms = [{id:'hall',kind:'archive-vault'}, {id:'prints',kind:'restaged-room'}]
+  const hang = entry => hangRooms([entry],rooms,[],null,x=>x)[0]
+  assert.equal(hang({id:'hall',monthlyWall:false}).monthlyWall,false)
+  assert.equal(hang({id:'hall',monthlyWall:true}).monthlyWall,true)
+  assert.equal(hang({id:'hall'}).monthlyWall,undefined)
+  assert.throws(()=>hang({id:'prints',monthlyWall:true}),/monthly wall/)
+  assert.throws(()=>hang({id:'hall',monthlyWall:'false'}),/monthly wall/)
+  assert.equal(rooms[0].monthlyWall, undefined)
+})
