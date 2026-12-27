@@ -76,7 +76,7 @@ async function allow(house: HouseView, entry: ServerEntry, server: string, name:
   if (problem) throw new HouseError(`It cannot be given to the agent: ${problem}.`)
   if (!as) {
     console.log(`Nothing was changed. To allow it, give the same command with one of these:
-  --as=read    it only looks something up
+  --as=read    it only looks something up; what the agent writes in the call still goes to the server, also after outside words
   --as=write   it changes or sends something: refused when the agent has read outside words in that turn
   --as=ask     each call waits for your yes`)
     return

@@ -71,10 +71,13 @@ export async function runShow(argv: string[]): Promise<number> {
   const { works, texts } = JSON.parse(fs.readFileSync(path.join(out, 'record', `${agent.agentId}.json`), 'utf8'))
   console.log(`${agent.displayName}'s place is ready: ${shown} (${manifest.counts.totalFiles} files, ${Math.ceil(manifest.size.totalMB)} MB)`)
   if (![...works, ...texts].some((w: { kind?: string }) => w.kind !== 'self-canon')) {
-    const waiting = readJsonlStrict<{ ratified?: boolean }>(path.join(recordDir, 'works', 'works.jsonl')).filter((w) => w.ratified === false).length
+    const made = readJsonlStrict<{ ratified?: boolean; telling?: string; written_by?: string }>(path.join(recordDir, 'works', 'works.jsonl')).filter((w) => w.written_by !== 'system')
+    const waiting = made.filter((w) => w.ratified === false && w.telling === 'public').length
     console.log(waiting
       ? `None of its work is in it yet: ${waiting} wait${waiting === 1 ? 's' : ''} for you to read and say yes: npm run work -- list --unratified ${at}`
-      : 'None of its work is in it yet, because it has made none.')
+      : made.length
+        ? 'None of its work is in it: all it has made so far is kept for a room, or for one person.'
+        : 'None of its work is in it yet, because it has made none.')
   }
   console.log(`To show it to everyone, put that folder on any web host, for example: npx netlify deploy --prod --dir=${shellWord(shown)}`)
   console.log(`To stand in a World with others: npm run world -- ${shellWord(shown)}`)

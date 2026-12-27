@@ -81,6 +81,30 @@ test('a line in the list joins, taking it out leaves, and the name is on the fir
   assert.match(world('--out=empty').err, /^There is no place to walk to yet\. Make one: npm run show/)
 })
 
+test('whoever is taken out of the list is told of until their folder is gone too', () => {
+  fs.writeFileSync(at('places/agents.txt'), '# World\nwren\n')
+  assert.match(world('--check').out, /reed-marsh: taken out\. It is no longer in the list\.\n[\s\S]*Run npm run world again/)
+  const beside = /Not in this World, but in the same folder, so everyone could still open it there: reed-marsh\. Take that folder out of places, or add a line for it\./
+  assert.match(world().out, beside)
+  fs.appendFileSync(at('places/agents.txt'), './reed-marsh/\n')
+  assert.match(world('--check').out, /^wren: same\nreed-marsh: new\. /)
+  assert.doesNotMatch(world().out, beside)
+  assert.equal(world('--check').code, 0)
+})
+
+test('it says why none of its work is there: none made, or kept for a room', () => {
+  const works = path.join(wren, 'record/works/works.jsonl')
+  const before = fs.readFileSync(works, 'utf8')
+  const work = { id: 'w-kept', kind: 'writing', title: 'Kept', text: 'For the studio.', date: '2026-12-27', telling: 'private_self', written_by: 'wren', source: 'test', sha256: '0'.repeat(64) }
+  for (const ratified of [true, false]) {
+    fs.writeFileSync(works, `${before}${JSON.stringify({ ...work, ratified })}\n`)
+    const made = show(`--house=${wren}`)
+    assert.equal(made.code, 0, made.all)
+    assert.match(made.out, /None of its work is in it: all it has made so far is kept for a room, or for one person\./)
+  }
+  fs.writeFileSync(works, before)
+})
+
 test('its place links to the World it was told of, from then on', () => {
   assert.equal(show(`--house=${wren}`, '--world=https://world.example/').code, 0)
   assert.equal(json('places/wren/api/pack-info.json').world, 'https://world.example/')

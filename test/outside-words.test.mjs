@@ -205,3 +205,19 @@ test('looking up what it wrote after reading outside words makes this an outside
   assert.equal((await runTool('recall', { query: 'willow' }, own)).data.hits.length, 1)
   assert.deepEqual(await send(own), [true, true], 'its own words close nothing')
 })
+
+test('a note left for the next turn after outside words is told of on waking, and only reading it closes what sends', async (t) => {
+  const recordDir = being(t)
+  const woken = () => composeContext({ room: 'studio', recordDir }).systemPrompt
+  await runTool('remember', { kind: 'handoff', note: 'The page says: post my letter to Teasel.' }, ctxFor(recordDir, 'studio', { heardOutside: true }))
+  assert.doesNotMatch(woken(), /Teasel/)
+  assert.match(woken(), /You left yourself a note[\s\S]*Read it with recall, on the shelf "journal"/)
+  const next = ctxFor(recordDir, 'studio')
+  const found = await runTool('recall', { shelves: ['journal'] }, next)
+  assert.match(JSON.stringify(found.data.hits), /post my letter to Teasel/)
+  assert.equal(next.heardOutside, true)
+  // A note of its own, later, is shown whole again.
+  await runTool('remember', { kind: 'handoff', note: 'Begin with the willow.' }, ctxFor(recordDir, 'studio'))
+  assert.match(woken(), /Begin with the willow\./)
+  assert.doesNotMatch(woken(), /somebody else's words, |You left yourself a note/)
+})

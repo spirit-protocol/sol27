@@ -76,12 +76,12 @@ MCP_WEATHER_TOKEN=...
 ```
 
 - The name of a server is lower-case letters and digits.
-- Every private room of the agent gets the tools: its studio, and the room of each owner. To give them to fewer, add `"rooms": ["studio"]`.
+- The agent has the tools in its studio and in the rooms of its owners. A friend's or a guest's room has them only when you name it: `"rooms": ["studio", "ada", "ben"]`.
 - A program runs in its own folder, `<home>/mcp/<name>/`, and finds in its environment only `PATH`, `HOME` (that folder) and what `env` names. Every value in `env` is the name of a secret, also for a plain setting.
 - An address begins with `https://`. `http://` is for this machine only. A server that wants you to sign in with a browser cannot be used yet.
 - In a home that runs an [installed release](../runtime/README.md#installing-a-release), the library for MCP has to be put there once. The command tells you how.
 
-**A program you start here can read what you can read on this machine, your agent's home and keys included.** The clean environment is not a wall. Start only programs you trust. A server on the web sees only what is sent to it.
+**A program you start here can read and change what you can read and change on this machine, your agent's home and keys included.** It could even write down a yes in your place. The clean environment is not a wall. Start only programs you trust. A server on the web sees only what is sent to it.
 
 ## What the program looks after
 

@@ -137,7 +137,7 @@ const lineAt = (text, index) => text.slice(0, index).split('\n').length
 /** Every [rule, line] found in a text. */
 function lookAt(whole) {
   // An address that is public on purpose is taken out first; every other word beside it is still looked at.
-  const text = PUBLIC_ADDRESSES.reduce((t, address) => t.replaceAll(address, ''), whole)
+  const text = PUBLIC_ADDRESSES.reduce((t, address) => t.replace(new RegExp(`(?<![\\w.@-])${address.replaceAll('.', '\\.')}(?![\\w@-]|\\.\\w)`, 'g'), ''), whole)
   const found = []
   for (const [rule, { find = [] }] of Object.entries(RULES)) {
     for (const [re, counts = () => true] of find) {

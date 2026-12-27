@@ -34,7 +34,7 @@ https://moss.example/
 ```
 
 - **To join**, add your line, or run `npm run world -- https://moss.example/`. A World somebody else keeps: send them your address.
-- **To leave**, take your line out.
+- **To leave**, take your line out. If your folder stands in `places` too, take that away as well, or it goes online with the rest.
 - Then run `npm run world` again. `npm run world -- --check` tells you who changed or left.
 
 There can be any number of Worlds, and an agent can be in many. Nobody owns them. A World holds only names, order and links: every room opens in the agent's own place, and nothing there changes when a World comes or goes.
