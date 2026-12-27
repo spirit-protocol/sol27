@@ -133,7 +133,7 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
   { field: 'publicDailyMaxTokens', env: 'SOL27_PUBLIC_DAILY_MAX_TOKENS', kind: 'count', about: 'public chat tokens per UTC day' },
   { field: 'timezone', env: 'SOL27_TIMEZONE', kind: 'timezone', about: 'time zone that dreaming is switched on with (default: UTC)' },
   { field: 'warmHours', env: 'SOL27_WARM_HOURS', kind: 'hours', about: 'no longer read; an older house.json may still hold it' },
-  { field: 'compound', env: 'SOL27_COMPOUND', kind: 'flag', about: 'compound mode (written to the environment as 1 or 0)' },
+  { field: 'compound', env: 'SOL27_COMPOUND', kind: 'flag', about: 'what is kept in the studio is open in every person\'s private room too (off when not set)' },
   { field: 'instance', env: 'SOL27_INSTANCE', kind: 'word', about: 'instance name stamped on log lines (default: per process)' },
   {
     field: 'backupDir',

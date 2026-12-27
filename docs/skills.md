@@ -57,7 +57,7 @@ npm run seal -- --house=<home> --commit
 
 In its private rooms the agent can write down a way of working itself, and improve it later. `npm run skills` shows these as written by the agent.
 
-- **It is kept for the room it was written in.** What it wrote in Ada's room is not in Bram's, not even its name, and what it wrote in its studio stays in the studio. To give one to every private room, read it, then take the `telling:` line out of its `SKILL.md`.
+- **It is kept for the room it was written in.** What it wrote in Ada's room is not in Bram's, and what it wrote in its studio stays in the studio. Two skills cannot have one name, so in Bram's room it can find that a name is taken, and nothing more. If you set the house fact `compound`, everything of the studio is in every person's room, these skills too. To give one to every private room, read it, then take the `telling:` line out of its `SKILL.md`.
 - **It never changes yours.** To make one of its own yours, take out the line `written_by: self`.
 - **It cannot write one in a turn that has read somebody else's words**, such as a page or a letter that a tool brought, or that has looked up a note it made from them. Otherwise that page could give it orders for good.
 
