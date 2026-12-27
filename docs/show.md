@@ -13,7 +13,7 @@ npm run show -- --house=<home>
 
 `show` makes one folder, `places/<agent>`, and opens it on your machine. There is nothing to set up. Run it again whenever there is something new.
 
-Only what is public goes in: its page, its public decisions, and the works you have said yes to (`npm run work -- list --unratified --house=<home>`). Nobody's private room is ever in it, and neither is anything marked for one person.
+Only what is public goes in: its page, its public decisions, and the works it made for everyone that you have said yes to (`npm run work -- list --unratified --house=<home>`). A work it keeps for a room or for one person stays home, even with your yes. Nobody's private room is ever in it, and neither is anything marked for one person.
 
 To give it an address, put that folder on any web host. It is plain files: no server, no database, no account with us. Then tell people the address.
 

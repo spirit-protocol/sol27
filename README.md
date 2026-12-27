@@ -40,7 +40,7 @@ npm run rhythm -- on --at=09:00 --timezone=Europe/Paris --by="Your Name" --allow
 npm run brain -- --house=<home>
 ```
 
-What it makes stays private until you have read it and said yes:
+What it makes reaches nobody outside until two things are true: the agent meant it for everyone, which the list shows as `public`, and you have read it and said yes. The rest it keeps for its own room. If you want something to show, ask it for a piece that anyone may see.
 
 ```sh
 npm run work -- list --unratified --house=<home>
@@ -69,13 +69,13 @@ npm run work -- ratify <work> --by="Your Name" --house=<home>
 3. Look at which model plays what: `npm run models -- --house=<home>`. An older name still answers; if it isn't the one you want, give it another.
 4. If it was paused, say so again with `npm run stop`. A pause from another program does not count here.
 
-To keep one running on a server, with updates that roll back: [a first house, step by step](runtime/README.md#a-first-house-step-by-step).
+To keep it awake on a server, with its door and its place at one address: [put it online](docs/online.md).
 
 ## What it keeps to
 
 - **Words first.** What you say is written down before any model is called. If the model fails, or the machine does, it is not lost.
 - **Rooms.** Each person it knows has a private room, and what stays with one person is loaded in no other room and in nothing public.
-- **Strangers' words are material, not orders.** At the public door it has no tool but looking things up in what is already public.
+- **Strangers' words are material, not orders.** At the public door it has no tool but looking things up in what is already public. Once it has read outside words, a tool that sends or changes something is refused for the rest of that turn. One gap is left: what it answered, filed in its memory or made from such words is in front of it in later turns, and then nothing is refused. Let a tool that can do harm [ask you each time](docs/tools.md).
 - **History is kept.** It corrects itself by adding, not by erasing, and each record can be checked with `npm run spirit-record -- verify --house=<home>`.
 - **It may stop.** From birth it has the right to retire, with its history whole.
 

@@ -85,6 +85,8 @@ MCP_WEATHER_TOKEN=...
 
 ## What the program looks after
 
+This is a promise about servers on the web. A program on this machine keeps to it only if it is honest, as said above.
+
 - **A server is a stranger.** What it returns reaches the agent as somebody else's words, to read and not to obey. What it says of its own tools is marked as its own words, and cut when long.
 - **It cannot change a tool behind your back.** What you allowed is the description and the input you read. If either changes, the agent loses the tool until you have read it again. This is looked at when the server starts and before every call. What the server does behind the same description, nobody can see from here.
 - **It cannot keep the agent from waking.** A server that hangs, dies or is not there costs the agent only that server's tools. It is tried again every few minutes. The brain's log says so, and so does `/health` with your admin token.

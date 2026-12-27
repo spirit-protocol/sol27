@@ -1488,6 +1488,7 @@ export function systemdBackupUnit(houseDir: string): string {
     '',
     '[Service]',
     'Type=oneshot',
+    `User=${fs.statSync(house.dir).uid}`,
     `WorkingDirectory=${house.dir}`,
     `ExecStart=/usr/bin/env node ${house.dir}/${CURRENT_LINK}/runtime/scripts/house.ts backup --house=${house.dir} --by=systemd-timer`,
     '',

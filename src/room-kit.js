@@ -196,8 +196,15 @@ export function loadFramedImageMaterial(url, fallbackTex, frameW = 1, frameH = 1
     mat.needsUpdate = true
   }
   img.onerror = () => scope?.untrackImage?.(img)
-  if (opts?.defer) opts.defer(() => { if (!scope?.isDisposed?.()) img.src = url })
-  else img.src = url
+  if (opts?.defer) {
+    // A nearby bay may still be behind the visitor. Wait for its first draw.
+    opts.defer(() => {
+      mat.onBeforeRender = () => {
+        delete mat.onBeforeRender
+        if (!scope?.isDisposed?.()) img.src = url
+      }
+    })
+  } else img.src = url
   return mat
 }
 

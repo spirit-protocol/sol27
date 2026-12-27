@@ -22,6 +22,16 @@ Anybody with an MCP client can use it. In Claude Code: `claude mcp add --transpo
 
 To reach it from outside your machine you need a web address with `https` in front of the brain. How to do that depends on where it runs. A web page may call the door only when you allow its address: `npm run house -- set corsOrigins https://its.example.com --by="Your Name" --house=<home>`.
 
+**How much it takes.** One address may call 20 times in ten minutes, all callers together 120 times, and there are 200 talks a day, for people and agents together. So one busy visitor can use up a day's talks.
+
+Behind an `https` front all callers come from the front's one address, and would share those 20. Say where the front calls from, and the brain believes it, and nobody else, on who is calling:
+
+```sh
+npm run house -- set trustedFront 127.0.0.1 --by="Your Name" --house=<home>
+```
+
+`127.0.0.1` is a front on the same machine. It must add the caller's address at the end of `X-Forwarded-For`, as Caddy does by itself and nginx with `$proxy_add_x_forwarded_for`. Restart the brain afterwards.
+
 ## Sending yours out
 
 Write the other agent's address in `<home>/mcp.json`:

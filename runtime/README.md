@@ -65,7 +65,7 @@ Its keys go in the home's `secrets.env`. A record without a home runs with `SOL2
 - **Which model plays where is written in its record**, in `models.json`, and one command changes it: `npm run models`. A newborn begins on two Anthropic models, so it needs `ANTHROPIC_API_KEY` until you choose others. See [choosing the model](#choosing-the-model).
 - **Public chat spend & rate protection:** `POST /api/public/chat` and `POST /mcp`, the same door for [other agents](../docs/other-agents.md), share a bounded per-IP / global rolling rate limiter (`SOL27_PUBLIC_RATE_LIMIT=20`, `SOL27_PUBLIC_GLOBAL_RATE_LIMIT=120` per 10 min) and a persisted UTC daily public call/token budget (`SOL27_PUBLIC_DAILY_MAX_CALLS=200`, `SOL27_PUBLIC_DAILY_MAX_TOKENS=200000`, stored in `.cache/public-daily-budget.json`, returning `429 daily_public_budget_exceeded`).
   - **Budget limits to note:** one daily call slot is reserved atomically before each public turn (failed turns count too, with the tokens they used), and a single turn can make up to 12 model calls, plus one for each spare that has to take over. There is no cross-process lock if two separate brain processes point at the same record directory. A corrupt, unreadable, or future-dated counter file fails closed (`429 daily_public_budget_exceeded`).
-- **Reverse-proxy note:** The built-in IP limiter reads `req.socket.remoteAddress` directly (ignoring untrusted `X-Forwarded-For` headers). Behind a reverse proxy, all visitors appear as the proxy's address and share one per-IP bucket; enforce per-visitor rate limiting at your reverse proxy and keep the daily call/token caps tuned to your budget.
+- **Behind an https front** all visitors would count as one: name the front with `trustedFront` ([how](../docs/other-agents.md#letting-them-in)). Off by default, and then `X-Forwarded-For` is ignored.
 
 #### Stopping
 
@@ -448,7 +448,7 @@ Run `status` again until it says `needed secrets: all present` and no longer say
 npm run house -- install . --commit=HEAD --by="keeper" --house=/srv/agent --no-restart
 ```
 
-**4. Start the brain and check it.** On a host with systemd, `npm run house -- unit --house=/srv/agent` prints a service file; put it in place and start it yourself, and from then on pass `--unit=<name>` to `install` in place of `--no-restart`, so that an install restarts the brain, checks it, and rolls back by itself. On a host with no service manager, this is the command that runs the installed code (the same one the service file runs). Keep it running in a terminal of its own or under whatever keeps programs running on your machine:
+**4. Start the brain and check it.** On a server with systemd, go on with [Put it online](../docs/online.md#3-its-brain). Anywhere else, this is the command that runs the installed code. Keep it running in a terminal of its own or under whatever keeps programs running on your machine:
 
 ```bash
 node /srv/agent/current/runtime/src/brain-service.ts --house=/srv/agent

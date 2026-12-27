@@ -9,6 +9,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import type http from 'node:http'
+import { isIP } from 'node:net'
 import path from 'node:path'
 import { ADMIN_TOKEN_MIN_LENGTH, ROOM_KEY_MIN_LENGTH } from '../kernel/config.ts'
 import {
@@ -120,9 +121,17 @@ export async function readJsonBody(
   }
 }
 
-export function extractPublicClientIp(req: http.IncomingMessage): string {
-  const raw = req.socket?.remoteAddress || 'unknown'
-  return raw.replace(/^::ffff:/, '')
+/**
+ * The address a call comes from. Behind an https front that is the front's own, so when the owner has
+ * named that front, its word is taken: the last address in `X-Forwarded-For`, the one it added itself.
+ * What stands before that, or comes from anyone else, a caller can make up.
+ */
+export function callerAddress(req: http.IncomingMessage, trustedFront?: string): string {
+  const plain = (address: string) => address.trim().replace(/^::ffff:/i, '')
+  const near = plain(req.socket?.remoteAddress || 'unknown')
+  if (!trustedFront || near !== plain(trustedFront)) return near
+  const said = plain(String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)!)
+  return isIP(said) ? said : near
 }
 
 export class PublicRateLimiter {

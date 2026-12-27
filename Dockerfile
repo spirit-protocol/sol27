@@ -26,7 +26,7 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# Install production-only JS dependencies (three, @sparkjsdev/spark; omits playwright-core).
+# Install production-only JS dependencies.
 COPY --chown=node:node package*.json ./
 RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi \
   && if [ "$INSTALL_SHARP" = "1" ]; then npm install --no-save sharp; fi \

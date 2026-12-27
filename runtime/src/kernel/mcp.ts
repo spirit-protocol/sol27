@@ -474,7 +474,7 @@ export class McpTools {
   }
 
   private tell(s: Server, problem: string): void {
-    s.problems = [problem]
+    if (!s.problems.includes(problem)) s.problems.push(problem)
     console.error(`[mcp] ${s.name}: ${problem}`)
   }
 

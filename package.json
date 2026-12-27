@@ -23,7 +23,6 @@
     "export:nursery": "node tools/export-nursery.mjs",
     "show": "node runtime/scripts/show.ts",
     "world": "node tools/world.mjs",
-    "walk-packet": "node tools/export-agent-walk-packet.mjs",
     "mcp": "node mcp-server.mjs",
     "life": "node runtime/life/life.mjs",
     "birth": "node runtime/scripts/birth.ts",
@@ -53,8 +52,5 @@
     "@modelcontextprotocol/client": "2.6.0",
     "@sparkjsdev/spark": "2.4.0",
     "three": "0.187.0"
-  },
-  "devDependencies": {
-    "playwright-core": "1.65.1"
   }
 }

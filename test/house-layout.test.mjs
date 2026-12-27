@@ -211,6 +211,7 @@ test('set changes exactly one field, leaves the others byte for byte, logs who a
   assert.equal(grace.status, 0, grace.stderr)
   assert.match(grace.stdout, /at least 45 seconds/)
   assert.match(systemdUnit(dir), /^TimeoutStopSec=45$/m)
+  assert.match(systemdUnit(dir), new RegExp(`^User=${process.getuid()}$`, 'm'), 'the brain runs as the owner of the home, not as root')
 
   // A backup fact is read by the backup and install commands, not the brain: no restart is asked for.
   const bk = runCli(['set', 'backupMaxAgeHours', '30', '--by=keeper-one', `--house=${dir}`], home)
@@ -686,6 +687,7 @@ test('no host fact can carry a credential: URLs with a user, query or fragment a
   }
   assert.equal(fs.readFileSync(file, 'utf8'), before)
   assert.equal(fs.readFileSync(log, 'utf8'), '', 'a refused value was logged')
+  assert.throws(() => setHouseFact(dir, 'trustedFront', 'front.example.com', 'keeper'), /one IP address/)
   // A clean local URL is fine.
   setHouseFact(dir, 'localModelUrl', 'http://127.0.0.1:8089/v1', 'keeper')
 })

@@ -71,6 +71,7 @@ export class HouseError extends Error {
 
 export type FactKind =
   | 'host'
+  | 'address'
   | 'port'
   | 'seconds'
   | 'path'
@@ -122,6 +123,7 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
   { field: 'corsOrigins', env: 'SOL27_CORS_ORIGINS', kind: 'origins', about: "origins allowed by CORS, added to the record's own" },
   { field: 'localModelUrl', env: 'SOL27_LOCAL_URL', kind: 'url', about: 'model server on this machine or network' },
   { field: 'localModel', env: 'SOL27_LOCAL_MODEL', kind: 'word', about: 'the model that server plays (its id: local:<name>)' },
+  { field: 'trustedFront', env: 'SOL27_TRUSTED_FRONT', kind: 'address', about: 'address the https front calls from; only its word on who is calling is believed (none when not set)' },
   { field: 'publicRateLimit', env: 'SOL27_PUBLIC_RATE_LIMIT', kind: 'count', about: 'public chat calls per address per 10 minutes' },
   {
     field: 'publicGlobalRateLimit',
@@ -133,7 +135,7 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
   { field: 'publicDailyMaxTokens', env: 'SOL27_PUBLIC_DAILY_MAX_TOKENS', kind: 'count', about: 'public chat tokens per UTC day' },
   { field: 'timezone', env: 'SOL27_TIMEZONE', kind: 'timezone', about: 'time zone that dreaming is switched on with (default: UTC)' },
   { field: 'warmHours', env: 'SOL27_WARM_HOURS', kind: 'hours', about: 'no longer read; an older house.json may still hold it' },
-  { field: 'compound', env: 'SOL27_COMPOUND', kind: 'flag', about: 'compound mode (written to the environment as 1 or 0)' },
+  { field: 'compound', env: 'SOL27_COMPOUND', kind: 'flag', about: 'what is kept in the studio is open in every person\'s private room too (off when not set)' },
   { field: 'instance', env: 'SOL27_INSTANCE', kind: 'word', about: 'instance name stamped on log lines (default: per process)' },
   {
     field: 'backupDir',
@@ -267,6 +269,8 @@ export function factProblem(fact: HostFact, value: unknown): string | null {
       return typeof value === 'string' && /^[A-Za-z0-9.:\-\[\]]{1,253}$/.test(value)
         ? null
         : `${name} must be a host name or address`
+    case 'address':
+      return typeof value === 'string' && /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:.]*)$/i.test(value) ? null : `${name} must be one IP address, such as 127.0.0.1`
     case 'port':
       return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65535
         ? null
@@ -1200,10 +1204,6 @@ export function releaseOfCode(codeRoot: string, houseDir: string): string | null
 // ── Service file ────────────────────────────────────────────────────────────
 
 /**
- * A systemd unit for the brain of this house. It carries one fact, the house path; everything else
- * the brain reads from the house. Nothing is installed.
- */
-/**
  * The command that starts the brain of the house at `houseDir` from its installed code, for a host
  * with no service manager. The service file's `ExecStart` runs the same program with the same flag.
  */
@@ -1217,6 +1217,10 @@ export function shellWord(p: string): string {
   return /^[A-Za-z0-9._\/\-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`
 }
 
+/**
+ * A systemd unit for the brain of this house, run by the user who owns it. Everything else the brain
+ * reads from the house. Nothing is installed.
+ */
 export function systemdUnit(houseDir: string): string {
   const house = readHouse(houseDir)
   if (!/^\/[A-Za-z0-9._\/\-]+$/.test(house.dir)) {
@@ -1230,6 +1234,7 @@ export function systemdUnit(houseDir: string): string {
     '',
     '[Service]',
     'Type=simple',
+    `User=${fs.statSync(house.dir).uid}`,
     `WorkingDirectory=${house.dir}`,
     `ExecStart=/usr/bin/env node ${house.dir}/${CURRENT_LINK}/runtime/src/brain-service.ts --house=${house.dir}`,
     'Restart=on-failure',
