@@ -1,12 +1,13 @@
 /** An agent that lived in an older program moves into a home here with one command, and nobody is told more than before. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { runHouseCli } from '../runtime/scripts/house.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
+import { readHouse, startSettings } from '../runtime/src/kernel/house.ts'
 import { closeSharedDb, scopedRecall } from '../runtime/src/kernel/index.ts'
 import { loadAgentManifest, roomHasCapability, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { recentTalk } from '../runtime/src/kernel/room-talk.ts'
@@ -154,4 +155,123 @@ test('a move that cannot be whole leaves nothing, and says why', async (t) => {
   const full = await moveIn('--by=Clara', `--house=${home}`, `--from=${record}`)
   assert.match(full.said, /is not empty/)
   assert.deepEqual(fs.readdirSync(home), ['letter.txt'])
+})
+
+test('moving opens nothing: a person, a room and a mark are read the same however they are written', async (t) => {
+  const law = { date: '2026-10-01', written_by: 'self', ratified: true, status: 'standing', standing: true }
+  const work = { kind: 'text', title: 'A work', date: '2026-12-01', written_by: 'self', ratified: true }
+  const everyone = ['clara', 'bram', 'ivo', 'studio']
+  const table = [
+    // The room of a work is whose it is, and its `telling` must allow that person too.
+    ['works/works.jsonl', { ...work, room: 'Clara ', telling: 'mine_to_tell' }, ['clara']],
+    ['works/works.jsonl', { ...work, room: 'clara', telling: 'Stays_With: Clara' }, ['clara']],
+    ['works/works.jsonl', { ...work, room: 'dora', telling: 'mine_to_tell' }, []],
+    ['works/works.jsonl', { ...work, room: 'The Shed', telling: 'mine_to_tell' }, []],
+    ['works/works.jsonl', { ...work, room: 'clara', telling: 'private_self' }, []],
+    ['works/works.jsonl', { ...work, room: 'clara' }, []],
+    ['works/works.jsonl', { ...work, room: 'clara', telling: 'stays_with:bram' }, []],
+    // The room of a ruling the agent may tell is only where it was written; without a mark it is held there.
+    ['rulings/register.jsonl', { ...law, room: 'Clara', telling: 'mine_to_tell' }, everyone],
+    ['rulings/register.jsonl', { ...law, room: 'Clara' }, ['clara']],
+    ['rulings/register.jsonl', { ...law, room: ' clara', telling: 'stewards' }, ['clara']],
+    ['rulings/register.jsonl', { ...law, room: 'dora', telling: 'stewards' }, []],
+    ['rulings/register.jsonl', { ...law, room: 'dora' }, []],
+    ['rulings/register.jsonl', { ...law, room: 'ivo', telling: 'stewards' }, []],
+    ['rulings/register.jsonl', { ...law, room: 'clara', telling: 'private_self' }, ['studio']],
+    ['rulings/register.jsonl', { ...law, stays_with: 'Clara ', telling: 'mine_to_tell' }, ['clara']],
+    ['rulings/register.jsonl', { ...law, 'Stays-With': 'clara', telling: 'private_self' }, []],
+    ['rulings/register.jsonl', { ...law, telling: 'stays with: CLARA' }, ['clara']],
+    ['rulings/register.jsonl', { ...law, telling: 'stays_with:Clara Voss' }, []],
+    ['rulings/register.jsonl', { ...law, confided_to: 'ivo', telling: 'stewards' }, []],
+    ['claims/claims.jsonl', { claim_id: 'c-1', subject: 'reed', attribute: 'boat', date: '2026-12-01', room: 'clara' }, ['studio']],
+    ['memory/curated.jsonl', { id: 'm-1', kind: 'note', title: 'A note', date: '2026-12-01', room: 'BRAM' }, ['bram']],
+    ['rulings/one.md', '---\nTelling: private_self\nStays-With: Clara\n---\n', []],
+    ['rulings/two.md', '\uFEFF---\r\nRoom: Clara\r\n---\r\n', ['clara']],
+    ['rulings/three.md', '--- \nstays_with: Clara\n---\n', ['clara']],
+    ['journal/2026-12-18.md', '---\nroom: bram\ntelling: stewards\n---\n', ['bram']],
+  ]
+  const { record, home } = oldHome(t, {
+    change: ({ put, rows }) => table.forEach(([rel, row], n) => {
+      const words = `Larch and rope. mark-row-${String.fromCharCode(97 + n)}`
+      if (typeof row === 'string') put(rel, `${row}\n${words}`)
+      else rows(rel, { id: `x-${n}`, ...(rel.startsWith('rulings') ? { ref: `x-${n}` } : {}), ...row, [rel.startsWith('claims') ? 'value' : 'text']: words })
+    }),
+  })
+  const { code, said } = await moveIn(`--from=${record}`, '--by=Clara Voss', `--house=${home}`)
+  assert.equal(code, 0, said)
+  const { recordDir } = homeDirs(home)
+  const hears = Object.fromEntries([...everyone, 'stranger'].map((room) => {
+    const found = JSON.stringify(table.map((_, n) => scopedRecall(scopeForAgentRoom(room, loadAgentManifest(recordDir)), { query: `mark row ${String.fromCharCode(97 + n)}`, limit: 50 }, recordDir).hits))
+    return [room, found + composeContext({ room, modelId: 'local:x', recordDir }).systemPrompt]
+  }))
+  for (const [n, [rel, row, who]] of table.entries()) {
+    const mark = new RegExp(`mark-row-${String.fromCharCode(97 + n)}(?![a-z])`)
+    assert.deepEqual(Object.keys(hears).filter((room) => mark.test(hears[room])), who, `${rel} ${JSON.stringify(row)}`)
+  }
+  assert.match(said, /a room that is not here \(.*dora.*The Shed|The Shed.*dora/)
+})
+
+test('it says which keys are missing, and leaves behind the key of a visitor who withdrew', async (t) => {
+  const gone = 'cd'.repeat(32)
+  const { record, home } = oldHome(t, {
+    change: ({ record, put }) => {
+      fs.rmSync(path.join(`${record}-keys`, 'nell.key'))
+      fs.writeFileSync(path.join(`${record}-sealed`, 'people', `${gone}.enc`), '{}')
+      fs.writeFileSync(path.join(`${record}-sealed`, 'people', 'withdrawn.jsonl'), `{"op":"withdraw","email_sha256":"${gone.toUpperCase()}", cut off`)
+      put(`.cache/person-keys/${gone}.key`, '00')
+    },
+  })
+  const { code, said } = await moveIn(`--from=${record}`, '--by=Clara Voss', `--house=${home}`)
+  assert.equal(code, 0, said)
+  assert.match(said, /no key here for nell:/)
+  assert.match(said, /1 visitor had withdrawn/)
+  assert.deepEqual(fs.readdirSync(path.join(homeDirs(home).keysDir, 'visitors')), [`${VISITOR}.key`])
+  assert.equal(fs.statSync(path.join(homeDirs(home).keysDir, 'visitors', `${VISITOR}.key`)).mode & 0o777, 0o600)
+})
+
+const HOUSE = path.resolve(import.meta.dirname, '../runtime/scripts/house.ts')
+
+test('a move that was killed is no home: nothing starts from it, and the next one says so', async (t) => {
+  const { record, home } = oldHome(t, { change: ({ put }) => { for (let n = 0; n < 400; n++) put(`journal/old-${n}.md`, `---\ntelling: stays_with:clara\n---\nDay ${n}.`) } })
+  const args = [HOUSE, 'move-in', `--from=${record}`, '--by=Clara Voss', `--house=${home}`]
+  const mark = path.join(home, 'MOVE-NOT-FINISHED.txt')
+  const before = hashRecordFiles(record)
+  /** Kill it the moment `reached` is true, and look at what it left. */
+  const cut = async (reached) => {
+    const child = spawn(process.execPath, args, { stdio: 'ignore' })
+    const over = new Promise((done) => child.on('exit', (code, signal) => done(signal)))
+    while (child.exitCode === null && !reached()) await new Promise((next) => setImmediate(next))
+    child.kill('SIGKILL')
+    assert.equal(await over, 'SIGKILL', 'it was killed before it was done')
+    assert.ok(fs.existsSync(mark))
+    assert.throws(() => readHouse(home), /was cut off/)
+    await assert.rejects(startSettings([`--record=${path.join(home, 'record')}`], { dotenv: false }), /was cut off/)
+    assert.match((await moveIn(`--from=${record}`, '--by=Clara', `--house=${home}`)).said, /was cut off.*delete that folder and move it in again/)
+    assert.deepEqual(hashRecordFiles(record), before)
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+  const there = (...rel) => () => fs.existsSync(path.join(home, ...rel))
+  await cut(there('MOVE-NOT-FINISHED.txt'))
+  await cut(there('record', 'journal', 'old-7.md'))
+  await cut(there('sealed', 'visitors'))
+  await cut(there('record', 'agent.json'))
+  await cut(there('record', '.cache', 'brain.db'))
+  assert.equal((await moveIn(...args.slice(2))).code, 0)
+  assert.ok(!fs.existsSync(mark))
+})
+
+test('what its old program writes meanwhile stops the move, also beside its record', async (t) => {
+  for (const [folder, late] of [['-sealed', 'people/late.enc'], ['-keys', 'late.key'], ['', 'journal/late.md']]) {
+    const { record, home } = oldHome(t)
+    const real = fs.cpSync
+    t.mock.method(fs, 'cpSync', (...args) => {
+      real(...args)
+      if (args[0] === record + folder) fs.writeFileSync(path.join(record + folder, late), 'new')
+    })
+    const { code, said } = await moveIn(`--from=${record}`, '--by=Clara', `--house=${home}`)
+    t.mock.restoreAll()
+    assert.notEqual(code, 0)
+    assert.match(said, /Something wrote into its old home/)
+    assert.ok(!fs.existsSync(home))
+  }
 })

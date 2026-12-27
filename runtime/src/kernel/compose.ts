@@ -8,7 +8,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { heardInRoom, keptFor, keptForInFrontMatter, tellingOfText } from '../../../record/telling.mjs'
+import { frontOf, heardInRoom, keptFor, tellingOfText } from '../../../record/telling.mjs'
 import { RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
 import { modelFor } from './models.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
@@ -274,7 +274,7 @@ export function composeContext(opts: {
   if (!isPublic) {
     const ofRoom = (file: string) => {
       const text = readBlock(recordDir, `rooms/${opts.room}/${file}`, unreadable)
-      return heardInRoom({ telling: keptForInFrontMatter(text) }, opts.room) ? text : ''
+      return heardInRoom(frontOf(text), opts.room) ? text : ''
     }
     const profile = ofRoom('profile.md')
     if (profile) roomBlocks.push({ name: 'room-profile', text: `## ROOM PROFILE (${opts.room})\n${profile}` })

@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { keptForInFrontMatter } from '../../../record/telling.mjs'
+import { tellingOfText } from '../../../record/telling.mjs'
 import type { ScopeToken } from './config.ts'
 import { writeFileAtomic } from './house.ts'
 import { isManifestTrackedPath } from './spirit-record.ts'
@@ -85,14 +85,6 @@ export function frontField(front: string, key: string): string {
   }
 }
 
-/** Who it is kept for, by the record's own rule. The open shape has its place for this under `metadata`. */
-function tellingIn(front: string): string | null {
-  const flat = front.replace(/^[ \t]+/gm, '')
-  const said = [...flat.matchAll(/^telling:[ \t]*(.*?)[ \t]*\r?$/gm)].map((m) => m[1].replace(/["']/g, ''))
-  // Two that differ name no room there is, so it is nobody's.
-  return keptForInFrontMatter(`---\n${flat}\n---\n`) ?? ([...new Set(said)].join(' and ') || null)
-}
-
 export function loadSkill(dir: string, name = path.basename(dir)): Skill {
   const skill: Skill = { name, dir, description: '', own: false, telling: null, text: '', problem: null }
   const not = (problem: string): Skill => ({ ...skill, problem })
@@ -102,7 +94,7 @@ export function loadSkill(dir: string, name = path.basename(dir)): Skill {
     if (text === null) return not('Its SKILL.md is not a text, or is too large.')
     const parts = splitFront(text)
     if (!parts) return not('Its SKILL.md does not begin with a block between two lines of ---.')
-    Object.assign(skill, { text: parts.body, own: OWN_MARK.test(parts.front), telling: tellingIn(parts.front), description: frontField(parts.front, 'description') })
+    Object.assign(skill, { text: parts.body, own: OWN_MARK.test(parts.front), telling: tellingOfText(text, null), description: frontField(parts.front, 'description') })
     if (!skill.description) return not('Its SKILL.md has no description, so the agent could not know when to use it.')
     if (!isSkillName(name)) return not('Its name may hold only lower-case letters, digits and single hyphens, 64 at most.')
     return skill

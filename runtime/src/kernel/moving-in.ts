@@ -1,16 +1,16 @@
 /**
  * Moving in (`npm run house -- move-in`): an agent that already lives, from the folder it lived in, into a home of
  * its own here. Its old home is only read. The copy is taken whole, then put right where this program reads a record
- * differently: who may see what never grows by moving. Either all of it is done, or nothing is left behind.
+ * differently: who may see what never grows by moving. Until the last step is done, nothing runs from the new home.
  */
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { keptFor, keptForInFrontMatter, NOBODY } from '../../../record/telling.mjs'
+import { frontOf, idOf, keptFor, NOBODY } from '../../../record/telling.mjs'
 import { layOutHome, RECORD_IGNORES, refuseUnlessEmpty } from './birth.ts'
-import { appendHouseLog, HOUSE_FILE, isInside, realThroughAncestors, recordProblem } from './house.ts'
+import { appendHouseLog, HOUSE_FILE, isInside, realThroughAncestors, recordProblem, UNFINISHED_MOVE, unfinishedMove } from './house.ts'
 import { closeSharedDb, reindex } from './index.ts'
-import { loadAgentManifest, type AgentManifest } from './protocol.ts'
+import { loadAgentManifest, scopeForAgentRoom, type AgentManifest } from './protocol.ts'
 import { gitCommitRecord } from './record-io.ts'
 import { runRestoreDrill } from './restore-drill.ts'
 import { buildRecordManifest, countSealedPeople, hashRecordFiles } from './spirit-record.ts'
@@ -19,6 +19,8 @@ type Row = Record<string, unknown>
 
 /** What an older program woke it with that has no place of its own here. */
 const OLDER_WAKING = ['self/critical-facts.md', 'self/house.md', 'self/origins.md', 'self/self-memory.md', 'rulings/core.md']
+
+const WRITTEN_MEANWHILE = 'Something wrote into its old home while it was being copied. Stop the old program first, then move it again.'
 
 export interface MovedIn {
   name: string
@@ -55,9 +57,8 @@ function linkIn(dir: string, skip: ReadonlySet<string>): string | null {
 }
 
 /** Change some rows of a file of rows; every other line stays as it was, to the letter. */
-function mendRows(file: string, mend: (row: Row) => Row | null): number {
-  if (!fs.existsSync(file)) return 0
-  let mended = 0
+function mendRows(file: string, mend: (row: Row) => Row | null): void {
+  let mended = false
   const lines = fs.readFileSync(file, 'utf8').split('\n').map((line) => {
     let row: unknown
     try {
@@ -66,40 +67,38 @@ function mendRows(file: string, mend: (row: Row) => Row | null): number {
       return line
     }
     const better = typeof row === 'object' && row !== null && !Array.isArray(row) ? mend(row as Row) : null
-    if (better) mended++
+    mended ||= better !== null
     return better ? JSON.stringify(better) : line
   })
-  if (mended > 0) fs.writeFileSync(file, lines.join('\n'))
-  return mended
+  if (mended) fs.writeFileSync(file, lines.join('\n'))
 }
 
-/**
- * What was the agent's alone (`private_self`) and names a person as well was told to nobody but itself. Here a name
- * wins, and that person would be told: so it is nobody's until somebody decides. Returns how many there were.
- */
-function closeWhatWasItsAlone(recordDir: string): number {
-  let closed = 0
-  for (const dir of ['works', 'rulings', 'claims', 'memory', 'positions', 'relations', 'journal', 'self']) {
-    for (const f of list(path.join(recordDir, dir))) {
-      const file = path.join(f.parentPath, f.name)
-      if (f.name.endsWith('.jsonl')) closed += mendRows(file, (row) => (row.telling === 'private_self' && !/^private_self$|:studio$/.test(String(keptFor(row).telling)) ? { ...row, telling: NOBODY } : null))
-      if (!f.name.endsWith('.md')) continue
-      const text = fs.readFileSync(file, 'utf8')
-      if (!/^---[\s\S]*?^telling:\s*private_self\s*$[\s\S]*?^---/m.test(text) || /^$|:studio$/.test(keptForInFrontMatter(text) ?? '')) continue
-      fs.writeFileSync(file, text.replace(/^telling:\s*private_self\s*$/m, `telling: ${NOBODY}`))
-      closed++
-    }
-  }
-  return closed
-}
+/** Rooms of an older program that were no one person's. */
+const SHARED_ROOMS = ['studio', 'stranger', 'chamber']
+/** How a row without a `telling` was read. On the other shelves it was the agent's to tell. */
+const READ_AS: Record<string, string> = { works: 'private_self', claims: 'private_self', journal: 'private_self' }
 
 /**
- * An older program also held a row back by the `room` written on it, and a work by the room of what it was made from.
- * Here only `telling` decides, so it is made to say the same.
+ * Here `telling` alone says who may know a thing, and a person named beside it wins over it. An older program asked
+ * more: the person had to be one whom the `telling` allowed too, the `room` on a row for the owners or on one without
+ * a `telling` held it to that room, and a work was told only in the room of what it was made from. (The `room` on a
+ * row that is the agent's to tell was only where it was written, and holds nothing.) So the copy is made to say in
+ * `telling` what that came to, and where it came to nobody, that.
  */
-function sayWhoItIsFor(recordDir: string, agent: AgentManifest): number {
+function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
   const people = new Set(agent.personRooms.map((p) => p.id))
-  const works = path.join(recordDir, 'works', 'works.jsonl')
+  const unknown = new Set<string>()
+  /** The person whose room a row names: null when it names none, `?` when that is nobody's id. */
+  const roomOf = (row: Row): string | null => {
+    const id = idOf(row.room)
+    if (id === null || SHARED_ROOMS.includes(id)) return null
+    if (!people.has(id)) unknown.add(String(row.room).trim())
+    return id
+  }
+  const mayHear = (id: string, telling: string) =>
+    (people.has(id) || id === 'studio' ? scopeForAgentRoom(id, agent, { compound: false }).allowedTellings : ['public', 'mine_to_tell', `stays_with:${id}`, `confided:${id}`, `room:${id}`]).includes(telling)
+  const heldFor = (id: string, telling: string) => (id !== '?' && mayHear(id, telling) ? `stays_with:${id}` : NOBODY)
+
   const madeFrom = new Map<string, Row>()
   const note = (row: Row | null, room?: string) => {
     for (const key of row ? [row.id, row.sha256] : []) if (typeof key === 'string' && key) madeFrom.set(key, room ? { ...row, room } : (row as Row))
@@ -110,48 +109,113 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): number {
       for (const f of list(path.join(recordDir, 'rooms', p, sub))) if (f.name.endsWith('.json')) note(readJson(path.join(f.parentPath, f.name)), p)
     }
   }
+  const works = path.join(recordDir, 'works', 'works.jsonl')
   let holdsByRoom = false
-  mendRows(works, (row) => {
-    holdsByRoom ||= typeof row.room === 'string'
-    if (!madeFrom.has(String(row.id))) madeFrom.set(String(row.id), row)
-    return null
-  })
-
-  const named = (row: Row) => keptFor(row) !== row || /^(?:stays_with|confided):/i.test(String(row.telling ?? '').trim())
-  /** The person a work is held for; `?` when that cannot be told; null when it is everyone's it says. */
+  if (fs.existsSync(works)) {
+    mendRows(works, (row) => {
+      holdsByRoom ||= typeof row.room === 'string'
+      if (!madeFrom.has(String(row.id))) madeFrom.set(String(row.id), row)
+      return null
+    })
+  }
+  /** The person a work was held for; `?` when that cannot be told; null when it is everyone's it says. */
   const ownerOf = (row: Row, seen: ReadonlySet<Row> = new Set()): string | null => {
-    if (typeof row.room === 'string' && people.has(row.room)) return row.room
+    const room = roomOf(row)
+    if (room) return room
     const sources = ['source_draft_id', 'source_media_id', 'source_work_id'].map((k) => row[k]).filter(Boolean).map((id) => madeFrom.get(String(id)))
     const same = madeFrom.get(String(row.sha256))
     if (same && same !== row) sources.push(same)
     const owners = new Set(sources.map((s) => (!s || seen.has(s) || seen.size > 16 ? '?' : ownerOf(s, new Set([...seen, row])))).filter((o) => o !== null))
     if (owners.size > 0) return owners.size === 1 ? [...owners][0] : '?'
-    return ['', 'image', 'video', 'artwork'].includes(String(row.kind ?? '').toLowerCase()) && !row.room ? '?' : null
+    return ['', 'image', 'video', 'artwork'].includes(String(row.kind ?? '').toLowerCase()) && idOf(row.room) === null ? '?' : null
   }
-  const heldFor = (row: Row, owner: string | null) => (owner === null ? null : { ...row, telling: owner === '?' ? 'private_self' : `stays_with:${owner}` })
 
-  let mended = holdsByRoom ? mendRows(works, (row) => (row.telling === 'public' || named(row) ? null : heldFor(row, ownerOf(row)))) : 0
-  for (const dir of ['rulings', 'claims', 'memory', 'positions', 'relations']) {
-    for (const f of list(path.join(recordDir, dir))) {
-      if (!f.name.endsWith('.jsonl') || f.name === 'compound.jsonl') continue
-      mended += mendRows(path.join(f.parentPath, f.name), (row) =>
-        ['stewards', 'private_self'].includes(String(row.telling)) && people.has(String(row.room)) && !named(row) ? heldFor(row, String(row.room)) : null)
+  /** The `telling` a row or a text must have here, or null when what it says does. */
+  const better = (row: Row, shelf: string, file: string): string | null => {
+    const written = typeof row.telling === 'string' && !row.telling.trim() ? undefined : row.telling
+    const said = keptFor({ telling: written ?? READ_AS[shelf] }).telling as string | undefined
+    const named = keptFor({ ...row, telling: undefined }).telling
+    if (named && named !== NOBODY && said && !mayHear(named.slice(named.indexOf(':') + 1), said)) return NOBODY
+    if (shelf === 'works') {
+      const owner = path.join(recordDir, 'works', 'works.jsonl') !== file ? roomOf(row) : holdsByRoom ? ownerOf(row) : null
+      const now = named ?? (said as string)
+      if (owner === null || now === 'public' || now === NOBODY) return null
+      const held = heldFor(owner, now)
+      return held !== NOBODY && now.includes(':') ? null : held
+    }
+    // The working notes between turns have a reader of their own, which asks their `room` itself.
+    if (named || path.basename(file) === 'compound.jsonl') return null
+    if (said === undefined ? row.public === true : said.trim() !== 'stewards') return null
+    const room = roomOf(row)
+    return room && heldFor(room, said?.trim() ?? 'mine_to_tell')
+  }
+
+  let [held, closed] = [0, 0]
+  const count = (telling: string | null) => {
+    if (telling) telling === NOBODY ? closed++ : held++
+    return telling
+  }
+  for (const shelf of ['works', 'rulings', 'claims', 'memory', 'positions', 'relations', 'journal', 'self']) {
+    const dir = path.join(recordDir, shelf)
+    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true, recursive: true }) : []) {
+      const file = path.join(f.parentPath, f.name)
+      if (!f.isFile()) continue
+      if (f.name.endsWith('.jsonl')) {
+        mendRows(file, (row) => {
+          const telling = count(better(row, shelf, file))
+          return telling && { ...row, telling }
+        })
+      }
+      if (!f.name.endsWith('.md')) continue
+      const text = fs.readFileSync(file, 'utf8')
+      const telling = count(better(frontOf(text), shelf, file))
+      if (!telling) continue
+      fs.writeFileSync(file, text.replace(/^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---)/, (_, open, front, close) =>
+        `${open}telling: ${telling}\n${front.split('\n').filter((l: string) => !/^\s*telling\s*:/i.test(l)).join('\n')}${close}`))
     }
   }
-  return mended
+  const changed: string[] = []
+  if (held > 0) changed.push(`${held} ${held === 1 ? 'thing was' : 'things were'} held for one room by where they were written or what they were made from. They say so themselves now, in "telling".`)
+  if (closed > 0) changed.push(`${closed} ${closed === 1 ? 'thing names' : 'things name'} a person or a room, and did not say that it may be told there. Nobody is told ${closed === 1 ? 'it' : 'them'} here until you say who may be ("telling: ${NOBODY}").`)
+  if (unknown.size > 0) changed.push(`Some name a room that is not here (${[...unknown].slice(0, 9).join(', ')}${unknown.size > 9 ? ', ...' : ''}). What was held for it, nobody is told.`)
+  return changed
+}
+
+/** Visitors who withdrew: every digest in the list of withdrawals is one, also on a line that cannot be read. */
+function visitorsWhoWithdrew(house: string): Set<string> {
+  const file = path.join(house, 'sealed', 'visitors', 'withdrawn.jsonl')
+  return new Set(fs.existsSync(file) ? fs.readFileSync(file, 'utf8').toLowerCase().match(/[a-f0-9]{64}/g) : [])
+}
+
+/** The people here whose key is missing, though nobody withdrew them. */
+function withoutAKey(house: string): string[] {
+  const ledger = path.join(house, 'sealed', 'people', 'ledger.jsonl')
+  const gone = new Set(fs.existsSync(ledger) ? fs.readFileSync(ledger, 'utf8').split('\n').filter((l) => /"withdrawn"/.test(l)).map((l) => /"person_id"\s*:\s*"([^"]+)"/.exec(l)?.[1]) : [])
+  const ids = (dir: string) => list(path.join(house, 'sealed', dir)).filter((f) => f.name.endsWith('.enc')).map((f) => f.name.slice(0, -4))
+  const withdrew = visitorsWhoWithdrew(house)
+  const visitors = ids('visitors').filter((id) => !withdrew.has(id) && !fs.existsSync(path.join(house, 'keys', 'visitors', `${id}.key`))).length
+  return [
+    ...ids('people').filter((id) => !gone.has(id) && !fs.existsSync(path.join(house, 'keys', `${id}.key`))),
+    ...(visitors > 0 ? [`${visitors} of its visitors`] : []),
+  ]
 }
 
 /**
  * Visitors who came back were sealed by the digest of their address, in a form of the older program's own. They come
- * along, unopened, in a place of their own: among the people sealed here they would count as damage.
+ * along, unopened, in a place of their own: among the people sealed here they would count as damage. The key of one
+ * who withdrew does not come.
  */
-function setVisitorsApart(source: string, house: string): boolean {
+function setVisitorsApart(source: string, house: string): string[] {
   const [sealed, keys] = [path.join(house, 'sealed'), path.join(house, 'keys')]
   const isVisitors = (name: string) => /^(?:[a-f0-9]{64}\.(?:enc|key)|withdrawn\.jsonl|\w+-sub-map\.json)$/.test(name)
   let any = false
   const put = (file: string, dir: string) => {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-    fs.renameSync(file, path.join(dir, path.basename(file)))
+    const to = path.join(dir, path.basename(file))
+    if (!fs.existsSync(to)) return fs.renameSync(file, to)
+    if (to.endsWith('.jsonl')) fs.appendFileSync(to, `\n${fs.readFileSync(file, 'utf8')}`)
+    else if (!fs.readFileSync(file).equals(fs.readFileSync(to))) throw new Error(`${path.basename(file)} is in its record and beside it, and the two differ. Keep the right one.`)
+    fs.rmSync(file)
   }
   for (const [dir, to] of [[path.join(sealed, 'people'), sealed], [path.join(house, 'record', 'people'), sealed], [keys, keys]]) {
     for (const f of list(dir)) {
@@ -163,8 +227,15 @@ function setVisitorsApart(source: string, house: string): boolean {
     }
   }
   const cached = path.join(source, '.cache', 'person-keys')
-  if (fs.existsSync(cached)) fs.cpSync(cached, path.join(keys, 'visitors'), { recursive: true })
-  return any
+  const theirKeys = path.join(keys, 'visitors')
+  if (fs.existsSync(cached)) fs.cpSync(cached, theirKeys, { recursive: true })
+  const withdrew = visitorsWhoWithdrew(house)
+  const dropped = list(theirKeys).filter((f) => withdrew.has(f.name.slice(0, 64).toLowerCase()))
+  for (const f of dropped) fs.rmSync(path.join(theirKeys, f.name))
+  return [
+    ...(any ? ['What it kept of visitors who came back is in sealed/visitors/, their keys in keys/visitors/. Nothing here opens it, so here it will not know them again.'] : []),
+    ...(dropped.length > 0 ? [`${dropped.length} ${dropped.length === 1 ? 'visitor' : 'visitors'} had withdrawn, and a key was still there. It was not brought. It is still in the old home.`] : []),
+  ]
 }
 
 /** A fresh Git folder keeps its history and who writes in it, and nothing that points or runs elsewhere. */
@@ -194,17 +265,18 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
   if (fs.lstatSync(path.join(source, '.git'), { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`${source} is a second working folder of another Git repository. Move that one. Nothing was moved.`)
   }
+  const unfinished = unfinishedMove(house)
+  if (unfinished) throw new Error(unfinished)
   refuseUnlessEmpty(house)
   if (isInside(realThroughAncestors(house), realThroughAncestors(source)) || isInside(realThroughAncestors(source), realThroughAncestors(house))) {
     throw new Error('Its new home cannot stand inside its old record, nor around it. Nothing was moved.')
   }
-  const link = linkIn(source, new Set([path.join(source, '.cache')]))
-  if (link) throw new Error(`${link} is a link to another place. Put the file itself there first. Nothing was moved.`)
-
   const beside = (what: 'sealed' | 'keys') =>
     opts[what] ? path.resolve(opts[what]) : ([`${source}-${what}`, path.join(path.dirname(source), what)].find((d) => fs.existsSync(d)) ?? null)
   const folders = { sealed: beside('sealed'), keys: beside('keys') }
   for (const dir of Object.values(folders)) if (dir && !fs.existsSync(dir)) throw new Error(`There is no folder ${dir}. Nothing was moved.`)
+  const link = [source, folders.sealed, folders.keys].map((dir) => dir && linkIn(dir, new Set([path.join(source, '.cache')]))).find(Boolean)
+  if (link) throw new Error(`${link} is a link to another place. Put the file itself there first. Nothing was moved.`)
   const people = Number((readJson(path.join(source, 'MANIFEST.json'))?.counts as Row | undefined)?.sealed_people) || 0
   if (people > 0 && countSealedPeople(source, folders.sealed ?? undefined) === 0) {
     throw new Error(`Its record says that ${people} ${people === 1 ? 'person is' : 'people are'} sealed outside it. Say where they are, with --sealed=<folder> and --keys=<folder>. Nothing was moved.`)
@@ -212,32 +284,43 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
 
   const wasThere = fs.existsSync(house)
   const changed: string[] = []
+  const agentFile = path.join(source, 'agent.json')
+  const agentText = fs.readFileSync(agentFile, 'utf8')
+  fs.mkdirSync(house, { recursive: true, mode: 0o700 })
   try {
+    fs.writeFileSync(path.join(house, UNFINISHED_MOVE), 'This home is not finished: the agent is still being moved in, or the move was cut off. Its old home is as it was.\n')
     const agent = loadAgentManifest(source)
     layOutHome(house, agent.personRooms.map((p) => p.id))
     const recordDir = path.join(house, 'record')
-    const skip = new Set(['.cache', 'node_modules', path.join('.git', 'hooks')].map((rel) => path.join(source, rel)))
+    // Its agent.json comes last, when all is put right: until then nobody has a room in the copy.
+    const skip = new Set(['agent.json', '.cache', 'node_modules', path.join('.git', 'hooks')].map((rel) => path.join(source, rel)))
     fs.cpSync(source, recordDir, { recursive: true, filter: (src) => !skip.has(src) })
-    if (JSON.stringify(hashRecordFiles(source)) !== JSON.stringify(hashRecordFiles(recordDir))) {
-      throw new Error('Something wrote into its old record while it was being copied. Stop the old program first, then move it again.')
-    }
     for (const [what, dir] of Object.entries(folders)) if (dir) fs.cpSync(dir, path.join(house, what), { recursive: true })
-    if (setVisitorsApart(source, house)) {
-      changed.push('What it kept of visitors who came back is in sealed/visitors/, their keys in keys/visitors/. Nothing here opens it, so here it will not know them again.')
+    const { 'agent.json': _, ...theirs } = hashRecordFiles(source)
+    const same = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b)
+    if (!same(theirs, hashRecordFiles(recordDir)) || fs.readFileSync(agentFile, 'utf8') !== agentText || Object.entries(folders).some(([what, dir]) => dir && !same(hashRecordFiles(dir), hashRecordFiles(path.join(house, what))))) {
+      throw new Error(WRITTEN_MEANWHILE)
     }
+    changed.push(...setVisitorsApart(source, house))
+    for (const f of ['sealed', 'keys'].flatMap((d) => fs.readdirSync(path.join(house, d), { recursive: true, withFileTypes: true }))) {
+      fs.chmodSync(path.join(f.parentPath, f.name), f.isDirectory() ? 0o700 : 0o600)
+    }
+    const keyless = withoutAKey(house)
+    if (keyless.length > 0) changed.push(`There is no key here for ${keyless.join(', ')}: what is sealed of them came along, and cannot be opened. If their keys are elsewhere, put them in keys/.`)
     const pictures = path.join('.cache', 'media')
     if (fs.existsSync(path.join(source, pictures))) {
       fs.cpSync(path.join(source, pictures), path.join(recordDir, pictures), { recursive: true })
       changed.push('Its pictures came along in record/.cache/media/. They are not in Git, so a backup does not hold them.')
     }
+    changed.push(...sayWhoItIsFor(recordDir, agent))
 
-    const raw = readJson(path.join(recordDir, 'agent.json')) as Row & Partial<AgentManifest>
+    const raw = JSON.parse(agentText) as Row & Partial<AgentManifest>
     if (raw.publicDoorsEnabled === true) changed.push('Its public door is closed until you open it here (npm run door).')
     raw.publicDoorsEnabled = false
     const wakesWith = OLDER_WAKING.filter((rel) => fs.existsSync(path.join(recordDir, rel)))
     if (!raw.wakesWith && wakesWith.length > 0) {
       raw.wakesWith = wakesWith
-      changed.push(`In its private rooms it wakes with ${wakesWith.join(', ')} too ("wakesWith" in agent.json). A part headed with one person's name is not told in another's room.`)
+      changed.push(`In its private rooms it wakes with ${wakesWith.join(', ')} too ("wakesWith" in agent.json). A part under a heading (#) with one person's name in it is not told in another's room; a name in the text itself closes nothing.`)
     }
     for (const p of (raw.personRooms ?? []) as Array<Row>) {
       if (typeof p.whereSheIs !== 'string' || p.where) continue
@@ -245,12 +328,6 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
       delete p.whereSheIs
     }
     fs.writeFileSync(path.join(recordDir, 'agent.json'), `${JSON.stringify(raw, null, 2)}\n`)
-
-    const mended = sayWhoItIsFor(recordDir, agent)
-    if (mended > 0) changed.push(`${mended} ${mended === 1 ? 'row was' : 'rows were'} held for one room by where they were written. They say so themselves now, in "telling".`)
-
-    const closed = closeWhatWasItsAlone(recordDir)
-    if (closed > 0) changed.push(`${closed} ${closed === 1 ? 'thing it kept to itself names' : 'things it kept to itself name'} a person too. Nobody is told ${closed === 1 ? 'it' : 'them'} here until you say who may be ("telling: ${NOBODY}").`)
 
     const ignores = path.join(recordDir, '.gitignore')
     const own = fs.existsSync(ignores) ? fs.readFileSync(ignores, 'utf8').split(/\r?\n/).filter((l) => l.trim() && !/^\/?(?:rooms|receipts)\//.test(l) && !RECORD_IGNORES.includes(l)) : []
@@ -269,7 +346,7 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
     const drill = runRestoreDrill({ ...dirs, keysDir: path.join(house, 'keys') })
     const name = path.basename(source)
     const taken = new Set([name, ...Object.values(folders).filter((d) => d !== null).map((d) => path.basename(d))])
-    return {
+    const moved = {
       name: agent.displayName,
       house,
       sealedFrom: folders.sealed,
@@ -277,9 +354,14 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
       left: fs.readdirSync(path.dirname(source)).filter((n) => /^[.-]/.test(n.slice(name.length)) && n.startsWith(name) && !taken.has(n)),
       failed: drill.verifyResult.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`),
     }
+    fs.rmSync(path.join(house, UNFINISHED_MOVE)) // the very last step
+    return moved
   } catch (err) {
-    if (wasThere) for (const name of fs.readdirSync(house)) fs.rmSync(path.join(house, name), { recursive: true, force: true })
-    else fs.rmSync(house, { recursive: true, force: true })
-    throw new Error(`${(err instanceof Error ? err.message : String(err)).replace(/ Nothing was (?:created|moved)\.$/, '')} Nothing was kept in ${path.basename(house)}/, and its old home is as it was.`)
+    // The mark that it is not finished goes last here as well.
+    for (const name of fs.readdirSync(house)) if (name !== UNFINISHED_MOVE) fs.rmSync(path.join(house, name), { recursive: true, force: true })
+    fs.rmSync(path.join(house, UNFINISHED_MOVE), { force: true })
+    if (!wasThere) fs.rmdirSync(house)
+    const { code, message = String(err) } = (err ?? {}) as NodeJS.ErrnoException
+    throw new Error(`${code === 'ENOENT' && message.includes(source) ? WRITTEN_MEANWHILE : message.replace(/ Nothing was (?:created|moved)\.$/, '')} Nothing was kept in ${path.basename(house)}/, and its old home is as it was.`)
   }
 }

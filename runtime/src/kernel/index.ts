@@ -11,7 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { keptFor, keptForInFrontMatter, keptForInRoom, tellingOfText } from '../../../record/telling.mjs'
+import { keptFor, keptForInRoom, tellingOfText } from '../../../record/telling.mjs'
 import { RECORD_DIR, type ScopeToken, utcNow } from './config.ts'
 import { isSafeSlug, loadAgentManifest } from './protocol.ts'
 import { publicFingerprint, publicPage, publicRows, publicSelfNote } from './public-record.ts'
@@ -701,7 +701,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
     ) {
       continue
     }
-    add(docItem(id, rel, keptForInFrontMatter(text) ?? telling, text))
+    add(docItem(id, rel, tellingOfText(text, telling), text))
   }
 
   // 4b. Exhibitions (`memory/exhibitions.json`) indexed per-entry with fail-closed `public` / `telling` gating

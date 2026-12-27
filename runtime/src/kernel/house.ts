@@ -47,6 +47,12 @@ export const HOUSE_SCHEMA = 'sol27-house/1'
 /** The one name the environment may carry in a house: where the house is. */
 export const HOUSE_ENV = 'SOL27_HOUSE'
 export const HOUSE_FILE = 'house.json'
+/** Stands in a home from the first moment of a move into it to the last. While it does, nothing runs from there. */
+export const UNFINISHED_MOVE = 'MOVE-NOT-FINISHED.txt'
+export const unfinishedMove = (dir: string): string | null =>
+  fs.existsSync(path.join(dir, UNFINISHED_MOVE))
+    ? `The move into ${dir} was cut off, or is still going on: nothing runs from there. The old home was only read, and is as it was. If no move is running, delete that folder and move it in again.`
+    : null
 export const SECRETS_FILE = 'secrets.env'
 export const INSTALL_LOG_FILE = 'install-log.jsonl'
 export const RELEASES_DIR = 'releases'
@@ -558,6 +564,8 @@ function readLinkTarget(houseDir: string, name: string): string | null {
 export function readHouse(houseDir: string): HouseView {
   const dir = path.resolve(houseDir)
   const file = houseJsonPath(dir)
+  const unfinished = unfinishedMove(dir)
+  if (unfinished) throw new HouseError(unfinished)
   if (!fs.existsSync(file)) throw new HouseError(`No house at ${dir} (no ${HOUSE_FILE}); run: npm run house -- init --house=${dir}`)
   let raw: unknown
   try {
@@ -1053,6 +1061,8 @@ export async function startSettings(
     return { mode: 'house', house: entered.house, set: entered.set, addons }
   }
   if (opts.dotenv !== false) loadEnv()
+  const unfinished = unfinishedMove(path.dirname(path.resolve(argv.find((a) => a.startsWith('--record='))?.slice(9) || RECORD_DIR)))
+  if (unfinished) throw new HouseError(unfinished)
   // Never begin with nobody: a talk would be written into whatever folder this was started from.
   const named = process.env.SOL27_RECORD_DIR || argv.some((a) => a === '--record' || a.startsWith('--record='))
   if (opts.requireRecord !== false && !named && recordProblem(RECORD_DIR)) {
