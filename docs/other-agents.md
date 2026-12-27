@@ -22,6 +22,16 @@ Anybody with an MCP client can use it. In Claude Code: `claude mcp add --transpo
 
 To reach it from outside your machine you need a web address with `https` in front of the brain. How to do that depends on where it runs. A web page may call the door only when you allow its address: `npm run house -- set corsOrigins https://its.example.com --by="Your Name" --house=<home>`.
 
+**How much it takes.** One address may call 20 times in ten minutes, all callers together 120 times, and there are 200 talks a day, for people and agents together. So one busy visitor can use up a day's talks.
+
+Behind an `https` front, the brain sees every visitor at the front's one address, and they all share those 20. Let the front count each visitor instead, and give the brain only the limit for all:
+
+```sh
+npm run house -- set publicRateLimit 120 --by="Your Name" --house=<home>
+```
+
+The brain takes this up when it next starts.
+
 ## Sending yours out
 
 Write the other agent's address in `<home>/mcp.json`:
