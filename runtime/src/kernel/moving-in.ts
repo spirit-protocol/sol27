@@ -174,6 +174,24 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
         `${open}telling: ${telling}\n${front.split('\n').filter((l: string) => !/^\s*telling\s*:/i.test(l)).join('\n')}${close}`))
     }
   }
+  // Exhibitions stand in one file each. Their `room` may be a hall: in one that is not for the owners it counts only when it is a person's.
+  for (const rel of ['exhibitions/exhibitions.json', 'memory/exhibitions.json']) {
+    const file = path.join(recordDir, rel)
+    let all
+    try {
+      all = JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch {
+      continue
+    }
+    const before = closed + held
+    for (const show of [all, all?.EXHIBITIONS, all?.exhibitions].filter(Array.isArray).flat()) {
+      if (!show || typeof show !== 'object') continue
+      const room = String(show.telling).trim() === 'stewards' || people.has(idOf(show.room) ?? '') ? show.room : undefined
+      const telling = count(better({ ...show, room }, 'exhibitions', file))
+      if (telling) show.telling = telling
+    }
+    if (closed + held > before) fs.writeFileSync(file, `${JSON.stringify(all, null, 2)}\n`)
+  }
   const changed: string[] = []
   if (held > 0) changed.push(`${held} ${held === 1 ? 'thing was' : 'things were'} held for one room by where they were written or what they were made from. They say so themselves now, in "telling".`)
   if (closed > 0) changed.push(`${closed} ${closed === 1 ? 'thing names' : 'things name'} a person or a room, and did not say that it may be told there. Nobody is told ${closed === 1 ? 'it' : 'them'} here until you say who may be ("telling: ${NOBODY}").`)

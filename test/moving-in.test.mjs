@@ -5,11 +5,13 @@ import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { NOBODY } from '../record/telling.mjs'
 import { runHouseCli } from '../runtime/scripts/house.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
 import { readHouse, startSettings } from '../runtime/src/kernel/house.ts'
 import { closeSharedDb, scopedRecall } from '../runtime/src/kernel/index.ts'
 import { loadAgentManifest, roomHasCapability, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
+import { loadAgentExhibitions } from '../runtime/src/kernel/relations.ts'
 import { recentTalk } from '../runtime/src/kernel/room-talk.ts'
 import { hashRecordFiles, sealPersonRecord, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { writeNewbornRecord } from '../runtime/src/kernel/birth.ts'
@@ -211,6 +213,39 @@ test('moving opens nothing: a person, a room and a mark are read the same howeve
   assert.match(said, /a room that is not here \(.*dora.*The Shed|The Shed.*dora/)
 })
 
+test('an exhibition is held as a row is: its own for nobody whom it names, the owners\' for the person whose room it is; a hall holds nothing', async (t) => {
+  const show = (mark, rest) => ({ slug: mark, title: `A show, mark-show-${mark}`, venue: 'The Shed', role: 'solo', ...rest })
+  const shows = [
+    show('own', { telling: 'private_self', stays_with: 'clara' }),
+    show('deep', { telling: 'private_self', source: { confided_to: 'Bram' } }),
+    show('hers', { telling: 'mine_to_tell', stays_with: 'Clara' }),
+    show('hall', { telling: 'mine_to_tell', room: 'Hall Two' }),
+    show('open', { room: 'Hall Two' }),
+    show('owners', { telling: 'stewards' }),
+    show('roomed', { telling: 'stewards', room: 'Clara ' }),
+    show('unsaid', { room: 'clara' }),
+    show('gone', { telling: 'stewards', room: 'dora' }),
+    show('all', {}),
+  ]
+  const { record, home } = oldHome(t, {
+    change: ({ put }) => {
+      put('memory/exhibitions.json', { EXHIBITIONS: shows })
+      put('exhibitions/exhibitions.json', shows)
+    },
+  })
+  const { code, said } = await moveIn(`--from=${record}`, '--by=Clara Voss', `--house=${home}`)
+  assert.equal(code, 0, said)
+  const { recordDir } = homeDirs(home)
+  const agent = loadAgentManifest(recordDir)
+  const wanted = { clara: ['all', 'hall', 'hers', 'open', 'owners', 'roomed', 'unsaid'], bram: ['all', 'hall', 'open', 'owners'], ivo: ['all', 'hall', 'open'], studio: ['all', 'hall', 'open', 'owners'], stranger: ['all', 'open'] }
+  for (const [room, marks] of Object.entries(wanted)) {
+    const scope = scopeForAgentRoom(room, agent)
+    const found = JSON.stringify(scopedRecall(scope, { query: 'show mark', limit: 50 }, recordDir).hits)
+    assert.deepEqual([...new Set([...found.matchAll(/mark-show-([a-z]+)/g)].map((m) => m[1]))].sort(), marks, room)
+  }
+  assert.deepEqual(loadAgentExhibitions(recordDir).filter((e) => e.telling === NOBODY).map((e) => e.slug), ['own', 'deep', 'gone'], 'in the other place for them too')
+})
+
 test('it says which keys are missing, and leaves behind the key of a visitor who withdrew', async (t) => {
   const gone = 'cd'.repeat(32)
   const { record, home } = oldHome(t, {
@@ -246,6 +281,10 @@ test('a move that was killed is no home: nothing starts from it, and the next on
     assert.ok(fs.existsSync(mark))
     assert.throws(() => readHouse(home), /was cut off/)
     await assert.rejects(startSettings([`--record=${path.join(home, 'record')}`], { dotenv: false }), /was cut off/)
+    const link = path.join(path.dirname(record), 'link')
+    fs.symlinkSync(path.join(home, 'record'), link)
+    await assert.rejects(startSettings([`--record=${link}`], { dotenv: false }), /was cut off/, 'also through a link')
+    fs.unlinkSync(link)
     assert.match((await moveIn(`--from=${record}`, '--by=Clara', `--house=${home}`)).said, /was cut off.*delete that folder and move it in again/)
     assert.deepEqual(hashRecordFiles(record), before)
     fs.rmSync(home, { recursive: true, force: true })
