@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { NOBODY } from '../record/telling.mjs'
+import { validateRecordDir } from '../record/validate.mjs'
 import { runHouseCli } from '../runtime/scripts/house.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
 import { readHouse, startSettings } from '../runtime/src/kernel/house.ts'
@@ -278,6 +279,7 @@ test('what it woke with there is in front of it here, in the rooms that may read
       put('journal/2026-12-22.md', page('telling: owner_of_the_boat', 'mark-day-unread'))
       put('self/settled-conduct.md', page('telling: public', 'I let a visitor finish. mark-conduct'))
       put('memory/threads.md', '---\nratified: false\n---\n\nmark-threads, ratified: true\n')
+      put('memory/kept.md', 'mark-kept')
       put('memory/locked.sealed.json', { v: 1, text: 'mark-locked' })
       put('memory/other.json', { alg: 'aes-256-gcm', body: 'mark-locked' })
     },
@@ -286,6 +288,11 @@ test('what it woke with there is in front of it here, in the rooms that may read
   assert.equal(code, 0, said)
   assert.match(said, /- memory\/locked\.sealed\.json, memory\/other\.json: sealed, and nothing here can open them\./)
   const { recordDir } = homeDirs(home)
+  const file = path.join(recordDir, 'agent.json')
+  const agent = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...agent, wakesWith: [...agent.wakesWith, 'memory/kept.md'] }))
+  assert.ok(met(recordDir, 'clara').woken.includes('kept'))
+  assert.deepEqual(validateRecordDir(recordDir).errors.filter((e) => /wakesWith/.test(e)), [])
   const days = (room) => met(recordDir, room).woken.filter((m) => m.startsWith('day-')).map((m) => m.slice(4))
   assert.deepEqual(days('clara'), ['clara', 'd', 'e', 'f', 'g', 'h', 'i'], 'the newest seven that room may read')
   assert.deepEqual(days('bram'), ['c', 'd', 'e', 'f', 'g', 'h', 'i', 'of-bram'])

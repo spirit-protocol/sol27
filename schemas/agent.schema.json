@@ -243,7 +243,7 @@
     "wakesWith": {
       "type": "array",
       "description": "Pages it wakes with in its private rooms, besides the ones every agent wakes with.",
-      "items": { "type": "string", "pattern": "^(self/[^/]+|rulings/[^/]+)\\.md$" }
+      "items": { "type": "string", "pattern": "^(self|rulings|memory)/[^/]+\\.md$" }
     },
     "commercialPosture": {
       "type": "object",
