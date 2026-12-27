@@ -234,9 +234,16 @@
         "properties": {
           "id": { "type": "string", "minLength": 1 },
           "displayName": { "type": "string", "minLength": 1 },
-          "role": { "type": "string", "minLength": 1 }
+          "role": { "type": "string", "minLength": 1 },
+          "standing": { "type": "string", "enum": ["owner", "correspondent"], "description": "Whether this person has a say in the agent's affairs. An owner, unless it says otherwise." },
+          "where": { "type": "string", "minLength": 1, "description": "Where the agent is when it is with this person, in a sentence of its own." }
         }
       }
+    },
+    "wakesWith": {
+      "type": "array",
+      "description": "Pages it wakes with in its private rooms, besides the ones every agent wakes with.",
+      "items": { "type": "string", "pattern": "^(self/[^/]+|rulings/[^/]+)\\.md$" }
     },
     "commercialPosture": {
       "type": "object",

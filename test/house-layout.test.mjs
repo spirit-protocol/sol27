@@ -839,7 +839,7 @@ test('in a house, nothing starts unless the record is there with a readable agen
   assert.doesNotMatch(runCli(['status', `--house=${dir}`], home).stdout, /does not have/)
   fs.writeFileSync(path.join(recordDir, 'practice.json'), JSON.stringify({ capabilities: ['recall', 'web_search'] }))
   fs.writeFileSync(path.join(recordDir, 'self', 'manifesto.md'), 'Written in another program.')
-  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /asks for web_search, which this program does not have[^]*self\/ holds manifesto\.md, which this program does not read/)
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /asks for web_search, which this program does not have[^]*self\/ holds manifesto\.md, which it can look up in its studio but does not wake with/)
 
   // A command that acts on works takes the house too.
   const works = spawnSync(process.execPath, [path.join(RUNTIME, 'scripts/work.ts'), 'list', `--house=${dir}`], { encoding: 'utf8', env: cleanEnv(home), cwd: home })

@@ -14,7 +14,7 @@ import type { Client, Tool } from '@modelcontextprotocol/client'
 import { addTool, TOOL_LIMIT_MS } from './addons.ts'
 import { acquireFileLockSync } from './file-lock.ts'
 import { holdsASecretValue, HouseError, MCP_FILE, SECRETS_FILE, writeFileAtomic, type HouseView } from './house.ts'
-import { getStudioRoomIds, loadAgentManifest } from './protocol.ts'
+import { getStudioRoomIds, loadAgentManifest, standsAsOwner } from './protocol.ts'
 import { isStopped } from './stop.ts'
 import { HOUSE_TOOLS, type ToolOutcome } from './tools.ts'
 
@@ -104,7 +104,7 @@ export function entryProblem(name: string, e: ServerEntry, recordDir: string): s
 export function roomsOf(e: ServerEntry, recordDir: string): string[] {
   if (e.rooms) return e.rooms
   const agent = loadAgentManifest(recordDir)
-  const owners = agent.personRooms.filter((p) => /^(owner|co[-_ ]?creator)$/i.test(p.role.trim())).map((p) => p.id)
+  const owners = agent.personRooms.filter((p) => standsAsOwner(p) && /^(owner|co[-_ ]?creator)$/i.test(p.role.trim())).map((p) => p.id)
   return getStudioRoomIds(agent).filter((room) => room === 'studio' || owners.includes(room))
 }
 

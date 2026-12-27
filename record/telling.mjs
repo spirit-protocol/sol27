@@ -39,6 +39,9 @@ export function keptForInRoom(row, room) {
 /** Whether that room itself is told of it. */
 export const heardInRoom = (row, room) => (room === 'studio' ? !NAMED.test(keptForInRoom(row, room)) : keptForInRoom(row, room) !== NOBODY)
 
+/** The same for a whole text: the person its front matter names, else the `telling` it gives, else `fallback`. */
+export const tellingOfText = (text, fallback) => keptForInFrontMatter(text) ?? /^telling:\s*([a-zA-Z0-9._:-]+)/m.exec(text.slice(0, 400))?.[1] ?? fallback
+
 /** The same as `keptFor`, for the front matter of a text. Null when it names nobody. */
 export function keptForInFrontMatter(text) {
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ''

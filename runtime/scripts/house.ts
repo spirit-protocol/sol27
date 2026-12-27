@@ -3,6 +3,8 @@
  * House CLI (`npm run house -- <command> --house=<dir>`).
  *
  *   init    [--record=<path>]           lay out a new house (never creates a record)
+ *   move-in --from=<its record> --by=<name> [--sealed=<dir> --keys=<dir>]
+ *                                       bring an agent that already lives into this new home; its old one is only read
  *   set     <field> <value> --by=<name>  change one host fact in house.json (--unset removes one)
  *   status                              layout, code links, host facts, secret NAMES, missing secrets,
  *                                       the last install-log event, backup status
@@ -80,11 +82,12 @@ const defaultIo: Out = {
   err: (s) => process.stderr.write(`${s}\n`),
 }
 
-const COMMANDS = ['init', 'set', 'status', 'unit', 'install', 'rollback', 'check', 'backup', 'restore']
+const COMMANDS = ['init', 'move-in', 'set', 'status', 'unit', 'install', 'rollback', 'check', 'backup', 'restore']
 
 const USAGE =
-  'Usage: npm run house -- <init|set|status|unit|install|rollback|check|backup|restore> --house=<dir>\n' +
+  'Usage: npm run house -- <init|move-in|set|status|unit|install|rollback|check|backup|restore> --house=<dir>\n' +
   '  init     [--record=<path>]\n' +
+  '  move-in  --from=<its record> --by=<name> [--sealed=<dir> --keys=<dir>]\n' +
   '  set      <field> <value> --by=<name>    (or: set <field> --unset --by=<name>)\n' +
   '  status\n' +
   '  unit     [--backup]\n' +
@@ -107,7 +110,7 @@ function getOpt(argv: readonly string[], flag: string): string | undefined {
 
 /** Positional words, skipping `--flag=value` and `--flag value` pairs for the flags this CLI takes. */
 function positionals(argv: readonly string[]): string[] {
-  const valued = new Set(['--record', '--by', '--commit', '--unit', '--wait', '--to', '--keep', '--from'])
+  const valued = new Set(['--record', '--by', '--commit', '--unit', '--wait', '--to', '--keep', '--from', '--sealed', '--keys'])
   const out: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -140,10 +143,12 @@ function unknownCapabilities(recordDir: string): string[] {
   return Array.isArray(own.capabilities) ? own.capabilities.map(String).filter((c) => !TOOL_DEFINITIONS.some((t) => t.name === c)) : []
 }
 
-/** Files about itself that this program neither gives it nor lets it look up. */
+/** Files about itself that it wakes with or that have a reader of their own; any other it can look up in its studio. */
 const READ_OF_SELF = new Set(['page.md', 'voice.md', 'refusal.md', 'settled.md', 'settled-conduct.md', 'self-memory.md', 'chapter-1-origin-letter.md'])
-const unreadOfSelf = (recordDir: string) =>
-  fs.existsSync(path.join(recordDir, 'self')) ? fs.readdirSync(path.join(recordDir, 'self')).filter((f) => f.endsWith('.md') && !READ_OF_SELF.has(f)) : []
+const unreadOfSelf = (recordDir: string) => {
+  const wakesWith = loadAgentManifest(recordDir).wakesWith ?? []
+  return fs.existsSync(path.join(recordDir, 'self')) ? fs.readdirSync(path.join(recordDir, 'self')).filter((f) => f.endsWith('.md') && !READ_OF_SELF.has(f) && !wakesWith.includes(`self/${f}`)) : []
+}
 
 function status(dir: string, io: Out): number {
   const house = readHouse(dir)
@@ -224,7 +229,7 @@ function status(dir: string, io: Out): number {
   const unknown = hasRecord ? unknownCapabilities(recordDir) : []
   if (unknown.length > 0) io.out(`  its practice.json asks for ${unknown.join(', ')}, which this program does not have: nothing comes of it`)
   const unread = hasRecord ? unreadOfSelf(recordDir) : []
-  if (unread.length > 0) io.out(`  its self/ holds ${unread.join(', ')}, which this program does not read: move what it needs into self/page.md, voice.md, refusal.md or settled.md`)
+  if (unread.length > 0) io.out(`  its self/ holds ${unread.join(', ')}, which it can look up in its studio but does not wake with. Name those it should wake with in agent.json, under "wakesWith"`)
   if (hasRecord && secretsOk) {
     try {
       const missing = missingSecrets(house.dir)
@@ -344,6 +349,22 @@ export async function runHouseCli(argv: readonly string[], io: Out = defaultIo):
       io.out(`House laid out at ${res.dir}: ${res.created.join(', ')}.`)
       io.out(`Next: put secrets in ${path.join(res.dir, SECRETS_FILE)} by hand (keep mode 0600); the record goes at ${readHouse(res.dir).paths.record}.`)
       return 0
+    }
+    if (cmd === 'move-in') {
+      const from = getOpt(rest, '--from')
+      if (!from?.trim()) {
+        io.err('move-in needs --from=<its record>, and --by=<name>')
+        return 2
+      }
+      const { moveIn } = await import('../src/kernel/moving-in.ts')
+      const moved = moveIn({ from, sealed: getOpt(rest, '--sealed'), keys: getOpt(rest, '--keys'), house: dir, by: getOpt(rest, '--by') ?? '' })
+      io.out(`${moved.name} has moved in at ${moved.house}. The old home was only read. Never run both.`)
+      if (moved.sealedFrom) io.out(`The people it has sealed came from ${moved.sealedFrom}.`)
+      for (const line of moved.changed) io.out(`- ${line}`)
+      if (moved.left.length > 0) io.out(`- Left where they were, because nothing here reads them: ${moved.left.join(', ')}.`)
+      for (const line of moved.failed) io.out(`- Its record does not verify, and its door will not open until it does. ${line}`)
+      io.out('')
+      return status(dir, io)
     }
     if (cmd === 'set') {
       const field = words[1]

@@ -115,7 +115,7 @@ test('without "rooms" a server\'s tools are for the studio and the owners; a fri
   const { recordDir } = home(t)
   const file = path.join(recordDir, 'agent.json')
   const agent = JSON.parse(fs.readFileSync(file, 'utf8'))
-  agent.personRooms.push({ id: 'ben', displayName: 'Ben Lark', role: 'friend' }, { id: 'ivo', displayName: 'Ivo Lark', role: 'friend of the owner' }, { id: 'mina', displayName: 'Mina Vole', role: 'co_creator' })
+  agent.personRooms.push({ id: 'ben', displayName: 'Ben Lark', role: 'friend' }, { id: 'ivo', displayName: 'Ivo Lark', role: 'friend of the owner' }, { id: 'mina', displayName: 'Mina Vole', role: 'co_creator' }, { id: 'otto', displayName: 'Otto Vole', role: 'owner', standing: 'correspondent' })
   fs.writeFileSync(file, JSON.stringify(agent))
   assert.deepEqual(roomsOf({ command: 'node' }, recordDir).sort(), ['ada', 'mina', 'studio'])
   const named = { command: 'node', rooms: ['studio', 'ben'] }

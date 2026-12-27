@@ -127,11 +127,11 @@ function checkId(id: string): string {
   return id
 }
 
-function refuseUnlessEmpty(dir: string): void {
+export function refuseUnlessEmpty(dir: string): void {
   if (!fs.existsSync(dir)) return
   if (!fs.statSync(dir).isDirectory()) throw new Error(`${dir} is a file, not a folder. Nothing was created.`)
   if (fs.readdirSync(dir).length > 0) {
-    throw new Error(`${dir} is not empty. A birth never writes into a folder that holds something; choose a new one. Nothing was created.`)
+    throw new Error(`${dir} is not empty. A new home never goes into a folder that holds something; choose another. Nothing was created.`)
   }
 }
 
@@ -173,6 +173,9 @@ function roomsFor(names: string[], role: string): RoomPerson[] {
 
 const PRIVATE_ROOM_TOOLS: PracticeCapability[] = ['recall', 'remember', 'make_work', 'propose_page_edit', 'write_skill']
 
+/** Kept out of git because the format keeps them out of the record: the index, drafts, uploads, public talk. */
+export const RECORD_IGNORES = ['.cache/', 'works/drafts/', 'rooms/*/darkroom/', 'rooms/*/uploads/', 'rooms/stranger/transcripts/', 'rooms/chamber/transcripts/']
+
 function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
   const { id, name, practice, consent, people } = spec
   const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
@@ -197,8 +200,7 @@ function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
   })
 
   return [
-    // Kept out of git because the format keeps them out of the record: the index, drafts, uploads, public talk.
-    ['.gitignore', lines('.cache/', 'works/drafts/', 'rooms/*/darkroom/', 'rooms/*/uploads/', 'rooms/stranger/transcripts/', 'rooms/chamber/transcripts/')],
+    ['.gitignore', lines(...RECORD_IGNORES)],
     ['agent.json', json({
       protocolVersion: '1',
       agentId: id,
@@ -366,7 +368,7 @@ export function writeNewbornRecord(recordDir: string, spec: NewbornSpec, opts: {
 function secretsText(rooms: string[]): string {
   return [
     '# Secrets of this home, one NAME=value a line. Never send or commit this file.',
-    '# This token opens every private room and the full /health. It was made at birth.',
+    '# This token opens every private room and the full /health. It was made with the home.',
     `SOL27_ADMIN_TOKEN=${randomBytes(32).toString('hex')}`,
     '# Fill in what this agent uses and take the # away: a key for the maker of its model,',
     '# or a key of its own (16 characters or more) for one private room.',
@@ -374,6 +376,15 @@ function secretsText(rooms: string[]): string {
     ...rooms.map((r) => `# ${ROOM_KEY_PREFIX}${r.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}=`),
     '',
   ].join('\n')
+}
+
+/** A home without its agent yet: its folders, and its secrets with a token of its own. */
+export function layOutHome(house: string, rooms: string[]): void {
+  initHouse(house)
+  // A home may stand inside a folder that is itself in git: keep its secrets and private words out of that.
+  fs.writeFileSync(path.join(house, '.gitignore'), '*\n')
+  fs.mkdirSync(path.join(house, 'addons'), { mode: 0o700 })
+  fs.writeFileSync(path.join(house, SECRETS_FILE), secretsText(rooms), { mode: 0o600 })
 }
 
 /** Make one new agent in a home of its own, prove it, or leave nothing behind. */
@@ -388,11 +399,7 @@ export function birth(opts: BirthOptions): BirthResult {
 
   const wasThere = fs.existsSync(house)
   try {
-    initHouse(house)
-    // A home may stand inside a folder that is itself in git: keep its secrets and private words out of that.
-    fs.writeFileSync(path.join(house, '.gitignore'), '*\n')
-    fs.mkdirSync(path.join(house, 'addons'), { mode: 0o700 })
-    fs.writeFileSync(path.join(house, SECRETS_FILE), secretsText(people.map((p) => p.id)), { mode: 0o600 })
+    layOutHome(house, people.map((p) => p.id))
 
     const recordDir = path.join(house, 'record')
     writeNewbornRecord(recordDir, { ...opts, id, consent, people })

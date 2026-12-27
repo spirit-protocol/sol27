@@ -11,7 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { keptFor, keptForInFrontMatter, keptForInRoom } from '../../../record/telling.mjs'
+import { keptFor, keptForInFrontMatter, keptForInRoom, tellingOfText } from '../../../record/telling.mjs'
 import { RECORD_DIR, type ScopeToken, utcNow } from './config.ts'
 import { isSafeSlug, loadAgentManifest } from './protocol.ts'
 import { publicFingerprint, publicPage, publicRows, publicSelfNote } from './public-record.ts'
@@ -299,13 +299,6 @@ function readJsonl<T = Record<string, unknown>>(filePath: string): T[] {
   return out
 }
 
-function parseFrontmatterTelling(md: string, fallback: string): string {
-  const named = keptForInFrontMatter(md)
-  if (named) return named
-  const m = md.slice(0, 400).match(/^telling:\s*([a-zA-Z0-9._:-]+)/m)
-  return m ? m[1] : fallback
-}
-
 export interface ReindexStats {
   works: number
   rulings: number
@@ -322,6 +315,7 @@ export interface ReindexStats {
 
 type Row = Record<string, unknown>
 const text = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : String(v))
+const said = (v: unknown, before: string) => (typeof v === 'string' && v.trim() ? `${before}${v.trim()}` : null)
 const joined = (parts: unknown[], by: string) => parts.filter(Boolean).map(String).join(by)
 const edition = (w: Row) => (text(w.edition_number) === null ? null : `Edition ${String(w.edition_number)}`)
 
@@ -384,7 +378,7 @@ function rulingItem(r: Row): IndexItem {
     date: text(r.date),
     telling: text(typeof r.telling === 'string' ? r.telling.trim() : null) ?? (r.public === true ? 'public' : 'mine_to_tell'),
     source: 'rulings/register.jsonl',
-    body: `${words}${history}`,
+    body: joined([`${words}${history}`, said(r.agent_dissent ?? r.agentDissent, 'I disagreed: ')], '\n'),
     meta_json: JSON.stringify({
       ref,
       standing,
@@ -512,6 +506,66 @@ function docItem(id: string, rel: string, telling: string, body: string): IndexI
   return { id: `mem:${id}`, shelf: 'memory', kind: id, title: id, subtitle: rel, date: null, telling, source: rel, body }
 }
 
+// ── What no reader above knows by name ──────────────────────────────────────────────────────────
+
+/** Files that have a reader of their own, or that every private room wakes with. */
+const READ_ELSEWHERE =
+  /^(?:self\/(?:page|voice|refusal|settled|settled-conduct|self-memory|chapter-1-origin-letter)\.md|self\/page-proposals\.jsonl|rulings\/register\.jsonl|works\/works\.jsonl|memory\/(?:curated|compound|relations)\.jsonl|memory\/(?:threads|lineage)\.md|rooms\/[^/]+\/(?:(?:summaries|history|facts|memory|notes)\.jsonl|(?:profile|handoff)\.md))$/
+
+/** Every string in a row that is more than one word: what was said in it, without its ids, dates and marks. */
+function wordsIn(v: unknown): string[] {
+  if (typeof v === 'string') return /\S\s+\S/.test(v) ? [v.trim()] : []
+  if (typeof v !== 'object' || v === null) return []
+  const { speaker, text: line } = v as Row
+  return typeof speaker === 'string' && typeof line === 'string' ? [`${speaker}: ${line}`] : Object.values(v).flatMap(wordsIn)
+}
+
+/**
+ * The texts and rows on its shelves that nothing else reads: what an older program kept in files of its own. They can
+ * be looked up by whom they say they are for, in a room's folder by that room, and where they say nothing by the
+ * studio alone. What was struck or withdrawn, or has run out, stays unread.
+ */
+function otherItems(recordDir: string): IndexItem[] {
+  const list = (rel: string) => (fs.existsSync(path.join(recordDir, rel)) ? fs.readdirSync(path.join(recordDir, rel), { withFileTypes: true }) : [])
+  const within = (rel: string) => list(rel).filter((d) => d.isDirectory()).map((d) => `${rel}/${d.name}`)
+  const rooms = within('rooms').filter((rel) => isSafeSlug(path.basename(rel)) && !/\/(?:stranger|chamber)$/.test(rel))
+  const items: IndexItem[] = []
+  for (const dir of ['self', 'rulings', 'positions', 'works', 'memory', ...within('memory'), ...rooms]) {
+    const room = dir.startsWith('rooms/') ? path.basename(dir) : null
+    for (const { name } of list(dir).filter((d) => d.isFile())) {
+      const rel = `${dir}/${name}`
+      if (READ_ELSEWHERE.test(rel) || !/\.(?:md|jsonl)$/.test(name)) continue
+      const raw = fs.readFileSync(path.join(recordDir, rel), 'utf8')
+      const title = name.replace(/\.[a-z]+$/, '')
+      const add = (nth: string, row: Row, body: string) =>
+        items.push({
+          id: `other:${rel}${nth}`,
+          shelf: room ? 'rooms' : dir === 'rulings' || dir === 'works' ? dir : 'memory',
+          kind: title,
+          title: joined([room, row.title ?? title, row.status], ' · '),
+          subtitle: rel,
+          date: /\d{4}-\d{2}-\d{2}/.exec(String(row.date ?? row.at ?? name))?.[0] ?? null,
+          telling: room ? keptForInRoom(row, room) : String(row.telling ?? 'private_self'),
+          source: rel,
+          body: clipLargeFileExcerpt(body).text,
+          meta_json: row.heard_outside === true ? JSON.stringify({ heard_outside: true }) : null,
+        })
+      if (name.endsWith('.md')) {
+        add('', { telling: tellingOfText(raw, dir === 'rulings' ? 'mine_to_tell' : null) }, raw)
+        continue
+      }
+      const rows = readJsonl<Row>(path.join(recordDir, rel)).filter((r) => r && typeof r === 'object')
+      const struck = new Set(rows.filter((r) => ['strike', 'withdraw'].includes(String(r.type))).map((r) => r.target_id))
+      const over = (r: Row) => r.type || struck.has(r.id) || /^(?:struck|withdrawn|retracted)$/.test(String(r.status)) || (typeof r.valid_until === 'string' && r.valid_until < utcNow())
+      for (const [n, row] of rows.entries()) {
+        const body = wordsIn(row).join('\n')
+        if (body && !over(row)) add(`#${String(row.id ?? n)}`, row, body)
+      }
+    }
+  }
+  return items
+}
+
 /** Build an index file whole beside the old one, then put it in its place. */
 function buildIndex(recordDir: string, name: string, fill: (db: DatabaseSync) => void): void {
   const cacheDir = path.join(recordDir, '.cache')
@@ -571,6 +625,7 @@ export function reindex(recordDir = RECORD_DIR): ReindexStats {
 
 /** Every shelf of the record, each item carrying its telling. */
 function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
+  for (const item of otherItems(recordDir)) add(item)
   const agent = loadAgentManifest(recordDir)
   const rows = (rel: string) => readJsonl<Row>(path.join(recordDir, rel))
 
@@ -680,7 +735,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
       if (!name.endsWith('.md')) continue
       const full = path.join(journalDir, name)
       const text = fs.readFileSync(full, 'utf8')
-      const telling = parseFrontmatterTelling(text, 'private_self')
+      const telling = tellingOfText(text, 'private_self')
       add({
         id: `journal:${name}`,
         shelf: 'journal',
@@ -796,7 +851,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
  * The index's shape. An index built by a runtime with another version (one that did not carry, say,
  * the agent's own notes) is rebuilt before it is used.
  */
-export const INDEX_SCHEMA_VERSION = 5
+export const INDEX_SCHEMA_VERSION = 6
 
 function indexVersionOf(db: DatabaseSync): number {
   try {

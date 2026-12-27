@@ -131,13 +131,12 @@ export interface ScopeToken {
   readonly defaultWriteTelling: string
 }
 
-export function scopeForRoom(room: RoomId, opts: { compound?: boolean } = {}): ScopeToken {
+export function scopeForRoom(room: RoomId): ScopeToken {
   const roomId = String(room || '').trim() as BuiltinRoomId
   const spec = ROOMS[roomId]
   if (!spec) {
     throw new Error(`Unknown built-in room: ${room} (use scopeForAgentRoom for collaborator rooms)`)
   }
-  const compound = opts.compound ?? isCompoundMode()
   if (spec.visibility === 'public') {
     return Object.freeze({
       room: roomId,
@@ -162,11 +161,7 @@ export function scopeForRoom(room: RoomId, opts: { compound?: boolean } = {}): S
       personId: null,
       personName: null,
       partyVerified: true,
-      allowedTellings: Object.freeze(
-        compound
-          ? ['public', 'mine_to_tell', 'stewards', 'private_self', 'room:studio']
-          : ['public', 'mine_to_tell', 'stewards', 'private_self', 'room:studio']
-      ),
+      allowedTellings: Object.freeze(['public', 'mine_to_tell', 'stewards', 'private_self', 'room:studio', `stays_with:${roomId}`]),
       defaultWriteTelling: 'private_self',
     })
   }

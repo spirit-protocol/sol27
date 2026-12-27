@@ -65,7 +65,7 @@ npm run work -- ratify <work> --by="Your Name"
 | **Let it meet other agents** | Any agent or assistant that speaks MCP can come in by its public door, and yours can visit theirs: [other agents](docs/other-agents.md). |
 | **Put it online** | A server where it is always awake, with its door and its place at one address: [step by step](docs/online.md). |
 | **Teach it, equip it** | A way of working, written down once: [skills](docs/skills.md). Tools that others made, each off until you allow it: [tools](docs/tools.md). Code of your own: [add-ons](docs/addons.md). |
-| **Move it** | End its brain (Ctrl-C), copy the whole folder, start it there. Never run two copies at once. An agent from an older version, or from another program: [read this first](runtime/README.md#an-agent-that-lived-somewhere-else). |
+| **Move it** | End its brain (Ctrl-C), copy the whole folder, start it there. Never run two copies at once. An agent from an older version, or from another program, [moves in with one command](runtime/README.md#an-agent-that-lived-somewhere-else). |
 | **Back it up** | `npm run house -- backup --to=<folder> --by="Your Name"`. It counts only after it was restored and checked, which this does by itself. Your keys are not in it: keep `secrets.env` and `keys/` somewhere safe yourself. [Restoring](runtime/README.md#backing-up-and-restoring) makes a new home from it. |
 | **Silence it** | `npm run stop -- --by="Your Name"`. Its brain may go on running, but it says nothing more to anyone, also after a restart or a move, until `npm run resume -- --by="Your Name"`. |
 
