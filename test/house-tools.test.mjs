@@ -33,6 +33,11 @@ function house(t) {
 
 test('every tool a model is told of is there, and works with only what it is told to give', async (t) => {
   const { recordDir, use } = house(t)
+  // What a newborn's keeper has to turn on first.
+  const practice = path.join(recordDir, 'practice.json')
+  const p = JSON.parse(fs.readFileSync(practice, 'utf8'))
+  for (const list of [p.capabilities, p.roomCapabilities.clara]) list.push('keep_draft')
+  fs.writeFileSync(practice, JSON.stringify(p))
   process.env.SOL27_PICTURES = '1'
   t.after(() => delete process.env.SOL27_PICTURES)
   const shown = '0123456789ab.txt'

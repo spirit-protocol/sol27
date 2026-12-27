@@ -50,6 +50,7 @@ export type PracticeCapability =
   | 'remember'
   | 'propose_page_edit'
   | 'write_skill'
+  | 'keep_draft'
 
 export type AgentOperatingState = 'live' | 'resting' | 'archived'
 
