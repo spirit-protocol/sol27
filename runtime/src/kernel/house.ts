@@ -908,10 +908,13 @@ export interface EnteredHouse {
  * Run this process inside a house: refuse if the environment already carries any name the house
  * owns (listing names, never values), then set `process.env` from `house.json` and `secrets.env`.
  * No `.env.local` is read. Many people export a maker's key in their shell: that one is taken out
- * of the environment instead, so that only the key in `secrets.env` can be used.
+ * of the environment instead, and so is a name an add-on or an MCP server could have, so that only what
+ * is in `secrets.env` can be used.
  */
 export function enterHouse(houseDir: string, env: NodeJS.ProcessEnv = process.env): EnteredHouse {
   const dir = path.resolve(houseDir)
+  // Other programs name things MCP_... as well (a coding assistant does so in every shell it opens).
+  for (const name of Object.keys(env)) if (ADDED_SECRET_RE.test(name)) delete env[name]
   const aside = [...new Set(makers().map((m) => m.key))].filter((name) => env[name] !== undefined)
   const carried = Object.keys(env)
     .filter((name) => isHouseOwnedEnv(name) && !aside.includes(name))

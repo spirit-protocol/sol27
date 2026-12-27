@@ -11,5 +11,5 @@ test("one agent's life holds from birth to stop, and an environment full of keys
     env: { ...process.env, OPENAI_API_KEY: 'not-to-be-used', SOL27_RECORD_DIR: '/nowhere', SOL27_ADMIN_TOKEN: 'not-to-be-used' },
   })
   assert.equal(res.status, 0, res.stdout + res.stderr)
-  assert.match(res.stdout, /\n39 checks, all of them hold\.\n$/)
+  assert.match(res.stdout, /\n45 checks, all of them hold\.\n$/)
 })

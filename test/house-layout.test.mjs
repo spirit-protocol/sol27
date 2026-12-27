@@ -435,7 +435,8 @@ test('in a house the environment carries no settings: the brain listens on house
   assert.doesNotMatch(stdout, /listening/)
 
   // A maker's key that the shell exports for other programs is set aside, and said when the home has none.
-  const shell = { ANTHROPIC_API_KEY: planted, OPENAI_API_KEY: planted }
+  // So is what another program calls MCP_..., in silence: a coding assistant sets such names in every shell.
+  const shell = { ANTHROPIC_API_KEY: planted, OPENAI_API_KEY: planted, MCP_CONNECTION_WAIT: 'no', MCP_FERN_TOKEN: planted }
   fs.appendFileSync(path.join(dir, 'secrets.env'), 'OPENAI_API_KEY=the-homes-own\n', { mode: 0o600 })
   const env = { ...shell }
   const said = []
@@ -444,6 +445,7 @@ test('in a house the environment carries no settings: the brain listens on house
   t.mock.restoreAll()
   assert.equal(env.ANTHROPIC_API_KEY, undefined)
   assert.equal(env.OPENAI_API_KEY, 'the-homes-own')
+  assert.deepEqual([env.MCP_CONNECTION_WAIT, env.MCP_FERN_TOKEN], [undefined, undefined])
   assert.equal(said.length, 1)
   assert.match(said[0], /^ANTHROPIC_API_KEY in your shell is not used/)
 

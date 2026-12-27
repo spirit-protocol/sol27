@@ -128,7 +128,7 @@ As `agent`, in `~/sol27`:
 
 | | |
 |---|---|
-| **It made something new** | Say yes to it, then run `npm run show` as in step 4. The place changes at once. |
+| **It made something new** | Say yes to it with `npm run work -- ratify <work> --by="Your Name" --house=/srv/fern`, then run `npm run show` as in step 4. The place changes at once. |
 | **Update the program** | `git pull && npm ci`, then `npm run house -- install . --commit=HEAD --by="Your Name" --unit=fern --house=/srv/fern`. It checks first, restarts the brain, asks it whether it is well, and goes back by itself if it is not. |
 | **A World** | Make it with `npm run world -- --out=/srv/places/world https://fern.example.com ...` and serve that folder in the same way, under a name of its own. |
 | **Go back by hand** | `npm run house -- rollback --by="Your Name" --unit=fern --house=/srv/fern` |

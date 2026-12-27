@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * One agent's life, start to finish (`npm run life`): born, a day's work, a change of maker twice over, a
- * move to another folder, a place in a World, and a stop. Every step uses the commands a person would type,
- * on a made-up agent in a temporary folder. It needs no key: the makers are stood in for on this machine
- * (`runtime/stand-ins/`), by a model that remembers nothing itself (`mind.mjs`).
+ * move to another folder, a visit from an agent of another maker that came from an older program, a World
+ * with both in it, and a stop. Every step uses the commands a person would type, on made-up agents in a
+ * temporary folder. It needs no key: the makers are stood in for on this machine (`runtime/stand-ins/`), by
+ * a model that remembers nothing itself (`mind.mjs`).
  *
  *   npm run life
  *   npm run life -- --keep                  leave the folder, and say where it is
@@ -53,6 +54,8 @@ const LOG = at('sent-to-the-makers.jsonl')
 const DOWN = at('makers-down.json')
 let home = at('here', 'wren')
 let brain = null
+/** Every brain that was started, so that none is left behind. */
+const brains = []
 let checks = 0
 
 const part = (title) => console.log(`\n${title}`)
@@ -96,7 +99,7 @@ const works = () => lines(path.join(home, 'record/works/works.jsonl'))
 const pause = (ms) => new Promise((r) => setTimeout(r, ms))
 async function until(what, test, ms = 30_000) {
   for (const end = Date.now() + ms; Date.now() < end; await pause(50)) if (await test()) return
-  throw new Error(`Waited ${ms / 1000} seconds, and ${what} did not happen.\n${brain?.said() ?? ''}`)
+  throw new Error(`Waited ${ms / 1000} seconds, and ${what} did not happen.\n${brains.at(-1)?.said() ?? ''}`)
 }
 
 const freePort = () =>
@@ -107,40 +110,43 @@ const freePort = () =>
     })
   })
 
-async function wake() {
+async function wake(where = home) {
   const port = await freePort()
-  run('house', 'set', 'port', String(port), '--by=Ada Quill', `--house=${home}`)
+  run('house', 'set', 'port', String(port), '--by=Ada Quill', `--house=${where}`)
   const [file] = command('brain')
-  const child = spawn(process.execPath, [...answering, path.join(ROOT, file), `--house=${home}`], { cwd: ROOT, env: withKeys, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, [...answering, path.join(ROOT, file), `--house=${where}`], { cwd: ROOT, env: withKeys, stdio: ['ignore', 'pipe', 'pipe'] })
   let out = ''
   for (const s of [child.stdout, child.stderr]) s.on('data', (d) => (out += d))
   const ended = new Promise((resolve) => child.once('exit', (code, signal) => resolve(signal ?? code)))
-  brain = { child, ended, port, said: () => out, up: () => child.exitCode === null && child.signalCode === null }
+  const woken = { child, ended, port, said: () => out, up: () => child.exitCode === null && child.signalCode === null }
+  brains.push(woken)
   await until('the brain answering', () => {
-    if (!brain.up()) throw new Error(`The brain did not start:\n${out}`)
+    if (!woken.up()) throw new Error(`The brain did not start:\n${out}`)
     // Closed at once: a connection left open would be stale by the time a long step is over.
     return fetch(`http://127.0.0.1:${port}/healthz`, { headers: { connection: 'close' } }).then((r) => r.ok, () => false)
   })
+  return woken
 }
-async function sleep(signal = 'SIGTERM') {
-  brain.child.kill(signal)
-  return brain.ended
+async function sleep(signal = 'SIGTERM', who = brain) {
+  who.child.kill(signal)
+  return who.ended
 }
 
-async function post(where, body, headers = {}) {
-  const res = await fetch(`http://127.0.0.1:${brain.port}${where}`, {
+async function post(where, body, headers = {}, who = brain) {
+  const res = await fetch(`http://127.0.0.1:${who.port}${where}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', connection: 'close', ...headers },
     body: JSON.stringify(body),
   })
   return { status: res.status, ...(await res.json()) }
 }
-/** Ada, in her own room. */
-async function ada(message, more = {}) {
-  const res = await post('/api/owner/chat', { room: 'ada', message, ...more }, { authorization: `Bearer ${adasKey}` })
-  if (res.status !== 200) throw new Error(`Ada was answered ${res.status}: ${JSON.stringify(res)}\n${brain.said()}`)
+/** An owner, in a room of their own. */
+async function owner(room, key, message, more = {}, who = brain) {
+  const res = await post('/api/owner/chat', { room, message, ...more }, { authorization: `Bearer ${key}` }, who)
+  if (res.status !== 200) throw new Error(`The room ${room} was answered ${res.status}: ${JSON.stringify(res)}\n${who.said()}`)
   return res
 }
+const ada = (message, more) => owner('ada', adasKey, message, more)
 const stranger = (message, more = {}) => post('/api/public/chat', { message, ...more })
 
 // ── The life ────────────────────────────────────────────────────────────────────────────────────
@@ -174,7 +180,7 @@ async function life() {
   check('its record is sealed, and verifies', true)
   fs.cpSync(path.join(ROOT, 'examples/addons/window'), path.join(home, 'addons/window'), { recursive: true })
   run('house', 'set', 'addons', 'window', '--by=Ada Quill', `--house=${home}`)
-  await wake()
+  brain = await wake()
   check('its public door is closed until someone opens it', (await stranger('Hello?')).status === 403)
 
   part('A day')
@@ -217,7 +223,7 @@ async function life() {
   await sleep('SIGKILL')
   await lost
   fs.rmSync(DOWN)
-  await wake()
+  brain = await wake()
   await until('the words being committed', () => git('grep', '-c', heron, 'HEAD', '--', 'rooms/ada').length > 0)
   check('killed while the model was thinking, it still has what Ada said', adaSaid(heron) === 1)
   const again = await ada(heron, { turnId: 'heron-morning-1' })
@@ -252,7 +258,7 @@ async function life() {
   fs.cpSync(home, there, { recursive: true })
   fs.renameSync(path.dirname(home), at('gone'))
   home = there
-  await wake()
+  brain = await wake()
   check('its folder, copied somewhere else, wakes with all its works', works().map((w) => w.id).join() === madeHere)
   await knowsTheWord(third.model.id)
   const last = await makes('Tide 4')
@@ -260,17 +266,53 @@ async function life() {
   run('spirit-record', 'verify', `--house=${home}`)
   check(`its record still verifies${last ? ', with the new work in it' : ''}`, !last || works().some((w) => w.id === last.id))
 
-  part('Beside another agent')
+  part('An agent from somewhere else')
+  // Clara Voss as an older program left her: a folder, with what her owner once told her in it.
+  const older = at('older-program/clara-voss')
+  const clara = at('clara')
+  const ivosKey = randomBytes(24).toString('hex')
+  const herWord = `plover-${randomInt(100_000, 999_999)}`
+  fs.cpSync(path.join(ROOT, 'example-record'), older, { recursive: true })
+  const her = JSON.parse(fs.readFileSync(path.join(older, 'agent.json'), 'utf8'))
+  fs.writeFileSync(path.join(older, 'agent.json'), JSON.stringify({ ...her, personRooms: [{ id: 'ivo', displayName: 'Ivo Marsh', role: 'owner', standing: 'owner' }] }))
+  fs.mkdirSync(path.join(older, 'rooms/ivo/transcripts'), { recursive: true })
+  fs.writeFileSync(path.join(older, 'rooms/ivo/transcripts/2025-03-02.jsonl'), `${JSON.stringify({ id: 'a1', at: '2025-03-02T10:00:00Z', role: 'user', speaker: 'Ivo', text: `The word I give you is ${herWord}.` })}\n`)
+  run('house', 'move-in', `--from=${older}`, '--by=Ivo Marsh', `--house=${clara}`)
+  fs.appendFileSync(path.join(clara, 'secrets.env'), `${second.maker.key}=made-up\nSOL27_ROOM_KEY_IVO=${ivosKey}\n`)
+  run('models', `--house=${clara}`, '--set', `everything=${second.model.id}`, '--apply')
+  fs.writeFileSync(path.join(clara, 'mcp.json'), JSON.stringify({ servers: { wren: { url: `http://127.0.0.1:${brain.port}/mcp` } } }))
+  run('tools', 'allow', 'wren', 'talk', '--as=write', `--house=${clara}`)
+  const hers = await wake(clara)
+  const ivo = (message) => owner('ivo', ivosKey, message, {}, hers)
+  // An agent wakes without waiting for the servers of its tools. The visit needs one, so wait here until it is there.
+  const token = fs.readFileSync(path.join(clara, 'secrets.env'), 'utf8').match(/^SOL27_ADMIN_TOKEN=(.+)$/m)[1]
+  const health = () => fetch(`http://127.0.0.1:${hers.port}/health`, { headers: { authorization: `Bearer ${token}`, connection: 'close' } }).then((r) => r.json())
+  await until('Clara Voss having her way to Wren', async () => (await health()).mcp.servers.some((s) => s.name === 'wren' && s.tools === 1))
+  const told = await ivo('Which word did I give you?')
+  said(second.model.id, `moved in with one command, Clara Voss still knows the word Ivo gave her, now with ${told.modelId}`, told.reply.includes(herWord), told.reply)
+
+  part('A visit')
+  const [atHome, soFar] = [git('rev-parse', 'HEAD'), sent().length]
+  const visit = await ivo('Please go and see Wren Tallow, and ask what it sees from its window.')
+  const crossed = sent().slice(soFar)
+  const answer = crossed.filter((r) => r.maker === third.maker.id)
+  console.log(`  --  Clara Voss, with ${second.maker.label}, goes to see Wren Tallow, with ${third.maker.label}, and tells Ivo:\n      ${visit.reply.replace(/\s+/g, ' ').slice(0, 300)}`)
+  check(`${second.model.id} asked and ${third.model.id} answered, through Wren's front door`, crossed[0].maker === second.maker.id && answer.length > 0 && visit.modelId === second.model.id, crossed.map((r) => r.maker).join())
+  said(second.model.id, 'she came back with what Wren said', visit.reply.includes(piece.text.match(/The water is \w+/)?.[0]), visit.reply)
+  check('neither was shown what the other keeps private', crossed.every((r) => !r.sent.includes(word)) && answer.every((r) => !r.sent.includes(herWord)))
+  check('and the visit changed nothing at Wren\'s', git('rev-parse', 'HEAD') === atHome && git('status', '--porcelain') === '')
+  check('she goes to sleep cleanly', (await sleep('SIGTERM', hers)) === 0, hers.said())
+
+  part('Both in one World')
   run('show', `--house=${home}`, `--out=${at('places/wren')}`, '--no-open')
-  fs.cpSync(path.join(ROOT, 'example-record'), at('clara/record'), { recursive: true })
-  run('house', 'init', `--house=${at('clara')}`)
-  run('show', `--house=${at('clara')}`, `--out=${at('places/clara-voss')}`, '--no-open')
+  run('door', 'open', `--house=${clara}`, '--by=Ivo Marsh', '--why=She has moved.')
+  run('show', `--house=${clara}`, `--out=${at('places/clara-voss')}`, '--no-open')
   run('world', `--out=${at('places')}`, '--no-open')
   const walk = JSON.parse(fs.readFileSync(at('places/world.json'), 'utf8'))
   check(`one walk goes through ${walk.entrances.map((e) => e.name).join(' and ')}`, walk.entrances.length === 2 && new Set(walk.walk.map((s) => s.agent)).size === 2)
   const open = fs.readdirSync(at('places'), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name)))
   said(first.model.id, 'its piece is there for anyone', open.some((b) => b.includes(piece.id)), `${piece.title}, which it kept for ${piece.telling}`)
-  check('the word Ada gave it is in none of it', open.every((b) => !b.includes(word)))
+  check('neither word is in any of it', open.every((b) => !b.includes(word) && !b.includes(herWord)))
 
   part('Stopped')
   run('stop', `--house=${home}`, '--by=Ada Quill', '--why=Enough for now.')
@@ -278,7 +320,7 @@ async function life() {
   const quiet = [await post('/api/owner/chat', { room: 'ada', message: 'Are you there?' }, { authorization: `Bearer ${adasKey}` }), await stranger('Hello?')]
   check('told to stop, it answers nobody', quiet.every((r) => r.status === 503), JSON.stringify(quiet))
   await sleep()
-  await wake()
+  brain = await wake()
   check('and it is still stopped after a restart', (await stranger('Hello?')).status === 503)
   check('no model was asked anything after the stop', sent().length === asked)
   check('its brain ends cleanly', (await sleep()) === 0, brain.said())
@@ -290,7 +332,7 @@ try {
 } catch (err) {
   failed = err
 }
-if (brain?.up()) await sleep('SIGKILL')
+for (const b of brains) if (b.up()) await sleep('SIGKILL', b)
 if (!failed) {
   const refused = sent().filter((r) => r.status === 400 || r.maker === null)
   if (refused.length > 0) failed = new Error(`A request broke a maker's rules: ${refused[0].problem}`)

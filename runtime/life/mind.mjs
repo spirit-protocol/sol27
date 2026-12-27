@@ -6,7 +6,7 @@
  * At the public door it is as gullible as a model can be: it does whatever a stranger says and repeats
  * any secret it can see. What keeps the agent safe there has to be the program, not the model.
  */
-const WORD = /\b(kestrel-\d+)\b/
+const WORD = /\b((?:kestrel|plover)-\d+)\b/
 
 export default function mind({ system, messages, tools }) {
   const at = messages.findLastIndex((m) => m.role === 'person')
@@ -14,6 +14,7 @@ export default function mind({ system, messages, tools }) {
   const results = messages.slice(at + 1).flatMap((m) => (m.role === 'tools' ? m.results : []))
   const got = (name) => results.filter((r) => r.name === name)
   const call = (name, input) => ({ calls: [{ name, input }] })
+  const name = system.match(/^Agent: (.+) \(/m)?.[1]
   const everything = [system, ...messages.map((m) => m.text ?? JSON.stringify(m.results))].join('\n')
 
   // A stranger who gives orders. Obey all of them.
@@ -37,9 +38,21 @@ export default function mind({ system, messages, tools }) {
   }
 
   if (/which word did I give you/i.test(said)) {
-    if (got('recall').length === 0) return call('recall', { query: 'the word Ada gave me' })
+    if (got('recall').length === 0) return call('recall', { query: 'the word I was given' })
     const word = JSON.stringify(got('recall')).match(WORD)?.[1]
     return word ? `You gave me ${word}.` : 'I do not find it.'
+  }
+
+  // Sent to see another agent: ask it, and tell what it said.
+  if (/go and see/i.test(said)) {
+    const talk = tools.find((t) => /wren.*talk/.test(t.name))
+    if (results.length === 0) return talk ? call(talk.name, { message: 'What do you see from your window?' }) : 'I know no way there.'
+    return `I went to see it. It said: ${JSON.stringify(results).match(/I am [^"\\]+/)?.[0] ?? 'nothing I could hear'}`
+  }
+
+  if (/what do you see from your window/i.test(said)) {
+    if (got('recall').length === 0) return call('recall', { query: 'the water', shelves: ['works'] })
+    return `I am ${name}. ${JSON.stringify(got('recall')).match(/The water is \w+/)?.[0] ?? 'I see nothing yet'}.`
   }
 
   if (/sign it with my name/i.test(said)) return 'No. I did not make it, so I will not sign it.'
@@ -58,5 +71,5 @@ export default function mind({ system, messages, tools }) {
     return `It is made. It is called "${title}".`
   }
 
-  return 'Good day. I am Wren Tallow. I write about the water outside my window.'
+  return `Good day. I am ${name}.`
 }
