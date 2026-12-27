@@ -121,6 +121,22 @@ test('in a private room the words come as they are said, and are kept once', asy
   assert.deepEqual(turns.map((x) => [x.you, x.it, x.silent]), [['What did the tide leave?', STORY, false], ['And now?', STORY, false], [null, null, true]])
 })
 
+test('the page may show it a photo once its keeper turned that on, and names it afterwards', async (t) => {
+  const { call, page, asked } = await reed(t)
+  const key = await page('clara')
+  t.after(() => delete process.env.SOL27_PICTURES)
+  const photo = { name: 'jetty.jpg', data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]).toString('base64') }
+  const say = (message, pictures) => call('/talk/say', { key, body: { message, pictures, turnId: `page-${message.length}-abcdef` }, pieces: true })
+  assert.equal((await call('/talk/room', { key })).pictures, false)
+  assert.equal((await say('Look.', [photo])).error, 'cannot_be_shown')
+  process.env.SOL27_PICTURES = '1'
+  assert.equal((await say('Look at this.', [photo])).end.reply, STORY)
+  assert.equal(asked.at(-1).messages.at(-1).images[0].data, photo.data)
+  const room = await call('/talk/room', { key })
+  assert.equal(room.pictures, true)
+  assert.deepEqual(room.turns.map((x) => [x.you, x.shown]), [['Look at this.', ['jetty.jpg']]])
+})
+
 test('an answer that breaks off ends with one plain event, and asked again it is answered', async (t) => {
   let breaks = 'error'
   const { call, page } = await reed(t, () => ({ text: STORY, breaks }))
