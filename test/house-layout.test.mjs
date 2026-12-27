@@ -284,6 +284,7 @@ function fakeRelease(houseDir, name, poison) {
   fs.mkdirSync(rel, { recursive: true })
   // Never copy a developer's own .env.local (it may be a link to their real settings).
   fs.cpSync(RUNTIME, path.join(rel, 'runtime'), { recursive: true, filter: (src) => path.basename(src) !== '.env.local' })
+  fs.cpSync(path.join(RUNTIME, '..', 'record'), path.join(rel, 'record'), { recursive: true })
   const envLocal = `SOL27_BRAIN_PORT=1\nSOL27_TIMEZONE=${poison}\nANTHROPIC_API_KEY=${poison}\n`
   fs.writeFileSync(path.join(rel, '.env.local'), envLocal)
   fs.writeFileSync(path.join(rel, 'runtime', '.env.local'), envLocal)

@@ -27,6 +27,7 @@ import {
   isShelteredGestation,
   readShelteredGestation,
 } from './record/gestation.mjs'
+import { keptFor } from '../record/telling.mjs'
 import { validateAgainstSchema } from '../record/validate.mjs'
 
 const AGENT_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -228,7 +229,7 @@ function countPublicWorks(recordDir) {
     const t = line.trim()
     if (!t) continue
     try {
-      const row = JSON.parse(t)
+      const row = keptFor(JSON.parse(t))
       if (row?.telling === 'public') count += 1
     } catch { /* ignore */ }
   }

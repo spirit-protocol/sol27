@@ -22,6 +22,7 @@ import { utcNow } from './config.ts'
 import { reindex } from './index.ts'
 import { isUnratifiedWork } from './relations.ts'
 import { tripsParaphraseCheck, worksRowTripsParaphraseCheck } from './spirit-record.ts'
+import { isStopped } from './stop.ts'
 import { acquireWorksIndexLock, appendReceipt, commitRoomMemory, noteRoomWrite, worksIndexTestHooks } from './tools.ts'
 
 export { isUnratifiedWork }
@@ -294,7 +295,7 @@ export function afterWorkMade(recordDir: string, workId: string): void {
   const done = (async () => {
     // Off the person's response path: start after the current turn's synchronous work.
     await new Promise((resolve) => setImmediate(resolve))
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || isStopped(recordDir)) return
     const work = readMadeWork(recordDir, workId)
     if (!work || work.ratified !== false) return
     // The yes is bound to this copy: if the words change while the reader reads, it is not written.
@@ -306,7 +307,7 @@ export function afterWorkMade(recordDir: string, workId: string): void {
       verdict = null
     }
     // A run the stop cut writes no verdict: the work stays unratified, and nothing is written.
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted || isStopped(recordDir)) return
     const reason = (WORK_READER_REASONS as readonly string[]).includes(String(verdict?.reason)) ? verdict?.reason : undefined
     const base = { event: 'work_reader_verdict', reader: policy.reader, ...(reason ? { reason } : {}) }
     let outcome = verdict ? 'not_ratified' : 'reader_failed'

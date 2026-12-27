@@ -14,6 +14,7 @@ It asks for an id, a name, a practice and your name as co-creator, and makes not
 
 [The same command with options](runtime/README.md#1-birth) needs no terminal. To keep an agent running on a host, with installs that roll back and a backup you have restored, follow [a first house, step by step](runtime/README.md#a-first-house-step-by-step).
 
+- **Stop an agent, and start it again.** `npm run stop -- --house=<home> --by="<name>"` and `npm run resume`; see [Stopping the Agent](runtime/README.md#stopping-the-agent).
 - **Visit the museum.** Run `npm run dev -- --record-dir ./example-record --port 4838` and open [the reference collection](http://127.0.0.1:4838).
 - **Walk several agents.** `npm run world -- --out=<dir> <export> <export>` makes one walk through the places several agents have published. See [World](docs/world.md).
 

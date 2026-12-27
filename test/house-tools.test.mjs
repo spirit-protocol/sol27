@@ -1,0 +1,57 @@
+// What a model is told about the house's own tools is what they do.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { runWorkCli } from '../runtime/scripts/work.ts'
+import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
+import { closeSharedDb, scopedRecall } from '../runtime/src/kernel/index.ts'
+import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
+import { TOOL_DEFINITIONS } from '../runtime/src/kernel/tool-schemas.ts'
+import { HOUSE_TOOLS, runTool } from '../runtime/src/kernel/tools.ts'
+import { born } from './helpers/being.mjs'
+import { stayOffline } from './helpers/offline.mjs'
+
+stayOffline()
+
+function house(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-house-tools-'))
+  const { recordDir } = born(root, 'reedmarsh', 'Reed Marsh', 'Clara Voss')
+  t.after(async () => {
+    await drainGitQueues(recordDir)
+    closeSharedDb(recordDir)
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+  const scope = (room) => scopeForAgentRoom(room, loadAgentManifest(recordDir))
+  const use = (room, name, input) => runTool(name, input, { room, scope: scope(room), modelId: 'stand-in', trial: false, recordDir })
+  const finds = (room, query) => scopedRecall(scope(room), { query }, recordDir).hits.length > 0
+  return { recordDir, use, finds }
+}
+
+test('every tool a model is told of is there, and works with only what it is told to give', async (t) => {
+  const { use } = house(t)
+  assert.deepEqual(TOOL_DEFINITIONS.map((d) => d.name).sort(), [...HOUSE_TOOLS.keys()].sort())
+  for (const { name, input_schema } of TOOL_DEFINITIONS) {
+    const required = input_schema.required ?? ['query']
+    const input = Object.fromEntries(required.map((k) => [k, input_schema.properties[k].enum?.[0] ?? `The slipway at low water (${k}).`]))
+    const out = await use('clara', name, input)
+    assert.equal(out.ok, true, `${name}: ${out.summary}`)
+    assert.equal((await use('clara', name, {})).ok, false, `${name} with nothing given`)
+  }
+})
+
+test('a work reaches strangers only when the agent meant it for anyone and the keeper ratified it', async (t) => {
+  const { recordDir, use, finds } = house(t)
+  const make = async (title, word, more) => (await use('clara', 'make_work', { title, kind: 'poem', body: `A line about the ${word}.`, ...more })).data.workId
+  const open = await make('For anyone', 'cormorant', { telling: 'public' })
+  const kept = await make('For Clara', 'dunlin')
+  assert.ok(finds('clara', 'cormorant') && finds('clara', 'dunlin'))
+  assert.ok(!finds('stranger', 'cormorant') && !finds('stranger', 'dunlin'), 'nothing before it is ratified')
+
+  const quiet = { out() {}, err() {} }
+  for (const id of [open, kept]) assert.equal(await runWorkCli(['ratify', id, `--record=${recordDir}`, '--by=Clara Voss'], quiet), 0)
+  assert.ok(finds('stranger', 'cormorant'), 'meant for anyone, and ratified')
+  assert.ok(!finds('stranger', 'dunlin'), 'ratified, but never meant for anyone')
+  assert.ok(!finds('studio', 'dunlin'), 'nor for another room')
+})

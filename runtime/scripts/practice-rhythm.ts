@@ -302,6 +302,7 @@ export async function runPracticeRhythmCli(
     off: 'the practice rhythm is off for this agent',
     locked: 'another run holds the lock',
     running: 'a run is already in flight',
+    stopped: 'this house is stopped; npm run resume starts it again',
   }
   io.err(`Refused: ${why[res.reason] ?? res.reason}.`)
   return 1

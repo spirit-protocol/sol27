@@ -47,7 +47,7 @@ COPY --chown=node:node \
   tools/monograph-adapter.mjs \
   tools/room-view.mjs \
   ./tools/
-COPY --chown=node:node record/validate.mjs ./record/
+COPY --chown=node:node record/validate.mjs record/telling.mjs ./record/
 
 # Prepare writable thumbnail cache and default data mount points owned by non-root `node`.
 RUN mkdir -p /tmp/sol27-thumbs /data/record /data/cas/sha256 /data/pack /data/viewing-room \

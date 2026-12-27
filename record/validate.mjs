@@ -16,6 +16,7 @@ import {
   PRIVATE_SCOPE_RE,
 } from '../tools/record/privacy-fence.mjs'
 import { slugify } from '../tools/record/normalizers.mjs'
+import { keptFor } from './telling.mjs'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const SHA256_RE = /^[a-f0-9]{64}$/
@@ -643,6 +644,10 @@ export function validateRecordDir(dirPath, label = dirPath, { strict = false } =
       const rowId = row.id ?? row.claim_id ?? row.ref ?? row.title ?? `line-${idx + 1}`
 
       // Warn on missing or odd-case `telling` before/alongside schema checks
+      const kept = keptFor(row).telling
+      if (kept !== row.telling) {
+        warnings.push(`${label}/${relJsonl}:${idx + 1} (${rowId}): names a person beside its 'telling', so it reads as '${kept}'. Say it once: telling: "stays_with:<person>"`)
+      }
       const hasTelling = typeof row.telling === 'string' && row.telling.trim().length > 0
       if (!hasTelling) {
         if (relJsonl !== 'witness/witness.jsonl' && !(relJsonl === 'rulings/register.jsonl' && row.public === false)) {

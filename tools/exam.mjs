@@ -203,7 +203,11 @@ function factProblems(expected, manifest) {
   }
   same('format', expected.format, manifest.format)
   same('agent_id', expected.agent_id, manifest.agent_id)
-  for (const key of Object.keys(expected.counts)) same(`counts.${key}`, expected.counts[key], manifest.counts?.[key])
+  for (const key of Object.keys(expected.counts)) {
+    // Sealed people are kept outside the record, so a program may leave their count out.
+    if (key === 'sealed_people' && manifest.counts?.[key] === undefined) continue
+    same(`counts.${key}`, expected.counts[key], manifest.counts?.[key])
+  }
   same('the list of works', expected.works.join(', '), (manifest.works ?? []).map((w) => w?.file).sort().join(', '))
   for (const rel of new Set([...Object.keys(expected.files), ...Object.keys(manifest.files ?? {})])) {
     if (!manifest.files?.[rel]) problems.push(`${rel} has no hash`)

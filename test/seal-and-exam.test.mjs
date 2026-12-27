@@ -58,7 +58,7 @@ test('a record inside another repository does not take that repository\'s commit
   assert.equal(buildRecordManifest({ recordDir: path.join(outer, 'record') }).git_head, 'uninitialized')
 })
 
-test('the verifier refuses a wrong or missing count, but lets an old record lack the two later ones', (t) => {
+test('the verifier refuses a wrong or missing count, but lets a record lack the three that not every program writes', (t) => {
   const { recordDir, sealedDir } = newborn(t)
   const file = path.join(recordDir, 'MANIFEST.json')
   const good = manifestOf(recordDir)
@@ -72,7 +72,7 @@ test('the verifier refuses a wrong or missing count, but lets an old record lack
   for (const key of Object.keys(good.counts)) {
     const { [key]: _gone, ...rest } = good.counts
     withCounts(rest)
-    assert.equal(check(recordDir, 'counts').ok, ['human_readings', 'active_relations'].includes(key), key)
+    assert.equal(check(recordDir, 'counts').ok, ['human_readings', 'active_relations', 'sealed_people'].includes(key), key)
   }
   // A sealed person the manifest counts and the sealed folder has lost.
   withCounts({ ...good.counts, sealed_people: 1 })

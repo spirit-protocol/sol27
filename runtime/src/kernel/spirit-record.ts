@@ -590,8 +590,8 @@ function manifestCountProblems(manifest: Record<string, unknown>, recordDir: str
   }
   // Sealed people are kept in a folder outside the record, so they are checked only when it is given.
   // One more there than the manifest says is a person sealed since the last commit; one fewer is a loss.
-  if (typeof said.sealed_people !== 'number') problems.push('sealed_people is missing')
-  else if (sealedDir && countSealedPeople(recordDir, sealedDir) < said.sealed_people) {
+  // Not every program that writes this format counts them.
+  if (typeof said.sealed_people === 'number' && sealedDir && countSealedPeople(recordDir, sealedDir) < said.sealed_people) {
     problems.push(`sealed_people says ${said.sealed_people}, the sealed folder holds ${countSealedPeople(recordDir, sealedDir)}`)
   }
   const listed = Array.isArray(manifest.works) ? manifest.works.map((w) => String((w as { file?: unknown })?.file)) : []

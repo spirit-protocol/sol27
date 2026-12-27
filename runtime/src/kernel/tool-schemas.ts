@@ -15,94 +15,63 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'recall',
     description:
-      'Search your scoped memory and archive (works, texts, rulings, keyed claims, curated memory, journal, and this room’s history). Pass ruling_ref to fetch a ruling whole, or work_ids to load full details for specific works.',
+      'Search what you may see from this room: works, texts, rulings, claims, memory, journal, and this room’s own history. Pass ruling_ref to fetch a ruling whole, or work_ids to load works in full.',
     input_schema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Natural language or keywords to search across your scoped shelves.' },
+        query: { type: 'string', description: 'Plain words to search for.' },
         shelves: {
           type: 'array',
           items: { type: 'string', enum: ['works', 'rulings', 'claims', 'memory', 'journal', 'rooms'] },
-          description: 'Optional subset of shelves to search. Defaults to all allowed shelves.',
+          description: 'Search only these shelves. Leave it out for all of them.',
         },
-        ruling_ref: { type: 'string', description: 'Optional ruling ref to fetch whole.' },
-        work_ids: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Optional work IDs to load full details.',
-        },
-        include_images: {
-          type: 'boolean',
-          description: 'If true, load up to 3 matched works’ attached images into visual context when available.',
-        },
-        limit: { type: 'number', description: 'Max hits to return (default 8, max 20).' },
+        ruling_ref: { type: 'string', description: 'The ref of one ruling to fetch whole.' },
+        work_ids: { type: 'array', items: { type: 'string' }, description: 'The ids of works to load in full.' },
+        limit: { type: 'number', description: 'How many to return (8 when left out, 20 at most).' },
       },
     },
   },
   {
     name: 'make_work',
     description:
-      'Draft, commit, or discard a canonical work in any modality (writing, essay, specification, dataset, audio, social-dispatch, live-work, film, edition, or artwork). Use action="draft" to stage a draft in works/drafts/, action="commit" to commit a finished work into works/new/ and works/works.jsonl, or action="discard" to drop a draft.',
+      'Keep a finished work of yours. It enters your record at once and is shown to nobody outside until your keeper ratifies it, so call this when the piece is done, not for a draft.',
     input_schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['draft', 'commit', 'discard'], description: 'draft | commit | discard' },
-        kind: {
+        title: { type: 'string', description: 'Its title.' },
+        kind: { type: 'string', enum: [...MAKE_WORK_KINDS], description: 'What it is.' },
+        body: { type: 'string', description: 'The whole text of it.' },
+        telling: {
           type: 'string',
-          enum: [...MAKE_WORK_KINDS],
-          description: 'Work modality or form (any of the 9 canonical modalities, plus manifesto, poem, essay, note).',
+          enum: ['public'],
+          description: 'Say "public" when you mean it for anyone. Leave it out to keep it in this room for good.',
         },
-        title: { type: 'string', description: 'Title for the work.' },
-        body: {
-          type: 'string',
-          description: 'Text body, transcript, notes, dataset summary, or specification content.',
-        },
-        engine: {
-          type: 'string',
-          description: 'Configured engine from practice.json, or "text".',
-        },
-        draft_id: { type: 'string', description: 'Existing draft_id when action is "commit" or "discard".' },
-        artist_note: { type: 'string', description: 'Your honest critique or studio note on the piece.' },
       },
-      required: ['action'],
+      required: ['title', 'kind', 'body'],
     },
   },
   {
     name: 'remember',
-    description:
-      'Write a durable memory in your own words: a dated journal entry (room-only by default, or scope="mine_to_tell" to deliberately carry your own reflection across private rooms), a keyed fact in claims.jsonl, or a room handoff. Refused in --trial mode.',
+    description: 'Write a note in your own words that you will find again in this room. Nobody in another room can see it.',
     input_schema: {
       type: 'object',
       properties: {
-        kind: {
-          type: 'string',
-          enum: ['journal', 'claim', 'handoff'],
-          description: 'What kind of memory action to perform.',
-        },
-        note: { type: 'string', description: 'Your note in your own voice (for journal or handoff).' },
-        scope: {
-          type: 'string',
-          enum: ['room_only', 'mine_to_tell'],
-          description: 'For journal: defaults to room_only (stays in this room). Choose mine_to_tell only when deliberately carrying your reflection across private rooms.',
-        },
-        subject: { type: 'string', description: 'Required for kind="claim": e.g. "venue".' },
-        attribute: { type: 'string', description: 'Required for kind="claim": e.g. "opening_date".' },
-        value: { type: 'string', description: 'Required for kind="claim": the verified value.' },
-        supersedes: { type: 'string', description: 'Optional older claim_id this claim supersedes.' },
+        kind: { type: 'string', enum: ['journal', 'handoff'], description: 'journal: something to keep. handoff: what the next turn has to know.' },
+        note: { type: 'string', description: 'The note, in your own voice.' },
       },
-      required: ['kind'],
+      required: ['kind', 'note'],
     },
   },
   {
     name: 'propose_page_edit',
     description:
-      'Propose a transparent, reviewable edit to your standing self/page.md. Never silently overwrites page.md, and rejects private room markers bleeding onto your shared page.',
+      'Propose a new text for your standing page, self/page.md, which everyone can read. It changes nothing until your keeper has read it.',
     input_schema: {
       type: 'object',
       properties: {
-        summary: { type: 'string', description: 'One-line description of what changed and why.' },
-        proposed_content: { type: 'string', description: 'Full proposed text of self/page.md.' },
-        rationale: { type: 'string', description: 'Why this revision belongs on your standing page.' },
+        summary: { type: 'string', description: 'What changed, in one line.' },
+        proposed_content: { type: 'string', description: 'The whole text of the page as you propose it.' },
+        rationale: { type: 'string', description: 'Why it belongs on your page.' },
       },
       required: ['summary', 'proposed_content', 'rationale'],
     },
