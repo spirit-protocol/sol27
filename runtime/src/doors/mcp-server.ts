@@ -198,7 +198,7 @@ export async function handleMcpRequest(
 if (isMainModule(import.meta)) {
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from the house; no `.env.local`.
   try {
-    startSettings(process.argv.slice(2))
+    await startSettings(process.argv.slice(2))
   } catch (err) {
     if (!(err instanceof HouseError)) throw err
     process.stderr.write(`${err.message}\n`)

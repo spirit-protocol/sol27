@@ -15,7 +15,7 @@ import { getModel, hasKey, MakerError, type Answer, type FailureReason, type Fou
 import type { EncodedImage } from './media-cas.ts'
 import { modelFor, readTable, unsuitable } from './models.ts'
 import { loadAgentManifest, roomHasCapability, scopeForAgentRoom, type PracticeCapability } from './protocol.ts'
-import { runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
+import { HOUSE_TOOLS, runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
 
 export interface ChatTurnInput {
   role: 'user' | 'assistant'
@@ -80,10 +80,14 @@ export const PUBLIC_MAX_TOKENS = 4_096
 export const MAX_ROUNDS = 12
 export const CALL_TIMEOUT_MS = 240_000
 
-function toolsForRoom(room: RoomId, recordDir: string): ToolDef[] {
-  return TOOL_DEFINITIONS.filter(
+function toolsForRoom(room: RoomId, recordDir: string, trial: boolean): ToolDef[] {
+  const builtIn = TOOL_DEFINITIONS.filter(
     (def) => def.name === 'recall' || roomHasCapability(room, def.name as PracticeCapability, { recordDir })
   ).map((def) => ({ name: def.name, description: def.description, schema: def.input_schema }))
+  const added = [...HOUSE_TOOLS].flatMap(([name, { added: tool }]) =>
+    !trial && tool?.rooms.includes(room) ? [{ name, description: tool.description, schema: tool.input_schema }] : []
+  )
+  return [...builtIn, ...added]
 }
 
 interface Played {
@@ -233,14 +237,14 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
   const scope = scopeForAgentRoom(room, loadAgentManifest(recordDir), { compound: params.compound })
   const isPublic = scope.visibility === 'public'
   // One for the whole turn, so that a tool knows what the tools before it brought in from outside.
-  const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic }
+  const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic, signal: params.signal }
   const played = await play({
     place: room,
     first,
     recordDir,
     systemFor,
     history: talk(params.history),
-    tools: toolsForRoom(room, recordDir),
+    tools: toolsForRoom(room, recordDir, trial),
     useTool: (name, input, modelId) => {
       toolContext.modelId = modelId
       return runTool(name, input, toolContext)

@@ -35,7 +35,7 @@ export function resolveCliRoom(argv: string[], recordDir = RECORD_DIR): string {
 async function main() {
   const argv = process.argv.slice(2)
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from the house; no `.env.local`.
-  startSettings(argv)
+  await startSettings(argv)
   const recordDir = path.resolve(parseArg(argv, '--record', process.env.SOL27_RECORD_DIR || RECORD_DIR))
   const room = resolveCliRoom(argv, recordDir)
   const modelId = parseArg(argv, '--model', '').trim() || undefined
