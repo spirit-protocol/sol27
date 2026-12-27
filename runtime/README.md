@@ -690,6 +690,7 @@ Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_fa
 
 ## Known Limits
 
+- **Nobody can be truly forgotten yet.** There is no command for it. What a person said in their room, and the notes about them, are readable in the record's Git history, on the machine, in every backup and in every copy, also after the files are deleted. `npm run spirit-record -- withdraw` destroys the key of a record that was sealed by hand, which talk never is, and deletes the files of that person's room as they stand now. It does not touch the Git history, backups, copies, another copy of the key, or works and rulings kept for that person elsewhere in the record.
 - The identity-proof doors (`/.well-known/spirit-mind.json`, `/api/spirit-index/passport.json`) run the full record check on the request path, so each request hashes the whole record.
 - Only files the runtime itself wrote and noted are committed after an unclean stop (at the next start). A file left in the record by hand, or left uncommitted by a version of this runtime from before the pending-write journal, is not picked up: health shows it in `git.uncommitted`, and a keeper commits it.
 - The nursery export (`tools/export-nursery.mjs`) counts public works by telling alone, so its count can include a made work that is not yet ratified. The count only; the work's content stays out.
