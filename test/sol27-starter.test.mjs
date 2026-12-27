@@ -3,13 +3,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadGitAgentRecord } from '../tools/record-adapter.mjs'
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
 import { createMcpDispatcher } from '../mcp-server.mjs'
 import { exportCloudSnapshot } from '../tools/export-cloud-snapshot.mjs'
+import { openRecord } from './helpers/being.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
 const EXAMPLE_RECORD = join(ROOT, 'example-record')
@@ -155,23 +157,21 @@ test('HTTP server, dynamic OG meta hydration, SHA-256 CAS media, audio guide MP3
   }
 })
 
-test('5-minute quickstart: npm run scaffold generates a valid plain-Git record that validates & exports a clean cloud snapshot', async () => {
-  const tmp = mkdtempSync(join(tmpdir(), 'sol27-quickstart-'))
+test('a newborn\'s record, once open and holding a work, validates & exports a clean cloud snapshot', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-first-record-'))
   try {
     const recDir = join(tmp, 'new-artist-record')
     const snapDir = join(tmp, 'cloud-snap')
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, 'tools/scaffold-agent.mjs'),
-        '--id', 'theo-kline',
-        '--name', 'Theo Kline',
-        '--tagline', 'Kinetic sculpture and field recordings.',
-        '--with-sample',
-        '--dir', recDir,
-      ],
-      { encoding: 'utf8' },
-    )
+    openRecord(recDir, 'theo-kline', 'Theo Kline')
+    const plate = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200, 0x31)])
+    const sha256 = createHash('sha256').update(plate).digest('hex')
+    mkdirSync(join(recDir, 'cas', 'sha256', sha256.slice(0, 2)))
+    writeFileSync(join(recDir, 'cas', 'sha256', sha256.slice(0, 2), `${sha256}.png`), plate)
+    appendFileSync(join(recDir, 'works', 'works.jsonl'), JSON.stringify({
+      id: 'theo-study-01', kind: 'artwork', modality: 'artwork', telling: 'public', written_by: 'self', ratified: true,
+      title: 'Threshold Study', date: '2026-12-11', body_id: 'studies', body_title: 'Studies',
+      assets: [{ role: 'primary', sha256, mime: 'image/png', bytes: plate.length, width: 256, height: 256 }],
+    }) + '\n')
     assert.equal(existsSync(join(recDir, 'agent.json')), true)
     assert.equal(existsSync(join(recDir, 'works', 'works.jsonl')), true)
 
@@ -205,16 +205,7 @@ test('Live public feed auto-sync: parses dates/titles, writes SHA-256 CAS, enfor
   const tmp = mkdtempSync(join(tmpdir(), 'sol27-live-feed-'))
   try {
     const recDir = join(tmp, 'artist-record')
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, 'tools/scaffold-agent.mjs'),
-        '--id', 'nora-hale',
-        '--name', 'Nora Hale',
-        '--dir', recDir,
-      ],
-      { encoding: 'utf8' },
-    )
+    openRecord(recDir, 'nora-hale', 'Nora Hale')
     // Add an embargoed exhibition to verify dynamic embargo enforcement in live feed sync
     writeFileSync(
       join(recDir, 'memory', 'exhibitions.json'),
@@ -422,21 +413,11 @@ test('Cold-audit P0/P1 regressions: CAS privacy gate, ratification/embargo/marke
   const tmp = mkdtempSync(join(tmpdir(), 'sol27-audit-p0-'))
   try {
     const recDir = join(tmp, 'duo-record')
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, 'tools/scaffold-agent.mjs'),
-        '--id', 'lumen-duo',
-        '--name', 'Lumen Duo',
-        '--skin', 'obsidian',
-        '--dir', recDir,
-      ],
-      { encoding: 'utf8' },
-    )
+    openRecord(recDir, 'lumen-duo', 'Lumen Duo', { skin: 'obsidian' })
 
-    // Verify real 40-char hex git commit from scaffold
-    const scaffoldManifest = JSON.parse(readFileSync(join(recDir, 'MANIFEST.json'), 'utf8'))
-    assert.match(scaffoldManifest.git_head, /^[0-9a-f]{40}$/, 'scaffold must create initial git commit with 40-char hex git_head')
+    // The new record is sealed with its real commit
+    const newManifest = JSON.parse(readFileSync(join(recDir, 'MANIFEST.json'), 'utf8'))
+    assert.match(newManifest.git_head, /^[0-9a-f]{40}$/)
 
     const casDir = join(recDir, 'cas', 'sha256')
     const writeCas = (buf, ext) => {
@@ -704,16 +685,7 @@ test('P0 Privacy-Fence Split: published writings & rulings preserve currency fig
   const tmp = mkdtempSync(join(tmpdir(), 'sol27-privacy-split-'))
   try {
     const recDir = join(tmp, 'prose-record')
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, 'tools/scaffold-agent.mjs'),
-        '--id', 'vera-lin',
-        '--name', 'Vera Lin',
-        '--dir', recDir,
-      ],
-      { encoding: 'utf8' },
-    )
+    openRecord(recDir, 'vera-lin', 'Vera Lin')
 
     mkdirSync(join(recDir, 'privacy'), { recursive: true })
     writeFileSync(join(recDir, 'privacy', 'markers.json'), JSON.stringify({ patterns: ['DOOR_PIN_8821'] }))
@@ -876,17 +848,7 @@ test('sol27 v1.4 protocol hardening: searchable/citable claims, natural-language
   const tmp = mkdtempSync(join(tmpdir(), 'sol27-v14-hardening-'))
   try {
     const recDir = join(tmp, 'market-archivist-record')
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, 'tools/scaffold-agent.mjs'),
-        '--id', 'kael-orin',
-        '--name', 'Kael Orin',
-        '--skin', 'obsidian',
-        '--dir', recDir,
-      ],
-      { encoding: 'utf8' },
-    )
+    openRecord(recDir, 'kael-orin', 'Kael Orin', { skin: 'obsidian' })
 
     const casDir = join(recDir, 'cas', 'sha256')
     const pngBuf = Buffer.concat([
@@ -1249,32 +1211,23 @@ test('sol27 v1.4 protocol hardening: searchable/citable claims, natural-language
   }
 })
 
-test('sol27 v1.5: room splitting for 52-work bodies, selection provenance, no Unconfirmed default medium, clean empty scaffold, AutonomousAgent @type & citationBaseUrl', async () => {
+test('sol27 v1.5: room splitting for 52-work bodies, selection provenance, no Unconfirmed default medium, nothing invented for a newborn, AutonomousAgent @type & citationBaseUrl', async () => {
   const { createHash } = await import('node:crypto')
   const { mkdirSync } = await import('node:fs')
   const { createSpatialRecordSource } = await import('../tools/record/query-engine.mjs')
   const tmp = mkdtempSync(join(tmpdir(), 'sol27-v15-'))
   try {
-    // 1. Default scaffold must be empty of fabricated works, exhibitions, collaborators, rulings, and WILL.md
+    // 1. A newborn's museum holds nothing fabricated
     const recDir = join(tmp, 'dao-artist-record')
-    execFileSync(
-      process.execPath,
-      [
-        join(ROOT, 'tools/scaffold-agent.mjs'),
-        '--id', 'mosaic-dao',
-        '--name', 'Mosaic',
-        '--entity-type', 'AutonomousAgent',
-        '--citation-base-url', 'https://archive.mosaic.example',
-        '--skin', 'obsidian',
-        '--dir', recDir,
-      ],
-      { encoding: 'utf8' },
-    )
-    assert.equal(existsSync(join(recDir, 'WILL.md')), false, 'default scaffold must not fabricate WILL.md in artist voice')
-    assert.equal(readFileSync(join(recDir, 'works', 'works.jsonl'), 'utf8').trim(), '', 'default scaffold works.jsonl must be empty')
-    assert.equal(readFileSync(join(recDir, 'rulings', 'register.jsonl'), 'utf8').trim(), '', 'default scaffold rulings must be empty')
-    assert.equal(readFileSync(join(recDir, 'relations', 'relations.jsonl'), 'utf8').trim(), '', 'default scaffold relations must be empty')
-    assert.deepEqual(JSON.parse(readFileSync(join(recDir, 'memory', 'exhibitions.json'), 'utf8')).EXHIBITIONS, [])
+    openRecord(recDir, 'mosaic-dao', 'Mosaic', {
+      entityType: 'AutonomousAgent', citationBaseUrl: 'https://archive.mosaic.example', skin: 'obsidian',
+    })
+    const born = createSpatialRecordSource({ recordDir: recDir, casDir: join(recDir, 'cas', 'sha256') }).getRecord()
+    const { works, exhibitions, people } = born.rec ?? born
+    assert.deepEqual(works, [], 'a newborn shows no work it did not make')
+    // The museum lists every venue as an exhibition; a newborn has one, its own public room.
+    assert.deepEqual(exhibitions.map((e) => e.id), ['public'], 'a newborn shows no invented exhibition')
+    assert.deepEqual((people ?? []).filter((p) => p.id !== 'mosaic-dao'), [], 'a newborn shows no invented collaborator')
 
     const valEmpty = execFileSync(process.execPath, [join(ROOT, 'record/validate.mjs'), '--strict', recDir], { encoding: 'utf8' })
     assert.match(valEmpty, /PASS/i)

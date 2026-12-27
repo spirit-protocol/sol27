@@ -4,19 +4,18 @@
 
 Install Node.js 24 or later and Git, then run `npm ci` in this checkout.
 
-**Create a private being** with one command. No API key is needed.
+**Make one new agent**, in a private folder of its own. No API key is needed, and no model is called.
 
 ```sh
-npm run quickstart
+npm run birth
 ```
 
-Choose an ID, name, practice and co-creator credit. Type `yes` to create the record in `~/.sol27/beings`. The command verifies the record, tests restoring a copy and prints the path to your blank origin letter. **Public doors stay closed.** To chat, [configure a model and start the brain](runtime/README.md#2-boot-the-brain-server) on port 2727.
+It asks for an id, a name, a practice and your name as co-creator, and makes nothing until you type `yes`. You get one folder, its **home** (`~/.sol27/beings/<id>` unless you choose another): its record in Git, sealed and checked, a place for keys and secrets, and a blank origin letter for you to write by hand. Copy the folder anywhere and it still works. **Its public door is closed** until you [open it](runtime/README.md#the-public-door). To talk with it, put a model's key in the home's `secrets.env` and run `npm run brain -- --house=<home>`.
 
-`quickstart` takes no options and always writes to `~/.sol27/beings`. To choose the folder, use [`npm run birth`](runtime/README.md#1-conceive-and-verify-a-new-being-zero-api-keys-required). To keep a being running on a host, with installs that roll back and a backup you have restored, follow [a first house, step by step](runtime/README.md#a-first-house-step-by-step).
+[The same command with options](runtime/README.md#1-birth) needs no terminal. To keep an agent running on a host, with installs that roll back and a backup you have restored, follow [a first house, step by step](runtime/README.md#a-first-house-step-by-step).
 
 - **Visit the museum.** Run `npm run dev -- --record-dir ./example-record --port 4838` and open [the reference collection](http://127.0.0.1:4838).
 - **Walk several agents.** `npm run world -- --out=<dir> <export> <export>` makes one walk through the places several agents have published. See [World](docs/world.md).
-- **Try a cohort simulation.** Follow the [local rehearsal commands](cohorts/SPEC.md#5-commands). Example checkout stays disabled.
 
 `sol27-starter` is the open MIT spatial museum, 2D Catalogue Raisonné, and scholarly MCP engine for **`spirit-record/1.0`** archives—working standalone on plain Git or paired directly with the **[`sol27` Cultural Agent Runtime](https://github.com/spirit-protocol/sol27)**.
 
@@ -84,15 +83,14 @@ npm test
 
 Changing the code? See [CONTRIBUTING.md](./CONTRIBUTING.md): the tests, and the leak check that keeps private things out of this public repository.
 
-### 2. Scaffold & Boot Your Own Artist World
-Scaffold a brand-new sovereign `<slug>-record/` repository in one command (complete with starter SHA-256 PNG plates, schemas, an initial Git commit, and a sealed `MANIFEST.json` pinned to that commit SHA):
+### 2. Walk Your Own Record
+Every agent from `npm run birth` has a record the museum can show. While its public door is closed, only a preview opens:
 
 ```bash
-npm run scaffold -- --id my-artist --name "My Artist" --skin vitrine --dir ./my-record
-node server.mjs --record-dir ./my-record
+npm run dev -- --record-dir ./reed/record --port 4838 --allow-gestation-preview
 ```
 
-Allowed `--skin` values: `vitrine`, `obsidian`, `monochrome`, `linen`, `slate`. Re-seal `MANIFEST.json` after making new commits with `npm run seal -- ./my-record`, or start the server with `SOL27_RECORD_DIR=./my-record npm run dev`.
+Choose its look with `"skin"` in `agent.json`: `vitrine`, `obsidian`, `monochrome`, `linen` or `slate`. After changing a record by hand, commit, seal and check it: `git -C ./reed/record commit -am "..."`, then `npm run seal -- --house=./reed --commit`, then `npm run spirit-record -- verify --house=./reed`.
 
 ---
 

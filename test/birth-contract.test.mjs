@@ -3,7 +3,7 @@
 //
 // The sample is test/fixtures/conceived-researcher/, a verbatim snapshot of the kernel's conception output
 // (see its README). Tests tagged with `todo` pin known gaps and are EXPECTED to fail until the named PR lands:
-//   'PR2 contract'    schema / scaffolder accept the kernel's runtime agent.json keys
+//   'PR2 contract'    schema accepts the kernel's runtime agent.json keys
 //   'PR3 kernel-side' fixed in the kernel, then the fixture is re-snapshotted
 //   'PR2 compiler'    compiler routes non-visual work and reads venue frontmatter correctly
 // Untagged tests are regression guards and must pass now and after.
@@ -22,6 +22,7 @@ import { isShelteredGestation } from '../tools/record/gestation.mjs'
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
 import { createExtraAgentSource } from '../tools/monograph-adapter.mjs'
 import { exportAgentWalkPacket } from '../tools/export-agent-walk-packet.mjs'
+import { born } from './helpers/being.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
 const EXAMPLE_RECORD = join(ROOT, 'example-record')
@@ -142,38 +143,18 @@ test('contract: a work row with written_by "system" is accepted', () => {
   assert.deepEqual(validateAgainstSchema(systemRow, workRowSchema), [])
 })
 
-// Scaffold once into a temp dir with a non-artist practice, shared by the two scaffold tests.
-let scaffolded = null
-function scaffoldNonArtist() {
-  if (scaffolded) return scaffolded
-  const dir = join(makeTemp(), 'harbor-noise-survey-record')
-  const res = runNode([
-    join(ROOT, 'tools/scaffold-agent.mjs'),
-    '--id', 'harbor-noise-survey',
-    '--name', 'Harbor Noise Survey',
-    '--tagline', 'Field research on harbor and shipping-lane underwater noise.',
-    '--dir', dir,
-  ])
-  assert.equal(res.code, 0, res.out)
-  scaffolded = dir
-  return dir
-}
-
-// Decision (project owner): scaffold-agent.mjs is a model-agnostic public template. It never writes model names;
-// the kernel writes its own boot keys at conception.
-test('contract: scaffold-agent.mjs stays model-agnostic (no model keys, no model identifiers)', () => {
-  const dir = scaffoldNonArtist()
-  const agent = JSON.parse(readFileSync(join(dir, 'agent.json'), 'utf8'))
+// Birth names no model unless it is told one: which model an agent uses is not part of who it is.
+test('contract: a newborn names no model (no model keys, no model identifiers) and passes record/validate.mjs', () => {
+  const { recordDir } = born(makeTemp(), 'harbor-noise-survey', 'Harbor Noise Survey')
+  const agent = JSON.parse(readFileSync(join(recordDir, 'agent.json'), 'utf8'))
   const modelKeys = ['defaultModel', 'chamberModel', 'publicChatModel', 'ttsModel'].filter((k) => k in agent)
-  assert.deepEqual(modelKeys, [], `scaffolded agent.json carries model keys: ${modelKeys.join(', ')}`)
+  assert.deepEqual(modelKeys, [], `newborn agent.json carries model keys: ${modelKeys.join(', ')}`)
+  assert.equal(existsSync(join(recordDir, 'models.json')), false)
   // Vendor model ids look like <family>-<...digit...> (e.g. a claude-, gpt-, gemini- or llama- id with a version).
   const modelId = /\b(?:claude|gpt|gemini|llama|mistral|mixtral|codestral|grok|deepseek|qwen|command-r|sonnet|opus|haiku)-[a-z0-9.-]*\d/i
-  const hits = listFiles(dir).filter((f) => modelId.test(readFileSync(f, 'utf8')))
-  assert.deepEqual(hits, [], `model identifiers found in scaffolded files: ${hits.join(', ')}`)
-})
-
-test('contract: scaffold-agent.mjs output passes record/validate.mjs', () => {
-  const { code, out } = runNode([join(ROOT, 'record/validate.mjs'), scaffoldNonArtist()])
+  const hits = listFiles(recordDir).filter((f) => modelId.test(readFileSync(f, 'utf8')))
+  assert.deepEqual(hits, [], `model identifiers found in newborn files: ${hits.join(', ')}`)
+  const { code, out } = runNode([join(ROOT, 'record/validate.mjs'), '--strict', recordDir])
   assert.equal(code, 0, out)
   assert.match(out, /PASS/)
 })

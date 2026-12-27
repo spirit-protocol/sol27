@@ -33,7 +33,7 @@ import {
 import { isShelteredGestation, type GestationSignals } from './gestation.ts'
 import { resolveOpsDir } from './cohort-fulfillment.ts'
 import { buildRecordManifest } from './spirit-record.ts'
-import { RIGHT_TO_RETIRE_RULING_ID } from '../../scripts/conceive-being.ts'
+import { RIGHT_TO_RETIRE_RULING_ID } from './birth.ts'
 
 export const COHORT_EVAL_SCHEMA_VERSION = 'sol27.cohort-eval/v1' as const
 
@@ -620,8 +620,7 @@ export function retireSibling(opts: {
   }
   fs.appendFileSync(rulingsPath, JSON.stringify(rulingRow) + '\n', 'utf8')
 
-  const manifestObj = buildRecordManifest({ recordDir, sealedDir: opts.sealedDir })
-  fs.writeFileSync(path.join(recordDir, 'MANIFEST.json'), JSON.stringify(manifestObj, null, 2) + '\n', 'utf8')
+  buildRecordManifest({ recordDir, sealedDir: opts.sealedDir })
 
   if (fs.existsSync(path.join(recordDir, '.git'))) {
     execFileSync('git', ['-C', recordDir, 'add', '--', ...touchedRel], { stdio: 'pipe' })

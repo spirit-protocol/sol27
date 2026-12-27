@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { runPracticeRhythmCli } from '../runtime/scripts/practice-rhythm.ts'
 import { createBrainServer, stopBrainServer } from '../runtime/src/brain-service.ts'
 import { drainGitQueues, enqueueGitOp } from '../runtime/src/kernel/git-queue.ts'
@@ -14,6 +13,7 @@ import { DAYS_FILE, LOCK_FILE, RHYTHM_FILE } from '../runtime/src/kernel/practic
 import { checkRecordInChild, RECORD_CHECK_MAX_AGE_MS } from '../runtime/src/kernel/record-health.ts'
 import { commitRoomMemory, noteRoomWrite } from '../runtime/src/kernel/tools.ts'
 import { stayOffline } from './helpers/offline.mjs'
+import { born } from './helpers/being.mjs'
 
 // No test in this file may reach a real model provider.
 stayOffline()
@@ -61,16 +61,8 @@ let template = null
 function templateBeing() {
   if (template) return template
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-health-template-'))
-  const res = birthBeing({
-    agentId: 'leak',
-    displayName: 'Health Test Being',
-    outDir: out,
-    coCreatorName: PERSON,
-    coCreatorConsent: '2026-12-11: Consenting to a record health test being.',
-    collaborators: [{ id: ROOM, displayName: PERSON, role: 'steward' }],
-  })
-  assert.equal(res.ok, true)
-  closeSharedDb(path.join(out, 'leak-record'))
+  born(out, 'leak', 'Health Test Being', PERSON)
+  closeSharedDb(path.join(out, 'leak', 'record'))
   template = out
   return out
 }
@@ -81,7 +73,7 @@ test.after(() => {
 function freshBeing(t) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-health-'))
   fs.cpSync(templateBeing(), out, { recursive: true })
-  const recordDir = path.join(out, 'leak-record')
+  const recordDir = path.join(out, 'leak', 'record')
   t.after(async () => {
     await drainGitQueues(recordDir)
     closeSharedDb(recordDir)
@@ -171,7 +163,7 @@ function assertNoWords(body, recordDir) {
     SECRET_FILE,
     'marzipan',
     recordDir,
-    path.basename(recordDir),
+    path.basename(path.dirname(recordDir)), // the home's name (the record's own folder is called `record`)
     'rooms/',
     '.jsonl',
     'manifest',

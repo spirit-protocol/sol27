@@ -17,12 +17,13 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import fs from 'node:fs'
 import path from 'node:path'
 import { RECORD_DIR, utcNow } from './config.ts'
+import { reindex } from './index.ts'
 import { isSafeSlug, loadAgentManifest, matchRecordPrivacyMarkers } from './protocol.ts'
 import {
   collectActiveRatifiedRulingRefs,
   evaluateWorkConsentGate,
-  loadSymbientRelations,
   normalizeRelationRow,
+  parseSymbientRelations,
   resolveRelationsFilePath,
 } from './relations.ts'
 import { getGitHeadFull } from './record-io.ts'
@@ -77,7 +78,7 @@ export function jsonTripsParaphraseCheck(serialized: string, value: unknown): bo
  * Narrow exemption for `venues/<id>-facts.md` from `no-paraphrase` ONLY (nothing wider: not
  * `venues/*.md` in general, not `self/`, not nested subpaths). These files carry a venue's and
  * third parties' own words verbatim (e.g. a quoted review or external public note), which is the
- * opposite of a platform paraphrase of the being. All other nine verification checks (manifest
+ * opposite of a platform paraphrase of the being. All other verification checks (manifest
  * hash, privacy markers, leaks, etc.) still apply to them.
  */
 export const VENUE_FACTS_REL_RE = /^venues\/[a-zA-Z0-9][a-zA-Z0-9_-]*-facts\.md$/
@@ -145,6 +146,8 @@ export interface SpiritRecordManifest {
   being: string
   agent_id: string
   built_at: string
+  /** An invented record (the example). Kept when the record is sealed again. */
+  synthetic?: true
   git_head: string
   instance: {
     number: number
@@ -439,16 +442,16 @@ export function hashRecordFiles(recordDir: string): Record<string, string> {
   return files
 }
 
+function parseJsonlStrict<T = Record<string, unknown>>(text: string): T[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as T)
+}
+
 export function readJsonlStrict<T = Record<string, unknown>>(filePath: string): T[] {
-  if (!fs.existsSync(filePath)) return []
-  const rows: T[] = []
-  const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/)
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim()
-    if (!trimmed) continue
-    rows.push(JSON.parse(trimmed) as T)
-  }
-  return rows
+  return fs.existsSync(filePath) ? parseJsonlStrict<T>(fs.readFileSync(filePath, 'utf8')) : []
 }
 
 export function countSealedPeople(recordDir: string, sealedDir?: string): number {
@@ -467,6 +470,64 @@ export function countSealedPeople(recordDir: string, sealedDir?: string): number
   return count
 }
 
+const COUNTED_PATH_RE =
+  /^(?:works\/(?:works\.jsonl|.+\.md)|rulings\/register\.jsonl|spine\/spine\.jsonl|claims\/claims\.jsonl|readings\/readings\.jsonl|(?:relations|memory)\/relations\.jsonl|attestations\/[^/]+\.ots)$/
+
+/** True when a change to this record file can change the manifest's counts or its list of works. */
+export const isCountedPath = (rel: string): boolean => COUNTED_PATH_RE.test(rel)
+
+/**
+ * The one place that counts a record: everything the manifest says about its files except the hashes
+ * and the sealed people, who live outside the record. `files` are the record's paths; `read` gives the
+ * text of one of them. The seal and the verifier read the disk; a memory commit reads the bytes it is
+ * about to commit.
+ */
+export function countRecordFacts(
+  files: string[],
+  read: (rel: string) => string
+): { counts: Omit<SpiritRecordManifest['counts'], 'sealed_people'>; works: SpiritRecordManifest['works'] } {
+  const present = new Set(files)
+  const text = (...candidates: string[]): string => {
+    const rel = candidates.find((c) => present.has(c))
+    return rel ? read(rel) : ''
+  }
+
+  const works = files
+    .filter((rel) => rel.startsWith('works/') && rel.endsWith('.md') && read(rel).startsWith('---\ntitle: '))
+    .sort()
+    .map((file, i) => {
+      const parts = file.split('/')
+      return { file, kind: parts.length >= 3 ? parts[1] : 'work', source_key: `works[${i}]` }
+    })
+  const workRows = parseJsonlStrict(text('works/works.jsonl')).length
+
+  const rulings = parseJsonlStrict(text('rulings/register.jsonl', 'spine/spine.jsonl'))
+  const retired = rulings.filter((r) => r.status === 'retired').length
+  const superseded = rulings.filter((r) => r.status !== 'retired' && (r.status === 'superseded' || r.standing === false)).length
+
+  // A claim is active until another replaces it: follow `supersedes`, never a status label.
+  const claims = parseJsonlStrict(text('claims/claims.jsonl'))
+  const replaced = new Set(claims.filter((c) => c.supersedes).map((c) => String(c.supersedes)))
+
+  return {
+    counts: {
+      works: Math.max(workRows, works.length),
+      verbatim_work_files: works.length,
+      rulings: rulings.length,
+      standing_rulings: rulings.length - retired - superseded,
+      superseded_rulings: superseded,
+      retired_rulings: retired,
+      claims: claims.length,
+      active_claims: claims.filter((c) => !c.superseded_by && !replaced.has(String(c.claim_id ?? ''))).length,
+      external_attestations: files.filter((rel) => /^attestations\/[^/]+\.ots$/.test(rel)).length,
+      human_readings: parseJsonlStrict(text('readings/readings.jsonl')).length,
+      active_relations: parseSymbientRelations(text('relations/relations.jsonl', 'memory/relations.jsonl')).length,
+    },
+    works,
+  }
+}
+
+/** Write MANIFEST.json: the record's hashes and counts. Every seal in this program goes through here. */
 export function buildRecordManifest(opts: {
   recordDir?: string
   sealedDir?: string
@@ -474,64 +535,21 @@ export function buildRecordManifest(opts: {
 } = {}): SpiritRecordManifest {
   const recordDir = path.resolve(opts.recordDir ?? RECORD_DIR)
   const agent = loadAgentManifest(recordDir)
-
-  let prevInstanceNumber = 1
-  const existingManifestPath = path.join(recordDir, 'MANIFEST.json')
-  if (fs.existsSync(existingManifestPath)) {
-    try {
-      const prev = JSON.parse(fs.readFileSync(existingManifestPath, 'utf8')) as Partial<SpiritRecordManifest>
-      if (typeof prev.instance?.number === 'number') prevInstanceNumber = prev.instance.number
-    } catch {
-      // Ignore unreadable prior manifest on rebuild
-    }
+  const manifestPath = path.join(recordDir, 'MANIFEST.json')
+  let prev: Partial<SpiritRecordManifest> = {}
+  try {
+    prev = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) ?? {}
+  } catch {
+    // No earlier manifest, or one that cannot be read: write a fresh one.
   }
 
-  const allFiles = hashRecordFiles(recordDir)
-  const verbatimWorks: Array<{ file: string; kind: string; source_key: string }> = []
-  for (const rel of Object.keys(allFiles)) {
-    if (rel.startsWith('works/') && rel.endsWith('.md')) {
-      const raw = fs.readFileSync(path.join(recordDir, rel), 'utf8')
-      if (raw.startsWith('---\ntitle: ')) {
-        const parts = rel.split('/')
-        const kind = parts.length >= 3 ? parts[1] : 'work'
-        verbatimWorks.push({
-          file: rel,
-          kind,
-          source_key: `works[${verbatimWorks.length}]`,
-        })
-      }
-    }
-  }
-
-  const worksJsonl = readJsonlStrict<Record<string, unknown>>(path.join(recordDir, 'works', 'works.jsonl'))
-  const rulingsJsonl = fs.existsSync(path.join(recordDir, 'rulings', 'register.jsonl'))
-    ? readJsonlStrict<Record<string, unknown>>(path.join(recordDir, 'rulings', 'register.jsonl'))
-    : readJsonlStrict<Record<string, unknown>>(path.join(recordDir, 'spine', 'spine.jsonl'))
-  const claimsJsonl = readJsonlStrict<Record<string, unknown>>(path.join(recordDir, 'claims', 'claims.jsonl'))
-
-  let standingRulings = 0
-  let supersededRulings = 0
-  let retiredRulings = 0
-  for (const r of rulingsJsonl) {
-    const status = String(r.status ?? (r.standing === false ? 'superseded' : 'active'))
-    if (status === 'retired') retiredRulings++
-    else if (status === 'superseded' || r.standing === false) supersededRulings++
-    else standingRulings++
-  }
-
-  const supersededClaimIds = new Set(
-    claimsJsonl.map((c) => (c.supersedes ? String(c.supersedes) : null)).filter((x): x is string => Boolean(x))
+  const files = hashRecordFiles(recordDir)
+  const { counts, works } = countRecordFacts(Object.keys(files), (rel) => fs.readFileSync(path.join(recordDir, rel), 'utf8'))
+  // Sealed people live outside the record. When their folder was not given, keep the last number known.
+  const sealedPeople = Math.max(
+    countSealedPeople(recordDir, opts.sealedDir),
+    opts.sealedDir ? 0 : Number(prev.counts?.sealed_people) || 0
   )
-  const activeClaims = claimsJsonl.filter(
-    (c) => !c.superseded_by && !supersededClaimIds.has(String(c.claim_id ?? ''))
-  ).length
-
-  const attestDir = path.join(recordDir, 'attestations')
-  const externalAttestations = fs.existsSync(attestDir)
-    ? fs.readdirSync(attestDir).filter((f) => f.endsWith('.ots')).length
-    : 0
-  const readingsJsonl = readJsonlStrict<Record<string, unknown>>(path.join(recordDir, 'readings', 'readings.jsonl'))
-  const activeRelations = loadSymbientRelations(recordDir, { activeOnly: true }).length
 
   const manifest: SpiritRecordManifest = {
     format: SPIRIT_RECORD_FORMAT,
@@ -539,35 +557,51 @@ export function buildRecordManifest(opts: {
     being: agent.displayName,
     agent_id: agent.agentId,
     built_at: utcNow(),
+    ...(prev.synthetic === true ? { synthetic: true as const } : {}),
     git_head: getGitHeadFull(recordDir),
     instance: {
-      number: opts.instanceNumber ?? prevInstanceNumber,
+      number: opts.instanceNumber ?? (typeof prev.instance?.number === 'number' ? prev.instance.number : 1),
       date: isoToday(),
       description: INSTANCE_DESCRIPTION,
     },
-    counts: {
-      works: Math.max(worksJsonl.length, verbatimWorks.length),
-      verbatim_work_files: verbatimWorks.length,
-      rulings: rulingsJsonl.length,
-      standing_rulings: standingRulings,
-      superseded_rulings: supersededRulings,
-      retired_rulings: retiredRulings,
-      claims: claimsJsonl.length,
-      active_claims: activeClaims,
-      external_attestations: externalAttestations,
-      sealed_people: countSealedPeople(recordDir, opts.sealedDir),
-      human_readings: readingsJsonl.length,
-      active_relations: activeRelations,
-    },
-    works: verbatimWorks,
-    files: allFiles,
+    counts: { ...counts, sealed_people: sealedPeople },
+    works,
+    files,
   }
 
-  fs.writeFileSync(existingManifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
   return manifest
 }
 
-// ── 10-Check Fail-Closed Verifier (`verifySpiritRecord`) ─────────────────────────────────────────
+/** Counts added to the format later: a record sealed before then may lack them. No other may be missing. */
+const LATER_COUNTS = new Set(['human_readings', 'active_relations'])
+
+/** What the manifest says that the files do not: counts, and the list of verbatim works. */
+function manifestCountProblems(manifest: Record<string, unknown>, recordDir: string, files: string[], sealedDir?: string): string[] {
+  const { counts, works } = countRecordFacts(files, (rel) => fs.readFileSync(path.join(recordDir, rel), 'utf8'))
+  const said = (manifest.counts && typeof manifest.counts === 'object' ? manifest.counts : {}) as Record<string, unknown>
+  const problems: string[] = []
+  for (const [key, held] of Object.entries(counts)) {
+    if (said[key] === undefined) {
+      if (!LATER_COUNTS.has(key)) problems.push(`${key} is missing`)
+    } else if (said[key] !== held) {
+      problems.push(`${key} says ${String(said[key])}, the files hold ${held}`)
+    }
+  }
+  // Sealed people are kept in a folder outside the record, so they are checked only when it is given.
+  // One more there than the manifest says is a person sealed since the last commit; one fewer is a loss.
+  if (typeof said.sealed_people !== 'number') problems.push('sealed_people is missing')
+  else if (sealedDir && countSealedPeople(recordDir, sealedDir) < said.sealed_people) {
+    problems.push(`sealed_people says ${said.sealed_people}, the sealed folder holds ${countSealedPeople(recordDir, sealedDir)}`)
+  }
+  const listed = Array.isArray(manifest.works) ? manifest.works.map((w) => String((w as { file?: unknown })?.file)) : []
+  if (listed.sort().join('\n') !== works.map((w) => w.file).join('\n')) {
+    problems.push(`works lists ${listed.length} verbatim files, the record holds ${works.length}`)
+  }
+  return problems
+}
+
+// ── Fail-Closed Verifier (`verifySpiritRecord`) ─────────────────────────────────────────
 
 function collectSecretStrings(value: unknown, key = '', acc: string[] = []): string[] {
   if (typeof value === 'string') {
@@ -630,6 +664,21 @@ export function verifySpiritRecord(opts: {
       .map((f) => `unlisted: ${f}`),
   ]
   add('hashes', hashProblems.length === 0, hashProblems.length ? hashProblems.join('; ') : `${Object.keys(listed).length} files verified`)
+
+  // Counts: every number in the manifest follows from the files (portable-memory/0.1 has counts of its own)
+  if (fmt === SPIRIT_RECORD_FORMAT) {
+    let countProblems: string[]
+    try {
+      countProblems = manifestCountProblems(manifest, recordDir, Object.keys(onDisk), opts.sealedDir)
+    } catch (err) {
+      countProblems = [`cannot count this record: ${err instanceof Error ? err.message : String(err)}`]
+    }
+    add(
+      'counts',
+      countProblems.length === 0,
+      countProblems.length ? `${countProblems.join('; ')} (npm run seal writes them again)` : 'counts match the files'
+    )
+  }
 
   // 3. Public fail-closed anchor (`self/page.md`)
   if (fmt === SPIRIT_RECORD_FORMAT) {

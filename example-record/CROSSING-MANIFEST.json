@@ -3,6 +3,6 @@
   "agent": "clara-voss",
   "synthetic": true,
   "git_head": null,
-  "note": "Synthetic demo archive bundled inside sol27-starter; run `npm run scaffold` to create a standalone plain-Git archive with real 40-character commit pins.",
+  "note": "Synthetic demo archive bundled inside sol27-starter; run `npm run birth` to make a separate one with real 40-character commit pins.",
   "crossed_at": "2026-11-18"
 }

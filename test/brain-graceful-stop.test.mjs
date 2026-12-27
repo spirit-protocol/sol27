@@ -7,7 +7,6 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import {
   COMMIT_DRAIN_FLOOR_MS,
   createBrainServer,
@@ -18,6 +17,7 @@ import { SHELTERED_ALLOWED_EXACT } from '../runtime/src/kernel/gestation.ts'
 import { enqueueGitOp, gitCommitRecordAsync, gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+import { born } from './helpers/being.mjs'
 
 // No test in this file may reach a real model provider.
 stayOffline()
@@ -39,19 +39,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 /** Birth a sheltered being (a git repository) in its own temp parent directory. */
 function birthTempBeing(t, id) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-graceful-stop-'))
-  const recordDir = path.join(out, `${id}-record`)
+  const recordDir = path.join(out, id, 'record')
   t.after(() => {
     closeSharedDb(recordDir)
     fs.rmSync(out, { recursive: true, force: true })
   })
-  const birth = birthBeing({
-    agentId: id,
-    displayName: `Test Being ${id}`,
-    outDir: out,
-    coCreatorName: 'Test Steward',
-    coCreatorConsent: '2026-12-11: Consenting to a stop-handling test being.',
-  })
-  assert.equal(birth.ok, true)
+  born(out, id, `Test Being ${id}`)
   assert.ok(fs.existsSync(path.join(recordDir, '.git')), 'test record must be a git repository')
   return { out, recordDir }
 }

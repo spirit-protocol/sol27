@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { birthBeing } from '../runtime/scripts/birth-being.ts'
 import { runWorkCli } from '../runtime/scripts/work.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
@@ -25,6 +24,7 @@ import {
 import { isExcludedWork } from '../tools/record/privacy-fence.mjs'
 import { loadGitAgentRecord } from '../tools/record/universal-compiler.mjs'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
+import { born } from './helpers/being.mjs'
 
 // No test in this file may reach a real model provider.
 stayOffline()
@@ -41,32 +41,19 @@ const checkSummary = (r) => r.checks.map((c) => `${c.name}:${c.ok}`)
 
 function setup(t, id, practiceExtra = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-ratify-'))
-  const res = birthBeing({
-    agentId: id,
-    displayName: 'Ratification Test Being',
-    outDir: out,
-    coCreatorName: 'Jordan Rivera',
-    coCreatorConsent: '2026-12-19: Consenting to a work ratification test being.',
-    collaborators: [{ id: 'jordan', displayName: 'Jordan Rivera', role: 'steward' }],
-  })
-  assert.equal(res.ok, true)
-  const recordDir = path.join(out, `${id}-record`)
-  const sealedDir = path.join(out, `${id}-sealed`)
-  const keysDir = path.join(out, `${id}-keys`)
+  const { recordDir, sealedDir, keysDir } = born(out, id, 'Ratification Test Being')
   t.after(async () => {
     await workReadersIdle()
     await drainGitQueues(recordDir)
     closeSharedDb(recordDir)
     fs.rmSync(out, { recursive: true, force: true })
   })
-  // make_work in the studio, plus any ratification policy; resealed and committed as setup.
+  // Any ratification policy, resealed and committed as setup.
   const practicePath = path.join(recordDir, 'practice.json')
   const practice = { ...JSON.parse(fs.readFileSync(practicePath, 'utf8')), ...practiceExtra }
-  practice.capabilities.push('make_work')
-  practice.roomCapabilities.studio.push('make_work')
   fs.writeFileSync(practicePath, `${JSON.stringify(practice, null, 2)}\n`, 'utf8')
   buildRecordManifest({ recordDir, sealedDir })
-  git(recordDir, ['commit', '--quiet', '-m', 'test setup: enable make_work', '--', 'practice.json', 'MANIFEST.json'])
+  git(recordDir, ['commit', '--quiet', '-m', 'test setup', '--', 'practice.json', 'MANIFEST.json'])
   const baseline = verifySpiritRecord({ recordDir, sealedDir, keysDir })
   assert.equal(baseline.ok, true, JSON.stringify(baseline.checks))
   return { recordDir, sealedDir, keysDir, baseline }

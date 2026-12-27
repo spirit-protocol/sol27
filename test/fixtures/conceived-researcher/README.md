@@ -2,9 +2,8 @@
 
 Contract sample for `test/birth-contract.test.mjs`.
 
-This directory is a verbatim snapshot of a record conceived by the sibling kernel's
-`scripts/conceive-being.ts` (re-snapshotted from kernel branch `feat/birth-universal` after PR 3/4/6
-on 2026-12-11): a synthetic, non-artist being, "Kestrel Acoustic Lab (Sim)"
+This directory is a verbatim snapshot of a record made by an earlier birth command (2026-12-11), kept so
+that records of that age go on being accepted: a synthetic, non-artist being, "Kestrel Acoustic Lab (Sim)"
 (`agentId: sim-field-acoustics`), an urban-acoustics field researcher in sheltered gestation
 (`publicDoorsEnabled: false`, `lifecycle.stage: "gestation"`).
 

@@ -2,11 +2,11 @@
  * Cohort Batch Spawner & Manifest Validator (`runtime/src/kernel/cohort.ts`).
  *
  * Spawns N isolated sovereign sibling records in a single controlled batch from a
- * `sol27.cohort/v1` manifest while keeping single-being `conceiveBeing()` slow-birth
- * defaults untouched:
+ * `sol27.cohort/v1` manifest. Breeding is off: no command calls `breedCohort`, and a real birth
+ * (`birth.ts`) is always one at a time.
  *   - Validates manifest shape, unique kebab-case agentIds, and zero secret patterns.
- *   - Conceives each sibling into `<out>/<id>-record`, `<out>/<id>-sealed`, `<out>/<id>-keys`
- *     using `conceiveBeing(..., { gestationCheckDirs: [] })`.
+ *   - Writes each sibling's record into `<out>/<id>-record` with the one birth writer
+ *     (`writeNewbornRecord`), beside empty `<out>/<id>-sealed` and `<out>/<id>-keys`.
  *   - Writes schema-valid `commerce/offers.json` (`sol27.commerce-offers/v1`), empty
  *     `commerce/episodes.jsonl`, and `commerce/cohort-member.json` (keeping `agent.json`
  *     100% compliant with `schemas/agent.schema.json`).
@@ -21,9 +21,9 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { writeNewbornRecord } from './birth.ts'
 import { RESERVED_PROTO_IDS } from './protocol.ts'
 import { buildRecordManifest, verifySpiritRecord, type VerifySpiritRecordResult } from './spirit-record.ts'
-import { conceiveBeing, type ConceiveBeingResult } from '../../scripts/conceive-being.ts'
 
 export const COHORT_SCHEMA_VERSION = 'sol27.cohort/v1' as const
 export const COHORT_STATE_SCHEMA_VERSION = 'sol27.cohort-state/v1' as const
@@ -162,7 +162,6 @@ export interface BreedCohortSiblingResult {
   sealedDir: string
   keysDir: string
   opsDir: string
-  conception: ConceiveBeingResult
   verify: VerifySpiritRecordResult
   strictValidated: boolean
 }
@@ -476,44 +475,23 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
       createdPaths.push(recordDir, sealedDir, keysDir, opsDir)
       fs.mkdirSync(opsDir, { recursive: true })
 
-      // Staged batch conception: conceive inside an isolated per-sibling staging folder so
-      // single-being `conceiveBeing()` (MAX_CONCURRENT_GESTATION = 1) stays completely untouched,
-      // then atomically move into `<outDir>/<id>-record` so Nursery `--records-dir` sees a flat layout.
-      const stageDir = path.join(outDir, `.stage-${sibling.agentId}`)
-      const stagedRecordDir = path.join(stageDir, `${sibling.agentId}-record`)
-      const stagedSealedDir = path.join(stageDir, `${sibling.agentId}-sealed`)
-      const stagedKeysDir = path.join(stageDir, `${sibling.agentId}-keys`)
-      fs.mkdirSync(stageDir, { recursive: true })
-      createdPaths.push(stageDir)
-
-      const conception = conceiveBeing({
-        agentId: sibling.agentId,
-        displayName: sibling.displayName,
-        recordDir: stagedRecordDir,
-        sealedDir: stagedSealedDir,
-        keysDir: stagedKeysDir,
-        coCreatorConsent: {
-          date: manifest.consent.date,
-          statement: manifest.consent.statement,
-          by: manifest.consent.coCreatorName ?? manifest.consent.stewardName,
+      const { date, statement, coCreatorName, stewardName } = manifest.consent
+      const coCreator = coCreatorName ?? stewardName
+      writeNewbornRecord(
+        recordDir,
+        {
+          id: sibling.agentId,
+          name: sibling.displayName,
+          practice: sibling.practiceSummary,
+          consent: { date, statement, by: coCreator },
+          people: [{ id: 'steward', displayName: stewardName, role: 'steward' }],
+          roleLabel: sibling.roleLabel,
+          category: sibling.category ?? 'neutral',
+          date: manifest.createdAt,
         },
-        coCreatorName: manifest.consent.coCreatorName ?? manifest.consent.stewardName,
-        stewardName: manifest.consent.stewardName,
-        practiceSummary: sibling.practiceSummary,
-        roleLabel: sibling.roleLabel,
-        category: sibling.category ?? 'neutral',
-        conceivedDate: manifest.createdAt,
-        gestationCheckDirs: [],
-        noGit,
-      })
-
-      fs.renameSync(stagedRecordDir, recordDir)
-      fs.renameSync(stagedSealedDir, sealedDir)
-      fs.renameSync(stagedKeysDir, keysDir)
-      fs.rmSync(stageDir, { recursive: true, force: true })
-      conception.recordDir = recordDir
-      conception.sealedDir = sealedDir
-      conception.keysDir = keysDir
+        { git: !noGit }
+      )
+      for (const dir of [sealedDir, keysDir]) fs.mkdirSync(dir, { mode: 0o700 })
 
       // Write commerce/offers.json, commerce/cohort-member.json, and gitignored runtime commerce paths
       const commerceDir = path.join(recordDir, 'commerce')
@@ -621,8 +599,7 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
       fs.writeFileSync(agentPath, JSON.stringify(agentJson, null, 2) + '\n', 'utf8')
 
       // Reseal MANIFEST.json and commit inside sibling's git repo
-      const manifestObj = buildRecordManifest({ recordDir, sealedDir })
-      fs.writeFileSync(path.join(recordDir, 'MANIFEST.json'), JSON.stringify(manifestObj, null, 2) + '\n', 'utf8')
+      buildRecordManifest({ recordDir, sealedDir })
 
       if (!noGit) {
         gitCommitRecordFiles(
@@ -653,7 +630,6 @@ export function breedCohort(opts: BreedCohortOptions): BreedCohortResult {
         sealedDir,
         keysDir,
         opsDir,
-        conception,
         verify,
         strictValidated,
       })
