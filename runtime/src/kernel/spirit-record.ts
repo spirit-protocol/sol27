@@ -795,13 +795,13 @@ export function verifySpiritRecord(opts: {
     try {
       spineRows = readJsonlStrict<Record<string, unknown>>(registerPath)
     } catch (err) {
-      spineParseProblems.push(err instanceof Error ? err.message : String(err))
+      spineParseProblems.push(`${path.relative(recordDir, registerPath)}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
   add(
     'spine-present',
     spineParseProblems.length === 0 && spineRows.length > 0,
-    spineRows.length > 0 ? `${spineRows.length} spine/ruling entries` : spineParseProblems.join('; ') || 'empty spine'
+    spineParseProblems.join('; ') || (spineRows.length > 0 ? `${spineRows.length} spine/ruling entries` : 'empty spine')
   )
 
   // 7. Supersede-never-delete across rulings AND claims
@@ -889,15 +889,17 @@ export function verifySpiritRecord(opts: {
     if (r.corrects) correctedIds.add(String(r.corrects))
     if (r.supersedes && r.reason) correctedIds.add(String(r.supersedes))
   }
-  const uncorrectedRetired = spineRows
-    .filter((r) => r.status === 'retired' && !correctedIds.has(String(r.id ?? r.ref ?? '')))
-    .map((r) => String(r.id ?? r.ref ?? ''))
+  const retiredProblems = [
+    ...spineParseProblems,
+    ...spineRows
+      .map((r) => ({ id: String(r.id ?? r.ref ?? ''), status: r.status }))
+      .filter((r) => r.status === 'retired' && !correctedIds.has(r.id))
+      .map((r) => `${r.id} is retired with no correction`),
+  ]
   add(
     'retired-with-correction',
-    spineParseProblems.length === 0 && uncorrectedRetired.length === 0,
-    uncorrectedRetired.length
-      ? uncorrectedRetired.map((id) => `${id} is retired with no correction`).join('; ')
-      : 'every retired line has a correction'
+    retiredProblems.length === 0,
+    retiredProblems.join('; ') || 'every retired line has a correction'
   )
 
   // 9. Provenance (`written_by` + `ratified`) on works & spine

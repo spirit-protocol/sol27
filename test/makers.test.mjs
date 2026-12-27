@@ -232,6 +232,15 @@ test('spares are taken in the agent\'s own order; "maker-down" only when that ma
   // A missing key is not the maker being down either.
   delete process.env.ANTHROPIC_API_KEY
   assert.deepEqual(await ask({}), ['ANTHROPIC_API_KEY is not set.', []])
+  // Nor is a key it does not know: each maker's own way of saying so becomes one plain sentence, and nothing of its answer is passed on.
+  process.env.ANTHROPIC_API_KEY = 'made-up'
+  const knows = [[CLAUDE, 'Anthropic', 401], [GPT, 'OpenAI', 401], [GEMINI, 'Google', 400]]
+  for (const [id, name, status] of knows) {
+    const { maker, model } = findModel(id)
+    const fetchImpl = async () => new Response('{"error":{"message":"made-up is wrong","details":[{"reason": "API_KEY_INVALID"}]}}', { status })
+    await assert.rejects(maker.ask({ model, system: 's', messages: [{ role: 'person', text: 'Hello' }], tools: [], mayCall: false, maxTokens: 1000, fetchImpl }),
+      { message: `${name} does not accept the key it was given (${status}).`, reason: 'not_configured' })
+  }
   // Nobody named: nobody takes over.
   process.env.ANTHROPIC_API_KEY = 'made-up'
   setTable(recordDir, { default: CLAUDE })

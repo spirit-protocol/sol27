@@ -121,6 +121,7 @@ test('one command moves it in: it knows what it knew, and each room is told what
   assert.deepEqual([hashRecordFiles(record), git('rev-parse', 'HEAD'), git('status', '--porcelain')], before, 'the old home is only read')
   assert.match(said, /reed\.mailbox/, 'it says what was left')
   assert.match(said, /drive_a_boat/)
+  assert.match(said, /cannot file a work/, 'only somebody who has no say here could')
 
   const { recordDir, sealedDir, keysDir } = homeDirs(home)
   const everywhere = ['both', 'facts', 'letter', 'sheet', 'work-all']
@@ -142,6 +143,54 @@ test('one command moves it in: it knows what it knew, and each room is told what
   assert.ok(fs.existsSync(path.join(sealedDir, 'visitors', `${VISITOR}.enc`)) && fs.existsSync(path.join(keysDir, 'visitors', `${VISITOR}.key`)))
   assert.ok(fs.existsSync(path.join(recordDir, '.cache/media/sha256/aa/picture.png')))
   assert.equal(fs.statSync(path.join(home, 'secrets.env')).mode & 0o777, 0o600)
+})
+
+test('the smallest folder of the guide moves in and verifies; it is told how the agent comes to file a work, and that works', async (t) => {
+  const { top, home } = oldHome(t)
+  const from = path.join(top, 'small')
+  const guide = fs.readFileSync(new URL('../runtime/README.md', import.meta.url), 'utf8')
+  const files = guide.split('**The smallest folder that can move in**')[1].split('```')[1].split('\n').slice(1, -1).map((l) => /^(\S+) +(.+)$/.exec(l).slice(1))
+  assert.equal(files.length, 4)
+  const long = `Tides. ${'Ebb and flood, ebb and flood. '.repeat(60)}The number was forty-one.`
+  for (const [rel, text] of [...files, ['memory/gauge.md', `---\ntelling: mine_to_tell\n---\n${long}`], ['memory/shut.md', long]]) {
+    fs.mkdirSync(path.dirname(path.join(from, rel)), { recursive: true })
+    fs.writeFileSync(path.join(from, rel), `${text}\n`)
+  }
+  const { code, said } = await moveIn(`--from=${from}`, '--by=Clara Voss', `--house=${home}`)
+  assert.equal(code, 0, said)
+  assert.doesNotMatch(said, /does not verify/)
+  const { recordDir } = homeDirs(home)
+
+  // A page too long for a search to show is marked so, and its id brings all of it, to the rooms that may read it.
+  const find = (room, asked) => scopedRecall(scopeForAgentRoom(room, loadAgentManifest(recordDir)), asked, recordDir).hits
+  const [hit, ...more] = find('clara', { query: 'tides', shelves: ['memory'] })
+  assert.deepEqual([more.length, hit.clipped, hit.snippet.includes('forty-one')], [0, true, false])
+  const [whole] = find('clara', { ids: [hit.id] })
+  assert.deepEqual([whole.clipped, whole.snippet.includes('forty-one')], [undefined, true])
+  const shut = find('studio', { query: 'tides', shelves: ['memory'] }).find((h) => h.source === 'memory/shut.md')
+  assert.deepEqual([find('clara', { ids: [shut.id] }), find('stranger', { ids: [hit.id, shut.id] })], [[], []])
+
+  const may = () => roomHasCapability('studio', 'make_work', { recordDir })
+  assert.equal(may(), false)
+  const typed = [...said.matchAll(/npm run rhythm -- (.+?--house=\S+?)(?=\. |$)/gm)].map((m) => `node runtime/scripts/practice-rhythm.ts ${m[1]}`)
+  assert.equal(typed.length, 2)
+  execFileSync('sh', ['-c', typed[0]], { stdio: 'pipe' })
+  assert.equal(may(), true)
+  execFileSync('sh', ['-c', typed[1]], { stdio: 'pipe' })
+  assert.equal(may(), true, 'the days end, the tool stays')
+})
+
+test('a check that fails says what is wrong, not what a passed one says', async (t) => {
+  const { record } = oldHome(t)
+  const register = path.join(record, 'rulings/register.jsonl')
+  const told = () => Object.fromEntries(verifySpiritRecord({ recordDir: record }).checks.map((c) => [c.name, c]))
+  fs.appendFileSync(register, 'not a row\n')
+  for (const name of ['spine-present', 'retired-with-correction']) {
+    assert.equal(told()[name].ok, false)
+    assert.match(told()[name].detail, /register\.jsonl.*not a row/, name)
+  }
+  fs.rmSync(register)
+  assert.match(told()['retired-with-correction'].detail, /no rulings\/register\.jsonl/)
 })
 
 test('a move that cannot be whole leaves nothing, and says why', async (t) => {

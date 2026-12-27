@@ -9,10 +9,10 @@ import path from 'node:path'
 import { typedPath } from '../../../record/typed-path.mjs'
 import { frontOf, heardInRoom, idOf, keptFor, keptForInRoom, NOBODY } from '../../../record/telling.mjs'
 import { layOutHome, RECORD_IGNORES, refuseUnlessEmpty } from './birth.ts'
-import { appendHouseLog, HOUSE_FILE, isInside, realThroughAncestors, recordProblem, UNFINISHED_MOVE, unfinishedMove } from './house.ts'
+import { appendHouseLog, HOUSE_FILE, isInside, realThroughAncestors, recordProblem, shellWord, UNFINISHED_MOVE, unfinishedMove } from './house.ts'
 import { closeSharedDb, readJsonl, reindex } from './index.ts'
 import { oneLine } from './material.ts'
-import { loadAgentManifest, ORIGIN_LETTER, scopeForAgentRoom, waitsForItsWriters, type AgentManifest } from './protocol.ts'
+import { getStudioRoomIds, loadAgentManifest, ORIGIN_LETTER, roomHasCapability, scopeForAgentRoom, waitsForItsWriters, type AgentManifest } from './protocol.ts'
 import { gitCommitRecord } from './record-io.ts'
 import { runRestoreDrill } from './restore-drill.ts'
 import { folder, openShown, pictureFile } from './shown.ts'
@@ -432,6 +432,10 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
     if (!raw.wakesWith && wakesWith.length > 0) {
       raw.wakesWith = wakesWith
       changed.push(`In its private rooms it wakes with ${wakesWith.join(', ')} too ("wakesWith" in agent.json). A part under a heading (#) with one person's name in it is not told in another's room; a name in the text itself closes nothing.`)
+    }
+    const rooms = getStudioRoomIds(agent)
+    if (!rooms.some((room) => roomHasCapability(room, 'make_work', { recordDir: source }))) {
+      changed.push(`It cannot file a work of its own yet: nothing in its practice.json gives it "make_work". This one command does, in its studio, and gives it a turn of its own each day: npm run rhythm -- on --at=09:00 --timezone=${Intl.DateTimeFormat().resolvedOptions().timeZone} --by=${shellWord(by)} --allow-make-work --house=${shellWord(house)}. To end the days and leave it the tool: npm run rhythm -- off --by=${shellWord(by)} --house=${shellWord(house)}`)
     }
     for (const p of (raw.personRooms ?? []) as Array<Row>) {
       if (typeof p.whereSheIs !== 'string' || p.where) continue

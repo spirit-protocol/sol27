@@ -13,7 +13,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'recall',
     description:
-      'Search what you may see from this room: works, texts, rulings, claims, memory, journal, and this room’s own history. Pass ruling_ref to fetch a ruling whole, or work_ids to load works and drafts in full, with their pictures if you may see any.',
+      'Search what you may see from this room: works, texts, rulings, claims, memory, journal, and this room’s own history. Pass ruling_ref to fetch a ruling whole, or ids to read what you found whole, works with their pictures if you may see any. A hit with "clipped" is only the part where your words were found.',
     input_schema: {
       type: 'object',
       properties: {
@@ -24,7 +24,7 @@ export const TOOL_DEFINITIONS = [
           description: 'Search only these shelves. Leave it out for all of them; give it without a query for the newest on them.',
         },
         ruling_ref: { type: 'string', description: 'The ref of one ruling to fetch whole.' },
-        work_ids: { type: 'array', items: { type: 'string' }, description: 'The ids of works or drafts to load in full.' },
+        ids: { type: 'array', items: { type: 'string' }, description: 'The ids of works, drafts, pages, notes or anything else recall found, to read whole.' },
         limit: { type: 'number', description: 'How many to return (8 when left out, 20 at most).' },
       },
     },

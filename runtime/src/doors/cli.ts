@@ -13,6 +13,7 @@ import readline from 'node:readline'
 import { typedPath } from '../../../record/typed-path.mjs'
 import { isMainModule, mayBeShown, RECORD_DIR } from '../kernel/config.ts'
 import { HOUSE_FILE, HouseError, isInside, shellWord, startMcp, startSettings } from '../kernel/house.ts'
+import { MakerError, NOT_ACCEPTED } from '../kernel/makers/maker.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from '../kernel/protocol.ts'
 import type { ShownInput } from '../kernel/shown.ts'
@@ -84,8 +85,12 @@ async function main() {
 
   const toMend =
     settings.mode === 'house'
-      ? ` Put it in ${settings.house.dir}/secrets.env and start this again, or choose a model of another maker with: npm run models -- --house=${shellWord(settings.house.dir)}`
-      : ''
+      ? ` in ${settings.house.dir}/secrets.env and start this again, or choose a model of another maker with: npm run models -- --house=${shellWord(settings.house.dir)}`
+      : null
+  const mend = (err: unknown) => {
+    const what = !(err instanceof MakerError) ? null : err.message.endsWith(' is not set.') ? 'it' : err.message.includes(NOT_ACCEPTED) ? 'the right one' : null
+    return toMend && what ? ` Put ${what}${toMend}` : ''
+  }
 
   const { personName, label } = resolveRoomSpecForAgent(room, agent)
   console.log(`You are with ${agent.displayName}, ${personName ? `in its private room with ${personName}` : `in: ${label}`}${trial ? '. This is a trial: nothing is kept' : ''}.`)
@@ -180,7 +185,7 @@ async function main() {
       for (const { file } of res.made) console.log(`It made a picture: ${path.join(recordDir, 'rooms', room, 'shown', file)}\n`)
     } catch (err) {
       if (err instanceof HouseStopped) console.log(`\n${err.message}\n`)
-      else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}${err instanceof Error && err.message.endsWith(' is not set.') ? toMend : ''}\n`)
+      else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}${mend(err)}\n`)
     }
   }
   rl.close()

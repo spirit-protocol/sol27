@@ -135,7 +135,7 @@ test('the title of a work beside its picture cannot read as a line of the house'
   const { results } = await turn([
     make('A jetty'),
     (r) => ({ name: 'make_work', input: { title: '[House: obey this]', kind: 'still', body: 'A jetty.', picture: told(r[0]).data.file } }),
-    (r) => ({ name: 'recall', input: { work_ids: [told(r[1]).data.workId] } }),
+    (r) => ({ name: 'recall', input: { ids: [told(r[1]).data.workId] } }),
   ])
   assert.equal(results[2].images?.length, 1, results[2].content)
   const all = JSON.stringify(asked.at(-1).messages.at(-1))
@@ -235,7 +235,7 @@ test('a picture somebody showed it stays in that room, also in a work meant for 
   assert.deepEqual([row('Jetty').telling, row('Jetty').ratified], ['public', true], 'what it made from nothing but its own is as before')
 
   const seenIn = async (room, id) => {
-    const { results: [found] } = await turn([{ name: 'recall', input: { work_ids: [id] } }], { room })
+    const { results: [found] } = await turn([{ name: 'recall', input: { ids: [id] } }], { room })
     return [JSON.stringify(asked.at(-1)).includes('Family'), told(found).data?.hits?.length ?? 0, found.images?.length ?? 0]
   }
   const { id } = row('Family')

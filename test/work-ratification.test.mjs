@@ -428,12 +428,12 @@ test('public recall never rests on the index alone: an index without the ratifie
     assert.equal(JSON.parse(stripped.meta_json).ratified, undefined)
     db.close()
     assert.deepEqual(publicWorkHits({ query: 'cormorants breakwater' }), [], `full-text recall, index version ${version}`)
-    assert.deepEqual(publicWorkHits({ workIds: [workId] }), [], `lookup by id, index version ${version}`)
-    assert.deepEqual(publicWorkHits({ sourceId: `work:${workId}` }), [], `lookup by source id, index version ${version}`)
+    assert.deepEqual(publicWorkHits({ ids: [workId] }), [], `lookup by id, index version ${version}`)
+    assert.deepEqual(publicWorkHits({ ids: [`work:${workId}`] }), [], `lookup by source id, index version ${version}`)
     assert.deepEqual(publicWorkHits({ shelves: ['works'] }), [], `browse, index version ${version}`)
   }
   // A private room still finds it.
-  const priv = scopedRecall(scopeForAgentRoom('studio', loadAgentManifest(recordDir)), { workIds: [workId] }, recordDir).hits
+  const priv = scopedRecall(scopeForAgentRoom('studio', loadAgentManifest(recordDir)), { ids: [workId] }, recordDir).hits
   assert.equal(priv.length, 1)
 })
 

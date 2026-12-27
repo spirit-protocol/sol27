@@ -50,7 +50,7 @@ test('a draft is taken up again whole, in its room and nowhere else, until it is
   assert.equal((await use('clara', 'keep_draft', { title: 'Slack Water', body: long })).data.id, id, 'the same title is the same draft')
   assert.match(prompt('clara'), new RegExp(`## YOUR DRAFTS IN THIS ROOM\\n\\n- Slack Water \\(\\d{4}-\\d\\d-\\d\\d · ${id}\\)`))
 
-  const whole = async (room) => (await use(room, 'recall', { work_ids: [id] })).data.hits.filter((h) => h.id === `work:${id}`).map((h) => h.snippet)
+  const whole = async (room) => (await use(room, 'recall', { ids: [id] })).data.hits.filter((h) => h.id === `work:${id}`).map((h) => h.snippet)
   for (const again of [false, true]) {
     if (again) reindex(recordDir)
     const [text, ...more] = await whole('clara')
@@ -90,7 +90,7 @@ test('a work opened by its id comes with its pictures, once its keeper lets it s
   fs.writeFileSync(path.join(recordDir, 'cas/sha256', sha256.slice(0, 2), `${sha256}.png`), PIXEL)
   const file = path.join(recordDir, 'works/works.jsonl')
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((w) => `${JSON.stringify(w.id === workId ? { ...w, assets: [{ sha256, role: 'primary' }, { sha256: '../../agent' }, { sha256: 'a'.repeat(64) }] } : w)}\n`).join(''))
-  const open = (room) => use(room, 'recall', { work_ids: [workId] })
+  const open = (room) => use(room, 'recall', { ids: [workId] })
   assert.equal((await open('clara')).images, undefined)
   process.env.SOL27_PICTURES = '1'
   assert.deepEqual((await open('clara')).images, [{ label: '"The jetty":', mediaType: 'image/png', data: PIXEL.toString('base64') }])

@@ -134,7 +134,7 @@ test('a public turn opens only the public files, and no private line reaches the
   const requests = []
   const asks = [
     { query: 'harbour keeper number' }, {}, { ruling_ref: 'R-901' },
-    { work_ids: ['w-shut', 'w-untold', 'w-unratified', 'w-open'] },
+    { ids: ['w-shut', 'w-untold', 'w-unratified', 'w-open'] },
     { source_id: 'room:studio:turn:t-studio' }, { source_id: 'mem:self-memory' }, { shelves: ['rooms', 'journal'] },
   ]
   const fetchImpl = async (_url, init) => {

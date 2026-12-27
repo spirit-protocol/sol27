@@ -12,8 +12,8 @@ const gpt = { maxOutput: 128_000, seesImages: true, takesTools: true }
 
 export const MODELS: Record<'anthropic' | 'google' | 'openai', Model[]> = {
   anthropic: [
-    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', ...claude, price: { in: 4, out: 20 }, effort: 'medium', notes: 'Long work and close conversation' },
-    { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', ...claude, price: { in: 4, out: 20 }, effort: 'medium', notes: 'The newer Opus' },
+    { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', ...claude, price: { in: 4, out: 20 }, effort: 'medium', notes: 'Long work and close conversation' },
+    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', ...claude, price: { in: 4, out: 20 }, effort: 'medium', notes: 'The Opus before it' },
     { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', ...claude, price: { in: 8, out: 40 }, effort: 'high', notes: 'The hardest reasoning; slower' },
     { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', ...claude, price: { in: 2, out: 10 }, effort: 'medium', notes: 'Fast; good at a public door' },
     { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', ...claude, price: { in: 0.1, out: 0.5, long: { over: 100_000, in: 0.5, out: 2.5 } }, effort: 'medium', notes: 'Fastest and cheapest' },
