@@ -817,7 +817,9 @@ test('in a house, nothing starts unless the record is there with a readable agen
     cwd: home,
   })
   assert.equal(ok.status, 0, ok.stderr)
-  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present/)
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present[^]*public door: open/)
+  fs.writeFileSync(path.join(recordDir, 'agent.json'), JSON.stringify({ agentId: 'reed', publicDoorsEnabled: false }))
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /public door: closed/)
 })
 
 // ── H7 ──
