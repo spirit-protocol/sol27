@@ -9,7 +9,8 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { DOOR_RULING_SCOPE, ORIGIN_LETTER } from './birth.ts'
+import { DOOR_RULING_SCOPE } from './birth.ts'
+import { ORIGIN_LETTER, waitsForItsWriters } from './protocol.ts'
 import { isShelteredGestation, type GestationSignals } from './gestation.ts'
 import { writeFileAtomic } from './house.ts'
 import { buildRecordManifest, readJsonlStrict, tripsParaphraseCheck, verifySpiritRecord } from './spirit-record.ts'
@@ -46,7 +47,7 @@ export function doorStatus(recordDir: string): DoorStatus {
     open: !isShelteredGestation(agent),
     retired: agent.operatingState === 'archived' || agent.lifecycle?.stage === 'retired',
     ruling: ruling ? String(ruling.fact ?? ruling.text ?? '') : null,
-    letterWritten: !fs.existsSync(letter) || !fs.readFileSync(letter, 'utf8').includes('status: awaiting_human_hands'),
+    letterWritten: !fs.existsSync(letter) || !waitsForItsWriters(fs.readFileSync(letter, 'utf8')),
   }
 }
 

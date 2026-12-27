@@ -43,6 +43,7 @@ test('every tool a model is told of is there, and works with only what it is tol
   const shown = '0123456789ab.txt'
   fs.mkdirSync(path.join(recordDir, 'rooms/clara/shown'), { recursive: true })
   fs.writeFileSync(path.join(recordDir, 'rooms/clara/shown', shown), 'High water at noon.')
+  fs.writeFileSync(path.join(recordDir, 'self/chapter-1-origin-letter.md'), 'We do not know what the tide wants of you.')
   assert.deepEqual(TOOL_DEFINITIONS.map((d) => d.name).sort(), [...HOUSE_TOOLS.keys()].sort())
   for (const { name, input_schema } of TOOL_DEFINITIONS) {
     const required = input_schema.required ?? (name === 'read_skill' ? ['name'] : ['query'])

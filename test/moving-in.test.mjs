@@ -44,7 +44,9 @@ function oldHome(t, more = {}) {
       { id: 'ivo', displayName: 'Ivo', role: 'founder of the tide society', standing: 'correspondent', whereSheIs: 'You are writing with Ivo. mark-where' },
     ],
   })
+  delete agent.wakesWith // an older program has no such word
   put('agent.json', agent)
+  put('self/chapter-1-origin-letter.md', '---\nstatus: written\n---\n# Origin letter\n\nmark-letter')
   put('practice.json', { protocolVersion: '1', capabilities: ['recall', 'remember', 'make_work', 'drive_a_boat'], roomCapabilities: { ivo: ['recall', 'remember', 'make_work'] }, stillEngines: [], videoEngines: [], tasteDigestLabel: '', mcpServers: [] })
   put('.gitignore', '.cache/\nrooms/*/transcripts/\nmine.txt\n')
   put('self/critical-facts.md', '## FACTS\n\nmark-facts')
@@ -117,13 +119,13 @@ test('one command moves it in: it knows what it knew, and each room is told what
   assert.match(said, /drive_a_boat/)
 
   const { recordDir, sealedDir, keysDir } = homeDirs(home)
-  const everywhere = ['both', 'facts', 'sheet', 'work-all']
+  const everywhere = ['both', 'facts', 'letter', 'sheet', 'work-all']
   assert.deepEqual(met(recordDir, 'clara').all, [...everywhere, 'dissent', 'key', 'law-clara', 'note', 'of-clara', 'said', 'work-clara'].sort())
   assert.deepEqual(met(recordDir, 'bram').all, [...everywhere, 'dissent', 'key', 'law-bram', 'of-bram', 'work-bram'].sort())
   assert.deepEqual(met(recordDir, 'ivo').all, [...everywhere, 'where'].sort(), 'a role that sounds like an owner\'s opens nothing')
   assert.deepEqual(met(recordDir, 'studio').all, [...everywhere, 'dissent', 'key', 'of-bram', 'of-clara', 'studio'].sort())
   assert.deepEqual(met(recordDir, 'stranger').all, [])
-  assert.ok(['facts', 'law-clara', 'said'].every((m) => met(recordDir, 'clara').woken.includes(m)))
+  assert.ok(['facts', 'law-clara', 'letter', 'said'].every((m) => met(recordDir, 'clara').woken.includes(m)))
   assert.ok(roomHasCapability('ivo', 'remember', { recordDir }) && !roomHasCapability('ivo', 'make_work', { recordDir }))
   assert.equal(loadAgentManifest(recordDir).publicDoorsEnabled, false)
 

@@ -10,7 +10,7 @@ import { frontOf, idOf, keptFor, NOBODY } from '../../../record/telling.mjs'
 import { layOutHome, RECORD_IGNORES, refuseUnlessEmpty } from './birth.ts'
 import { appendHouseLog, HOUSE_FILE, isInside, realThroughAncestors, recordProblem, UNFINISHED_MOVE, unfinishedMove } from './house.ts'
 import { closeSharedDb, reindex } from './index.ts'
-import { loadAgentManifest, scopeForAgentRoom, type AgentManifest } from './protocol.ts'
+import { loadAgentManifest, ORIGIN_LETTER, scopeForAgentRoom, waitsForItsWriters, type AgentManifest } from './protocol.ts'
 import { gitCommitRecord } from './record-io.ts'
 import { runRestoreDrill } from './restore-drill.ts'
 import { buildRecordManifest, countSealedPeople, hashRecordFiles } from './spirit-record.ts'
@@ -18,7 +18,7 @@ import { buildRecordManifest, countSealedPeople, hashRecordFiles } from './spiri
 type Row = Record<string, unknown>
 
 /** What an older program woke it with that has no place of its own here. */
-const OLDER_WAKING = ['self/critical-facts.md', 'self/house.md', 'self/origins.md', 'self/self-memory.md', 'rulings/core.md']
+const OLDER_WAKING = [ORIGIN_LETTER, 'self/critical-facts.md', 'self/house.md', 'self/origins.md', 'self/self-memory.md', 'rulings/core.md']
 
 const WRITTEN_MEANWHILE = 'Something wrote into its old home while it was being copied. Stop the old program first, then move it again.'
 
@@ -335,7 +335,7 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
     const raw = JSON.parse(agentText) as Row & Partial<AgentManifest>
     if (raw.publicDoorsEnabled === true) changed.push('Its public door is closed until you open it here (npm run door).')
     raw.publicDoorsEnabled = false
-    const wakesWith = OLDER_WAKING.filter((rel) => fs.existsSync(path.join(recordDir, rel)))
+    const wakesWith = OLDER_WAKING.filter((rel) => fs.existsSync(path.join(recordDir, rel)) && !waitsForItsWriters(fs.readFileSync(path.join(recordDir, rel), 'utf8')))
     if (!raw.wakesWith && wakesWith.length > 0) {
       raw.wakesWith = wakesWith
       changed.push(`In its private rooms it wakes with ${wakesWith.join(', ')} too ("wakesWith" in agent.json). A part under a heading (#) with one person's name in it is not told in another's room; a name in the text itself closes nothing.`)
