@@ -18,7 +18,6 @@ import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { standInFetch } from '../runtime/stand-ins/makers.mjs'
 import { createMcpDispatcher } from '../mcp-server.mjs'
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
-import { exportAgentWalkPacket } from '../tools/export-agent-walk-packet.mjs'
 import { born } from './helpers/being.mjs'
 import { makeReed } from './helpers/reed-marsh.mjs'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
@@ -266,8 +265,7 @@ test('nothing of a skill is in any export, nor in what the museum gives other ag
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   t.after(() => new Promise((r) => { server.closeAllConnections(); server.close(r) }))
   const base = `http://127.0.0.1:${server.address().port}`
-  await exportAgentWalkPacket({ url: base, outDir: to('walk') })
-  assert.deepEqual(fs.readdirSync(path.join(out, 'exports')).sort(), ['cloud', 'nursery', 'static', 'walk', 'world'])
+  assert.deepEqual(fs.readdirSync(path.join(out, 'exports')).sort(), ['cloud', 'nursery', 'static', 'world'])
   const holds = spawnSync('grep', ['-rl', word, path.join(out, 'exports')], { encoding: 'utf8' })
   assert.equal(holds.stdout, '')
   assert.equal(spawnSync('find', [path.join(out, 'exports'), '-name', `*${word}*`], { encoding: 'utf8' }).stdout, '')

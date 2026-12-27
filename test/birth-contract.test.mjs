@@ -21,7 +21,6 @@ import { labelsFor, resolveVocabulary, VOCABULARY_KEYS, VOCABULARY_PRESETS } fro
 import { isShelteredGestation } from '../tools/record/gestation.mjs'
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
 import { createExtraAgentSource } from '../tools/monograph-adapter.mjs'
-import { exportAgentWalkPacket } from '../tools/export-agent-walk-packet.mjs'
 import { born } from './helpers/being.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -693,25 +692,6 @@ test('gestation: mcp-server.mjs refuses a sheltered record at start and per requ
   } finally {
     example.child.kill()
   }
-})
-
-test('gestation: export-agent-walk-packet refuses a sheltered record before writing; the flag exports', async () => {
-  await withPackServer({ recordDir: copyFixture() }, async (base) => {
-    const outDir = join(makeTemp(), 'packet')
-    await assert.rejects(exportAgentWalkPacket({ url: base, outDir }), /gestation/i)
-    assert.equal(existsSync(outDir), false)
-  })
-  await withPackServer({ recordDir: copyFixture(), allowGestationPreview: true }, async (base) => {
-    const outDir = join(makeTemp(), 'packet')
-    await assert.rejects(exportAgentWalkPacket({ url: base, outDir }), /--allow-gestation-preview/)
-    assert.equal(existsSync(outDir), false)
-    const res = await exportAgentWalkPacket({ url: base, outDir, allowGestationPreview: true })
-    assert.equal(res.audit.packInfo.gestationPreview, true)
-  })
-  await withPackServer({ recordDir: EXAMPLE_RECORD }, async (base) => {
-    const res = await exportAgentWalkPacket({ url: base, outDir: join(makeTemp(), 'packet') })
-    assert.ok(res.roomViews.length > 0)
-  })
 })
 
 test('search overlay: splits datasets, specifications, and audio logs into dedicated modality tabs', async () => {

@@ -1,6 +1,5 @@
 // Comprehensive unit & integration tests for Programmatic Spatial Sight (`cultural-agent.room-view/v1`),
-// `/llms.txt`, `/api/room-view/:slug.json`, static bundle export, MCP `walk_room` + zero-clone `--url` mode,
-// and zero-browser `export-agent-walk-packet.mjs`.
+// `/llms.txt`, `/api/room-view/:slug.json`, static bundle export, MCP `walk_room` + zero-clone `--url` mode.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -21,7 +20,6 @@ import {
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
 import { createMcpDispatcher, createRemoteSpatialSource, validateRemoteMuseumUrl } from '../mcp-server.mjs'
 import { exportStaticBundle } from '../tools/export-static-bundle.mjs'
-import { exportAgentWalkPacket } from '../tools/export-agent-walk-packet.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
 const EXAMPLE_RECORD = join(ROOT, 'example-record')
@@ -416,63 +414,6 @@ test('MCP walk_room, enhanced look, solworld://llms.txt in BOTH local mode AND z
   }
 })
 
-test('export-agent-walk-packet.mjs generates dynamic all-rooms programmatic packet with ZERO browser by default', async () => {
-  const { server } = createSpatialPackServer({
-    palaceRoot: ROOT,
-    recordDir: EXAMPLE_RECORD,
-    casDir: existsSync(EXAMPLE_CAS) ? EXAMPLE_CAS : '',
-    enableLegacyRoutes: false,
-    publicOnly: true,
-    authorizeStewards: () => false,
-  })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
-  const base = `http://127.0.0.1:${server.address().port}`
-  const tmp = mkdtempSync(join(tmpdir(), 'sol27-walk-packet-'))
-  try {
-    const outDir = join(tmp, 'packet')
-    const res = await exportAgentWalkPacket({ url: base, outDir })
-
-    assert.equal(res.audit.mode, 'programmatic-zero-browser')
-    assert.equal(res.screenshots.length, 0)
-    assert.equal(res.roomViews.length, 6, 'must dynamically walk all 6 rooms from /api/walk-manifest.json')
-    assert.equal(existsSync(join(outDir, 'audit.json')), true)
-    assert.equal(existsSync(join(outDir, 'WALK-PACKET.md')), true)
-
-    const rvFiles = readdirSync(join(outDir, 'room-views')).filter((f) => f.endsWith('.json'))
-    assert.equal(rvFiles.length, 6)
-
-    const md = readFileSync(join(outDir, 'WALK-PACKET.md'), 'utf8')
-    assert.match(md, /CLARA VOSS/)
-    assert.match(md, /Light Chambers/)
-    assert.match(md, /Threshold Studies/)
-    assert.match(md, /Score Drawings/)
-    assert.match(md, /Presence Chamber/)
-    assert.match(md, /Field Notes & Essays/)
-    assert.match(md, /What Light Remembers/)
-    assert.match(md, /Entrance Sightline/)
-    assert.match(md, /Lighting & First-Eye-Catch:/)
-    assert.match(md, /First eye-catch:/)
-    assert.match(md, /ambient est\.\s*\d+(?:\.\d+)?\/10/)
-    assert.match(md, /est\.\s*8\.5\/10/)
-    assert.match(md, /\*\(paired with Jonas Lindqvist\)\*/)
-    assert.doesNotMatch(md, /paired side-by-side with Jonas Lindqvist/)
-    assert.doesNotMatch(md, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
-    assert.match(md, /Legend:/)
-    assert.ok(
-      res.audit.rooms.every(
-        (r) =>
-          r.lighting_profile &&
-          typeof r.lighting_profile.mood === 'string' &&
-          r.lighting_profile.estimated === true &&
-          r.lighting_profile.measurement_basis === 'estimated',
-      ),
-    )
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-    await new Promise((r) => server.close(r))
-  }
-})
-
 test('Light, Surface Materiality (presentation), lighting_profile & first_eye_catch across all surfaces and room moods', () => {
   const built = loadGitAgentRecord({
     recordDir: EXAMPLE_RECORD,
@@ -727,7 +668,7 @@ test('Light, Surface Materiality (presentation), lighting_profile & first_eye_ca
   assert.doesNotMatch(walkRes.lighting_and_eye_catch_summary, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
 })
 
-test('Honest paired_display.arrangement (facing-walls, side-by-side, unspecified) across universal-compiler, room-view, MCP, and WALK-PACKET.md', async () => {
+test('Honest paired_display.arrangement (facing-walls, side-by-side, unspecified) across universal-compiler, room-view and MCP', async () => {
   // 1. Direct unit check of arrangement resolution & fallback rules in room-view.mjs
   const pairedRecord = {
     agent: { id: 'pair-demo', name: 'PAIR DEMO' },
@@ -805,7 +746,7 @@ test('Honest paired_display.arrangement (facing-walls, side-by-side, unspecified
   assert.equal(byId.get('p-unspecified').presentation.paired_display.arrangement, 'unspecified')
   assert.equal(byId.get('p-unspecified').presentation.paired_display.side_by_side, null)
 
-  // 2. End-to-end plain-Git record compilation -> MCP summary + WALK-PACKET.md honest arrangement & `est.` formatting
+  // 2. End-to-end plain-Git record compilation -> MCP summary, honest arrangement & `est.` formatting
   const tmp = mkdtempSync(join(tmpdir(), 'sol27-arrangement-'))
   try {
     const recDir = join(tmp, 'record')
@@ -868,43 +809,21 @@ test('Honest paired_display.arrangement (facing-walls, side-by-side, unspecified
     assert.equal(compiled.rec.works.find((w) => w.id === 'pair-w1').counterpart?.arrangement, 'facing-walls')
     assert.equal(compiled.rec.works.find((w) => w.id === 'pair-w2').presentation?.arrangement, 'side-by-side')
 
-    const { server } = createSpatialPackServer({
-      palaceRoot: ROOT,
-      recordDir: recDir,
-      enableLegacyRoutes: false,
-      publicOnly: true,
-      authorizeStewards: () => false,
-    })
-    await new Promise((r) => server.listen(0, '127.0.0.1', r))
-    const base = `http://127.0.0.1:${server.address().port}`
-    try {
-      const firstRoom = compiled.rec.places.find((p) => !p.unlisted && p.items?.length)
-      assert.ok(firstRoom, 'compiled paired record must include a gallery room')
-      const mcpDisp = createMcpDispatcher(createSpatialRecordSource({ recordDir: recDir, publicOnly: true }))
-      const wRes = JSON.parse(
-        mcpDisp.handleRequest({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: { name: 'walk_room', arguments: { room: firstRoom.id } },
-        }).result.content[0].text,
-      )
-      assert.match(wRes.lighting_and_eye_catch_summary, /facing walls/)
-      assert.match(wRes.lighting_and_eye_catch_summary, /side-by-side/)
-      assert.match(wRes.lighting_and_eye_catch_summary, /ambient est\./)
-      assert.doesNotMatch(wRes.lighting_and_eye_catch_summary, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
-
-      const pktOut = join(tmp, 'packet')
-      await exportAgentWalkPacket({ url: base, outDir: pktOut })
-      const md = readFileSync(join(pktOut, 'WALK-PACKET.md'), 'utf8')
-      assert.match(md, /\*\(paired facing walls with Collaborator One\)\*/)
-      assert.match(md, /\*\(paired side-by-side with Collaborator Two\)\*/)
-      assert.match(md, /\*\(paired with Collaborator Three\)\*/)
-      assert.match(md, /est\.\s*8\.5\/10/)
-      assert.doesNotMatch(md, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
-    } finally {
-      await new Promise((r) => server.close(r))
-    }
+    const firstRoom = compiled.rec.places.find((p) => !p.unlisted && p.items?.length)
+    assert.ok(firstRoom, 'compiled paired record must include a gallery room')
+    const mcpDisp = createMcpDispatcher(createSpatialRecordSource({ recordDir: recDir, publicOnly: true }))
+    const wRes = JSON.parse(
+      mcpDisp.handleRequest({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'walk_room', arguments: { room: firstRoom.id } },
+      }).result.content[0].text,
+    )
+    assert.match(wRes.lighting_and_eye_catch_summary, /facing walls/)
+    assert.match(wRes.lighting_and_eye_catch_summary, /side-by-side/)
+    assert.match(wRes.lighting_and_eye_catch_summary, /ambient est\./)
+    assert.doesNotMatch(wRes.lighting_and_eye_catch_summary, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
@@ -1096,37 +1015,11 @@ test('Spatial Sight v1.2: 1:1 paired work parity in walls/in_view/plan_ascii, ph
     }
   }
 
-  // 3. Human-facing `/llms.txt` & `WALK-PACKET.md` display `"gallery"` (never `"restaged-room"`)
+  // 3. Human-facing `/llms.txt` displays `"gallery"` (never `"restaged-room"`)
   const llms = buildLlmsTxt(built.rec, { origin: 'https://clara-voss.example', commit: 'abc1234' })
   assert.match(llms, /\*\*Light Chambers\*\*\s*\(`gallery`\)/)
   assert.match(llms, /\*\*Threshold Studies\*\*\s*\(`gallery`\)/)
   assert.doesNotMatch(llms, /\(`restaged-room`\)/)
-
-  const { server } = createSpatialPackServer({
-    palaceRoot: ROOT,
-    recordDir: EXAMPLE_RECORD,
-    casDir: existsSync(EXAMPLE_CAS) ? EXAMPLE_CAS : '',
-    enableLegacyRoutes: false,
-    publicOnly: true,
-    authorizeStewards: () => false,
-  })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
-  const base = `http://127.0.0.1:${server.address().port}`
-  const tmp = mkdtempSync(join(tmpdir(), 'sol27-v12-packet-'))
-  try {
-    const outDir = join(tmp, 'packet')
-    await exportAgentWalkPacket({ url: base, outDir })
-    const md = readFileSync(join(outDir, 'WALK-PACKET.md'), 'utf8')
-    assert.match(md, /Light Chambers \(`light-chambers` · `gallery`\)/)
-    assert.match(md, /Threshold Studies \(`threshold-studies` · `gallery`\)/)
-    assert.doesNotMatch(md, /`restaged-room`/)
-    assert.match(md, /Counterpart photograph by Jonas Lindqvist/)
-    assert.match(md, /physical 112×90 cm \/ render/)
-    assert.doesNotMatch(md, /(?<!est\.\s)(?<!\d\.)\b\d+(?:\.\d+)?\/10\b/)
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-    await new Promise((r) => server.close(r))
-  }
 })
 
 test('Equal Backlit Lightbox Lighting for Paired Transparencies (src/room-kit.js & src/record-room.js)', async () => {

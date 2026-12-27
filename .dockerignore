@@ -27,7 +27,6 @@ viewing-room*.local.json
 README.md
 SPEC.md
 record/*.json
-tools/export-agent-walk-packet.mjs
 tools/export-cloud-snapshot.mjs
 tools/export-static-bundle.mjs
 tools/deploy-aws-static.sh
