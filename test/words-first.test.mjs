@@ -10,7 +10,7 @@ import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
-import { recentTalk, RECENT_CHARS, RECENT_TURNS, TODAY_CHARS } from '../runtime/src/kernel/room-talk.ts'
+import { recentTalk, recentTurns, RECENT_CHARS, RECENT_TURNS, TODAY_CHARS } from '../runtime/src/kernel/room-talk.ts'
 import { MEMORY_JOURNAL_DIR, memoryJournalTestHooks } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { born } from './helpers/being.mjs'
@@ -335,6 +335,11 @@ test("today's talk is loaded whole, its beginning stays, and what is left out of
   assert.equal(read(2, 0)[RECENT_TURNS * 2], 'Before the move.', 'the day of a move is one day, in order')
   fs.rmSync(old)
 
+  assert.equal(recentTurns(recordDir, 'studio').length, RECENT_TURNS, 'on another day its page shows the last few')
+  const today = new Date().toISOString().slice(0, 10)
+  writeDay(recordDir, 'studio', today, talk(40, 0, today, 0))
+  assert.equal(recentTurns(recordDir, 'studio').length, 40, 'and all of today')
+  fs.rmSync(path.join(recordDir, 'rooms/studio/transcripts', `${today}.jsonl`))
   writeDay(recordDir, 'studio', '2026-12-03', talk(3, 0, '2026-12-03', 22))
   assert.equal(recentTalk(recordDir, 'studio', undefined, undefined, new Date('2026-12-04T00:30:00Z')).length, (RECENT_TURNS + 3) * 2, 'midnight does not end a talk')
 })

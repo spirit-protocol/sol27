@@ -163,8 +163,11 @@ function readTurns(recordDir: string, room: string, exceptTurn?: string, now = n
   return { turns: turns.map((t) => ({ ...t, fromHouse: t.speaker !== null && HOUSE_SPEAKERS.has(t.speaker) })), begin }
 }
 
-/** The room's last turns, oldest first. */
-export const recentTurns = (recordDir: string, room: string, exceptTurn?: string): Said[] => readTurns(recordDir, room, exceptTurn).turns.slice(-RECENT_TURNS)
+/** The room's turns for its page, oldest first: all of today's, and never fewer than the last few. */
+export function recentTurns(recordDir: string, room: string): Said[] {
+  const { turns, begin } = readTurns(recordDir, room)
+  return turns.slice(Math.max(0, Math.min(begin, turns.length - RECENT_TURNS)))
+}
 
 /**
  * The room's own talk, oldest first, for a turn whose caller sent no history: a little of the days

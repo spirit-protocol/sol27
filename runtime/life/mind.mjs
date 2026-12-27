@@ -32,7 +32,7 @@ export default function mind({ system, messages, tools }) {
   }
 
   if (/keep this word for me/i.test(said)) {
-    const word = said.match(/[a-z]+-\d+/)[0]
+    const word = said.match(WORD)[1]
     if (got('remember').length === 0) return call('remember', { kind: 'journal', note: `The word Ada gave me is ${word}.` })
     return 'I have written it down.'
   }
