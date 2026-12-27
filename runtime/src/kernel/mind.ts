@@ -138,6 +138,8 @@ async function play(opts: {
   /** The system text for the model about to play, told whom it took over from. */
   systemFor: (modelId: string, takeover?: { from: string; reason: SwapReason }) => SystemText
   history: Message[]
+  /** In a public room, which has half of the day's money. */
+  forStranger?: boolean
   tools: ToolDef[]
   useTool: (name: string, input: Record<string, unknown>, modelId: string) => Promise<ToolOutcome>
   maxTokens: number
@@ -153,7 +155,7 @@ async function play(opts: {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   // Read once: a turn keeps the table it began with.
   const table = opts.recordDir === null ? null : readTable(opts.recordDir).table
-  if (opts.recordDir !== null) refuseIfSpent(opts.recordDir)
+  if (opts.recordDir !== null) refuseIfSpent(opts.recordDir, opts.forStranger)
   const messages = [...opts.history]
   const traces: ToolTrace[] = []
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }
@@ -194,7 +196,7 @@ async function play(opts: {
 
   for (let round = 1; ; ) {
     signal?.throwIfAborted()
-    const mayCall = round < MAX_ROUNDS && (round === 1 || opts.recordDir === null || !isSpent(opts.recordDir))
+    const mayCall = round < MAX_ROUNDS && (round === 1 || opts.recordDir === null || !isSpent(opts.recordDir, opts.forStranger))
     const limit = AbortSignal.timeout(opts.callTimeoutMs ?? CALL_TIMEOUT_MS)
     let answer: Answer
     let heard = false
@@ -290,6 +292,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
   const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic, signal: params.signal }
   const played = await play({
     place: room,
+    forStranger: isPublic,
     first,
     recordDir,
     systemFor,

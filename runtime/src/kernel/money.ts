@@ -3,7 +3,8 @@
  *
  * Every answer a model gives is counted at its listed price, whoever asked for it: a person, a stranger, the clock.
  * Once the day's sum reaches the ceiling, no turn begins until the next day (UTC). A turn that has begun is finished:
- * it is given no more tools and says its last words, so a day can end a little above.
+ * it is given no more tools and says its last words, so a day can end a little above. In a public room no turn begins
+ * once the day has cost half of it, so that strangers cannot use up its people's day.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -38,18 +39,18 @@ export function dayOfMoney(recordDir: string, max = ceiling()): { spent: number;
   return { spent: Number.isFinite(spent) ? spent : max, ceiling: max }
 }
 
-export function isSpent(recordDir: string): boolean {
+export function isSpent(recordDir: string, forStranger = false): boolean {
   const day = dayOfMoney(recordDir)
-  return day !== null && day.spent >= day.ceiling
+  return day !== null && day.spent >= day.ceiling * (forStranger ? 0.5 : 1)
 }
 
 /** Nothing begins by itself: its keeper stopped it, or the day's money is gone. */
 export const isResting = (recordDir: string): boolean => isStopped(recordDir) || isSpent(recordDir)
 
-export function refuseIfSpent(recordDir: string): void {
-  if (!isSpent(recordDir)) return
+export function refuseIfSpent(recordDir: string, forStranger = false): void {
+  if (!isSpent(recordDir, forStranger)) return
   throw new HouseStopped(null, false, {
-    why: `The $${ceiling()} it may cost in a day is spent, so nobody answered.`,
+    why: `${forStranger ? 'Half of the' : 'The'} $${ceiling()} it may cost in a day is spent, so nobody answered${forStranger ? ' in this public room' : ''}.`,
     until: 'It answers again after midnight UTC. Its keeper can raise dailyMaxDollars and restart it.',
   })
 }
