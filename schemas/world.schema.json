@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spiritprotocol.io/schemas/sol27/world.schema.json",
   "title": "World (world/1)",
-  "description": "One walk through several agents' open places, made by tools/world.mjs from what each agent exported. It holds labels, order and links, and nothing else of theirs. See docs/world.md. The two definitions at the end are the only parts of an export World reads.",
+  "description": "One walk through several agents' open places, made by tools/world.mjs from what each agent exported. It holds labels, order and links, and nothing else of theirs. See docs/show.md and SPEC.md. The two definitions at the end are the only parts of an export World reads.",
   "type": "object",
   "required": ["schemaVersion", "title", "entrances", "walk"],
   "additionalProperties": false,

@@ -18,7 +18,7 @@ import { createWalkView } from './walk-view.js'
 import { createSearchOverlay } from './search-overlay.js'
 import { createTouchHud } from './touch-hud.js'
 import { createInspector } from './inspector.js'
-import { createMyceliumMap } from './mycelium.js'
+import { createNetworkGraph } from './network-graph.js'
 import { createCampusMap } from './campus-map.js'
 import * as campusLayout from './campus-layout.js'
 import { createFlatView } from './flat-view.js'
@@ -49,7 +49,7 @@ const btnMap = $('btn-map'), btnSearch = $('btn-search'), btnMore = $('btn-more'
 const btnMoreSearch = $('btn-more-search'), btnMoreArchive = $('btn-more-archive')
 const btnGuide = $('btn-guide'), btnWelcome = $('btn-welcome'), guideBar = $('guide-bar'), welcomeCardEl = $('welcome-card')
 const btnEncounter = $('btn-encounter'), encounterModal = $('encountermodal')
-const btnCard = $('btn-card'), btnCurator = $('btn-curator'), btnMycelium = $('btn-mycelium')
+const btnCard = $('btn-card'), btnCurator = $('btn-curator'), btnNetwork = $('btn-network')
 const btnThreads = $('btn-threads'), btnPack = $('btn-pack'), btnArchive = $('btn-archive')
 const btnFlat = $('btn-flat'), btnShare = $('btn-share'), btnSource = $('btn-source'), btnAgent = $('btn-agent')
 
@@ -88,7 +88,7 @@ function syncHudButtonLabels() {
   if (btnMoreSearch) btnMoreSearch.textContent = 'Search'
   if (btnArchive) btnArchive.textContent = 'Studio Archive'
   if (btnMoreArchive) btnMoreArchive.textContent = 'Studio Archive'
-  if (btnMycelium) btnMycelium.textContent = 'Network Graph'
+  if (btnNetwork) btnNetwork.textContent = 'Network Graph'
   if (btnFlat) btnFlat.textContent = 'Full Catalogue'
   if (btnCurator) {
     btnCurator.classList.toggle('on', curatorMode)
@@ -178,13 +178,22 @@ const packSummary = { available: false }
 const packGraph = null
 
 const frameworkUrl = packInfo?.frameworkUrl || 'https://github.com/spirit-protocol/sol27'
-const frameworkLabel = packInfo?.frameworkLabel || 'Built on sol27'
+const frameworkLabel = packInfo?.frameworkLabel || 'Made with sol27. Raise your own.'
 window.__sol27FrameworkUrl = frameworkUrl
 window.__sol27FrameworkLabel = frameworkLabel
-const hudColophonLink = document.getElementById('hud-colophon-link')
-if (hudColophonLink) {
-  hudColophonLink.href = frameworkUrl
-  hudColophonLink.textContent = `${frameworkLabel} →`
+Object.assign(document.getElementById('foot-made') ?? {}, { href: frameworkUrl, textContent: frameworkLabel })
+
+// The World this place is in: the address it was given, or the folder it stands in when that is a World that lists it.
+function showWorld(href, title) {
+  window.__sol27World = { href, title }
+  Object.assign(document.getElementById('foot-world') ?? {}, { href, textContent: `In ${title}`, hidden: false })
+}
+if (/^https?:\/\//.test(packInfo?.world ?? '')) showWorld(packInfo.world, new URL(packInfo.world).host)
+else if (packInfo?.staticBundle) {
+  void fetchJsonSafe('../world.json', null).then((world) => {
+    const id = packInfo.drivers?.gitRecord?.agentId
+    if (world?.schemaVersion === 'world/1' && world.entrances?.some((e) => e.agent === id)) showWorld('../', String(world.title || 'World').slice(0, 120))
+  })
 }
 
 if (hudStudioBadge) {
@@ -346,7 +355,7 @@ let guidedTour = null
 let walkView = null
 let cardView = null
 let inspector = null
-let mycelium = null
+let network = null
 let campusMap = null
 let flatView = null
 let packDrawer = null
@@ -375,7 +384,7 @@ const viewCoordinator = createViewCoordinator({
     cardView,
     viewingRoomView,
     inspector,
-    mycelium,
+    network,
     campusMap,
     flatView,
     packDrawer,
@@ -708,24 +717,24 @@ inspector = createInspector($('inspector'), {
   },
 })
 
-mycelium = createMyceliumMap($('mycelium'), {
+network = createNetworkGraph($('network'), {
   getStore: () => store,
   getDate: () => activeDate,
   onWalkTo: (kind, id) => {
     if (kind === 'place') {
-      viewCoordinator.closeModal('mycelium')
+      viewCoordinator.closeModal('network')
       viewCoordinator.navigateToPlace(id, { push: true })
       return
     }
     if (viewCoordinator.getPrefer2D() || viewCoordinator.isOverlay2D()) {
       const p = store?.placementByEntity?.get(id)
       if (p?.placeId && p.placeId !== here) {
-        viewCoordinator.closeModal('mycelium')
+        viewCoordinator.closeModal('network')
         viewCoordinator.navigateToPlace(p.placeId, { push: true })
       }
       viewCoordinator.openInspector(kind, id, p?.item ?? null)
     } else {
-      viewCoordinator.closeModal('mycelium')
+      viewCoordinator.closeModal('network')
       walkToEntity(kind, id, false)
     }
   },
@@ -734,7 +743,7 @@ mycelium = createMyceliumMap($('mycelium'), {
     viewCoordinator.openInspector(kind, id, p?.item ?? null)
   },
   onClose: () => {
-    viewCoordinator.notifyModalClosed('mycelium')
+    viewCoordinator.notifyModalClosed('network')
     lastInput = performance.now()
   },
 })
@@ -1400,7 +1409,7 @@ function setDate(isoDate) {
   syncDateFilterUI()
   loaded.get(here)?.room?.updateForDate?.(activeDate)
   if (flatView.isOpen()) flatView.render()
-  if (mycelium.isOpen()) mycelium.render()
+  if (network.isOpen()) network.render()
 }
 
 function setThreads(on) {
@@ -1764,7 +1773,7 @@ async function bootRecord(recordId, targetPlace = null) {
     activeDate = store.raw.timeline.at(-1).date
     hudAgent.textContent = store.raw.agent.name
 
-    document.title = `${store.raw.agent?.displayName || store.raw.agent?.name || recordId.toUpperCase()} · Walkable Archive & Museum`
+    document.title = `${store.raw.agent?.displayName || store.raw.agent?.name || recordId.toUpperCase()}`
 
     const extraAgentsList = Array.isArray(packInfo?.availableAgents) ? packInfo.availableAgents : []
     const multiAgentLocal = packInfo?.studioPreviewMode === true && extraAgentsList.length > 1
@@ -1943,7 +1952,7 @@ btnCurator?.addEventListener('click', () => {
   setCuratorMode(!curatorMode)
   if (here) urlRouter.syncRoomUrl(here, { push: false, keepEntityHash: true })
 })
-btnMycelium?.addEventListener('click', () => viewCoordinator.toggleModal('mycelium'))
+btnNetwork?.addEventListener('click', () => viewCoordinator.toggleModal('network'))
 btnThreads?.addEventListener('click', () => {
   viewCoordinator.setMoreMenuOpen(false)
   setThreads(!threadsOn)
@@ -1999,7 +2008,7 @@ addEventListener('keydown', (e) => {
     return
   }
   if (e.code === 'KeyF') { e.preventDefault(); viewCoordinator.toggleModal('flat'); return }
-  if (e.code === 'KeyM') { e.preventDefault(); viewCoordinator.toggleModal('mycelium'); return }
+  if (e.code === 'KeyM') { e.preventDefault(); viewCoordinator.toggleModal('network'); return }
   if (e.code === 'KeyV' && activeGenSummary()?.available) { e.preventDefault(); viewCoordinator.toggleModal('archive'); return }
   if (e.code === 'KeyP' && sourceMode === 'legacy' && legacyAllowed && packSummary?.available && !curatorMode) { e.preventDefault(); viewCoordinator.toggleModal('pack'); return }
   if (e.code === 'KeyG' && legacyAllowed && (legacyRequested || sourceMode === 'legacy') && packInfo?.drivers?.gitRecord?.available && !curatorMode) {
@@ -2298,8 +2307,8 @@ window.__palace = {
   closeWelcome: () => guidedTour?.closeWelcome?.(),
   setGuideMode: (m) => guidedTour?.setMode?.(m),
   get guideMode() { return guidedTour?.getMode?.() ?? 'off' },
-  openMycelium: (key) => viewCoordinator.openModal('mycelium', key),
-  closeMycelium: () => viewCoordinator.closeModal('mycelium'),
+  openNetwork: (key) => viewCoordinator.openModal('network', key),
+  closeNetwork: () => viewCoordinator.closeModal('network'),
   inspect: (k, id) => {
     const p = store?.placementByEntity?.get(id)
     viewCoordinator.openInspector(k, id, p?.item ?? null)

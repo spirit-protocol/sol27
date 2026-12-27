@@ -1884,7 +1884,7 @@ export function createSpatialRecordSource({
       layer: 3,
       version: SPATIAL_PACK_VERSION,
       frameworkUrl: process.env.SOL27_FRAMEWORK_URL || 'https://github.com/spirit-protocol/sol27',
-      frameworkLabel: 'Built on sol27',
+      frameworkLabel: 'Made with sol27. Raise your own.',
       studioPreviewMode: false,
       schemas: {
         spatialLayout: 'cultural-agent.spatial/v1',

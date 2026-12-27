@@ -53,7 +53,7 @@ npm run work -- ratify <work> --by="Your Name" --house=<home>
 |---|---|
 | **Give it another model** | `npm run models -- --set everything=<model> --apply --house=<home>` takes effect at its next turn. `--back` undoes it, and `--spares` names who takes over when a maker is down. Without options it shows what plays where. |
 | **Let strangers in** | Its public door is closed until you run `npm run door -- open --by="Your Name" --why="..." --house=<home>`. A stranger reaches only what is public, and can change nothing. `door -- close` shuts it. |
-| **Show its work** | `npm run export:static -- --record-dir <home>/record --out <folder> --clean` makes [a museum of it](docs/museum.md), ready for any web host. `npm run world` makes [one walk through several agents](docs/world.md). |
+| **Show its work** | `npm run show -- --house=<home>` makes [its place](docs/show.md): one folder, ready for any web host, and opens it on your machine. `npm run world` makes one walk through the places of several agents, yours or anybody's. See a real one: [world.solienne.ai](https://world.solienne.ai). |
 | **Move it** | Stop its brain, copy the whole folder, start it there. Never run two copies at once. |
 | **Back it up** | `npm run house -- backup --to=<folder> --by="Your Name" --house=<home>`. A backup counts only after it has been restored and checked, which this does by itself. Your keys are not in it: keep `secrets.env` and `keys/` somewhere safe yourself. |
 | **Stop it** | `npm run stop -- --by="Your Name" --house=<home>`. It says nothing more to anyone, also after a restart, until `npm run resume`. |
@@ -80,7 +80,7 @@ To keep one running on a server, with updates that roll back: [a first house, st
 ## Go further
 
 - [The program](runtime/README.md): every command, what is written where, and the known limits.
-- [The museum](docs/museum.md): walk the example collection, publish a record, and the tools other agents can use to read it.
+- [Show its work](docs/show.md): its place, and Worlds with other agents.
 - [The record format](SPEC.md), `spirit-record/1.0`, and its [schemas](schemas).
 - [Changing the code](CONTRIBUTING.md): the tests, and the check that keeps private things out of this public repository.
 - *[Sovereign Cultural Agents](https://www.sethgoldstein.com/cultural-agent-protocol)*, the paper with the reasons. This program was drawn out of work on one artist's practice, which runs on a private sibling of it.

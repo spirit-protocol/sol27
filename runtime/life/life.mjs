@@ -261,12 +261,14 @@ async function life() {
   check(`its record still verifies${last ? ', with the new work in it' : ''}`, !last || works().some((w) => w.id === last.id))
 
   part('Beside another agent')
-  const places = [['wren', path.join(home, 'record')], ['clara-voss', path.join(ROOT, 'example-record')]]
-  for (const [name, record] of places) run('export:static', '--record-dir', record, '--out', at('places', name), '--clean')
-  run('world', `--out=${at('world')}`, ...places.map(([name]) => at('places', name)))
-  const walk = JSON.parse(fs.readFileSync(at('world/world.json'), 'utf8'))
+  run('show', `--house=${home}`, `--out=${at('places/wren')}`, '--no-open')
+  fs.cpSync(path.join(ROOT, 'example-record'), at('clara/record'), { recursive: true })
+  run('house', 'init', `--house=${at('clara')}`)
+  run('show', `--house=${at('clara')}`, `--out=${at('places/clara-voss')}`, '--no-open')
+  run('world', `--out=${at('places')}`, '--no-open')
+  const walk = JSON.parse(fs.readFileSync(at('places/world.json'), 'utf8'))
   check(`one walk goes through ${walk.entrances.map((e) => e.name).join(' and ')}`, walk.entrances.length === 2 && new Set(walk.walk.map((s) => s.agent)).size === 2)
-  const open = [at('places/wren'), at('world')].flatMap((dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name))))
+  const open = fs.readdirSync(at('places'), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name)))
   said(first.model.id, 'its piece is there for anyone', open.some((b) => b.includes(piece.id)), `${piece.title}, which it kept for ${piece.telling}`)
   check('the word Ada gave it is in none of it', open.every((b) => !b.includes(word)))
 

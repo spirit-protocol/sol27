@@ -6,5 +6,6 @@
   "skin": "vitrine",
   "welcomeIntro": "Walk Clara Voss's light chambers, paired threshold studies, field notes, and standing studio rulings.",
   "inceptionDate": "2024-09-01",
-  "updatedAt": "2026-11-18"
+  "updatedAt": "2026-11-18",
+  "publicDoorsEnabled": true
 }

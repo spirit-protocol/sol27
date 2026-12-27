@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spiritprotocol.io/schemas/sol27/work-row.schema.json",
   "title": "sol27 Canonical Work Row (works/works.jsonl)",
-  "description": "Schema for a single line-delimited JSON object in <slug>-record/works/works.jsonl covering all 9 canonical modalities, SHA-256 content-addressed assets[], scope telling fences, and hybrid collaborator consent.",
+  "description": "Schema for a single line-delimited JSON object in <slug>-record/works/works.jsonl of any of the 9 values of modality, SHA-256 content-addressed assets[], scope telling fences, and hybrid collaborator consent.",
   "type": "object",
   "required": ["id", "title", "telling"],
   "additionalProperties": true,

@@ -7,7 +7,7 @@ import {
   unloadMediaIn,
   copyTextWithFeedback,
   buildCanonicalEntityUrl,
-  formatScholarlyCitation,
+  formatCitation,
   resolveAgentPortalUrl,
   formatStatusBadge,
   epistemicLabel,
@@ -181,9 +181,9 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
 
   function renderThreads(store, kind, id) {
     const key = `${kind}:${id}`
-    const rels = store.mycelium.edges.filter((e) => e.from === key || e.to === key)
+    const rels = store.network.edges.filter((e) => e.from === key || e.to === key)
     if (!rels.length) return ''
-    const nodeMap = new Map(store.mycelium.nodes.map((n) => [n.key, n]))
+    const nodeMap = new Map(store.network.nodes.map((n) => [n.key, n]))
     const chips = rels.slice(0, 14).map((e) => {
       const otherKey = e.from === key ? e.to : e.from
       const other = nodeMap.get(otherKey)
@@ -637,7 +637,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         ${registrarBody}
         <div class="sw-reg-actions">
           <button type="button" id="sw-copy-addr" title="Copy canonical @commit permalink">Copy Citation Link</button>
-          <button type="button" id="sw-copy-citation" title="Copy formatted scholarly citation">Copy Citation</button>
+          <button type="button" id="sw-copy-citation" title="Copy a citation">Copy Citation</button>
           <button type="button" id="sw-open-flat" title="Open in Full Catalogue">Open in Catalogue</button>
         </div>
       </div>
@@ -676,7 +676,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
     })
     el.querySelector('#sw-copy-citation')?.addEventListener('click', (e) => {
       const link = buildCanonicalEntityUrl(kind, id, store)
-      const citation = formatScholarlyCitation(entity, kind, store, link)
+      const citation = formatCitation(entity, kind, store, link)
       copyTextWithFeedback(citation, e.currentTarget)
     })
     el.querySelector('#sw-live-encounter')?.addEventListener('click', (e) => {

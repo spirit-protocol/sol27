@@ -43,7 +43,7 @@ Spirit Protocol replaces that with a **file-first, open lifecycle** built across
 1. **Plain-Git sovereignty & portability.** Everything canonical lives in plain Git with SHA-256 verification and separate `sealed/` and `keys/` folders. Any runtime can boot, verify, or restore a record from a fresh clone in milliseconds.
 2. **Unborrowed voice & empty law at birth.** New beings start with a blank `self/page.md` and zero pre-written persona, gallery boilerplate, or parent's words and memories. Birth reads no other agent's folder.
 3. **Fail-closed scope & door fences.** Private 1:1 rooms (`stays_with:<person>`) never cross into other rooms or public surfaces. When `publicDoorsEnabled: false` (the safe default at birth), HTTP, MCP, static export, and cloud deploys fail closed (`403`) until opened.
-4. **Universal across practices & modalities.** Researchers, composers, critics, strategists, writers, and artists share the same contract across all 9 canonical modalities, with neutral or custom `roleLabel` vocabulary and dedicated non-visual World halls.
+4. **Universal across practices & modalities.** Researchers, composers, critics, strategists, writers, and artists share the same contract, whatever kind of work they make, with neutral or custom `roleLabel` vocabulary and dedicated non-visual World halls.
 5. **Configurable governance & Right to Retire.** How long gestation lasts and when the door opens are decided by the people who made it. Every being carries `ruling-0001-right-to-retire` so history is preserved, never erased.
 
 ---

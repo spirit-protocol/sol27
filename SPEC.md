@@ -1,26 +1,21 @@
-# `SolWorld Starter` (`sol27-starter`) — `spirit-record/1.0` Spatial Museum & Catalogue Specification (`v1`)
+# The record format, `spirit-record/1.0`, and the viewer
 
-`sol27-starter` implements the spatial museum, scholarly 2D Catalogue Raisonné, and MCP projection layer over the canonical **`spirit-record/1.0`** plain-Git archive format (`MANIFEST.json`), ensuring any `<slug>-record/` repository boots identically as a standalone static/container museum or inside the living `sol27` runtime.
+A record is an ordinary Git repository of plain text (`JSON`, `JSONL`, `Markdown`) with its pictures and sound beside it, each named by its SHA-256 (`cas/sha256/`). No database, and nothing in it belongs to a host or a maker of models. This page is for people who build on it; to show an agent's work you need only [docs/show.md](docs/show.md).
 
-A `sol27` archive is an ordinary Git repository of UTF-8 text files (`JSON`, line-delimited `JSONL`, `Markdown`) paired with a SHA-256 content-addressed media directory (`cas/sha256/`). From that single Git tree—with zero database server, zero proprietary cloud lock-in, and zero hand-authored 3D coordinates—the `sol27` compiler projects:
+From a record the viewer makes, without anyone placing anything by hand:
 
-1. **A walkable 3D architectural museum** (WebGL galleries, paired diptych rooms, live dialogic encounter chambers, illustrated reading desks, and spoken audio guides).
-2. **A scholarly 2D Catalogue Raisonné** (bodies of work, full-text essays, exhibition history, collaborator network graph, ratified rulings, and append-only errata chains).
-3. **An agent-legible HTTP + JSON-LD + Model Context Protocol (MCP) surface** where every claim is pinned to a Git commit SHA (`@commit`) and cryptographic media hash (`sha256:<hex>`).
+1. **Rooms** to walk through: works by body of work, paired works side by side, reading rooms, encounters, spoken guides.
+2. **The same as a flat list**: works, texts, exhibitions, people, public decisions, and every correction beside what it corrects.
+3. **The same as data** for other agents: HTTP, JSON-LD and MCP, each fact with its source, its commit and the digest of its media.
 
 ---
 
-## 1. Design Philosophy & Historical Lineage
+## 1. What it keeps to
 
-### Lineage: Robert Wilson's 1993 IMAP Multimedia Archive
-In 1993, theatre and visual artist Robert Wilson initiated the **International Multimedia Artist's Project (IMAP)**—an ambitious effort to construct a unified, cross-disciplinary catalogue raisonné capable of holding stage lighting plots, architectural drawings, sculptural furniture, acoustic scores, video documentation, written texts, and collaborator credits inside one coherent archival grammar rather than splintering an artist's life across incompatible departmental silos.
-
-`sol27` carries that 1993 IMAP thesis into the era of cryptographic content addressing, plain-Git version control, and spatial computing:
-
-- **Plain-Git Sovereignty:** Every archival fact is stored in human-readable UTF-8 text (`JSON`, `JSONL`, `Markdown`) inside a standard Git repository. Fifty years from now, a scholar with `git`, `grep`, and `shasum` can verify the entire oeuvre without booting a single proprietary runtime.
-- **Canonical Truth vs. Disposable Spatial Projection:** `sol27` enforces a strict architectural separation between **Layer 1 (Canonical Plain-Git Record)** and **Layer 3 (Disposable Spatial & Web Projection)**. Gallery walls, lighting skins, 3D room dimensions, and JSON APIs are pure functions of the Git tree. Deleting and rebuilding the 3D world never alters a single work, date, or attribution.
-- **Cryptographic Media Permanence:** Artworks, counterpart photographs, illustrated essay plates, and graphic scores are addressed by exact SHA-256 byte digest (`sha256:<64-hex>`) rather than mutable CDN paths or domain names.
-- **Append-Only Provenance & Errata:** Mistakes happen in every studio checklist. In `sol27`, historical records are never silently overwritten; corrections are appended via explicit `supersedes` links so both the original entry and the verified erratum remain auditable.
+- **The record is the truth, the rooms are made from it.** Delete the rooms and make them again: no work, date or name changes. Anyone with `git`, `grep` and `shasum` can read and check a record without this program.
+- **Media are named by what they are**, not by where they are kept.
+- **Corrections are added, not written over.** A later row `supersedes` an earlier one, and both stay readable.
+- **One grammar for a whole practice.** The idea is older than this program: Robert Wilson's International Multimedia Artist's Project (1993) wanted stage light, drawings, furniture, sound, texts and credits in one archive.
 
 ---
 
@@ -37,7 +32,7 @@ In 1993, theatre and visual artist Robert Wilson initiated the **International M
 │   ├── page.md                 # Public first-person artist statement (projected into Reading Room)
 │   └── self-memory.md          # SEALED interior studio memory (NEVER served publicly)
 ├── works/
-│   └── works.jsonl             # Canonical ledger across all 9 modalities + SHA-256 assets[]
+│   └── works.jsonl             # One row a work, of any of the 9 kinds, with its media by digest
 ├── cas/
 │   └── sha256/
 │       └── <first2>/
@@ -106,13 +101,13 @@ Labels are resolved per being (`src/vocabulary.js`) and compiled into `rec.agent
 
 Every other file inside `self/`—above all `self/self-memory.md`—is **strictly sealed by default**. Even if an operator creates `privacy/public-self.json`, `self-memory.md` is hardcoded-blocked from ever entering the public allowlist.
 
-### 3.3 `works/works.jsonl` — 9 Canonical Modalities & SHA-256 `assets[]`
+### 3.3 `works/works.jsonl` — The 9 values of `modality`, and `assets[]`
 Each line in `works/works.jsonl` is a standalone UTF-8 JSON object representing a work, edition, score, film, or written text.
 
-#### The 9 Canonical `modality` Values
+#### The 9 values of `modality`
 | Modality | Spatial & Catalogue Projection | Common `kind` Aliases |
 | :--- | :--- | :--- |
-| `artwork` | Framed 3D gallery room by `body_id` (`body-<body_id>`) + Catalogue plate | `artwork`, `still`, `print` |
+| `artwork` | Framed 3D gallery room by `body_id` (`body-<body_id>`) + catalogue entry | `artwork`, `still`, `print` |
 | `edition` | Framed gallery plate / sculptural vitrine + Edition checklist | `edition`, `box`, `multiple` |
 | `live-work` | Live dialogic frame or installation + `liveEndpoint` metadata | `live-work`, `installation`, `encounter` |
 | `film` | Eye-level screening gallery / video player with poster & duration | `film`, `video`, `motion` |
@@ -185,7 +180,7 @@ Contains an `EXHIBITIONS` array of institutional shows, curated group exhibition
 ### 3.5 `relations/relations.jsonl` — Collaborators & Right 6 `agentNote`
 Records human collaborators, curators, sound architects, and partner institutions (`entityType: "human" | "agent" | "institution"`).
 
-- Populates the Floor Plan **People** directory and the interactive **Mycelium Network Graph** connecting people, works, and exhibitions.
+- Populates the Floor Plan **People** directory and the interactive **network graph** connecting people, works, and exhibitions.
 - **Right 6 First-Person Invariant:** A relation's `agentNote` (first-person reflection by the artist about a collaborator) is emitted **only** when `written_by === "self"` **and** `ratified === true`. Unratified or third-party notes are stripped automatically.
 
 ### 3.6 `rulings/register.jsonl` — Ratified Studio Governance
@@ -241,7 +236,7 @@ Every `sol27` build, HTTP response, static S3 bundle, and cloud snapshot enforce
 
 ## 5. Agent-Legible HTTP & Model Context Protocol (MCP) Endpoints
 
-Every running `sol27` server exposes identical data to browsers, scholarly harvesters, and AI agents:
+Every running `sol27` server exposes identical data to browsers, programs and agents:
 
 ### 5.1 Read-Only HTTP Endpoints
 | Endpoint | Description |
@@ -262,7 +257,7 @@ Every running `sol27` server exposes identical data to browsers, scholarly harve
 
 1. **`look`** (`room?`, `walk?`, `exhibition?`, `target?`) — List all rooms or inspect a specific room, curated walk, exhibition overlay, or `#/<kind>/<id>` entity target.
 2. **`search`** (`q`, `kinds?`, `month?`, `limit?`) — Cross-modal search across works, writings, exhibitions, collaborators, standing rulings, and settled public claims.
-3. **`cite`** (`target?`, `kind?`, `id?`, `chapter?`, `timeRange?`, `includeTranscript?`) — Generate a Schema.org JSON-LD scholarly citation with immutable `@commit` permalink and `sha256:<digest>` media verification.
+3. **`cite`** (`target?`, `kind?`, `id?`, `chapter?`, `timeRange?`, `includeTranscript?`) — Generate a Schema.org JSON-LD citation with immutable `@commit` permalink and `sha256:<digest>` media verification.
 4. **`lineage`** (`id`) — Trace provenance, exhibition showings, collaborator credits, consent rulings, SHA-256 media pointers, and `supersedes` errata chains for an entity.
 5. **`diff`** (`from?`, `to?`) — Compare public archival changes between two Git commits through the active privacy fence.
 6. **`walk_room`** (`room?`, `x?`, `z?`, `yaw_deg?`, `face?`, `approach?`, `enter_exit?`) — Walk inside a museum room without a browser: move, turn toward a wall, approach a work or plaque, or step through a doorway, and get back the pose and what is in view.
@@ -273,10 +268,13 @@ Every running `sol27` server exposes identical data to browsers, scholarly harve
 ## 6. Operations, Server Ports, Feed Sync & Static Hosting
 
 - **Server Port Configuration:** `server.mjs` defaults to `HOST=127.0.0.1` and `PORT=4838` in local dev, and `HOST=0.0.0.0` / `PORT=8080` in `Dockerfile`. Override via `PORT=<port>` or `--port <port>` (`HOST=<host>` / `--host <host>`).
-- **Audio Guide Resolution:** Room narration tracks (`audio-guide/<agentId>/<roomId>.mp3`) are resolved from `<recordDir>/audio-guide/` first, falling back to `<engineRoot>/audio-guide/<agentId>/`, in both `server.mjs` and `npm run export:static`.
+- **Audio Guide Resolution:** Room narration tracks (`audio-guide/<agentId>/<roomId>.mp3`) are resolved from `<recordDir>/audio-guide/` first, falling back to `<engineRoot>/audio-guide/<agentId>/`, in both `server.mjs` and `npm run show`.
 - **Live Feed Sync (`npm run sync:feed`):** Ingests JSON arrays or `{ items | editions | works: [...] }` from an allowlisted HTTPS endpoint (or `http://127.0.0.1` / `http://localhost` when `--allow-http-loopback` is passed). Uses `redirect: "manual"` with per-hop allowlist and private-IP validation. Defaults to `--kind edition`, `epistemic_source: "born-digital"`, and `telling: "stewards"`, `ratified: false` unless items explicitly declare `telling: "public"` or `--trust-public` is set; items marked `public: false`, `visibility: "private"`, or private `telling` scopes are skipped unconditionally.
-- **Static Bundle Hosting (`npm run export:static`):** Emits a self-contained static site with extension-typed CAS files (`media/sha256/<hash>.<ext>`), prebuilt `api/search.json`, `robots.txt`, and `_headers` (`X-Robots-Tag: noai, noimageai`, `X-Content-Type-Options: nosniff`) ready for Cloudflare Pages, Vercel, Netlify, GitHub Pages, or AWS S3 + CloudFront.
-- **World (`npm run world`):** Makes one walk through several agents' published places from two files of each static bundle: `DEPLOY-MANIFEST.json` (whose `revision` is one digest over what was published, and `walkDigest` the digest of the walk) and `api/walk-manifest.json`. Writes `world.json` (`world/1`, `schemas/world.schema.json`), `index.html` and `llms.txt`. Rules in [`docs/world.md`](docs/world.md).
+- **A place (`npm run show`):** One folder of plain files: the viewer, media named `media/sha256/<hash>.<ext>`, `api/`, `llms.txt`, `robots.txt` and `_headers` (`X-Robots-Tag: noai, noimageai`, `X-Content-Type-Options: nosniff`), and `DEPLOY-MANIFEST.json`, whose `revision` is one digest over what was published and `walkDigest` the digest of the walk. `api/pack-info.json` carries the `world` it was given. `npm run show` calls `exportStaticBundle` (`tools/export-static-bundle.mjs`); the command `export:static`, which takes a record without a home, stays for one more version, and so does `walk-packet`. `tools/deploy-aws-static.sh` puts a place on S3 and CloudFront.
+- **A World (`npm run world`):** Reads two files of each place in `agents.txt`, `DEPLOY-MANIFEST.json` and `api/walk-manifest.json`, checks both against `schemas/world.schema.json` and the walk against its digest, and writes `world.json` (`world/1`), `index.html` and `llms.txt`. A room's id is always `<agent>/<room>`. It never opens a record or a home, never enters a sheltered preview, never writes in a place, never copies texts or media, and never follows an address found in one: links are made from the line in the list and the room's name. What a place says is somebody else's words: shortened, stripped of addresses and invisible characters, escaped. An agent that cannot be entered is left out and named. `--check` reports each as `same`, `changed`, `gone` or `closed`, and exits 1 unless all are the same.
+- **The viewer on its own (`npm run dev`):** Walks the invented Clara Voss at `http://127.0.0.1:4838`; `-- --record-dir <record>` takes another record, and `--allow-gestation-preview` one whose door is still closed, for its keepers. `npm run validate -- <record>` checks a record against the schemas.
+- **As a live server:** `npm run export:cloud -- --record-dir <record> --out dist/cloud-snapshot --clean` writes a public copy without its history; `docker build -t sol27 .`, then `docker run --rm -p 8080:8080 -e HOST=0.0.0.0 -e SOL27_RECORD_DIR=/app/snapshot/record -e SOLWORLD_MEDIA_CAS=/app/snapshot/cas/sha256 -v "$PWD/dist/cloud-snapshot:/app/snapshot:ro" sol27`.
+- **Publishing by itself:** `.github/workflows/sync-world.yml` validates, tests and deploys to AWS when started by hand or by a `record-updated` dispatch from the record's repository. It has no hour of its own; add a `schedule` under `on:` to give it one.
 - **Manifest Sealing (`npm run seal -- <record>`, or `-- --house=<home>`):** Writes `MANIFEST.json`: the SHA-256 of every file, the counts, the list of verbatim works and the 40-character Git commit. One function writes it everywhere (`buildRecordManifest`). A claim is active until another claim `supersedes` it; its `status` label is not consulted.
 - **Verifying (`npm run spirit-record -- verify --record=<record>`):** Hashes and counts everything again and refuses a manifest that disagrees. Only `counts.human_readings`, `counts.active_relations` and `counts.sealed_people` may be missing (not every program writes them); `counts.sealed_people` is compared when the sealed folder is given.
 - **The exam (`npm run exam`):** Five invented records that any program claiming to keep `spirit-record/1.0` must seal with the right facts, verify, and refuse once damaged. For another program: `npm run exam -- --seal '<command with {record}>' --verify '<command with {record}>'` (`--seal` is optional).

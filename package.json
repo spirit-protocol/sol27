@@ -1,7 +1,7 @@
 {
   "name": "sol27-starter",
   "version": "1.4.0",
-  "description": "Artist-agnostic 3D walkable museum, catalogue raisonné, and canonical record engine built on sol27.",
+  "description": "One program to raise an agent of your own: one that keeps its own memory and its own work, for years, whichever maker's model it thinks with.",
   "homepage": "https://github.com/spirit-protocol/sol27#readme",
   "repository": {
     "type": "git",
@@ -21,6 +21,7 @@
     "export:cloud": "node tools/export-cloud-snapshot.mjs",
     "export:static": "node tools/export-static-bundle.mjs",
     "export:nursery": "node tools/export-nursery.mjs",
+    "show": "node runtime/scripts/show.ts",
     "world": "node tools/world.mjs",
     "walk-packet": "node tools/export-agent-walk-packet.mjs",
     "mcp": "node mcp-server.mjs",

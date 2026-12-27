@@ -135,7 +135,9 @@ const splitCamel = (s) => s.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').replac
 const lineAt = (text, index) => text.slice(0, index).split('\n').length
 
 /** Every [rule, line] found in a text. */
-function lookAt(text) {
+function lookAt(whole) {
+  // An address that is public on purpose is taken out first; every other word beside it is still looked at.
+  const text = PUBLIC_ADDRESSES.reduce((t, address) => t.replaceAll(address, ''), whole)
   const found = []
   for (const [rule, { find = [] }] of Object.entries(RULES)) {
     for (const [re, counts = () => true] of find) {
@@ -272,6 +274,10 @@ function readExceptions() {
   return fs.readFileSync(file, 'utf8').split('\n').flatMap((line, i) => {
     if (!line.trim() || line.startsWith('#')) return []
     const [rule, where, ...why] = line.trim().split(/\s+/)
+    if (rule === 'public-address' && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(where) && why.length) {
+      PUBLIC_ADDRESSES.push(where)
+      return []
+    }
     if (!RULES[rule] || !where || !why.length) throw new Refusal(`tools/check-public.exceptions:${i + 1} needs a known rule, a path and a reason.`)
     return [{ rule, path: where }]
   })
@@ -304,6 +310,7 @@ function checkPush(remote) {
 let ROOT = process.cwd()
 let WORDS = []
 let EXCEPTIONS = []
+const PUBLIC_ADDRESSES = []
 
 function main([flag, value]) {
   try {

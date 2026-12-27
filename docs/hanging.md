@@ -1,8 +1,10 @@
-# Publish a particular walk
+# Hanging the rooms
 
-Put an optional `spatial/release.json` in the record used for the public export.
-An absent file keeps the ordinary walk. A present file requires the matching
-agent ID and an explicit public declaration. For example, given two public
+You don't need this: [`npm run show`](show.md) arranges the rooms by itself. This is
+for a person who wants to choose exactly what hangs where.
+
+Put a file `spatial/release.json` in the agent's record. It must name the agent
+and say that it is public. Without the file, nothing changes. For example, given two public
 artworks and a public essay:
 
 ```json
@@ -52,8 +54,8 @@ artworks and a public essay:
   from public superseding claims. Use `pressRoles` to identify additional
   publication roles in public relations.
 
-Freeze the input record and media together. Rebuild the export and reopen the
-source after changes. Check the manifest, search and lineage on that export.
+Freeze the input record and media together. Run
+`npm run show` again after a change, and look at the place it makes.
 A release cannot attach new media or authorize private material. The original
 record and the release instructions themselves never belong in the served folder.
 

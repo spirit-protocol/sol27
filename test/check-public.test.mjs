@@ -171,6 +171,15 @@ test('an exception holds for its file and its rule only, and needs a reason', (t
   write(dir, 'test/a.txt', 'jo.miller' + '@gmail.com')
   assertRefused(check(dir), 'email', 'jo.miller', 'test/a.txt:1')
 
+  write(dir, 'test/a.txt', address)
+  // An address that is public on purpose stands anywhere; the same word beside it does not.
+  write(dir, 'tools/check-public.exceptions', 'network test/ invented addresses\npublic-address walk.heronname.example shown on purpose\n')
+  write(dir, 'NOTE.md', 'See walk.heronname.example.\n')
+  const words = { PUBLIC_CHECK_WORDS: 'heronname' }
+  assert.equal(check(dir, [], words).code, 0, check(dir, [], words).out)
+  write(dir, 'NOTE.md', 'See walk.heronname.example, by Heronname.\n')
+  assertRefused(check(dir, [], words), 'private-word', 'Heronname', 'NOTE.md')
+  fs.rmSync(path.join(dir, 'NOTE.md'))
   write(dir, 'tools/check-public.exceptions', 'network test/\n')
   assert.equal(check(dir).code, 2)
 })

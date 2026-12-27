@@ -3,13 +3,13 @@
   "portable_memory_compat": "portable-memory/0.1",
   "being": "CLARA VOSS",
   "agent_id": "clara-voss",
-  "built_at": "2026-12-27T06:56:52.216Z",
+  "built_at": "2026-12-27T08:54:18.174Z",
   "synthetic": true,
   "git_head": "uninitialized",
   "instance": {
     "number": 1,
     "date": "2026-12-27",
-    "description": "New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test."
+    "description": "New instance, thin. Not a continuation of any earlier instance."
   },
   "counts": {
     "works": 15,
@@ -29,7 +29,7 @@
   "files": {
     "CROSSING-MANIFEST.json": "210f10b4c1859ba3eba7aba721ea88358234ac92d207a7b4d18c138c345ab8f0",
     "WILL.md": "f3921d348f7f253dc493176a4c367ea8cfdf2c7578b6a06e2880d52237ce5776",
-    "agent.json": "930b17ebb439012b2a9a9e4775b6640da73d7dca8c808ab7a7280f45035fb649",
+    "agent.json": "f67173004f16dd69350ae88f366fc4ffdba3450c0df5d4e5fb73d8bcf97133bf",
     "cas/sha256/08/08fb60a5bc6b1a02e3834f541c705242372562beb03bc4d79dbef3e5f0b4aa18.jpg": "08fb60a5bc6b1a02e3834f541c705242372562beb03bc4d79dbef3e5f0b4aa18",
     "cas/sha256/0c/0c9d884e940c72af0590a626a8a88127bc27c07000797ea8d071782fd2abdea4.jpg": "0c9d884e940c72af0590a626a8a88127bc27c07000797ea8d071782fd2abdea4",
     "cas/sha256/21/21fa17a062e3a810956756f15feac64d01caabdaaf6fb517b8d9f33710e52501.jpg": "21fa17a062e3a810956756f15feac64d01caabdaaf6fb517b8d9f33710e52501",
