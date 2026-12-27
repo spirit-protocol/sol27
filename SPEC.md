@@ -30,6 +30,7 @@ In 1993, theatre and visual artist Robert Wilson initiated the **International M
 <slug>-record/
 ├── agent.json                  # Canonical identity, display name, default skin & welcome intro
 ├── practice.json               # Founding date, mediums, studio cadence & allowlisted HTTPS media hosts
+├── stop.json                  # Optional: { stopped, at, by, why }. While stopped the runtime calls no model and sends nothing
 ├── CROSSING-MANIFEST.json      # Optional snapshot pin (git_head, crossed_at) for .git-less container mounts
 ├── WILL.md                     # Constitutional stewardship will & archival continuity rules
 ├── self/

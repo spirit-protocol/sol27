@@ -6,7 +6,7 @@
  * came of the turn follows as its own line with the same `turnId`: the agent's words, its silence,
  * or the house's fault (a fixed class, no words). A process killed in between leaves the person's
  * line, committed at the next start, with no answer after it. Each turn is one commit. Public rooms
- * and trials write nothing.
+ * and trials write nothing. In a stopped house (`stop.ts`) the words are saved and nothing answers.
  */
 import crypto from 'node:crypto'
 import path from 'node:path'
@@ -15,6 +15,7 @@ import { isAbortError, ProviderCircuitBreaker, sharedBreaker, speakWithFailover,
 import { speak, type ChatTurnInput, type ModelSwap, type SpeakResult } from './mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
 import { alternating, findTurn, recentTalk } from './room-talk.ts'
+import { HouseStopped, refuseIfStopped } from './stop.ts'
 import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
 
 export interface RunTurnOptions {
@@ -108,6 +109,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
     const same = before && answering.get(running)
     if (same) return same
     if (before && (before.answer || before.silent)) {
+      refuseIfStopped(recordDir)
       return {
         ...{ turnId, room, reply: before.answer ?? '', silent: before.silent, persisted: true, trial: false, tools: [], durationMs: 0 },
         modelId: before.modelId ?? modelId,
@@ -131,6 +133,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
   const answer = (async (): Promise<RunTurnResult> => {
     let modelThrew = false
     const watchedSpeak: typeof speak = async (params) => {
+      refuseIfStopped(recordDir)
       try {
         return await speakImpl(params)
       } catch (err) {
@@ -152,11 +155,16 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
           declaredSpeaker: opts.speakerName,
           recordDir,
           signal: opts.signal,
-          fetchImpl: opts.fetchImpl,
+          // Every request to a model goes through here, so a stop also ends a turn between tool rounds.
+          fetchImpl: (...request) => {
+            refuseIfStopped(recordDir)
+            return (opts.fetchImpl ?? globalThis.fetch)(...request)
+          },
         },
         opts.breaker ?? sharedBreaker,
         watchedSpeak
       )
+      refuseIfStopped(recordDir)
     } catch (err) {
       // The house failed the turn: its own line says so, under the person's words, and there is no line
       // for the agent (this is not a silence of the agent's choosing). The error is thrown as before.
@@ -167,6 +175,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
           process.stderr.write(`[sol27] could not write the house fault line in room "${room}": ${firstLine(writeErr)}\n`)
         }
       }
+      if (err instanceof HouseStopped) throw new HouseStopped(turnId, keeps && userText !== '')
       throw err
     }
 

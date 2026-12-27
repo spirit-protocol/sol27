@@ -41,6 +41,7 @@ import {
   type AgentManifest,
 } from './kernel/protocol.ts'
 import { alternating } from './kernel/room-talk.ts'
+import { HouseStopped, isStopped } from './kernel/stop.ts'
 import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
 import { runTurn, TurnRefused } from './kernel/turn.ts'
 import { createWorkReaderWork } from './kernel/work-ratification.ts'
@@ -77,6 +78,9 @@ export interface BrainServiceOptions {
 
 /** Default grace period for a stop: long enough for a chat turn with several tool rounds. */
 export const DEFAULT_STOP_GRACE_SEC = 150
+
+/** What the public door says while the house is stopped (`kernel/stop.ts`). */
+const RESTING = { error: 'resting', message: 'This agent is resting and is not answering now. Please come back another time.' }
 
 /** Seconds a client is told to wait (`Retry-After`) when it reaches a stopping brain. */
 const STOPPING_RETRY_AFTER_SEC = 5
@@ -283,6 +287,12 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         return
       }
 
+      // In a stopped house the public door rests: no opener, no model call, nothing counted.
+      if (pathname.startsWith('/api/public/') && isStopped(recordDir)) {
+        sendJson(res, 503, RESTING, cors)
+        return
+      }
+
       // Public opener (manifest + venue frontmatter driven)
       if (req.method === 'GET' && pathname === '/api/public/opener') {
         const activeAgent = agent ?? loadAgentManifest(recordDir)
@@ -396,6 +406,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             sheltered,
             rooms: getStudioRoomIds(activeAgent),
             gitHead: getGitHead(recordDir),
+            stopped: isStopped(recordDir),
           },
           cors
         )
@@ -465,6 +476,14 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
       if (err instanceof TurnRefused) {
         const status = { not_saved: 503, bad_turn_id: 400, turn_id_used: 409 }[err.code]
         sendJson(res, status, { error: err.code, message: err.message }, cors)
+        return
+      }
+      if (err instanceof HouseStopped) {
+        // A visitor hears only that it rests; the owner, that the house is stopped and the words are kept.
+        const body = url.pathname.startsWith('/api/public/')
+          ? RESTING
+          : { error: 'stopped', saved: err.saved, turnId: err.turnId, message: err.message }
+        sendJson(res, 503, body, cors)
         return
       }
       logRequestError(err)
@@ -586,6 +605,7 @@ if (isMainModule(import.meta)) {
     const addr = server.address()
     const boundPort = addr && typeof addr === 'object' ? addr.port : port
     console.log(`[sol27-open-runtime] listening on http://${host}:${boundPort} (record=${recordDir})`)
+    if (isStopped(recordDir)) console.log('[sol27-open-runtime] this house is stopped: private messages are saved, nothing answers until npm run resume')
     rhythm?.start()
     dreaming?.start()
   })

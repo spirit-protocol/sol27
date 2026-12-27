@@ -31,6 +31,7 @@ import {
 } from './record-io.ts'
 import { normalizeWorkModality } from './relations.ts'
 import { isManifestTrackedPath, jsonTripsParaphraseCheck, sha256Hex, tripsParaphraseCheck, worksRowTripsParaphraseCheck } from './spirit-record.ts'
+import { isStopped } from './stop.ts'
 import { logStamp } from './stamp.ts'
 import { TOOL_DEFINITIONS } from './tool-schemas.ts'
 import { afterWorkMade } from './work-ratification.ts'
@@ -889,6 +890,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
     }
   }
+  // In a stopped house nothing acts; looking things up is left to the keeper.
+  if (name !== 'recall' && isStopped(ctx.recordDir || RECORD_DIR)) return { ok: false, summary: `${name} was not used: this house is stopped.` }
   const tool = HOUSE_TOOLS.get(name)
   if (!tool) return { ok: false, summary: `Unsupported tool "${name}" in open runtime.` }
   if (tool.sends && ctx.heardOutside && !tool.sendsAfterOutsideWords) {

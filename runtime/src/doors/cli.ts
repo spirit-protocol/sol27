@@ -11,6 +11,7 @@ import { isMainModule, RECORD_DIR } from '../kernel/config.ts'
 import { HouseError, startSettings } from '../kernel/house.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from '../kernel/protocol.ts'
+import { HouseStopped } from '../kernel/stop.ts'
 import { runTurn } from '../kernel/turn.ts'
 import { defaultStudioRoomForAgent } from './http-helpers.ts'
 
@@ -70,7 +71,8 @@ async function main() {
         history.push({ role: 'assistant', text: res.reply })
         console.log(`\n${res.reply}\n`)
       } catch (err) {
-        console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}\n`)
+        if (err instanceof HouseStopped) console.log(`\n${err.message}\n`)
+        else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}\n`)
       }
       promptNext()
     })

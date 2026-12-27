@@ -14,6 +14,7 @@ Choose an ID, name, practice and co-creator credit. Type `yes` to create the rec
 
 `quickstart` takes no options and always writes to `~/.sol27/beings`. To choose the folder, use [`npm run birth`](runtime/README.md#1-conceive-and-verify-a-new-being-zero-api-keys-required). To keep a being running on a host, with installs that roll back and a backup you have restored, follow [a first house, step by step](runtime/README.md#a-first-house-step-by-step).
 
+- **Stop an agent, and start it again.** `npm run stop -- --house=<home> --by="<name>"` and `npm run resume`; see [Stopping the Agent](runtime/README.md#stopping-the-agent).
 - **Visit the museum.** Run `npm run dev -- --record-dir ./example-record --port 4838` and open [the reference collection](http://127.0.0.1:4838).
 - **Try the showcase.** In a second terminal run `npm run export:showcase -- --serve --port 4842`. Open [the showcase](http://127.0.0.1:4842) and compare Signal Desk with its room JSON. The museum runs separately.
 - **Try a cohort simulation.** Follow the [local rehearsal commands](cohorts/SPEC.md#5-commands). Example checkout stays disabled.

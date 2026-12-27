@@ -40,6 +40,7 @@ import {
 } from './room-memory.ts'
 import { HOUSE_SPEAKERS } from './room-talk.ts'
 import { jsonTripsParaphraseCheck } from './spirit-record.ts'
+import { isStopped } from './stop.ts'
 import { appendJsonlLine, appendReceipt, commitRoomMemory, noteRoomWrite } from './tools.ts'
 
 export const DREAMING_SCHEMA = 'dreaming/1'
@@ -711,6 +712,7 @@ export class Dreaming {
     }
     warnedMalformed.delete(this.recordDir)
     if (st.state === 'off') return { action: 'none', reason: 'off' }
+    if (isStopped(this.recordDir)) return { action: 'none', reason: 'stopped' }
     if (this.active) return { action: 'none', reason: 'running' }
     const local = localMoment(now, st.dreaming.timezone)
     if (local.minutes < atMinutes(st.dreaming.at)) return { action: 'none', reason: 'before-time' }
@@ -727,6 +729,7 @@ export class Dreaming {
     const st = readDreaming(this.recordDir)
     if (st.state === 'malformed') return { action: 'none', reason: `malformed: ${st.reason}` }
     if (st.state !== 'on') return { action: 'none', reason: st.state }
+    if (isStopped(this.recordDir)) return { action: 'none', reason: 'stopped' }
     if (this.active) return { action: 'none', reason: 'running' }
     const date = localMoment(now, st.dreaming.timezone).date
     if (!this.readLedger()) return { action: 'none', reason: 'ledger-unreadable' }
@@ -767,7 +770,7 @@ export class Dreaming {
       const rooms = trigger === 'clock' ? this.roomsDueByClock(ledger, date) : this.privateRooms()
       for (const room of rooms) {
         // A stop (halt) between rooms starts no further room; what is left runs at the next start.
-        if (run.controller.signal.aborted) return { action: 'cut', date, entries, commits }
+        if (run.controller.signal.aborted || isStopped(this.recordDir)) return { action: 'cut', date, entries, commits }
         if (this.halted && trigger === 'clock') break
         const res = await this.dreamRoom(room, date, trigger, now, run)
         if (res === 'cut') return { action: 'cut', date, entries, commits }
@@ -864,7 +867,7 @@ export class Dreaming {
     } catch {
       answer = null
     }
-    if (signal.aborted) return 'cut'
+    if (signal.aborted || isStopped(recordDir)) return 'cut'
     run.decided = true
     if (!answer) {
       entry.houseFault = 'provider_error'

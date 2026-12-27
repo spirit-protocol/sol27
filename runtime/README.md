@@ -130,6 +130,21 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 - In a private room the agent can find out which model spoke a past turn with `recall`: a hit on one of its own transcript lines has the subtitle `model <id>`, or `model <spoke>, took over from <asked> (<reason>)`.
 - Privacy and egress refusals never fail over, and neither does a turn cut by a stop (no fallback call, no failure counted against the provider).
 
+## Stopping the Agent
+
+```bash
+npm run stop   -- --house=<home> --by="Keeper Name" [--why="..."]
+npm run resume -- --house=<home> --by="Keeper Name"
+```
+
+`stop` writes `stop.json` into the record (`stopped`, `at`, `by`, `why`) and commits it; `resume` writes `stopped: false`. The brain needs no restart: the file is read fresh before every model call, before a tool acts and before a reply is handed out, by the chat doors, the command-line chat, the practice rhythm, dreaming and a second reader of made works. It is part of the record, so it holds after a restart, in a copy of the folder and after a restore. A `stop.json` that cannot be read means stopped.
+
+- **While stopped:** no model call, no work, no public answer. A private message is still saved, and answered `503` with `{ "error": "stopped", "saved": true, "turnId", "message" }`. The public door answers `503 resting`. Looking, copying, `recall` and backups still work, and `GET /api/manifest` says `"stopped": true`.
+- **During a turn:** the turn ends at its next step. A request already with the model is not called back, but what it answers is thrown away, no tool acts on it and nothing is sent. The person's words are kept, with a `stopped` line under them.
+- **After `resume`:** a message saved meanwhile is answered when it is sent again (with the same `turnId` it is not stored twice). A practice day or a dreaming night that was cut runs again.
+
+This is not the graceful stop of the brain process (see "Stopping" above), which lets a turn finish.
+
 ## Practice Rhythm
 
 A clock inside the brain that, for one agent whose keeper turned it on, opens one private turn at a set local time each day and records what came of it. Nothing more: it does not publish, ratify, picture, or report on whether a day's work happened.

@@ -22,6 +22,7 @@ import { ProviderCircuitBreaker } from './failover.ts'
 import { inspectFileLock, tryAcquireFileLock, type HeldLock } from './file-lock.ts'
 import { speak } from './mind.ts'
 import { getStudioRoomIds, loadAgentManifest, roomHasCapability, scopeForAgentRoom } from './protocol.ts'
+import { HouseStopped, isStopped } from './stop.ts'
 import { appendJsonlLine, commitRoomMemory, noteRoomWrite, watchMadeWorks } from './tools.ts'
 import { runTurn } from './turn.ts'
 
@@ -414,6 +415,7 @@ export class PracticeRhythm {
     }
     warnedMalformed.delete(this.recordDir)
     if (st.state === 'off') return { action: 'none', reason: 'off' }
+    if (isStopped(this.recordDir)) return { action: 'none', reason: 'stopped' }
     if (this.active) return { action: 'none', reason: 'running' }
     const rhythm = st.rhythm
     const local = localMoment(now, rhythm.timezone)
@@ -431,6 +433,7 @@ export class PracticeRhythm {
     const st = readRhythm(this.recordDir)
     if (st.state === 'malformed') return { action: 'none', reason: `malformed: ${st.reason}` }
     if (st.state !== 'on') return { action: 'none', reason: st.state }
+    if (isStopped(this.recordDir)) return { action: 'none', reason: 'stopped' }
     if (this.active) return { action: 'none', reason: 'running' }
     const date = localMoment(now, st.rhythm.timezone).date
     const day = this.readDay(date)
@@ -545,13 +548,16 @@ export class PracticeRhythm {
 
     let result: Awaited<ReturnType<typeof runTurn>> | null = null
     let failed = false
+    let houseStopped = false
     try {
       const settled = await Promise.race([turn, cutSignal])
       if (settled !== 'cut') result = settled
-    } catch {
+    } catch (err) {
       failed = true
+      houseStopped = err instanceof HouseStopped
     }
-    const stopped = signal.aborted && !result
+    // Cut by the brain's own stop, or by the keeper's (`npm run stop`).
+    const stopped = (signal.aborted || houseStopped) && !result
     const workId = madeWorkId(recordDir, madeIds)
     if (stopped) {
       // The invitation is already on disk; the house's line on the cut turn follows when it settles.
