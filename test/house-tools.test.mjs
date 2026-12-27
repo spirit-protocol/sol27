@@ -34,11 +34,13 @@ test('every tool a model is told of is there, and works with only what it is tol
   const { use } = house(t)
   assert.deepEqual(TOOL_DEFINITIONS.map((d) => d.name).sort(), [...HOUSE_TOOLS.keys()].sort())
   for (const { name, input_schema } of TOOL_DEFINITIONS) {
-    const required = input_schema.required ?? ['query']
-    const input = Object.fromEntries(required.map((k) => [k, input_schema.properties[k].enum?.[0] ?? `The slipway at low water (${k}).`]))
+    const required = input_schema.required ?? (name === 'read_skill' ? ['name'] : ['query'])
+    // A skill is asked for by its name, which has a shape.
+    const input = Object.fromEntries(required.map((k) => [k, k === 'name' ? 'low-water' : input_schema.properties[k].enum?.[0] ?? `The slipway at low water (${k}).`]))
     const out = await use('clara', name, input)
     assert.equal(out.ok, true, `${name}: ${out.summary}`)
-    assert.equal((await use('clara', name, {})).ok, false, `${name} with nothing given`)
+    // Reading no skill in particular gives the list of them.
+    assert.equal((await use('clara', name, {})).ok, name === 'read_skill', `${name} with nothing given`)
   }
 })
 

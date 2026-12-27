@@ -172,7 +172,7 @@ function roomsFor(names: string[], role: string): RoomPerson[] {
 
 // ── The record ───────────────────────────────────────────────────────────────
 
-const PRIVATE_ROOM_TOOLS: PracticeCapability[] = ['recall', 'remember', 'make_work', 'propose_page_edit']
+const PRIVATE_ROOM_TOOLS: PracticeCapability[] = ['recall', 'remember', 'make_work', 'propose_page_edit', 'write_skill']
 
 function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
   const { id, name, practice, consent, people } = spec
@@ -230,7 +230,7 @@ function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
       },
     })],
     ['models.json', json(spec.model ? { default: spec.model } : { default: FIRST_MODELS.ownWork, places: { stranger: FIRST_MODELS.publicDoor } })],
-    // Every private room can remember, make and propose from the first day; strangers get recall only.
+    // Every private room can remember, make, propose and write skills from the first day; strangers get recall only.
     ['practice.json', json({
       protocolVersion: '1',
       authoredBy: name,
