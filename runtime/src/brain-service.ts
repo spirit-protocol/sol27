@@ -34,7 +34,6 @@ import { MakerError } from './kernel/makers/index.ts'
 import { heardTalk, PUBLIC_LINE_CHARS, signTalk, visitorMessage } from './kernel/material.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { modelsHealth } from './kernel/models.ts'
-import { createDreaming } from './kernel/dreaming.ts'
 import { createPracticeRhythm } from './kernel/practice-rhythm.ts'
 import { createRecordHealth, type RecordHealthOptions } from './kernel/record-health.ts'
 import {
@@ -594,6 +593,28 @@ export function attachBrainWork(server: http.Server, work: BrainBackgroundWork):
   if (life.stopping) work.halt()
 }
 
+/**
+ * Dreaming, a once-a-minute clock beside the practice rhythm, loads once the record has its switch
+ * (`practice/dreaming.json`). It is looked for every minute, so turning it on asks for no restart.
+ */
+export async function dreamOnceSwitchedOn(server: http.Server, recordDir: string, lookEveryMs = 60_000): Promise<void> {
+  let on = false
+  const look = async (): Promise<void> => {
+    if (on || !fs.existsSync(path.join(recordDir, 'practice', 'dreaming.json'))) return
+    on = true
+    clearInterval(looking)
+    try {
+      const dreaming = (await import('./kernel/dreaming.ts')).createDreaming({ recordDir })
+      attachBrainWork(server, dreaming)
+      dreaming.start()
+    } catch (err) {
+      console.error(`[sol27-open-runtime] dreaming could not be loaded (${err instanceof Error ? err.name : 'error'}); it is tried again at the next start`)
+    }
+  }
+  const looking = setInterval(look, lookEveryMs).unref()
+  await look()
+}
+
 /** Resolve `true` if `p` settles before `deadline` (epoch ms), else `false`. */
 function settlesBefore(p: Promise<unknown>, deadline: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -689,9 +710,6 @@ if (isMainModule(import.meta)) {
   // A trial brain writes nothing, so it runs no practice turns.
   const rhythm = trial ? null : createPracticeRhythm({ recordDir })
   if (rhythm) attachBrainWork(server, rhythm)
-  // Dreaming: beside the rhythm, a once-a-minute clock that does nothing unless the record turns it on.
-  const dreaming = trial ? null : createDreaming({ recordDir })
-  if (dreaming) attachBrainWork(server, dreaming)
   // The timed jobs of this agent's own add-ons, if it has any.
   const added = trial ? null : addons?.clock
   if (added) attachBrainWork(server, added)
@@ -699,15 +717,15 @@ if (isMainModule(import.meta)) {
     console.error(`[sol27-open-runtime] ${err.code === 'EADDRINUSE' ? `port ${port} is taken: this agent's brain is running already, or another program is there` : err.message}`)
     process.exit(2)
   })
-  server.listen(port, host, () => {
+  server.listen(port, host, async () => {
     const addr = server.address()
     const boundPort = addr && typeof addr === 'object' ? addr.port : port
     console.log(`[sol27-open-runtime] listening on http://${host}:${boundPort} (record=${recordDir})`)
     if (isStopped(recordDir)) console.log('[sol27-open-runtime] this house is stopped: private messages are saved, nothing answers until npm run resume')
+    if (!trial) await dreamOnceSwitchedOn(server, recordDir) // before the keys are looked over: it may need one
     if (settings.mode === 'house') {
       for (const need of missingSecrets(settings.house.dir)) console.error(`[sol27-open-runtime] ${need.name} is not in ${settings.house.dir}/secrets.env: ${need.why} cannot be used until it is, and this is started again`)
     }
-    dreaming?.start()
     // A turn it begins by itself waits until the MCP servers have answered; a server that hangs is given up.
     const begin = () => (rhythm?.start(), added?.start())
     if (mcp) void mcp.ready.then(begin)
