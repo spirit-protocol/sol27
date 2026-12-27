@@ -126,6 +126,24 @@ function makePlaceholderTex(label, skin, scope) {
   }, scope)
 }
 
+// Distance along the aisle, independent of which side the visitor faces.
+// Keep the existing date tile on distant bays. Load each picture at most once.
+export function archiveApproach() {
+  const pending = new Map()
+  return {
+    defer(z, load) { pending.set(load, z) },
+    visit(z) {
+      if (!Number.isFinite(z)) return
+      for (const [load, bay] of pending) {
+        if (Math.abs(bay - z) > 3) continue
+        pending.delete(load)
+        load()
+      }
+    },
+    clear() { pending.clear() },
+  }
+}
+
 export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   const prevRoom = opts?.prevRoom ?? placeDef?._doorways?.prevRoom ?? null
   const nextRoom = opts?.nextRoom ?? placeDef?._doorways?.nextRoom ?? null
@@ -135,6 +153,9 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
   const skin = rec.skin
   const pal = skin.room
   const scope = createRoomScope()
+  const approach = archiveApproach()
+  scope.onDispose(approach.clear)
+  const nearby = z => ({ defer: load => approach.defer(z, load) })
 
   const months = genSummary?.months ?? []
   const promptedMonths = months.filter((m) => m.promptedSamples?.length > 0)
@@ -348,7 +369,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
       frame.position.set(0, 0.34, 0)
       const face = new THREE.Mesh(
         new THREE.PlaneGeometry(imgW, imgH),
-        loadFramedImageMaterial(sample.thumbUrl ?? sample.imgUrl, makePlaceholderTex(sample.date, skin, scope), imgW, imgH, scope),
+        loadFramedImageMaterial(sample.thumbUrl ?? sample.imgUrl, makePlaceholderTex(sample.date, skin, scope), imgW, imgH, scope, nearby(z)),
       )
       face.position.set(0, 0.34, 0.03)
       const plaque = new THREE.Mesh(
@@ -431,12 +452,12 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
     const imgH = 0.86
     const f0 = new THREE.Mesh(
       new THREE.PlaneGeometry(imgW, imgH),
-      loadFramedImageMaterial(s0?.thumbUrl ?? s0?.imgUrl, makePlaceholderTex(m.month, skin, scope), imgW, imgH, scope),
+      loadFramedImageMaterial(s0?.thumbUrl ?? s0?.imgUrl, makePlaceholderTex(m.month, skin, scope), imgW, imgH, scope, nearby(z)),
     )
     f0.position.set(-0.36, 0.44, 0.025)
     const f1 = new THREE.Mesh(
       new THREE.PlaneGeometry(imgW, imgH),
-      loadFramedImageMaterial(s1?.thumbUrl ?? s1?.imgUrl, makePlaceholderTex(m.month, skin, scope), imgW, imgH, scope),
+      loadFramedImageMaterial(s1?.thumbUrl ?? s1?.imgUrl, makePlaceholderTex(m.month, skin, scope), imgW, imgH, scope, nearby(z)),
     )
     f1.position.set(0.36, 0.44, 0.025)
     const accent = m.withPrompt > 0 ? pal.plan : '#b0a695'
@@ -514,7 +535,7 @@ export function buildArchiveVault(store, placeDef, genSummary, opts = {}) {
     doorways,
     updateForDate,
     setThreadsVisible() {},
-    tick() {},
+    tick(dt, z) { approach.visit(z) },
     dispose: () => scope.dispose(),
     placeConfig,
   }
