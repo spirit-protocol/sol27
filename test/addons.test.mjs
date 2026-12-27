@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { AddonClock, addTool, loadAddons } from '../runtime/src/kernel/addons.ts'
 import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
+import { backupHouse, restoreHouse, verifyLatestBackupForInstall } from '../runtime/src/kernel/house-backup.ts'
 import { readHouse, readSecrets, setHouseFact } from '../runtime/src/kernel/house.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { makers } from '../runtime/src/kernel/makers/index.ts'
@@ -19,6 +20,7 @@ import { HOUSE_TOOLS, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { standInFetch } from '../runtime/stand-ins/makers.mjs'
 import { born } from './helpers/being.mjs'
+import { makeReed } from './helpers/reed-marsh.mjs'
 import { stayOffline } from './helpers/offline.mjs'
 
 stayOffline()
@@ -307,4 +309,49 @@ test('the brain runs the timed jobs, names its add-ons to its keeper alone, and 
   child.kill('SIGTERM')
   assert.equal(await ended, 0, said)
   assert.match(said, /\[add-on bell\] ring failed, and will run again at its next time: cracked/)
+})
+
+test('add-ons go with a backup, code and what they keep, and are never in the record or in an export', async (t) => {
+  const { out } = home(t)
+  const word = 'bittern-in-the-sedge'
+  const { recordDir } = await makeReed(path.join(out, 'other'), { secret: 'kept private' })
+  const house = path.dirname(recordDir)
+  put(house, 'window', '', `// ${word}`)
+  fs.mkdirSync(path.join(house, 'addons/window/data'))
+  fs.writeFileSync(path.join(house, 'addons/window/data/seen.txt'), word)
+  setHouseFact(house, 'addons', 'window', 'Ada Quill')
+  const holds = (dir) => spawnSync('grep', ['-r', word, dir], { encoding: 'utf8' }).stdout
+  const bundle = path.join(out, 'export')
+  const made = spawnSync(process.execPath, [path.join(ROOT, 'tools/export-static-bundle.mjs'), '--record-dir', recordDir, '--out', bundle, '--clean'], { encoding: 'utf8', env: cleanEnv })
+  assert.equal(made.status, 0, made.stderr)
+  assert.equal(holds(bundle) + holds(recordDir), '')
+
+  const said = []
+  const io = { out: (l) => said.push(l) }
+  setHouseFact(house, 'backupDir', path.join(out, 'backups'), 'Ada Quill')
+  const saved = await backupHouse(house, { by: 'Ada Quill' }, io)
+  assert.equal(saved.code, 0, said.join('\n'))
+  assert.deepEqual(fs.readdirSync(saved.setDir).sort(), ['addons.tar', 'backup.json', 'house.json', 'record.bundle', 'sealed.tar'])
+  const restored = path.join(out, 'restored')
+  assert.equal((await restoreHouse(restored, { from: saved.setDir, by: 'Ada Quill' }, io)).code, 0, said.join('\n'))
+  for (const file of ['addon.mjs', 'data/seen.txt']) {
+    assert.deepEqual(fs.readFileSync(path.join(restored, 'addons/window', file)), fs.readFileSync(path.join(house, 'addons/window', file)))
+  }
+  assert.deepEqual(readHouse(restored).facts.addons, ['window'])
+
+  // It is one of this agent's own sets, so it is counted and removed as one.
+  assert.equal((await backupHouse(house, { by: 'Ada Quill', keep: 1 }, io)).code, 0, said.join('\n'))
+  assert.equal(fs.existsSync(saved.setDir), false)
+
+  // The secrets may not ride along under another name, and a changed set is not a good one.
+  const link = path.join(house, 'addons/window/data/notes')
+  fs.linkSync(path.join(house, 'secrets.env'), link)
+  assert.equal((await backupHouse(house, { by: 'Ada Quill' }, io)).code, 2)
+  assert.match(said.join('\n'), /addons\/ holds a link/)
+  fs.rmSync(link)
+  const last = await backupHouse(house, { by: 'Ada Quill' }, io)
+  assert.equal((await verifyLatestBackupForInstall(readHouse(house))).ok, true)
+  fs.appendFileSync(path.join(last.setDir, 'addons.tar'), 'x')
+  assert.equal((await verifyLatestBackupForInstall(readHouse(house))).ok, false)
+  assert.equal((await restoreHouse(path.join(out, 'second'), { from: last.setDir, by: 'Ada Quill' }, io)).code, 2)
 })
