@@ -8,6 +8,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { keptFor, keptForInFrontMatter } from '../../../record/telling.mjs'
 import { RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
 import { modelFor } from './models.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
@@ -69,7 +70,7 @@ function readJsonlSafe<T>(filePath: string): T[] {
     const trimmed = line.trim()
     if (!trimmed) continue
     try {
-      out.push(JSON.parse(trimmed) as T)
+      out.push(keptFor(JSON.parse(trimmed)) as T)
     } catch {
       // skip malformed line
     }
@@ -106,10 +107,11 @@ function ownShelves(recordDir: string, scope: ScopeToken, unreadable: string[]):
   const mayRead = (r: Row) => scope.allowedTellings.includes(String(r?.telling ?? 'private_self'))
   const rows = (rel: string) => readJsonlSafe<Row>(path.join(recordDir, rel)).filter((r) => r && typeof r === 'object')
   const page = readBlock(recordDir, 'self/page.md', unreadable)
+  const settled = readBlock(recordDir, 'self/settled.md', unreadable)
   return {
     page,
     pageRaw: page,
-    settled: readBlock(recordDir, 'self/settled.md', unreadable),
+    settled: mayRead({ telling: keptForInFrontMatter(settled) ?? 'public' }) ? settled : '',
     rulings: rows('rulings/register.jsonl').filter((r) => isStandingLaw(r) && mayRead(r)),
     claims: activeClaims(rows('claims/claims.jsonl')).filter(mayRead),
     works: rows('works/works.jsonl').filter(mayRead),

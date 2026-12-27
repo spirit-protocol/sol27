@@ -154,6 +154,7 @@ function kitSource() {
     filter: (src) => !['.env.local', 'node_modules', '.cache'].includes(path.basename(src)),
   })
   fs.copyFileSync(path.join(REPO_ROOT, 'package.json'), path.join(dir, 'package.json'))
+  fs.cpSync(path.join(REPO_ROOT, 'record'), path.join(dir, 'record'), { recursive: true })
   git(dir, ['init', '--quiet'])
   git(dir, ['add', '-A'])
   git(dir, ['commit', '--quiet', '-m', 'kit release 1'])
