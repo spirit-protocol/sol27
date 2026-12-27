@@ -5,7 +5,7 @@
  *   - `agent.json`          — identity, rooms, default models, active venue, commercial posture
  *   - `practice.json`       — pluggable creative & research capabilities (`recall`, `web_search`,
  *                             `make_work`, `generate_video`, `remember`, `propose_page_edit`, MCP packs)
- *   - `venues/<id>.md`      — venue/exhibition rules, prices, closing beats, gallery hours (zero hardcoded venue strings in src/)
+ *   - `venues/<id>.md`      — how to speak with a venue's visitors
  *   - `privacy/markers.json`— record-owned private marker patterns (so open runtime code never ships private personal facts)
  *
  * A new agent's record is written by `birth.ts` (`npm run birth`).
@@ -40,36 +40,6 @@ export function isSafeSlug(value: string): boolean {
     SAFE_OWNER_SLUG_RE.test(value) &&
     !RESERVED_PROTO_IDS.has(value.toLowerCase())
   )
-}
-
-export type DoorPresenceStage = 'built' | 'run_on_surface'
-export type PresenceStage = DoorPresenceStage | 'witnessed_by_person'
-
-export type ObservationSource =
-  | 'agent_observed'
-  | 'door_self_reported'
-  | 'person_witness'
-  | 'steward_report'
-
-export type UnclearDeliveryPolicy = 'counts_as_said' | 'counts_as_unsaid'
-
-/**
- * Measured door playback telemetry (what a machine can actually observe).
- * Never claims "heard" — "heard" belongs strictly to a person's witness report.
- * `unclearPolicy` has NO universal default; each agent sets it in `practice.json`.
- */
-export interface DeliveryStats {
-  played: number
-  cut_before_start: number
-  cut_mid_line: number
-  unclear?: number
-  unclearPolicy?: UnclearDeliveryPolicy
-}
-
-export interface AddressingStats {
-  addressedTurns: number
-  unaddressedSuppressed: number
-  bystanderPolicy?: 'silent_until_addressed' | 'open'
 }
 
 export type DynamicRoomSpec = Omit<RoomSpec, 'id'> & { id: string }
@@ -164,64 +134,11 @@ export interface PracticeManifest {
 
 export interface VenueConfig {
   id: string
+  /** How to speak with this venue's visitors. */
   body: string
-  closingEn: string
-  /** Language-keyed closing lines parsed from `closing_<lang>` frontmatter (default `{ en }`). */
-  closings: Record<string, string>
+  /** The first line a visitor reads, when the venue has a fixed one, and its dated public note. */
   fixedOpener: string | null
-  /** Optional dated public note about the opener (venue frontmatter `opener_ruling`); null when absent. */
   openerRuling: string | null
-  /** Public label for the chamber door (venue frontmatter `chamber_label`; default "Chamber"). */
-  chamberLabel: string
-  /**
-   * Languages the chamber door offers (venue frontmatter `chamber_languages`, comma-separated).
-   * Default: `['en']`.
-   */
-  chamberLanguages: string[]
-  /** Whether the frame/worker sends live camera vision to the brain (venue frontmatter `vision: on|off`; default false/off). */
-  vision: boolean
-  /** IANA timezone for venue local date in chamber prompt (venue frontmatter `timezone`; default "UTC"). */
-  timezone: string
-  /** Optional venue-scoped price reply lines parsed from `price_line_<lang>` frontmatter for any language. */
-  priceLines: Record<string, string>
-  /** Optional venue-scoped retention fact (`retention_fact` frontmatter); null means kernel stays silent on retention. */
-  retentionFact: string | null
-  /** Optional venue-scoped checked room/show facts from `venues/<id>-facts.md`. */
-  factsBody: string
-  factsSourcePath: string | null
-  /** Optional venue-scoped spoken rules from `venues/<id>-rules.md`; when present, supersedes kernel default sight line. */
-  rulesBody: string
-  rulesSourcePath: string | null
-  warmHours: string
-  sourcePath: string | null
-}
-
-const DEFAULT_CHAMBER_LANGUAGES = ['en']
-const CHAMBER_LANGUAGE_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/
-const DEFAULT_CLOSING_EN = 'Thank you for spending time here.'
-
-function parseChamberLanguages(raw: string | undefined): string[] {
-  const langs = String(raw ?? '')
-    .split(',')
-    .map((l) => l.trim().toLowerCase())
-    .filter((l) => CHAMBER_LANGUAGE_RE.test(l))
-  return langs.length > 0 ? [...new Set(langs)] : [...DEFAULT_CHAMBER_LANGUAGES]
-}
-
-function parseVenueVision(raw: string | undefined): boolean {
-  const v = String(raw ?? '').trim().toLowerCase()
-  return v === 'on' || v === 'true' || v === '1' || v === 'yes'
-}
-
-export function parseVenueTimezone(raw: string | undefined): string {
-  const candidate = String(raw ?? '').trim()
-  if (!candidate) return 'UTC'
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: candidate })
-    return candidate
-  } catch {
-    return 'UTC'
-  }
 }
 
 export interface RecordPrivacyMarker {
@@ -400,13 +317,6 @@ export function getStudioRoomIds(agent: AgentManifest): string[] {
   return ids
 }
 
-/** True iff `room` is a 1:1 collaborator room declared in `agent.personRooms`. */
-export function isPersonRoom(room: string, agent: AgentManifest): boolean {
-  if (!room || !isSafeSlug(room)) return false
-  if (room === 'studio' || room === 'stranger' || room === 'chamber') return false
-  return (agent.personRooms ?? []).some((p) => p?.id === room)
-}
-
 /**
  * True iff `room` is an authenticated studio room for `agent` (any declared collaborator room or `'studio'`).
  * When `agent` is omitted, falls back to the active default agent manifest.
@@ -563,86 +473,16 @@ function parseSimpleFrontmatter(raw: string): { meta: Record<string, string>; bo
   return { meta, body: m[2].trim() }
 }
 
-/**
- * Load venue configuration (`venues/<venueId>.md` or `rooms/chamber/venue.md`) from the record.
- * Eliminates hardcoded venue copy, closing beats, and gallery hours from runtime code.
- */
+/** The words for the venue it is at (`venues/<id>.md`, or `venues/public.md`): public rooms only. */
 export function loadVenueConfig(recordDir = RECORD_DIR, venueId?: string): VenueConfig {
-  const agent = loadAgentManifest(recordDir)
-  const id = (venueId || agent.activeVenue || 'public').replace(/[^a-zA-Z0-9_-]/g, '')
-  const factsCandidate = path.join(recordDir, 'venues', `${id}-facts.md`)
-  const hasFacts = fs.existsSync(factsCandidate)
-  const factsBody = hasFacts ? fs.readFileSync(factsCandidate, 'utf8').trim() : ''
-  const factsSourcePath = hasFacts ? path.relative(recordDir, factsCandidate) : null
-  const rulesCandidate = path.join(recordDir, 'venues', `${id}-rules.md`)
-  const hasRules = fs.existsSync(rulesCandidate)
-  const rulesBody = hasRules ? fs.readFileSync(rulesCandidate, 'utf8').trim() : ''
-  const rulesSourcePath = hasRules ? path.relative(recordDir, rulesCandidate) : null
-  const candidates = [
-    path.join(recordDir, 'venues', `${id}.md`),
-    path.join(recordDir, 'rooms', 'chamber', 'venue.md'),
-    path.join(recordDir, 'venues', 'public.md'),
-  ]
-  for (const p of candidates) {
-    if (!fs.existsSync(p)) continue
-    const parsed = parseSimpleFrontmatter(fs.readFileSync(p, 'utf8'))
-    const closings: Record<string, string> = {}
-    const priceLines: Record<string, string> = {}
-    for (const [key, val] of Object.entries(parsed.meta)) {
-      const cleanVal = String(val ?? '').trim()
-      if (!cleanVal) continue
-      const closingMatch = key.match(/^closing_([a-z]{2,3}(?:-[a-z0-9]{2,8})?)$/i)
-      if (closingMatch) {
-        closings[closingMatch[1].toLowerCase()] = cleanVal
-      }
-      const priceMatch = key.match(/^price_line_([a-z]{2,3}(?:-[a-z0-9]{2,8})?)$/i)
-      if (priceMatch) {
-        priceLines[priceMatch[1].toLowerCase()] = cleanVal
-      }
-    }
-    const closingEn = closings.en || DEFAULT_CLOSING_EN
-    closings.en = closingEn
-    return {
-      id,
-      body: parsed.body,
-      closingEn,
-      closings,
-      fixedOpener:
-        parsed.meta.opener && parsed.meta.opener.toLowerCase() !== 'null' ? parsed.meta.opener : null,
-      openerRuling: parsed.meta.opener_ruling?.trim() || null,
-      chamberLabel: parsed.meta.chamber_label?.trim() || 'Chamber',
-      chamberLanguages: parseChamberLanguages(parsed.meta.chamber_languages),
-      vision: parseVenueVision(parsed.meta.vision),
-      timezone: parseVenueTimezone(parsed.meta.timezone),
-      priceLines,
-      retentionFact: parsed.meta.retention_fact?.trim() || null,
-      factsBody,
-      factsSourcePath,
-      rulesBody,
-      rulesSourcePath,
-      warmHours: parsed.meta.warm_hours || process.env.SOL27_WARM_HOURS || '09-20',
-      sourcePath: path.relative(recordDir, p),
-    }
-  }
+  const id = (venueId || loadAgentManifest(recordDir).activeVenue || 'public').replace(/[^a-zA-Z0-9_-]/g, '')
+  const file = [`venues/${id}.md`, 'rooms/chamber/venue.md', 'venues/public.md'].map((rel) => path.join(recordDir, rel)).find((p) => fs.existsSync(p))
+  const { meta, body } = parseSimpleFrontmatter(file ? fs.readFileSync(file, 'utf8') : '')
   return {
     id,
-    body: '',
-    closingEn: DEFAULT_CLOSING_EN,
-    closings: { en: DEFAULT_CLOSING_EN },
-    fixedOpener: null,
-    openerRuling: null,
-    chamberLabel: 'Chamber',
-    chamberLanguages: [...DEFAULT_CHAMBER_LANGUAGES],
-    vision: false,
-    timezone: 'UTC',
-    priceLines: {},
-    retentionFact: null,
-    factsBody,
-    factsSourcePath,
-    rulesBody,
-    rulesSourcePath,
-    warmHours: process.env.SOL27_WARM_HOURS || '09-20',
-    sourcePath: null,
+    body,
+    fixedOpener: meta.opener && meta.opener.toLowerCase() !== 'null' ? meta.opener : null,
+    openerRuling: meta.opener_ruling?.trim() || null,
   }
 }
 

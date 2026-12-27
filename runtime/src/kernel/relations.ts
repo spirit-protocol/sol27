@@ -124,14 +124,6 @@ export function normalizeWorkModality(
   return opts?.hasVisualAsset ? 'artwork' : 'writing'
 }
 
-export type AuthorshipTier = 'primary-agent' | 'hybrid-derivative' | 'witness-external'
-
-export interface LiveWorkEndpoint {
-  url: string
-  protocol: 'web' | 'webrtc' | 'mcp' | 'physical'
-  status?: 'live' | 'scheduled' | 'archived'
-}
-
 export interface WorkConsentApproval {
   party: string
   status: 'approved' | 'withdrawn' | 'pending'
@@ -422,7 +414,7 @@ export function loadAgentExhibitions(
       .filter((e) => e && typeof e.slug === 'string')
       .map((e) => keptFor(e) as Record<string, unknown>)
       .map((e) => {
-        const isPublic = e.public !== false
+        const isPublic = e.public !== false && !e.embargo && !e.unannounced
         const telling = typeof e.telling === 'string' && e.telling.trim() ? e.telling.trim() : isPublic ? 'public' : 'stewards'
         const rawVenue = String(e.venue ?? '')
         const city = typeof e.city === 'string' ? e.city : null

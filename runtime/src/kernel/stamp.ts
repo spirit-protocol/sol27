@@ -51,11 +51,6 @@ export function houseCommit(opts?: { root?: string; env?: Record<string, string 
   return val
 }
 
-/** Tests only: clear cached git commit lookup. */
-export function resetStampCacheForTest(): void {
-  cachedCommit = null
-}
-
 /** Opaque, per-process instance id (never leaks laptop hostname); `SOL27_INSTANCE` overrides. */
 export function instanceId(surface: string, env: Record<string, string | undefined> = process.env): string {
   const fromEnv = (env.SOL27_INSTANCE || '').trim()
@@ -75,22 +70,4 @@ export function logStamp(
     ? { house_commit: houseCommit({ env }), old_house_commit: oldCommit }
     : { house_commit: houseCommit({ env }) }
   return { house: 'sol27', instance, build, time: (opts.now ?? new Date()).toISOString() }
-}
-
-const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
-export const validUtc = (v: unknown): boolean => nonEmpty(v) && /Z$/.test(v) && !Number.isNaN(Date.parse(v))
-
-/** True iff `entry` carries valid `instance` and `build.house_commit`. */
-export function validInstanceAndBuild(entry: unknown): boolean {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
-  const rec = entry as Record<string, unknown>
-  const b = rec.build as Record<string, unknown> | undefined
-  return Boolean(nonEmpty(rec.instance) && b && typeof b === 'object' && !Array.isArray(b) && nonEmpty(b.house_commit))
-}
-
-/** True iff `entry` carries valid `instance`, `build.house_commit`, and a UTC timestamp (`utc`, `ts`, `at`, or `time`). */
-export function validLogStamp(entry: unknown): boolean {
-  if (!validInstanceAndBuild(entry)) return false
-  const rec = entry as Record<string, unknown>
-  return validUtc(rec.utc) || validUtc(rec.ts) || validUtc(rec.at) || validUtc(rec.time)
 }

@@ -1,9 +1,7 @@
 /**
  * When a maker of models fails (`runtime/src/kernel/failover.ts`): the class of the failure, and the
  * breaker that remembers which maker is down. Who takes over is the agent's own list (`models.ts`),
- * applied in `mind.ts`. Also the configurable warm hours.
- *
- * Uses configurable `SOL27_TIMEZONE` (default `'UTC'`) with zero hardcoded city/venue defaults.
+ * applied in `mind.ts`.
  */
 import { MakerError, type FailureReason } from './makers/index.ts'
 
@@ -43,29 +41,6 @@ export class ProviderCircuitBreaker {
 }
 
 export const sharedBreaker = new ProviderCircuitBreaker()
-
-export function isWithinWarmHours(
-  windowSpec = process.env.SOL27_WARM_HOURS || '00-24',
-  timezone = process.env.SOL27_TIMEZONE || 'UTC',
-  now = new Date()
-): boolean {
-  const m = String(windowSpec).trim().match(/^(\d{1,2})-(\d{1,2})$/)
-  if (!m) return true
-  const start = Number(m[1])
-  const end = Number(m[2])
-  if (start === 0 && end >= 24) return true
-  try {
-    const hourStr = new Intl.DateTimeFormat('en-US', {
-      hour: '2-digit',
-      hour12: false,
-      timeZone: timezone || 'UTC',
-    }).format(now)
-    const hour = Number(hourStr) % 24
-    return start <= end ? hour >= start && hour < end : hour >= start || hour < end
-  } catch {
-    return true
-  }
-}
 
 /**
  * The class of a failed model call, as a fixed word. Only the class is kept; the error's text is
