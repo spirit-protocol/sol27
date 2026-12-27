@@ -10,7 +10,9 @@
 //     record/<agentId>.json, api/entity/<kind>/<id>.json, api/lineage/<id>.json
 //   - Public SHA-256 media: media/sha256/<hash>.<ext>, pre-baked media/sha256/w512/<hash>.<ext>,
 //     and media/sha256/manifest.json
-//   - DEPLOY-MANIFEST.json with exact file counts, byte/MB totals, and Cache-Control map
+//   - DEPLOY-MANIFEST.json with exact file counts, byte/MB totals, Cache-Control map, and `revision`
+//     (one digest over what the agent published: the same record gives the same revision)
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -558,10 +560,13 @@ export async function exportStaticBundle({
 
   const jsonCounts = { apiFiles: 0, roomViewFiles: 0, entityFiles: 0, entityWorks: 0, entityTexts: 0, lineageFiles: 0 }
   let jsonBytes = 0
+  const digestByPath = new Map()
+  const digest = (text) => `sha256:${createHash('sha256').update(text).digest('hex')}`
 
   async function writeCheckedJson(relPath, obj) {
     const text = JSON.stringify(obj)
     assertPublicPrivacyFence(relPath, text, forbiddenPaths, privacyPatterns)
+    digestByPath.set(relPath, digest(text))
     const full = join(absOutDir, relPath)
     await mkdir(dirname(full), { recursive: true })
     await writeFile(full, text, 'utf8')
@@ -657,6 +662,7 @@ export async function exportStaticBundle({
       commit: rawPackInfo.drivers.gitRecord.gitHead ?? 'local',
     })
     assertPublicPrivacyFence('llms.txt', llmsText, forbiddenPaths, privacyPatterns)
+    digestByPath.set('llms.txt', digest(llmsText))
     await writeFile(join(absOutDir, 'llms.txt'), llmsText, 'utf8')
     jsonBytes += Buffer.byteLength(llmsText, 'utf8')
     jsonCounts.apiFiles++
@@ -710,6 +716,11 @@ export async function exportStaticBundle({
 
   const totalBytesWithoutManifest = viewerStats.bytes + jsonBytes + mediaOriginalBytes + mediaThumbBytes
 
+  // The media manifest carries the time of the export; the media themselves are named by digest in the record.
+  const walkDigest = digestByPath.get('api/walk-manifest.json')
+  digestByPath.delete('media/sha256/manifest.json')
+  const revision = digest([...digestByPath].map(([rel, sum]) => `${sum} ${rel}\n`).sort().join(''))
+
   const deployManifest = {
     schemaVersion: 'solworld.static-bundle/v1',
     generatedAt: new Date().toISOString(),
@@ -719,6 +730,8 @@ export async function exportStaticBundle({
       name: rawRec.agent?.name ?? agentId,
     },
     gitHead: rawPackInfo.drivers.gitRecord.gitHead ?? null,
+    revision,
+    walkDigest,
     privacyFence: {
       publicOnly: true,
       stewardsIncluded: false,

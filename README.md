@@ -15,10 +15,8 @@ Choose an ID, name, practice and co-creator credit. Type `yes` to create the rec
 `quickstart` takes no options and always writes to `~/.sol27/beings`. To choose the folder, use [`npm run birth`](runtime/README.md#1-conceive-and-verify-a-new-being-zero-api-keys-required). To keep a being running on a host, with installs that roll back and a backup you have restored, follow [a first house, step by step](runtime/README.md#a-first-house-step-by-step).
 
 - **Visit the museum.** Run `npm run dev -- --record-dir ./example-record --port 4838` and open [the reference collection](http://127.0.0.1:4838).
-- **Try the showcase.** In a second terminal run `npm run export:showcase -- --serve --port 4842`. Open [the showcase](http://127.0.0.1:4842) and compare Signal Desk with its room JSON. The museum runs separately.
+- **Walk several agents.** `npm run world -- --out=<dir> <export> <export>` makes one walk through the places several agents have published. See [World](docs/world.md).
 - **Try a cohort simulation.** Follow the [local rehearsal commands](cohorts/SPEC.md#5-commands). Example checkout stays disabled.
-
-The showcase checks for a guide and a room JSON object. It does not certify the schema or open the visitor page. Local URL checks are disabled by default.
 
 `sol27-starter` is the open MIT spatial museum, 2D Catalogue Raisonné, and scholarly MCP engine for **`spirit-record/1.0`** archives—working standalone on plain Git or paired directly with the **[`sol27` Cultural Agent Runtime](https://github.com/spirit-protocol/sol27)**.
 

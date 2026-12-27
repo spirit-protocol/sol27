@@ -133,6 +133,14 @@ fi
 aws s3 cp "$BUNDLE/index.html" "s3://$BUCKET/static-web/index.html" \
   --profile "$PROFILE" --region "$REGION" --content-type "text/html; charset=utf-8" --cache-control "no-cache" --only-show-errors
 
+# llms.txt guides other agents; DEPLOY-MANIFEST.json goes last, because a World reads it to know the rest has arrived
+if [[ -f "$BUNDLE/llms.txt" ]]; then
+  aws s3 cp "$BUNDLE/llms.txt" "s3://$BUCKET/static-web/llms.txt" \
+    --profile "$PROFILE" --region "$REGION" --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=300" --only-show-errors
+fi
+aws s3 cp "$BUNDLE/DEPLOY-MANIFEST.json" "s3://$BUCKET/static-web/DEPLOY-MANIFEST.json" \
+  --profile "$PROFILE" --region "$REGION" --content-type "application/json; charset=utf-8" --cache-control "no-cache" --only-show-errors
+
 # 3. Create or reuse CloudFront Origin Access Control (OAC)
 OAC_ID="$(aws cloudfront list-origin-access-controls --profile "$PROFILE" \
   --query "OriginAccessControlList.Items[?Name=='solworld-public-oac'].Id | [0]" --output text)"
@@ -196,7 +204,7 @@ if [[ -z "$DIST_ID" || "$DIST_ID" == "None" ]]; then
   DIST_DOMAIN="$(echo "$DIST_JSON" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(d.Distribution.DomainName)')"
 else
   DIST_DOMAIN="$(aws cloudfront get-distribution --id "$DIST_ID" --profile "$PROFILE" --query 'Distribution.DomainName' --output text)"
-  aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/index.html" "/og-preview.jpg" "/audio-guide/*" "/record/*" "/api/*" "/src/*" --profile "$PROFILE" >/dev/null
+  aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/index.html" "/llms.txt" "/DEPLOY-MANIFEST.json" "/og-preview.jpg" "/audio-guide/*" "/record/*" "/api/*" "/src/*" --profile "$PROFILE" >/dev/null
 fi
 
 # 6. Narrow S3 bucket policy granting read ONLY to this CloudFront distribution ARN
