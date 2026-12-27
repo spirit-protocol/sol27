@@ -30,6 +30,8 @@ export interface RoomTurn {
   turnId: string | null
   at: string
   words: string | null
+  /** What came with the words, by name. */
+  shown: Array<{ name: string; file: string }>
   speaker: string | null
   /** The agent's words, or null when it sent none. */
   answer: string | null
@@ -78,7 +80,7 @@ function groupTurns(rows: Row[]): RoomTurn[] {
     const turnId = typeof r.turnId === 'string' ? r.turnId : null
     let turn = turnId ? byId.get(turnId) : r.role === 'user' ? undefined : olderOpen
     if (!turn) {
-      turn = { turnId, at: when(r), words: null, speaker: null, answer: null, silent: false, fault: null, modelId: null, swap: null }
+      turn = { turnId, at: when(r), words: null, shown: [], speaker: null, answer: null, silent: false, fault: null, modelId: null, swap: null }
       turns.push(turn)
       if (turnId) byId.set(turnId, turn)
     }
@@ -86,6 +88,7 @@ function groupTurns(rows: Row[]): RoomTurn[] {
     const text = typeof r.text === 'string' && r.text ? r.text : null
     if (r.role === 'user') {
       turn.words = text
+      if (Array.isArray(r.shown)) turn.shown = r.shown as RoomTurn['shown']
       turn.speaker = typeof r.speaker === 'string' ? r.speaker : null
     } else if (r.role === 'assistant') {
       turn.answer = text
@@ -123,11 +126,15 @@ export function alternating(lines: readonly ChatTurnInput[]): ChatTurnInput[] {
 
 type Said = RoomTurn & { fromHouse: boolean }
 
+/** Its name was given by whoever made the file, so it stands with the person's words, and not in the house's line. */
+const shownWith = (shown: RoomTurn['shown']): string =>
+  shown.length > 0 ? `\n${shown.map((s) => `"${s.name}"`).join(', ')}\n[House: shown with this, and kept here as ${shown.map((s) => s.file).join(', ')}. look_at brings one back.]` : ''
+
 function turnLines(turn: Said, max: number): ChatTurnInput[] {
   const cut = (text: string) => (text.length > max ? `${text.slice(0, max)} [House: cut here; the whole line is in the transcript.]` : text)
   const lines: ChatTurnInput[] = []
   if (turn.words) {
-    lines.push({ role: 'user', text: `${turn.fromHouse ? '[House: the practice invitation.] ' : ''}${cut(turn.words)}` })
+    lines.push({ role: 'user', text: `${turn.fromHouse ? '[House: the practice invitation.] ' : ''}${cut(turn.words)}${shownWith(turn.shown)}` })
   }
   if (turn.answer) {
     lines.push({ role: 'assistant', text: cut(turn.answer) })

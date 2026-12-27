@@ -5,12 +5,16 @@
  * Usage:
  *   npm run chat -- --house=<home> [--room=<id>] [--model=<id>] [--trial]
  */
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
-import { isMainModule, RECORD_DIR } from '../kernel/config.ts'
-import { HouseError, shellWord, startMcp, startSettings } from '../kernel/house.ts'
+import { isMainModule, mayBeShown, RECORD_DIR } from '../kernel/config.ts'
+import { HOUSE_FILE, HouseError, isInside, shellWord, startMcp, startSettings } from '../kernel/house.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from '../kernel/protocol.ts'
+import type { ShownInput } from '../kernel/shown.ts'
 import { HouseStopped } from '../kernel/stop.ts'
 import { runTurn } from '../kernel/turn.ts'
 import { defaultStudioRoomForAgent } from './http-helpers.ts'
@@ -30,6 +34,37 @@ export function resolveCliRoom(argv: string[], recordDir = RECORD_DIR): string {
   const explicit = parseArg(argv, '--room', '').trim()
   const room = explicit || defaultStudioRoomForAgent(agent) || 'studio'
   return resolveRoomSpecForAgent(room, agent).id
+}
+
+/**
+ * The file a person wants to show it, or one sentence on why not. Somebody else's text may hold a line that asks
+ * for one, so whatever holds keys is closed: an agent's home, a hidden file or folder, and what programs keep in
+ * a Mac's Library.
+ */
+export async function fileToShow(typed: string, closed: readonly string[]): Promise<{ at: string; words: string; picture: ShownInput } | string> {
+  // The file as a terminal writes it when it is dropped there: in quotes, or with a backslash before each space.
+  const [, file = '', words = ''] = typed.trim().match(/^("[^"]*"|'[^']*'|(?:\\.|\S)+)\s*([^]*)$/) ?? []
+  const given = /^["']/.test(file) ? file.slice(1, -1) : file.replace(/\\(.)/g, '$1').replace(/^~(?=\/)/, os.homedir())
+  const { MOST_BYTES, openShown } = await import('../kernel/shown.ts')
+  try {
+    const real = (p: string) => fs.realpathSync.native(p)
+    const at = real(given)
+    const parts = at.split(path.sep)
+    const inAHome = parts.some((_, i) => i > 0 && fs.existsSync(path.join(parts.slice(0, i).join(path.sep) || path.sep, HOUSE_FILE)))
+    const inside = (dir: string) => fs.existsSync(dir) && isInside(at, real(dir))
+    if (inAHome || closed.some(inside)) return 'Nothing was shown: that file lies in the home of an agent, where its keys are.'
+    if (parts.some((p) => p.startsWith('.')) || (inside(path.join(os.homedir(), 'Library')) && !/\/Library\/(Mobile Documents|CloudStorage)\//.test(at))) {
+      return 'Nothing was shown: that file is hidden, or lies in a hidden folder, and those often hold keys. To show it all the same, copy it somewhere else first.'
+    }
+    const stat = fs.statSync(at)
+    if (!stat.isFile()) throw new Error('not a file')
+    if (stat.size > MOST_BYTES) return `Nothing was shown: that file is ${(stat.size / 1e6).toFixed(1)} MB, and the most is ${MOST_BYTES / 1e6} MB.`
+    const picture = { name: path.basename(at), data: fs.readFileSync(at).toString('base64') }
+    const opened = openShown([picture])
+    return typeof opened === 'string' ? opened : { at, words, picture }
+  } catch {
+    return 'That file could not be read. Write: /show <file> and your words.'
+  }
 }
 
 async function main() {
@@ -53,7 +88,7 @@ async function main() {
 
   const { personName, label } = resolveRoomSpecForAgent(room, agent)
   console.log(`You are with ${agent.displayName}, ${personName ? `in its private room with ${personName}` : `in: ${label}`}${trial ? '. This is a trial: nothing is kept' : ''}.`)
-  console.log('Type a message and press Enter. Type /exit to leave.\n')
+  console.log(`Type a message and press Enter. ${mayBeShown() ? 'To show it a photo or a paper: /show <file> and your words. ' : ''}Type /exit to leave.\n`)
 
   // A private room remembers its own talk; a public room or a trial writes nothing, so it is kept here.
   const remembers = !trial && scopeForAgentRoom(room, agent).visibility === 'private'
@@ -63,13 +98,43 @@ async function main() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
   let ended = false
   rl.on('close', () => (ended = true))
+  // When each line came: the lines of a paste come at once.
+  const came: number[] = []
+  rl.on('line', () => came.push(Date.now()))
+  const closed = settings.mode === 'house' ? [settings.house.dir, ...Object.values(settings.house.paths).filter((p) => p !== null)] : [recordDir]
+  /** A file it was asked to show, until the person types the number: a paste cannot hold it. */
+  let waits: { number: string; words: string; picture: ShownInput } | null = null
   const lines = rl[Symbol.asyncIterator]()
-  for (;;) {
+  for (let n = 0; ; n++) {
     if (!ended) rl.prompt()
     const next = await lines.next()
-    const text = next.done ? '/exit' : next.value.trim()
+    let text = next.done ? '/exit' : next.value.trim()
     if (text === '/exit' || text === '/quit') break
+    let pictures: ShownInput[] | undefined
+    if (waits && text === waits.number) {
+      pictures = [waits.picture]
+      text = waits.words || 'Look at this.'
+      waits = null
+    } else if (waits) {
+      waits = null
+      console.log('\nNothing was shown.\n')
+      if (/^(y|yes|n|no)$/i.test(text)) continue
+    }
     if (!text) continue
+    if (!pictures && /^\/show(\s|$)/.test(text)) {
+      if ([came[n - 1], came[n + 1]].some((other) => Math.abs(other - came[n]) < 50)) {
+        console.log('\n/show counts only on a line typed by itself. This one came with others, so it goes to the agent as words.\n')
+      } else {
+        const file = mayBeShown() ? await fileToShow(text.slice(5), closed) : 'It cannot be shown anything yet. Its keeper turns that on with: npm run house -- set pictures on, and starts this again.'
+        if (typeof file === 'string') {
+          console.log(`\n${file}\n`)
+        } else {
+          waits = { ...file, number: String(crypto.randomInt(1000, 10_000)) }
+          console.log(`\nThis file goes to the maker of its model, and is kept in this room:\n  ${JSON.stringify(file.at)}\nTo show it, type ${waits.number}. To leave it, press Enter.\n`)
+        }
+        continue
+      }
+    }
     history.push({ role: 'user', text })
     // The words as they come. What was said on the way to a tool stays on the screen, on lines of its own.
     let shown = ''
@@ -82,6 +147,7 @@ async function main() {
         room,
         history: remembers ? undefined : history.slice(-16),
         userMessage: text,
+        pictures,
         modelId,
         trial,
         recordDir,

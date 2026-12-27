@@ -42,9 +42,9 @@ function limits(maker, id, max, least = 1) {
   need(Number.isInteger(max) && max >= least && max <= found.model.maxOutput, `the output limit must be from ${least} to ${found.model.maxOutput}`)
 }
 
-/** A picture as the program knows it, less its label: its kind, and its bytes in base64. */
+/** A picture (or a PDF) as the program knows it, less its label: its kind, and its bytes in base64. */
 function picture(at, mediaType, data) {
-  need(/^image\/(png|jpeg|webp)$/.test(mediaType ?? ''), `${at}: this kind of picture is not supported`)
+  need(/^(image\/(png|jpeg|webp)|application\/pdf)$/.test(mediaType ?? ''), `${at}: this kind of picture is not supported`)
   need(isText(data) && Buffer.from(data, 'base64').toString('base64') === data, `${at}: the picture is not valid base64`)
   return { mediaType, data }
 }
@@ -83,7 +83,10 @@ function anthropic() {
     return {
       blocks,
       text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n'),
-      ...withPictures(blocks.filter((b) => b.type === 'image').map((b) => picture(at, b.source?.type === 'base64' && b.source.media_type, b.source?.data))),
+      ...withPictures(blocks.filter((b) => b.type === 'image' || b.type === 'document').map((b) => {
+        need((b.type === 'document') === (b.source?.media_type === 'application/pdf'), `${at}: a PDF is a document, and a picture an image`)
+        return picture(at, b.source.type === 'base64' && b.source.media_type, b.source.data)
+      })),
     }
   }
   const signature = (body, before) => hash([body.model, body.system, body.tools ?? [], before])
@@ -339,8 +342,8 @@ function openai() {
       /** The words and the pictures of a text, or of a list of input parts. */
       const parts = (at, content) => {
         const list = typeof content === 'string' ? [{ type: 'input_text', text: content }] : content
-        for (const p of list) need(p.type === 'input_image' || (p.type === 'input_text' && isText(p.text)), `${at}: text must not be empty`)
-        const images = list.filter((p) => p.type === 'input_image').map((p) => picture(at, ...(p.image_url?.match(/^data:([^;]+);base64,(.*)$/)?.slice(1) ?? [])))
+        for (const p of list) need(p.type === 'input_image' || (p.type === 'input_file' && isText(p.filename)) || (p.type === 'input_text' && isText(p.text)), `${at}: text must not be empty`)
+        const images = list.filter((p) => p.type !== 'input_text').map((p) => picture(at, ...((p.image_url ?? p.file_data)?.match(/^data:([^;]+);base64,(.*)$/)?.slice(1) ?? [])))
         return { text: list.filter((p) => p.type === 'input_text').map((p) => p.text).join('\n'), ...withPictures(images) }
       }
       for (const [i, item] of body.input.entries()) {

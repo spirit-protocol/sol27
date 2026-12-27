@@ -19,7 +19,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
-import { isMainModule, RECORD_DIR } from './kernel/config.ts'
+import { isMainModule, mayBeShown, RECORD_DIR } from './kernel/config.ts'
 import { ProviderCircuitBreaker } from './kernel/failover.ts'
 import { drainGitQueues } from './kernel/git-queue.ts'
 import {
@@ -45,6 +45,7 @@ import {
   type AgentManifest,
 } from './kernel/protocol.ts'
 import { alternating } from './kernel/room-talk.ts'
+import type { ShownInput } from './kernel/shown.ts'
 import { HouseStopped, isStopped } from './kernel/stop.ts'
 import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
 import { runTurn, TurnRefused } from './kernel/turn.ts'
@@ -494,12 +495,14 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
       const fromPage = pathname === '/talk/say'
       if (req.method === 'POST' && (fromPage || pathname === '/api/owner/chat' || pathname === '/api/studio/chat')) {
         const activeAgent = agent ?? loadAgentManifest(recordDir)
-        const parsed = await readJsonBody(req)
+        const keyed = fromPage ? roomOfKey('page', req, activeAgent) : null
+        // Room for four pictures, and only for somebody who holds a key.
+        const known = keyed || (!fromPage && (verifyAdminAuth(req) || verifyAnyRoomKey(req, activeAgent)))
+        const parsed = await readJsonBody(req, known && mayBeShown() ? 21_000_000 : undefined)
         if (!parsed.ok) {
           sendJson(res, parsed.status, { error: parsed.error }, cors)
           return
         }
-        const keyed = fromPage ? roomOfKey('page', req, activeAgent) : null
         const requestedRoom =
           keyed ?? ((typeof parsed.body.room === 'string' && parsed.body.room.trim()) || defaultStudioRoomForAgent(activeAgent))
         if (fromPage ? !keyed : !verifyAdminAuth(req) && !verifyRoomAuth(requestedRoom, req, activeAgent)) {
@@ -523,6 +526,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             room: requestedRoom,
             history: prior.length > 0 ? [...prior, { role: 'user', text: message }] : undefined,
             userMessage: message,
+            pictures: Array.isArray(parsed.body.pictures) ? (parsed.body.pictures as ShownInput[]) : undefined,
             turnId: typeof parsed.body.turnId === 'string' ? parsed.body.turnId : undefined,
             trial,
             recordDir,
@@ -548,7 +552,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
       sendJson(res, 404, { error: 'not_found' }, cors)
     } catch (err) {
       if (err instanceof TurnRefused) {
-        const status = { not_saved: 503, bad_turn_id: 400, turn_id_used: 409 }[err.code]
+        const status = { not_saved: 503, bad_turn_id: 400, turn_id_used: 409, cannot_be_shown: 400 }[err.code]
         answer.send(status, { error: err.code, message: err.message })
         return
       }

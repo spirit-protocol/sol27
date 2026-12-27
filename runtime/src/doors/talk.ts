@@ -10,6 +10,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import type http from 'node:http'
 import path from 'node:path'
+import { mayBeShown } from '../kernel/config.ts'
 import type { OnText } from '../kernel/mind.ts'
 import { isStudioRoomForAgent, resolveRoomSpecForAgent, type AgentManifest } from '../kernel/protocol.ts'
 import { recentTurns } from '../kernel/room-talk.ts'
@@ -72,8 +73,8 @@ export function sendPage(res: http.ServerResponse): void {
 /** What the page shows when a private room is opened: with whom, and what was said there last. */
 export function roomForPage(recordDir: string, room: string, agent: AgentManifest): Record<string, unknown> {
   const { personName, label } = resolveRoomSpecForAgent(room, agent)
-  const turns = recentTurns(recordDir, room).map((t) => ({ id: t.turnId, you: t.fromHouse ? null : t.words, it: t.answer, silent: t.silent }))
-  return { ok: true, room, displayName: agent.displayName, with: personName ?? null, label, turns }
+  const turns = recentTurns(recordDir, room).map((t) => ({ id: t.turnId, you: t.fromHouse ? null : t.words, shown: t.shown.map((s) => s.name), it: t.answer, silent: t.silent }))
+  return { ok: true, room, displayName: agent.displayName, with: personName ?? null, label, pictures: mayBeShown(), turns }
 }
 
 /** How often a line that has nothing to say yet is kept open: some fronts hang up on a silent one. */

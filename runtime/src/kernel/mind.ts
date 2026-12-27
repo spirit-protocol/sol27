@@ -11,7 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { composeContext, scanPublicEgress, type ComposedContext } from './compose.ts'
-import { RECORD_DIR, type RoomId } from './config.ts'
+import { mayBeShown, RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, isMakerDown, sharedBreaker, swapReasonFor, type ProviderCircuitBreaker } from './failover.ts'
 import { costOf, isSpent, refuseIfSpent, spend } from './money.ts'
 import { getModel, hasKey, MakerError, type Answer, type FailureReason, type FoundModel, type Message, type Picture, type ToolDef, type Usage } from './makers/index.ts'
@@ -23,6 +23,8 @@ export interface ChatTurnInput {
   role: 'user' | 'assistant'
   text: string
   images?: Picture[]
+  /** Something from outside the house came with it: a picture or a paper. */
+  outside?: boolean
 }
 
 export interface ToolTrace {
@@ -91,9 +93,9 @@ export const PUBLIC_MAX_TOKENS = 4_096
 export const MAX_ROUNDS = 12
 export const CALL_TIMEOUT_MS = 240_000
 
-function toolsForRoom(room: RoomId, recordDir: string, trial: boolean, skills: boolean): ToolDef[] {
+function toolsForRoom(room: RoomId, isPublic: boolean, recordDir: string, trial: boolean, skills: boolean): ToolDef[] {
   const builtIn = TOOL_DEFINITIONS.filter(
-    (def) => def.name === 'recall' || (def.name === 'read_skill' ? skills : roomHasCapability(room, def.name as PracticeCapability, { recordDir }))
+    (def) => def.name === 'recall' || (def.name === 'read_skill' ? skills : def.name === 'look_at' ? !isPublic && mayBeShown() : roomHasCapability(room, def.name as PracticeCapability, { recordDir }))
   ).map((def) => ({ name: def.name, description: def.description, schema: def.input_schema }))
   const added = [...HOUSE_TOOLS].flatMap(([name, { added: tool }]) =>
     !trial && tool?.rooms.includes(room) ? [{ name, description: tool.description + (tool.more?.(room) ?? ''), schema: tool.input_schema }] : []
@@ -287,14 +289,14 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     return isPublic ? { system: composed.systemPrompt } : { system: composed.stableSystemPrompt, now: composed.volatileSystemPrompt }
   }
   // One for the whole turn, so that a tool knows what the tools before it brought in from outside.
-  const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic, signal: params.signal }
+  const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic || params.history.at(-1)?.outside === true, signal: params.signal }
   const played = await play({
     place: room,
     first,
     recordDir,
     systemFor,
     history: talk(params.history),
-    tools: toolsForRoom(room, recordDir, trial, skills !== ''),
+    tools: toolsForRoom(room, isPublic, recordDir, trial, skills !== ''),
     useTool: (name, input, modelId) => {
       toolContext.modelId = modelId
       return runTool(name, input, toolContext)

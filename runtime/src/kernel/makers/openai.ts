@@ -79,7 +79,10 @@ function toolToWire(t: ToolDef): Record<string, unknown> {
 
 const words = (text: string): Schema => ({ type: 'input_text', text })
 const pictures = (images: Picture[]): Schema[] =>
-  images.flatMap((p) => [words(p.label), { type: 'input_image', image_url: `data:${p.mediaType};base64,${p.data}` }])
+  images.flatMap((p) => {
+    const url = `data:${p.mediaType};base64,${p.data}`
+    return [words(p.label), p.mediaType === 'application/pdf' ? { type: 'input_file', filename: 'paper.pdf', file_data: url } : { type: 'input_image', image_url: url }]
+  })
 
 function toWire(m: Message): Array<Record<string, unknown>> {
   if (m.role === 'person') return [{ role: 'user', content: m.images?.length ? [...pictures(m.images), words(m.text)] : m.text }]

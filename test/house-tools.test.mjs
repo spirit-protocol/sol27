@@ -32,12 +32,17 @@ function house(t) {
 }
 
 test('every tool a model is told of is there, and works with only what it is told to give', async (t) => {
-  const { use } = house(t)
+  const { recordDir, use } = house(t)
+  process.env.SOL27_PICTURES = '1'
+  t.after(() => delete process.env.SOL27_PICTURES)
+  const shown = '0123456789ab.txt'
+  fs.mkdirSync(path.join(recordDir, 'rooms/clara/shown'), { recursive: true })
+  fs.writeFileSync(path.join(recordDir, 'rooms/clara/shown', shown), 'High water at noon.')
   assert.deepEqual(TOOL_DEFINITIONS.map((d) => d.name).sort(), [...HOUSE_TOOLS.keys()].sort())
   for (const { name, input_schema } of TOOL_DEFINITIONS) {
     const required = input_schema.required ?? (name === 'read_skill' ? ['name'] : ['query'])
-    // A skill is asked for by its name, which has a shape.
-    const input = Object.fromEntries(required.map((k) => [k, k === 'name' ? 'low-water' : input_schema.properties[k].enum?.[0] ?? `The slipway at low water (${k}).`]))
+    // A skill is asked for by its name, which has a shape, and a picture by its file.
+    const input = Object.fromEntries(required.map((k) => [k, k === 'name' ? 'low-water' : k === 'file' ? shown : input_schema.properties[k].enum?.[0] ?? `The slipway at low water (${k}).`]))
     const out = await use('clara', name, input)
     assert.equal(out.ok, true, `${name}: ${out.summary}`)
     // Reading no skill in particular gives the list of them.

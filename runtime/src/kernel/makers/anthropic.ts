@@ -16,7 +16,7 @@ const ownId = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, '_')
 const pictures = (images: Picture[]): Array<Record<string, unknown>> =>
   images.flatMap((p) => [
     { type: 'text', text: p.label },
-    { type: 'image', source: { type: 'base64', media_type: p.mediaType, data: p.data } },
+    { type: p.mediaType === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: p.mediaType, data: p.data } },
   ])
 
 function toWire(m: Message): Record<string, unknown> {

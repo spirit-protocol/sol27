@@ -10,12 +10,13 @@
  */
 import crypto from 'node:crypto'
 import path from 'node:path'
-import { RECORD_DIR, type RoomId } from './config.ts'
+import { mayBeShown, RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, ProviderCircuitBreaker, sharedBreaker, swapReasonFor } from './failover.ts'
 import { speak, type ChatTurnInput, type ModelSwap, type OnText, type SpeakParams, type SpeakResult } from './mind.ts'
 import { modelNameFor } from './models.ts'
 import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
 import { alternating, findTurn, RECENT_CHARS, recentTalk } from './room-talk.ts'
+import type { ShownInput } from './shown.ts'
 import { HouseStopped, refuseIfStopped } from './stop.ts'
 import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
 
@@ -27,6 +28,8 @@ export interface RunTurnOptions {
    */
   history?: ChatTurnInput[]
   userMessage?: string
+  /** What the person shows with these words: up to four photos or papers. Private rooms only. */
+  pictures?: ShownInput[]
   speakerName?: string | null
   /**
    * The caller's own name for this turn, so sending it again (after a lost connection, say) stores
@@ -66,7 +69,7 @@ export interface RunTurnResult extends Omit<SpeakResult, 'composed' | 'provider'
 
 /** A turn the house would not begin. No model was called. The message is meant for the person. */
 export class TurnRefused extends Error {
-  readonly code: 'not_saved' | 'bad_turn_id' | 'turn_id_used'
+  readonly code: 'not_saved' | 'bad_turn_id' | 'turn_id_used' | 'cannot_be_shown'
   constructor(code: TurnRefused['code'], message: string) {
     super(message)
     this.name = 'TurnRefused'
@@ -100,6 +103,13 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
     throw new TurnRefused('bad_turn_id', 'turnId must be 8 to 80 letters, digits, dots, dashes or underscores.')
   }
   const line = { recordDir, room, scope, turnId }
+  // Loaded only when something is shown.
+  const files = opts.pictures?.length ? await import('./shown.ts') : null
+  if (files && (scope.visibility !== 'private' || !mayBeShown())) {
+    throw new TurnRefused('cannot_be_shown', 'It cannot be shown pictures or papers here. For its private rooms its keeper can turn that on with: npm run house -- set pictures on, and restart it.')
+  }
+  const shown = files ? files.openShown(opts.pictures!) : []
+  if (typeof shown === 'string') throw new TurnRefused('cannot_be_shown', shown)
   const running = `${path.resolve(recordDir)}\u0000${room}\u0000${turnId}`
 
   if (keeps) {
@@ -122,7 +132,8 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
     }
     if (userText && !before) {
       try {
-        appendTranscriptTurn({ ...line, role: 'user', text: userText, speaker: opts.speakerName ?? room, modelId })
+        files?.keepShown(recordDir, room, shown)
+        appendTranscriptTurn({ ...line, role: 'user', text: userText, speaker: opts.speakerName ?? room, modelId, shown })
       } catch (err) {
         process.stderr.write(`[sol27] a message in room "${room}" could not be saved, so its turn was refused: ${firstLine(err)}\n`)
         throw new TurnRefused(
@@ -147,9 +158,15 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
     let result: SpeakResult
     try {
       const earlier = opts.history || scope.visibility === 'public' ? [] : recentTalk(recordDir, room, turnId, modelId?.startsWith('local:') ? RECENT_CHARS : undefined)
+      let history = opts.history ?? alternating([...earlier, { role: 'user', text: userText }])
+      if (files) {
+        const { images, papers } = files.forModel(shown)
+        const last = history.at(-1)!
+        history = [...history.slice(0, -1), { ...last, text: last.text + papers, images, outside: true }]
+      }
       result = await watchedSpeak({
         room,
-        history: opts.history ?? alternating([...earlier, { role: 'user', text: userText }]),
+        history,
         modelId,
         trial: opts.trial,
         maxTokens: opts.maxTokens,
