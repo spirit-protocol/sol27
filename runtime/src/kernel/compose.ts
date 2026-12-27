@@ -305,7 +305,11 @@ export function composeContext(opts: {
         `### ${w.title} (${w.date ?? 'undated'} · ${w.id}${isUnratifiedWork(w) ? ' · not yet ratified' : ''})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
     )
   if (recent.length > 0) roomBlocks.push({ name: 'recent-works', text: `## RECENT WORKS\n\n${recent.join('\n\n')}` })
-  const drafts = isPublic ? [] : draftsOf(recordDir, opts.room).filter((d) => heardInRoom(d, opts.room) && !shelves.works.some((w) => w.title === d.title))
+  const made = new Set(shelves.works.map((w) => String(w.title).toLowerCase()))
+  const drafts = (isPublic ? [] : draftsOf(recordDir, opts.room))
+    .filter((d) => heardInRoom(d, opts.room) && !made.has(String(d.title).toLowerCase()))
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+    .slice(0, 20)
   if (drafts.length > 0) roomBlocks.push({ name: 'drafts', text: `## YOUR DRAFTS IN THIS ROOM\n\n${drafts.map((d) => `- ${d.title} (${d.date} · ${d.id})`).join('\n')}` })
 
   const allStableBlocks = [...selfBlocks, ...roomBlocks]

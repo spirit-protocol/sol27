@@ -20,13 +20,11 @@ const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 function house(t, { drafts = true } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-drafts-'))
   const { recordDir } = born(root, 'reedmarsh', 'Reed Marsh', 'Clara Voss')
-  if (drafts) {
-    const file = path.join(recordDir, 'practice.json')
-    const p = JSON.parse(fs.readFileSync(file, 'utf8'))
-    p.capabilities.push('keep_draft')
-    for (const room of ['studio', 'clara', 'stranger']) (p.roomCapabilities[room] ??= []).push('keep_draft')
-    fs.writeFileSync(file, `${JSON.stringify(p, null, 2)}\n`)
-  }
+  const file = path.join(recordDir, 'practice.json')
+  const p = JSON.parse(fs.readFileSync(file, 'utf8'))
+  if (drafts) p.roomCapabilities.stranger.push('keep_draft')
+  else for (const can of [p.capabilities, p.roomCapabilities.clara]) can.splice(can.indexOf('keep_draft'), 1)
+  fs.writeFileSync(file, `${JSON.stringify(p, null, 2)}\n`)
   t.after(async () => {
     await drainGitQueues(recordDir)
     closeSharedDb(recordDir)
@@ -39,7 +37,7 @@ function house(t, { drafts = true } = {}) {
   return { recordDir, use, prompt }
 }
 
-test('it keeps no drafts until its keeper lets it', async (t) => {
+test('an agent without the word for it in its practice keeps no drafts', async (t) => {
   const { use, prompt } = house(t, { drafts: false })
   assert.match((await use('clara', 'keep_draft', { title: 'Slack water', body: 'x' })).summary, /not enabled for room "clara"/)
   assert.doesNotMatch(prompt('clara'), /DRAFTS/)
@@ -68,8 +66,10 @@ test('a draft is taken up again whole, in its room and nowhere else, until it is
   assert.ok((await whole('clara'))[0].endsWith(long))
   assert.equal((await use('stranger', 'keep_draft', { title: 'a', body: 'b' })).ok, false)
 
-  await use('clara', 'make_work', { title: 'Slack Water', kind: 'poem', body: 'Done.' })
+  await use('clara', 'make_work', { title: 'SLACK water', kind: 'poem', body: 'Done.' })
   assert.doesNotMatch(prompt('clara'), /DRAFTS/)
+  for (let n = 1; n <= 21; n++) await use('studio', 'keep_draft', { title: `Try ${n}`, body: 'x' })
+  assert.equal(prompt('studio').split('## YOUR DRAFTS IN THIS ROOM')[1].match(/^- /gm).length, 20, 'the list stays short')
   await commitRoomMemory(recordDir, 'clara')
   const kept = execFileSync('git', ['-C', recordDir, 'show', 'HEAD:rooms/clara/drafts.jsonl'], { encoding: 'utf8' })
   assert.equal(kept.trim().split('\n').length, 2, 'both versions, committed')

@@ -171,7 +171,7 @@ function roomsFor(names: string[], role: string): RoomPerson[] {
 
 // ── The record ───────────────────────────────────────────────────────────────
 
-const PRIVATE_ROOM_TOOLS: PracticeCapability[] = ['recall', 'remember', 'make_work', 'propose_page_edit', 'write_skill']
+const PRIVATE_ROOM_TOOLS: PracticeCapability[] = ['recall', 'remember', 'make_work', 'keep_draft', 'propose_page_edit', 'write_skill']
 
 /** Kept out of git because the format keeps them out of the record: the index, drafts, uploads, public talk. */
 export const RECORD_IGNORES = ['.cache/', 'works/drafts/', 'rooms/*/darkroom/', 'rooms/*/uploads/', 'rooms/stranger/transcripts/', 'rooms/chamber/transcripts/']
