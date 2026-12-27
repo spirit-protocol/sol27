@@ -36,6 +36,8 @@
     "dream": "node runtime/scripts/dream.ts",
     "house": "node runtime/scripts/house.ts",
     "work": "node runtime/scripts/work.ts",
+    "stop": "node runtime/scripts/stop.ts stop",
+    "resume": "node runtime/scripts/stop.ts resume",
     "chat": "node runtime/src/doors/cli.ts",
     "mcp:runtime": "node runtime/src/doors/mcp-server.ts",
     "check:public": "node tools/check-public.mjs",

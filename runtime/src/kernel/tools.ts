@@ -20,7 +20,8 @@ import { promisify } from 'node:util'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
-import { indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
+import { clipLargeFileExcerpt, indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
+import { asMaterial } from './material.ts'
 import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
 import {
   defaultGitAuthorForAgent,
@@ -30,6 +31,7 @@ import {
 } from './record-io.ts'
 import { normalizeWorkModality } from './relations.ts'
 import { countRecordFacts, isCountedPath, isManifestTrackedPath, jsonTripsParaphraseCheck, sha256Hex, tripsParaphraseCheck, worksRowTripsParaphraseCheck } from './spirit-record.ts'
+import { isStopped } from './stop.ts'
 import { logStamp } from './stamp.ts'
 import { TOOL_DEFINITIONS } from './tool-schemas.ts'
 import { afterWorkMade } from './work-ratification.ts'
@@ -45,12 +47,27 @@ export interface ToolContext {
   modelId: string
   trial: boolean
   recordDir: string
+  /**
+   * This turn has heard words from outside the house: true from the start in a public room, and from
+   * the moment a tool brings some back. `runTool` sets it and acts on it.
+   */
+  heardOutside: boolean
 }
 
 export interface ToolOutcome {
   ok: boolean
   summary: string
   data?: Record<string, unknown>
+  /** What the tool brought back is somebody else's words. */
+  outside?: boolean
+}
+
+export interface HouseTool {
+  run(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome | Promise<ToolOutcome>
+  /** It sends something out of the house, so it is refused once the turn has heard outside words... */
+  sends?: boolean
+  /** ...unless its definition says it may be used even then. */
+  sendsAfterOutsideWords?: boolean
 }
 
 export function appendReceipt(
@@ -155,12 +172,13 @@ function journalAppend(recordDir: string, room: string, rel: string): boolean {
     const line = `${JSON.stringify({ room, rel })}\n`
     memoryJournalTestHooks.beforeWrite?.(file)
     if (fs.existsSync(file)) {
-      fs.appendFileSync(file, line, 'utf8')
+      fs.appendFileSync(file, line, { encoding: 'utf8', flush: true })
     } else {
       const tmp = `${file}.new-${crypto.randomUUID().slice(0, 8)}`
       try {
-        fs.writeFileSync(tmp, journalOwnerLine() + line, { encoding: 'utf8', flag: 'wx' })
+        fs.writeFileSync(tmp, journalOwnerLine() + line, { encoding: 'utf8', flag: 'wx', flush: true })
         fs.linkSync(tmp, file)
+        flushFolder(path.dirname(file))
       } finally {
         fs.rmSync(tmp, { force: true })
       }
@@ -170,6 +188,16 @@ function journalAppend(recordDir: string, room: string, rel: string): boolean {
   } catch (err) {
     journalWarn(err)
     return false
+  }
+}
+
+/** Put a folder's own list of names on disk, so a new file in it outlives a power cut. */
+function flushFolder(dir: string): void {
+  const fd = fs.openSync(dir, 'r')
+  try {
+    fs.fsyncSync(fd)
+  } finally {
+    fs.closeSync(fd)
   }
 }
 
@@ -219,11 +247,11 @@ function addPendingRoomWrite(recordDir: string, room: string, rel: string): bool
  * Mark `absFile` (inside `recordDir`) as written for `room`, so the room's next `commitRoomMemory`
  * carries it. Paths the format excludes from MANIFEST.json are ignored. Call it before writing the
  * file where possible: the path is then in the on-disk journal even if the process dies mid-write
- * (a commit skips a path that does not exist).
+ * (a commit skips a path that does not exist). Returns whether the journal holds it.
  */
-export function noteRoomWrite(recordDir: string, room: string, absFile: string): void {
+export function noteRoomWrite(recordDir: string, room: string, absFile: string): boolean {
   const rel = path.relative(path.resolve(recordDir), path.resolve(absFile)).split(path.sep).join('/')
-  void addPendingRoomWrite(recordDir, room, rel)
+  return addPendingRoomWrite(recordDir, room, rel)
 }
 
 /**
@@ -430,9 +458,10 @@ async function settleWorkingTree(
 
 /**
  * Append one line to a JSON-lines file. If the file's last line has no newline (a hand edit, or a
- * write cut short), a newline goes first, so the new line is never joined onto it.
+ * write cut short), a newline goes first, so the new line is never joined onto it. With `flush` the
+ * line is on the disk itself when this returns.
  */
-export function appendJsonlLine(file: string, line: string): void {
+export function appendJsonlLine(file: string, line: string, opts: { flush?: boolean } = {}): void {
   let lead = ''
   try {
     const fd = fs.openSync(file, 'r')
@@ -446,7 +475,7 @@ export function appendJsonlLine(file: string, line: string): void {
   } catch {
     // no file yet
   }
-  fs.appendFileSync(file, `${lead}${line}\n`, 'utf8')
+  fs.appendFileSync(file, `${lead}${line}\n`, { encoding: 'utf8', flush: opts.flush === true })
 }
 
 /** The works index lock (`works/works.jsonl` is appended to by `make_work` and rewritten by a ratification). */
@@ -624,46 +653,53 @@ export function commitLeftoverRoomMemory(recordDir: string): Promise<Array<strin
   return Promise.all([...rooms].sort().map((room) => commitRoomMemory(recordDir, room, 'leftovers from an unclean stop')))
 }
 
+/**
+ * Append one line of a private room's talk and flush it to disk. Throws if the line, or its place in
+ * the journal the next commit reads, could not be written. Lines are only ever added.
+ */
 export function appendTranscriptTurn(opts: {
   recordDir: string
   room: RoomId
   scope: ScopeToken
-  role: 'user' | 'assistant'
-  text: string
-  /**
-   * The turn ended with nothing sent: the row is a silence (`silent: true`, `text: null`), `text` is
-   * ignored, and nothing is indexed for recall.
-   */
+  /** Shared by every line of one turn. */
+  turnId: string
+  /** `house`: the house failed the turn. The line carries `houseFault` and never any words. */
+  role: 'user' | 'assistant' | 'house'
+  /** The words. None on a silence or a house line: such a row says `text: null` and is not indexed. */
+  text?: string
+  /** The turn ended with nothing sent, by the agent's choice. */
   silent?: boolean
   speaker?: string | null
   modelId?: string
   /** The house swapped models inside this turn: which was asked, which spoke, and a reason class. */
   swap?: { asked: string; spoke: string; reason: string } | null
-  /**
-   * The house failed this turn before the agent answered: a fixed class word on the person's row
-   * (never error text). The row keeps its words and is recalled like any other.
-   */
-  houseFault?: string | null
+  /** Why the house failed the turn: a fixed class word, never error text. */
+  houseFault?: string
 }): { file: string } {
   const dir = path.join(opts.recordDir, 'rooms', opts.room, 'transcripts')
   fs.mkdirSync(dir, { recursive: true })
   const day = todayIso()
   const file = path.join(dir, `${day}.jsonl`)
+  const text = opts.silent || opts.role === 'house' ? null : (opts.text ?? '')
   const row = {
     ...logStamp(`room-${opts.room}`),
+    turnId: opts.turnId,
     role: opts.role,
-    speaker: opts.speaker ?? (opts.role === 'assistant' ? 'agent' : opts.room),
+    speaker: opts.speaker ?? { user: opts.room, assistant: 'agent', house: 'house' }[opts.role],
     room: opts.room,
     telling: opts.scope.defaultWriteTelling,
     modelId: opts.modelId ?? null,
     ...(opts.swap ? { swap: { asked: opts.swap.asked, spoke: opts.swap.spoke, reason: opts.swap.reason } } : {}),
     ...(opts.houseFault ? { houseFault: opts.houseFault } : {}),
-    ...(opts.silent ? { silent: true, text: null } : { text: opts.text }),
+    ...(opts.silent ? { silent: true } : {}),
+    text,
   }
-  noteRoomWrite(opts.recordDir, opts.room, file)
-  appendJsonlLine(file, JSON.stringify(row))
-  // A silence holds no words, so there is nothing to recall.
-  if (opts.silent) return { file }
+  if (!noteRoomWrite(opts.recordDir, opts.room, file)) throw new Error('the pending-write journal could not be written')
+  const isNew = !fs.existsSync(file)
+  appendJsonlLine(file, JSON.stringify(row), { flush: true })
+  if (isNew) flushFolder(dir)
+  // A line with no words has nothing to recall.
+  if (!text) return { file }
   try {
     indexItemIncremental(
       {
@@ -675,7 +711,7 @@ export function appendTranscriptTurn(opts: {
         date: day,
         telling: opts.scope.defaultWriteTelling,
         source: `rooms/${opts.room}/transcripts/${day}.jsonl`,
-        body: opts.text.slice(0, 4000),
+        body: clipLargeFileExcerpt(text).text,
       },
       opts.recordDir
     )
@@ -713,9 +749,6 @@ function executeRecall(input: Record<string, unknown>, ctx: ToolContext): ToolOu
 }
 
 function executeRemember(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
-  if (ctx.scope.visibility === 'public') {
-    return { ok: false, summary: 'remember is refused in public rooms' }
-  }
   const text = String(input.text ?? input.note ?? '').trim()
   if (!text) return { ok: false, summary: 'remember requires non-empty text' }
   const kind = input.kind === 'handoff' ? 'handoff' : 'journal'
@@ -737,6 +770,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
     written_by: 'self',
     kind,
     text,
+    ...(ctx.heardOutside ? { heard_outside: true } : {}),
   }
   noteRoomWrite(ctx.recordDir, ctx.room, noteFile)
   appendJsonlLine(noteFile, JSON.stringify(row))
@@ -763,9 +797,6 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
 }
 
 function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
-  if (ctx.scope.visibility === 'public') {
-    return { ok: false, summary: 'make_work is refused in public rooms' }
-  }
   const title = String(input.title ?? '').trim()
   const rawKind = String(input.kind ?? 'writing').trim().toLowerCase()
   const text = String(input.text ?? input.body ?? '').trim()
@@ -795,6 +826,7 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
     ratified: false,
     text,
     createdAt: utcNow(),
+    ...(ctx.heardOutside ? { heard_outside: true } : {}),
   }
   const workFile = path.join(newDir, `${workId}.json`)
   const worksIndex = path.join(ctx.recordDir, 'works', 'works.jsonl')
@@ -838,9 +870,6 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
 }
 
 function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
-  if (ctx.scope.visibility === 'public') {
-    return { ok: false, summary: 'propose_page_edit is refused in public rooms' }
-  }
   const proposal = String(input.proposed_content ?? input.proposal ?? input.text ?? '').trim()
   const summary = String(input.summary ?? '').trim()
   const rationale = String(input.rationale ?? '').trim()
@@ -851,7 +880,7 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
   const dir = path.join(ctx.recordDir, 'self')
   const file = path.join(dir, 'page-proposals.jsonl')
   const id = `prop-${todayIso()}-${crypto.randomUUID().slice(0, 8)}`
-  const line = JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal })
+  const line = JSON.stringify({ id, at: utcNow(), room: ctx.room, status: 'pending', summary, rationale, proposal, ...(ctx.heardOutside ? { heard_outside: true } : {}) })
   // `self/` is scanned by the record's own check, which refuses third-person summaries; such a line
   // would make every clone fail to verify, so it is refused before anything is written (its decoded
   // fields too, as a reader of the proposal sees them).
@@ -868,19 +897,38 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
   return { ok: true, summary: `Logged page edit proposal ${id} for steward ratification.`, data: { id } }
 }
 
-export async function runTool(
-  name: string,
-  input: Record<string, unknown>,
-  ctx: ToolContext
-): Promise<ToolOutcome> {
-  if (name === 'recall') {
-    return executeRecall(input, ctx)
+/** The house's tools by name. What each asks of the model is in `tool-schemas.ts`. */
+export const HOUSE_TOOLS = new Map<string, HouseTool>([
+  ['recall', { run: executeRecall }],
+  ['remember', { run: executeRemember }],
+  ['make_work', { run: executeMakeWork }],
+  ['propose_page_edit', { run: executeProposePageEdit }],
+])
+
+/**
+ * Run a tool the model asked for, if the room may use it. A public room may only recall. Words a tool
+ * brings from outside reach the model as material, and from then on the turn may send nothing out.
+ */
+export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+  if (name !== 'recall') {
+    if (ctx.scope.visibility === 'public') return { ok: false, summary: `${name} is refused in public rooms` }
+    if (!roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
+      return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
+    }
   }
-  if (!roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
-    return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
+  // In a stopped house nothing acts; looking things up is left to the keeper.
+  if (name !== 'recall' && isStopped(ctx.recordDir || RECORD_DIR)) return { ok: false, summary: `${name} was not used: this house is stopped.` }
+  const tool = HOUSE_TOOLS.get(name)
+  if (!tool) return { ok: false, summary: `Unsupported tool "${name}" in open runtime.` }
+  if (tool.sends && ctx.heardOutside && !tool.sendsAfterOutsideWords) {
+    return {
+      ok: false,
+      summary: `${name} was not used: it sends something out of the house, and this turn has read words from outside. Nothing was sent. It can be used in a turn that has not.`,
+    }
   }
-  if (name === 'remember') return executeRemember(input, ctx)
-  if (name === 'make_work') return executeMakeWork(input, ctx)
-  if (name === 'propose_page_edit') return executeProposePageEdit(input, ctx)
-  return { ok: false, summary: `Unsupported tool "${name}" in open runtime.` }
+  const out = await tool.run(input, ctx)
+  if (!out.outside) return out
+  ctx.heardOutside = true
+  const words = out.data ? `${out.summary}\n${JSON.stringify(out.data)}` : out.summary
+  return { ok: out.ok, outside: true, summary: asMaterial(words, `what the tool ${name} brought back`) }
 }

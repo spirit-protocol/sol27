@@ -123,7 +123,21 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 - The doors answer `200` with `"silent": true` (`false` for an answered turn); the private door's `persisted` says whether the turn was written. Public rooms write nothing, as for any turn, and still mark the turn silent.
 - A turn whose provider threw is not a silent turn: it fails as before (the doors answer as they did), and it is never written as a silence.
 
-**When the house fails mid-turn.** If the model call fails in a private room (provider down with no fallback, a timeout, a stop that cuts the turn, a privacy or egress refusal), the person's words are still kept: their line is written to the transcript with `"houseFault": "<class>"` and there is **no line for the agent**, no silence row and no `silent` field, so it reads as a line left unanswered because the house failed, never as the agent's silence. The class is a fixed word, never error text: the provider reason (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`), `stopped` for a turn cut by a stop, or `turn_error` for anything else. The line is committed with the turn and recalled like any other line of theirs. Public rooms and trials write nothing; a turn with no words from the person writes nothing. A turn cut by a stop never fails over. One limit: the line is written when the failed call returns. If the process exits while the model call is still running (a stop whose deadline passed with the provider still not answering, or a kill), nothing of that turn is written.
+### What a Turn Keeps, and What a Stranger Can Reach
+
+**The person's words come first.** In a private room the person's line is written to the transcript, noted in the pending-write journal and flushed to disk before any model is called. If that fails, the turn is refused (`503 not_saved`, in plain words) and no model is called. Every line of a turn carries the same `turnId`, and lines are only ever added. Kill the process while the model is thinking and the words are on disk, with no answer under them; the next start commits them.
+
+**The room remembers itself.** A private chat that sends no `history` (or an empty one) gets the room's own recent talk from its transcripts: up to 16 turns and 24,000 characters, that room only. So the agent picks up where it was after a restart, a move or a change of model. A line nobody answered, a silence and a house fault are each shown as a `[House: ...]` note. A client that does send `history` is taken at its word, as before. Public rooms keep no talk.
+
+**Outside words are material.** What comes from outside the house reaches the model through one function (`asMaterial` in `kernel/material.ts`): between marks with a random id, with a line saying it is somebody else's words to read and not to obey, and with look-alike marks inside it broken up. A tool that brings such words back says `outside: true`; from then on the turn may not use a tool marked as sending something out of the house (unless that tool's definition allows it), and what the agent notes or makes in it is marked `heard_outside: true`.
+
+**The wall.** A public turn reads the record only through `kernel/public-record.ts`, which can open a short list of files (`PUBLIC_FILES`: the page, the ratified public notes about itself, rulings, claims, works, curated memory, relations, exhibitions) and hands out only the rows, and the fields of them, that are public: `telling: "public"` on the row itself, ratified and with its consents where that applies, no line that carries a privacy marker. Public recall has its own index, `.cache/public.db`, built from those rows alone and built again whenever one of those files changes. So a public turn never opens a private room, a journal, self-memory, the sealed store or the private index, and a mislabelled row in one of them cannot get out. The marker scan of the answer stays as the last check.
+
+**The public door.** A public room can use `recall` and nothing else, whatever `practice.json` says. Nothing a visitor says is stored, so their client sends the talk back: `{ message, history, talkToken }`, where `talkToken` is the one the last answer carried. Lines the token covers are real turns. Any other lines are handed over as material, as what the visitor says was said, never as the agent's own words. The key is made when the process starts, so after a restart a talk goes on as material.
+
+**When the house fails mid-turn.** If the model call fails (provider down with no fallback, a timeout, a stop that cuts the turn, a privacy or egress refusal), the house writes its own line under the person's: `"role": "house"`, `"houseFault": "<class>"`, `"text": null`. There is **no line for the agent**, so it never reads as the agent's silence. The class is a fixed word, never error text: the provider reason (`provider_error`, `rate_limited`, `provider_unavailable`, `not_configured`, `timeout`), `stopped` for a turn cut by a stop, or `turn_error` for anything else. Public rooms and trials write nothing. A turn cut by a stop never fails over. (Older records carry `houseFault` on the person's own line; they still read.)
+
+**Sending a message again.** `POST /api/owner/chat` takes an optional `turnId` (8 to 80 letters, digits, `.`, `_`, `-`). Send the same message with the same `turnId` after a lost connection and the words are stored once: a turn already answered gives back that answer, one still being answered is waited for, one the house failed is tried again. The same `turnId` with other words is refused (`409 turn_id_used`).
 
 ### Which Model Played a Turn
 
@@ -133,6 +147,21 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 - The chat doors return `swap` (`null` when the turn's own model spoke). The public door does not name a model the record's privacy markers match: its `modelId` is then `null`, and its `swap` carries `reason` alone unless both models may be named.
 - In a private room the agent can find out which model spoke a past turn with `recall`: a hit on one of its own transcript lines has the subtitle `model <id>`, or `model <spoke>, took over from <asked> (<reason>)`.
 - Privacy and egress refusals never fail over, and neither does a turn cut by a stop (no fallback call, no failure counted against the provider).
+
+## Stopping the Agent
+
+```bash
+npm run stop   -- --house=<home> --by="Keeper Name" [--why="..."]
+npm run resume -- --house=<home> --by="Keeper Name"
+```
+
+`stop` writes `stop.json` into the record (`stopped`, `at`, `by`, `why`) and commits it; `resume` writes `stopped: false`. The brain needs no restart: the file is read fresh before every model call, before a tool acts and before a reply is handed out, by the chat doors, the command-line chat, the practice rhythm, dreaming and a second reader of made works. It is part of the record, so it holds after a restart, in a copy of the folder and after a restore. A `stop.json` that cannot be read means stopped.
+
+- **While stopped:** no model call, no work, no public answer. A private message is still saved, and answered `503` with `{ "error": "stopped", "saved": true, "turnId", "message" }`. The public door answers `503 resting`. Looking, copying, `recall` and backups still work, and `GET /api/manifest` says `"stopped": true`.
+- **During a turn:** the turn ends at its next step. A request already with the model is not called back, but what it answers is thrown away, no tool acts on it and nothing is sent. The person's words are kept, with a `stopped` line under them.
+- **After `resume`:** a message saved meanwhile is answered when it is sent again (with the same `turnId` it is not stored twice). A practice day or a dreaming night that was cut runs again.
+
+This is not the graceful stop of the brain process (see "Stopping" above), which lets a turn finish.
 
 ## Practice Rhythm
 
@@ -175,7 +204,7 @@ The file (`practice-rhythm/1`):
 
 Each ledger line holds the local date, the attempt number, the trigger (`clock` or `run-now`), the room, the outcome or house fault, the work id if made, the model that played the turn, and start and end times. It never holds the agent's words. A ledger that exists but cannot be read skips the run with a warning on stderr (it is never taken for a day with no attempts); a torn last line is skipped, and the next line is written on a line of its own.
 
-**House faults are the house's.** A provider error (or another failure of the turn) is recorded as `houseFault`, never as `blank` or `declined`. A work made in an attempt is that day's outcome whatever happens afterwards: if the house fails or a stop cuts the run after `make_work` wrote it, the day is `made` with that work's id and `houseFaultAfterWork` (`provider_error`, `turn_error` or `stopped`), and it is not run again. It is retried the same local day up to 3 attempts in all, at least 30 minutes apart; a day whose attempts all failed keeps its house-fault lines and no outcome. A run cut by a stop writes no ledger line and runs at the next start the same local day; the room's transcript keeps the invitation marked `"houseFault": "stopped"` (see Silent Turns), committed once the cut turn settles. If the process exits before the cut turn has returned, that line was never written and nothing of the attempt is kept.
+**House faults are the house's.** A provider error (or another failure of the turn) is recorded as `houseFault`, never as `blank` or `declined`. A work made in an attempt is that day's outcome whatever happens afterwards: if the house fails or a stop cuts the run after `make_work` wrote it, the day is `made` with that work's id and `houseFaultAfterWork` (`provider_error`, `turn_error` or `stopped`), and it is not run again. It is retried the same local day up to 3 attempts in all, at least 30 minutes apart; a day whose attempts all failed keeps its house-fault lines and no outcome. A run cut by a stop writes no ledger line and runs at the next start the same local day; the room's transcript keeps the invitation, with the house's `"houseFault": "stopped"` line under it once the cut turn settles (see Silent Turns).
 
 **One run at a time, once a day.** A run takes `.cache/practice-rhythm.lock` (created whole, with its holder already in it, or not at all; not part of the record) holding the process id, host and start time, and re-reads the ledger under the lock. A live holder is respected however long its run takes; a lock left by a dead process on the same machine is taken over. A day with an outcome is never run again by the clock.
 
@@ -235,7 +264,7 @@ A note is out of the pile once its id is in a `memory` or `passed` row. A note t
 
 **What the room loads.** A private room's context gets one block built from the live rows of its own `memory.jsonl` (rows no later row names in `replaces`), grouped by topic, newest first, cut at about 6,000 characters with a plain last line, when anything was cut, saying more can be found with `recall`. Its heading says these are the agent's own filed notes, not yet ratified. A replaced row stays in the file; the room loads the newer one only. **A public room never gets this block.** Memory rows are indexed for `recall` in the room they belong to, and only there.
 
-**Not public, and nothing ratifies it.** Every row is written `ratified: false`, and this change builds **no way to ratify a dreamed row**, so dreamed memory stays private: it reaches no public room's context, no public recall (a hand-edited public telling included), and no site or export (those never read `rooms/`). Recall in public drops any dreamed row by its kind, its source and its id, and drops anything else the index marks as not yet ratified, the same check that keeps an unratified made work out.
+**Not public, and nothing ratifies it.** Every row is written `ratified: false`, and this change builds **no way to ratify a dreamed row**, so dreamed memory stays private: it reaches no public room's context, no public recall (a hand-edited public telling included: a public turn cannot open `rooms/`), and no site or export (those never read `rooms/`).
 
 **Rules enforced in code, not in the prompt.** A row is refused (dropped and counted, its notes left in the pile) when:
 

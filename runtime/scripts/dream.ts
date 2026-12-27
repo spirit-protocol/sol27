@@ -296,6 +296,7 @@ export async function runDreamCli(
     off: 'dreaming is off for this agent',
     locked: 'another run holds the lock',
     running: 'a run is already in flight',
+    stopped: 'this house is stopped; npm run resume starts it again',
     'ledger-unreadable': `${DREAMS_FILE} exists but cannot be read`,
   }
   if (res.reason === 'nothing-to-dream') {

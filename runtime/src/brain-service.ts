@@ -28,6 +28,7 @@ import {
 import { HouseError, releaseOfCode, startSettings, type StartSettings } from './kernel/house.ts'
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
+import { heardTalk, PUBLIC_LINE_CHARS, signTalk, visitorMessage } from './kernel/material.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
 import { createDreaming } from './kernel/dreaming.ts'
@@ -39,8 +40,10 @@ import {
   loadVenueConfig,
   type AgentManifest,
 } from './kernel/protocol.ts'
+import { alternating } from './kernel/room-talk.ts'
+import { HouseStopped, isStopped } from './kernel/stop.ts'
 import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
-import { runTurn } from './kernel/turn.ts'
+import { runTurn, TurnRefused } from './kernel/turn.ts'
 import { createWorkReaderWork } from './kernel/work-ratification.ts'
 import {
   corsHeadersFor,
@@ -75,6 +78,9 @@ export interface BrainServiceOptions {
 
 /** Default grace period for a stop: long enough for a chat turn with several tool rounds. */
 export const DEFAULT_STOP_GRACE_SEC = 150
+
+/** What the public door says while the house is stopped (`kernel/stop.ts`). */
+const RESTING = { error: 'resting', message: 'This agent is resting and is not answering now. Please come back another time.' }
 
 /** Seconds a client is told to wait (`Retry-After`) when it reaches a stopping brain. */
 const STOPPING_RETRY_AFTER_SEC = 5
@@ -281,6 +287,12 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         return
       }
 
+      // In a stopped house the public door rests: no opener, no model call, nothing counted.
+      if (pathname.startsWith('/api/public/') && isStopped(recordDir)) {
+        sendJson(res, 503, RESTING, cors)
+        return
+      }
+
       // Public opener (manifest + venue frontmatter driven)
       if (req.method === 'GET' && pathname === '/api/public/opener') {
         const activeAgent = agent ?? loadAgentManifest(recordDir)
@@ -317,7 +329,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           sendJson(res, parsed.status, { error: parsed.error }, cors)
           return
         }
-        const message = String(parsed.body.message ?? '').trim()
+        const message = String(parsed.body.message ?? '').trim().slice(0, PUBLIC_LINE_CHARS)
         if (!message) {
           sendJson(res, 400, { error: 'message is required' }, cors)
           return
@@ -333,17 +345,14 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           )
           return
         }
-        const prior = Array.isArray(parsed.body.history)
-          ? (parsed.body.history as Array<{ role?: string; text?: string }>)
-              .filter((h) => (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
-              .slice(-12)
-              .map((h): ChatTurnInput => ({ role: h.role as 'user' | 'assistant', text: String(h.text).slice(0, 4000) }))
-          : []
+        // The visitor's client brings the talk back; only lines under the house's own token are real turns.
+        const { real, claimed } = heardTalk('stranger', parsed.body.history, parsed.body.talkToken)
+        const spoken: ChatTurnInput = { role: 'user', text: visitorMessage(message, claimed) }
         const result = await runTurn(
           {
             room: 'stranger',
-            history: [...prior, { role: 'user', text: message.slice(0, 4000) }],
-            userMessage: message.slice(0, 4000),
+            history: alternating([...real, spoken]),
+            userMessage: message,
             trial: defaultTrial,
             recordDir,
             breaker,
@@ -370,6 +379,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             room: 'stranger',
             reply: result.reply,
             silent: result.silent,
+            talkToken: signTalk('stranger', [...real, { role: 'user', text: message }, { role: 'assistant', text: result.reply }]),
             modelId: named(result.modelId) ? result.modelId : null,
             swap: publicSwap,
             durationMs: result.durationMs,
@@ -396,6 +406,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             sheltered,
             rooms: getStudioRoomIds(activeAgent),
             gitHead: getGitHead(recordDir),
+            stopped: isStopped(recordDir),
           },
           cors
         )
@@ -421,6 +432,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           sendJson(res, 400, { error: 'message is required' }, cors)
           return
         }
+        // With no history sent, the room's own transcript is read instead (see `runTurn`).
         const prior = Array.isArray(parsed.body.history)
           ? (parsed.body.history as Array<{ role?: string; text?: string }>)
               .filter((h) => (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
@@ -430,8 +442,9 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         const result = await runTurn(
           {
             room: requestedRoom,
-            history: [...prior, { role: 'user', text: message.slice(0, 4000) }],
-            userMessage: message.slice(0, 4000),
+            history: prior.length > 0 ? [...prior, { role: 'user', text: message }] : undefined,
+            userMessage: message,
+            turnId: typeof parsed.body.turnId === 'string' ? parsed.body.turnId : undefined,
             modelId: typeof parsed.body.modelId === 'string' ? parsed.body.modelId : undefined,
             trial: typeof parsed.body.trial === 'boolean' ? parsed.body.trial : defaultTrial,
             recordDir,
@@ -445,6 +458,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           {
             ok: true,
             room: requestedRoom,
+            turnId: result.turnId,
             reply: result.reply,
             silent: result.silent,
             modelId: result.modelId,
@@ -459,6 +473,19 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
 
       sendJson(res, 404, { error: 'not_found' }, cors)
     } catch (err) {
+      if (err instanceof TurnRefused) {
+        const status = { not_saved: 503, bad_turn_id: 400, turn_id_used: 409 }[err.code]
+        sendJson(res, status, { error: err.code, message: err.message }, cors)
+        return
+      }
+      if (err instanceof HouseStopped) {
+        // A visitor hears only that it rests; the owner, that the house is stopped and the words are kept.
+        const body = url.pathname.startsWith('/api/public/')
+          ? RESTING
+          : { error: 'stopped', saved: err.saved, turnId: err.turnId, message: err.message }
+        sendJson(res, 503, body, cors)
+        return
+      }
       logRequestError(err)
       if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal_error' }, cors)
     }
@@ -578,6 +605,7 @@ if (isMainModule(import.meta)) {
     const addr = server.address()
     const boundPort = addr && typeof addr === 'object' ? addr.port : port
     console.log(`[sol27-open-runtime] listening on http://${host}:${boundPort} (record=${recordDir})`)
+    if (isStopped(recordDir)) console.log('[sol27-open-runtime] this house is stopped: private messages are saved, nothing answers until npm run resume')
     rhythm?.start()
     dreaming?.start()
   })

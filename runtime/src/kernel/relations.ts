@@ -157,6 +157,30 @@ export function isActiveRatifiedRuling(r: Record<string, unknown>): boolean {
   return true
 }
 
+/** A ruling's own words, under any of the names the ruling schema allows (`birth` writes `fact`). */
+export function rulingWords(r: Record<string, unknown>): string {
+  const words = [r.text, r.statement, r.fact, r.decision, r.ruling, r.summary].find((v) => typeof v === 'string' && v.trim())
+  return String(words ?? '').trim()
+}
+
+/** Law as it stands now: no drafts, notes or superseded rows. */
+export function isStandingLaw(r: Record<string, unknown>): boolean {
+  if (!r || typeof r !== 'object' || !['active', 'standing'].includes(String(r.status ?? 'active'))) return false
+  return r.standing !== false && !r.superseded_by && String(r.category ?? '').trim().toLowerCase() !== 'note'
+}
+
+/**
+ * The claims no later claim replaces. The last row with an id is the claim as it is now. Only a claim
+ * with the same telling can replace one, so a private claim never retires a public one.
+ */
+export function activeClaims(rows: Iterable<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const telling = (c: Record<string, unknown>) => String(c.telling ?? 'private_self')
+  const byId = new Map<string, Record<string, unknown>>()
+  for (const c of rows) if (c && typeof c === 'object' && c.claim_id !== undefined) byId.set(String(c.claim_id), c)
+  const replaced = new Set([...byId.values()].filter((c) => c.supersedes).map((c) => `${telling(c)} ${String(c.supersedes)}`))
+  return [...byId.values()].filter((c) => !replaced.has(`${telling(c)} ${String(c.claim_id)}`))
+}
+
 /**
  * Collect both `ref` and `id` identifiers for all active, standing, ratified rulings.
  */

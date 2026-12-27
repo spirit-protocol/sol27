@@ -448,7 +448,7 @@ function roomRows(recordDir, room = 'studio') {
     .flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)))
 }
 
-test('a faulted run: the invitation line is kept with the house fault, committed with the run\'s ledger line, nothing left uncommitted', async (t) => {
+test('a faulted run: the invitation line is kept, the house fault under it, committed with the run\'s ledger line, nothing left uncommitted', async (t) => {
   const being = freshBeing(t)
   const { recordDir } = being
   await turnOn(recordDir)
@@ -458,10 +458,11 @@ test('a faulted run: the invitation line is kept with the house fault, committed
 
   const res = await at('2026-12-14T08:00:00Z')
   assert.equal(res.entry.houseFault, 'provider_error')
-  // The run's line in the room: the keeper's invitation, marked as a house fault; no line for the agent.
+  // The run's line in the room: the keeper's invitation, then the house's fault; no line for the agent.
   const rows = roomRows(recordDir)
   assert.deepEqual(rows.map((r) => [r.role, r.speaker, r.text, r.houseFault, 'silent' in r]), [
-    ['user', 'practice-rhythm', calls[0].invitation, 'provider_error', false],
+    ['user', 'practice-rhythm', calls[0].invitation, undefined, false],
+    ['house', 'house', null, 'provider_error', false],
   ])
   // One commit holds both the ledger line and the transcript line; nothing is left behind.
   assert.equal(git(recordDir, ['rev-list', '--count', `${base}..HEAD`]).trim(), '1')
@@ -799,9 +800,9 @@ test('a stop that cuts a run after make_work: the day is made, and nothing runs 
   assert.equal(res.entry.workId, calls[0].workId)
   assert.equal(res.entry.houseFaultAfterWork, 'stopped')
   assert.equal(fs.existsSync(path.join(recordDir, LOCK_FILE)), false)
-  // The cut turn's invitation line is kept, marked `stopped`, and committed once the turn settled.
+  // The cut turn's invitation line is kept, the house's `stopped` follows once the turn settled; both committed.
   await drainGitQueues(recordDir)
-  assert.deepEqual(roomRows(recordDir).map((r) => [r.role, r.houseFault]), [['user', 'stopped']])
+  assert.deepEqual(roomRows(recordDir).map((r) => [r.role, r.houseFault]), [['user', undefined], ['house', 'stopped']])
   assert.equal(git(recordDir, ['status', '--porcelain', '--untracked-files=all', '--', 'rooms', 'practice']), '')
 
   // The next start the same local day runs nothing.

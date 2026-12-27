@@ -322,6 +322,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     modelId: spec.id,
     trial: Boolean(params.trial),
     recordDir,
+    heardOutside: composed.scope.visibility === 'public',
   }
   const toolDefs = toolsForRoom(params.room, recordDir)
 

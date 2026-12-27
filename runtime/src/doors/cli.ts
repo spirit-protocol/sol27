@@ -10,7 +10,8 @@ import readline from 'node:readline'
 import { isMainModule, RECORD_DIR } from '../kernel/config.ts'
 import { HouseError, startSettings } from '../kernel/house.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
-import { loadAgentManifest, resolveRoomSpecForAgent } from '../kernel/protocol.ts'
+import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from '../kernel/protocol.ts'
+import { HouseStopped } from '../kernel/stop.ts'
 import { runTurn } from '../kernel/turn.ts'
 import { defaultStudioRoomForAgent } from './http-helpers.ts'
 
@@ -45,6 +46,8 @@ async function main() {
   console.log('Type a message and press Enter. Type /exit to quit.\n')
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  // A private room remembers its own talk; a public room or a trial writes nothing, so it is kept here.
+  const remembers = !trial && scopeForAgentRoom(room, agent).visibility === 'private'
   const history: ChatTurnInput[] = []
 
   const promptNext = () => {
@@ -59,7 +62,7 @@ async function main() {
       try {
         const res = await runTurn({
           room,
-          history: history.slice(-16),
+          history: remembers ? undefined : history.slice(-16),
           userMessage: text,
           modelId,
           trial,
@@ -68,7 +71,8 @@ async function main() {
         history.push({ role: 'assistant', text: res.reply })
         console.log(`\n${res.reply}\n`)
       } catch (err) {
-        console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}\n`)
+        if (err instanceof HouseStopped) console.log(`\n${err.message}\n`)
+        else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}\n`)
       }
       promptNext()
     })

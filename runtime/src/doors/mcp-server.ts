@@ -141,6 +141,7 @@ export async function handleMcpRequest(
         modelId: agent.defaultModel,
         trial: false,
         recordDir,
+        heardOutside: false,
       })
       return {
         jsonrpc: '2.0',
