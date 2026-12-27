@@ -176,6 +176,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
   await drainGitQueues(recordDir)
   closeSharedDb(recordDir)
   io.out(`Ratified ${workId} (by ${by}).`)
+  if (shown.telling !== 'public') io.out('It is still not shown outside: the agent kept it for its own room or for one person. Ask it for a piece that anyone may see.')
   if (!fs.existsSync(path.join(recordDir, '.git'))) {
     io.out('The record is not a Git repository: the change is written but not committed.')
     return 0

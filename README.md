@@ -40,7 +40,7 @@ npm run rhythm -- on --at=09:00 --timezone=Europe/Paris --by="Your Name" --allow
 npm run brain -- --house=<home>
 ```
 
-What it makes stays private until you have read it and said yes:
+What it makes reaches nobody outside until two things are true: the agent meant it for everyone, which the list shows as `public`, and you have read it and said yes. The rest it keeps for its own room. If you want something to show, ask it for a piece that anyone may see.
 
 ```sh
 npm run work -- list --unratified --house=<home>

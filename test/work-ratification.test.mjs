@@ -134,6 +134,7 @@ test('a made work with telling "public" stays off every public surface until a k
   const err = []
   const code = await runWorkCli(['ratify', workId, `--record=${recordDir}`, '--by=Jordan Rivera'], { out: (s) => out.push(s), err: (s) => err.push(s) })
   assert.equal(code, 0, err.join('\n'))
+  assert.doesNotMatch(out.join('\n'), /still not shown outside/)
   assert.equal(git(recordDir, ['log', '-1', '--format=%s']).trim(), 'memory(works): work ratified')
   assert.equal(git(recordDir, ['rev-parse', 'HEAD~1']).trim(), base)
 
@@ -624,4 +625,17 @@ test('a brain\'s stop waits for a reader run in its grace period, and cuts one t
   await makePublicWork(dir2)
   await workReadersIdle()
   assert.equal(signals.length, before)
+})
+
+test('a yes to a work the agent kept for its room says that nobody outside sees it', async (t) => {
+  const { recordDir } = setup(t, 'keptwork')
+  const made = await runTool(
+    'make_work',
+    { title: WORK_TITLE, kind: 'writing', text: WORK_TEXT },
+    { room: 'studio', scope: scopeForAgentRoom('studio', loadAgentManifest(recordDir)), modelId: 'stand-in', trial: false, recordDir }
+  )
+  await commitStudio(recordDir)
+  const out = []
+  assert.equal(await runWorkCli(['ratify', made.data.workId, `--record=${recordDir}`, '--by=keeper'], { out: (s) => out.push(s), err: (s) => out.push(s) }), 0, out.join('\n'))
+  assert.match(out.join('\n'), /Ratified .*\nIt is still not shown outside: the agent kept it for its own room or for one person\./)
 })
