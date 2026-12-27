@@ -69,7 +69,7 @@ npm run work -- ratify <work> --by="Your Name" --house=<home>
 3. Look at which model plays what: `npm run models -- --house=<home>`. An older name still answers; if it isn't the one you want, give it another.
 4. If it was paused, say so again with `npm run stop`. A pause from another program does not count here.
 
-To keep one running on a server, with updates that roll back: [a first house, step by step](runtime/README.md#a-first-house-step-by-step).
+To keep it awake on a server, with its door and its place at one address: [put it online](docs/online.md).
 
 ## What it keeps to
 

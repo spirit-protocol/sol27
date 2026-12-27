@@ -729,6 +729,7 @@ test('12. unit --backup prints a timer and a service naming the house with no se
   assert.equal(text.trim(), systemdBackupUnit(dir).trim())
   assert.match(text, /\[Service\]/)
   assert.match(text, /Type=oneshot/)
+  assert.match(text, new RegExp(`^User=${process.getuid()}$`, 'm'))
   assert.match(text, /\[Timer\]/)
   assert.match(text, /OnCalendar=/)
   assert.match(text, /WantedBy=timers\.target/)

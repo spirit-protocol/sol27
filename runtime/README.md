@@ -448,7 +448,7 @@ Run `status` again until it says `needed secrets: all present` and no longer say
 npm run house -- install . --commit=HEAD --by="keeper" --house=/srv/agent --no-restart
 ```
 
-**4. Start the brain and check it.** On a host with systemd, `npm run house -- unit --house=/srv/agent` prints a service file; put it in place and start it yourself, and from then on pass `--unit=<name>` to `install` in place of `--no-restart`, so that an install restarts the brain, checks it, and rolls back by itself. On a host with no service manager, this is the command that runs the installed code (the same one the service file runs). Keep it running in a terminal of its own or under whatever keeps programs running on your machine:
+**4. Start the brain and check it.** On a server with systemd, go on with [Put it online](../docs/online.md#3-its-brain). Anywhere else, this is the command that runs the installed code. Keep it running in a terminal of its own or under whatever keeps programs running on your machine:
 
 ```bash
 node /srv/agent/current/runtime/src/brain-service.ts --house=/srv/agent

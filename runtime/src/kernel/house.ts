@@ -1204,10 +1204,6 @@ export function releaseOfCode(codeRoot: string, houseDir: string): string | null
 // ── Service file ────────────────────────────────────────────────────────────
 
 /**
- * A systemd unit for the brain of this house. It carries one fact, the house path; everything else
- * the brain reads from the house. Nothing is installed.
- */
-/**
  * The command that starts the brain of the house at `houseDir` from its installed code, for a host
  * with no service manager. The service file's `ExecStart` runs the same program with the same flag.
  */
@@ -1221,6 +1217,10 @@ export function shellWord(p: string): string {
   return /^[A-Za-z0-9._\/\-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`
 }
 
+/**
+ * A systemd unit for the brain of this house, run by the user who owns it. Everything else the brain
+ * reads from the house. Nothing is installed.
+ */
 export function systemdUnit(houseDir: string): string {
   const house = readHouse(houseDir)
   if (!/^\/[A-Za-z0-9._\/\-]+$/.test(house.dir)) {
@@ -1234,6 +1234,7 @@ export function systemdUnit(houseDir: string): string {
     '',
     '[Service]',
     'Type=simple',
+    `User=${fs.statSync(house.dir).uid}`,
     `WorkingDirectory=${house.dir}`,
     `ExecStart=/usr/bin/env node ${house.dir}/${CURRENT_LINK}/runtime/src/brain-service.ts --house=${house.dir}`,
     'Restart=on-failure',
