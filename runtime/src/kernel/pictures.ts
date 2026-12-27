@@ -40,7 +40,7 @@ export async function makePicture(input: Record<string, unknown>, ctx: ToolConte
     const request: DrawRequest = { model: painter.model, prompt, from, shape, signal, fetchImpl: ctx.fetchImpl ?? globalThis.fetch }
     const { data, usage } = await painter.maker.draw!(request)
     spend(ctx.recordDir, costOf(painter, usage))
-    const made = openShown([{ name: prompt.slice(0, 80), data }])
+    const made = openShown([{ name: prompt.slice(0, 80), data }], true)
     if (typeof made === 'string') return no(`A picture was made and could not be kept: ${made}`)
     keepShown(ctx.recordDir, ctx.room, made)
     const [{ name, file, mediaType }] = made

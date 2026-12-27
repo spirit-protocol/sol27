@@ -41,8 +41,11 @@ const KINDS: Array<[ext: string, mediaType: string, is: (b: Buffer) => boolean]>
   ['txt', 'text/plain', (b) => b.length > 0 && !b.includes(0) && Buffer.from(b.toString('utf8')).equals(b)],
 ]
 
-/** The files, read and known for what they are, or one plain sentence on why they cannot be shown. */
-export function openShown(input: readonly ShownInput[]): Shown[] | string {
+/**
+ * The files, read and known for what they are, or one plain sentence on why they cannot be shown.
+ * `asMade`: a picture the agent had made keeps its maker's mark of where it comes from.
+ */
+export function openShown(input: readonly ShownInput[], asMade = false): Shown[] | string {
   if (input.length > MOST_AT_ONCE) return `Up to ${MOST_AT_ONCE} pictures or papers can be shown at once, and these are ${input.length}.`
   const out: Shown[] = []
   for (const given of input) {
@@ -52,7 +55,7 @@ export function openShown(input: readonly ShownInput[]): Shown[] | string {
     const kind = KINDS.find(([, , is]) => is(bytes))
     if (!kind) return `"${name}" cannot be shown. A picture has to be a PNG, JPEG or WebP, and a paper a PDF or plain text.`
     // Whichever door it came through, and whatever that door did with it first.
-    const kept = kind[1].startsWith('image/') ? bare(bytes, kind[1]) : bytes
+    const kept = kind[1].startsWith('image/') && !asMade ? bare(bytes, kind[1]) : bytes
     if (!kept) return `"${name}" cannot be shown: the picture is broken. Save it again as a PNG or JPEG.`
     out.push({ name, file: `${crypto.createHash('sha256').update(kept).digest('hex').slice(0, 12)}.${kind[0]}`, mediaType: kind[1], bytes: kept })
   }

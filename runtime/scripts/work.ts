@@ -48,12 +48,15 @@ function visible(s: string): string {
 }
 
 /** The words a ratification covers, as the keeper reads them (title and subtitle quoted, so a line break shows). */
-function wordsLines(work: Record<string, unknown>): string[] {
+function wordsLines(work: Record<string, unknown>, recordDir: string): string[] {
   const str = (v: unknown) => (v === undefined || v === null ? '' : String(v))
   const lines = [`  title:    ${JSON.stringify(str(work.title))}`]
   if (work.subtitle !== undefined && work.subtitle !== null) lines.push(`  subtitle: ${JSON.stringify(str(work.subtitle))}`)
   lines.push(`  kind:     ${str(work.kind)} (${str(work.modality)})`)
   lines.push(`  telling:  ${str(work.telling) || 'private_self'}`)
+  for (const { sha256 = '', mime = '' } of Array.isArray(work.assets) ? work.assets : []) {
+    lines.push(`  picture:  ${visible(path.join(recordDir, 'cas/sha256', String(sha256).slice(0, 2), `${sha256}.${String(mime).replace('image/', '').replace('jpeg', 'jpg')}`))}   (look at it first)`)
+  }
   lines.push('  text:')
   for (const line of visible(str(work.text)).split('\n')) lines.push(`    | ${line}`)
   lines.push(`  digest:   ${workDigest(work)}`)
@@ -118,7 +121,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
             ? `ratified by ${String(r.ratifiedBy ?? 'unknown')}`
             : 'curated'
       io.out(`${String(r.id)}  ${String(r.telling ?? 'private_self')}  ${status}`)
-      if (r.ratified === false) for (const line of wordsLines(r)) io.out(line)
+      if (r.ratified === false) for (const line of wordsLines(r, recordDir)) io.out(line)
     }
     return 0
   }
@@ -132,7 +135,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
     }
     const status = work.ratified === false ? 'unratified' : work.ratified === true ? 'ratified' : 'curated'
     io.out(`${workId}  ${status}`)
-    for (const line of wordsLines(work)) io.out(line)
+    for (const line of wordsLines(work, recordDir)) io.out(line)
     return 0
   }
 
@@ -150,7 +153,7 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
   }
   // The keeper ratifies the words printed here, and only those.
   io.out(`Ratifying ${workId}:`)
-  for (const line of wordsLines(shown)) io.out(line)
+  for (const line of wordsLines(shown, recordDir)) io.out(line)
   const digest = workDigest(shown)
   const expected = getOpt(rest, '--digest')?.trim().toLowerCase()
   if (expected !== undefined && (expected.length < 8 || !digest.startsWith(expected))) {

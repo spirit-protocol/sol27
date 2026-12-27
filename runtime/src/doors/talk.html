@@ -30,6 +30,7 @@ main { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
 .wait:empty::after { content: "thinking…"; }
 @keyframes wait { 50% { opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { .wait::after { animation: none; } }
+.made { display: block; max-width: 100%; max-height: 70dvh; margin-top: 14px; }
 a { color: inherit; text-underline-offset: 3px; }
 code { font: 400 .88em/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
 form { display: flex; align-items: flex-end; gap: 8px; width: 100%; max-width: 712px; margin: 0 auto; padding-top: 12px; }
@@ -117,6 +118,19 @@ function mine(words, shown = []) {
   const el = add('you')
   el.append(Object.assign(document.createElement('p'), { textContent: words }))
   for (const name of shown) el.append(Object.assign(document.createElement('div'), { className: 'shown', textContent: name }))
+}
+/** The pictures it made in that turn, under its words. They come with the key, so not by a plain address. */
+async function drawMade(el, made = []) {
+  for (const { file, label } of made) {
+    const img = Object.assign(document.createElement('img'), { className: 'made', alt: label })
+    el.append(img)
+    const res = await fetch(`/talk/picture?file=${encodeURIComponent(file)}`, { headers: headers(), cache: 'no-store' }).catch(() => null)
+    if (!res?.ok) { img.replaceWith(Object.assign(document.createElement('div'), { className: 'shown', textContent: `(its picture did not come: ${label})` })); continue }
+    const follow = atEnd()
+    img.src = URL.createObjectURL(await res.blob())
+    await img.decode().catch(() => {})
+    if (follow) toEnd()
+  }
 }
 const atEnd = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80
 const toEnd = () => { scroll.scrollTop = scroll.scrollHeight }
@@ -230,6 +244,7 @@ async function say(words, pictures, turnId = crypto.randomUUID?.() ?? `page-${Da
   if (end.status === 200) {
     if (end.reply) write(el, end.reply)
     else Object.assign(el, { className: 'aside', textContent: `${name} said nothing to this.` })
+    void drawMade(el, end.made)
     $('said').textContent = end.reply ?? ''
     if (!key) {
       lines = [...lines, { role: 'user', text: words }, { role: 'assistant', text: end.reply }].slice(-12)
@@ -351,8 +366,8 @@ async function enter() {
       title(room.displayName, room.with ? `with ${room.with}` : room.label)
       for (const t of room.turns) {
         if (t.you) mine(t.you, t.shown)
-        if (t.it) add('it', t.it)
-        else if (t.you) add('aside', t.silent ? `${name} said nothing to this.` : 'This was not answered.')
+        const it = t.it ? add('it', t.it) : t.you ? add('aside', t.silent ? `${name} said nothing to this.` : 'This was not answered.') : null
+        if (t.made.length) void drawMade(it ?? add('it'), t.made)
       }
       if (!room.turns.length) add('aside', `This is your private room with ${name}. Say something.`)
       $('show').hidden = !room.pictures

@@ -105,11 +105,12 @@ export function readMadeWork(recordDir: string, workId: string): Record<string, 
 
 /**
  * The digest a yes is bound to: sha256 over the words a reader or keeper read (title, subtitle if
- * any, text) and what they decide (telling, kind, modality). Fields absent count as absent.
+ * any, text), what they decide (telling, kind, modality), and its pictures, when it has any. Fields absent
+ * count as absent.
  */
 export function workDigest(work: Record<string, unknown>): string {
   const field = (k: string) => (work[k] === undefined ? null : work[k])
-  const fields = ['title', 'subtitle', 'text', 'telling', 'kind', 'modality'].map(field)
+  const fields = ['title', 'subtitle', 'text', 'telling', 'kind', 'modality', ...(work.assets === undefined ? [] : ['assets'])].map(field)
   return crypto.createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 

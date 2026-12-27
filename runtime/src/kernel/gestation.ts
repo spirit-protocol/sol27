@@ -45,6 +45,7 @@ export const SHELTERED_ALLOWED_EXACT: ReadonlyArray<{ method: string; path: stri
   // The page to talk in says nothing by itself; behind it, only a key to a private room opens anything.
   { method: 'GET', path: '/talk' },
   { method: 'GET', path: '/talk/room' },
+  { method: 'GET', path: '/talk/picture' },
   { method: 'POST', path: '/talk/enter' },
   { method: 'POST', path: '/talk/say' },
 ]

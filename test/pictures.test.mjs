@@ -5,7 +5,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { runWorkCli } from '../runtime/scripts/work.ts'
 import { runModelsCli } from '../runtime/scripts/models.ts'
+import { createBrainServer } from '../runtime/src/brain-service.ts'
+import { roomKey } from '../runtime/src/doors/talk.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { speak } from '../runtime/src/kernel/mind.ts'
@@ -127,4 +130,45 @@ test('nothing is made without money, a picture that is there, or the maker; and 
   assert.equal(results.length, 1)
   const spent = fs.readFileSync(path.join(recordDir, '.cache/spent', `${new Date().toISOString().slice(0, 10)}.txt`), 'utf8').trim().split('\n').map(Number)
   assert.ok(spent.some((d) => d > 0.043 && d < 0.044), String(spent))
+})
+
+test('the person sees it on the page, in that room only; and the owner is shown where it lies before a yes, which holds for that picture', async (t) => {
+  const { recordDir, models, turn } = reed(t)
+  await models('--set=picture=gpt-image-2.6-flare', '--apply')
+  const { made } = await turn([make('A jetty'), (r) => ({ name: 'make_work', input: { title: 'Jetty', kind: 'still', body: 'At dusk.', telling: 'public', picture: told(r[0]).data.file } })])
+
+  process.env.SOL27_ADMIN_TOKEN = 'a-made-up-token-of-forty-letters-or-so-1'
+  const server = createBrainServer({ recordDir })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  t.after(() => (server.close(), delete process.env.SOL27_ADMIN_TOKEN))
+  const get = (at, room) => fetch(`http://127.0.0.1:${server.address().port}${at}`, room ? { headers: { authorization: `Bearer ${roomKey('page', room)}` } } : {})
+  assert.deepEqual((await (await get('/talk/room', 'clara')).json()).turns[0].made, [{ file: made[0].file, label: 'A jetty' }])
+  const at = `/talk/picture?file=${made[0].file}`
+  const seen = await get(at, 'clara')
+  assert.deepEqual([seen.status, seen.headers.get('content-type')], [200, 'image/png'])
+  assert.deepEqual(Buffer.from(await seen.arrayBuffer()), fs.readFileSync(path.join(recordDir, 'rooms/clara/shown', made[0].file)))
+  for (const [where, room, status] of [[at, undefined, 401], [at, 'studio', 404], [at, 'stranger', 401], ['/talk/picture?file=../../../agent.json', 'clara', 404], ['/talk/picture', 'clara', 404]]) assert.equal((await get(where, room)).status, status, `${where} ${room}`)
+
+  await drainGitQueues(recordDir)
+  const work = async (...args) => {
+    const said = []
+    const code = await runWorkCli([...args, `--record=${recordDir}`], { out: (s) => said.push(s), err: (s) => said.push(s) })
+    return { code, text: said.join('\n') }
+  }
+  const { text } = await work('list', '--unratified')
+  const lies = text.match(/picture: +(\S+)/)[1]
+  assert.deepEqual(fs.readFileSync(lies), fs.readFileSync(path.join(recordDir, 'rooms/clara/shown', made[0].file)))
+  const [id] = text.match(/^reed-\S+/m)
+  const digest = text.match(/digest: +(\w+)/)[1]
+  const file = path.join(recordDir, 'works/works.jsonl')
+  const before = fs.readFileSync(file, 'utf8')
+  const works = fs.readdirSync(path.join(recordDir, 'works/new')).map((f) => path.join(recordDir, 'works/new', f))
+  const whole = works.map((f) => fs.readFileSync(f, 'utf8'))
+  const other = (words) => words.replaceAll(path.basename(lies, '.png'), 'b'.repeat(64))
+  for (const [i, f] of works.entries()) fs.writeFileSync(f, other(whole[i]))
+  fs.writeFileSync(file, other(before))
+  assert.match((await work('ratify', id, '--by=Clara Voss', `--digest=${digest}`)).text, /are not the ones with digest/)
+  for (const [i, f] of works.entries()) fs.writeFileSync(f, whole[i])
+  fs.writeFileSync(file, before)
+  assert.equal((await work('ratify', id, '--by=Clara Voss', `--digest=${digest}`)).code, 0)
 })
