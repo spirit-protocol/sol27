@@ -29,7 +29,7 @@ This makes one private folder, the agent's **home**, and nothing outside it:
 | `sealed/`, `keys/` | the encrypted people, and the keys that open them |
 | `secrets.env` | mode `0600`: a random `SOL27_ADMIN_TOKEN`, and one commented line for each other kind of secret |
 | `house.json`, `releases/`, `install-log.jsonl` | the facts of its host, and its installed code ([a house on a host](#a-house-on-a-host)) |
-| `addons/` | empty; a place for add-ons |
+| `addons/` | empty; a place for [add-ons](../docs/addons.md): tools, timed jobs or a maker of your own, for this agent only |
 
 No path in it is absolute: copy the folder to another place or machine and it runs there. Every command that takes `--house` works on it at once.
 
@@ -112,7 +112,7 @@ SOL27_RECORD_DIR="./beings/kestrel-record" npm run mcp:runtime
 - A work the agent makes with `make_work` is written with `ratified: false`. **Until it is ratified it reaches no public surface, whatever its telling**: not a public room's context, not public recall, not the public site or the exports. Private rooms that may read it (per its telling) still see it, marked "not yet ratified". A work a keeper curated or imported by hand carries `ratified: true` (the record's own check requires the field on every work) and is not affected.
 - **Ratified by the keeper:** `npm run work -- show <workId> --record=<dir>` prints the words that would be ratified (title, subtitle, kind, telling, text) and their digest; `npm run work -- list --record=<dir> [--unratified]` lists each work and its state, with the words and digest of each unratified one. `npm run work -- ratify <workId> --record=<dir> --by="<name>" [--digest=<first 8+ characters>]` prints the words it ratifies and ratifies exactly those (with `--digest`, only if they are still the words shown earlier). It sets `ratified: true`, `ratifiedBy: "keeper"` and `ratifiedAt` on the work's file and its row in `works/works.jsonl` (the text is not touched), adds a receipt that holds the keeper's name, and commits it.
 - **A yes is bound to the words read.** A ratification is refused, with nothing written, if the work's words (title, subtitle, text, telling, kind) changed since they were read, if `works/works.jsonl` has no row or more than one row for the work or a row with other words, or if the index is missing or unreadable. A ratification that stopped after writing the work's file and before its row is completed by running the command again.
-- **Ratified by a second reader the keeper chose:** in `practice.json`, `"ratification": { "by": "reader", "reader": "<reader id>" }` (the default is `{ "by": "keeper" }`). A reader is a function the house is given with `registerWorkReader("<reader id>", fn)` (from `runtime/src/kernel/work-ratification.ts`), where `fn(work, { recordDir, signal })` resolves to `{ ok, reason? }`. After a work is made, the house runs it in the background, never on the person's response path, and ratifies the work (`ratifiedBy: "reader:<id>"`) or leaves it unratified; a yes is written only if the words are still the copy the reader was given. One receipt line records the reader id and the verdict, and `reason` only if it is one of `approved`, `declined`, `unsure`, `unreadable`, `error`; never the work's text, never free text from the reader. A brain's stop waits for a reader run within its grace period, then aborts the reader's `signal`; a run cut that way writes nothing, and the work stays unratified. If the record names a reader that is not registered, the work stays unratified and the brain says so on stderr (and `work list` says so).
+- **Ratified by a second reader the keeper chose:** in `practice.json`, `"ratification": { "by": "reader", "reader": "<reader id>" }` (the default is `{ "by": "keeper" }`). A reader is a function the house is given with `registerWorkReader("<reader id>", fn)` (from `runtime/src/kernel/work-ratification.ts`), or that an [add-on](../docs/addons.md) brings with `agent.reader(fn)` under its own name, where `fn(work, { recordDir, signal })` resolves to `{ ok, reason? }`. After a work is made, the house runs it in the background, never on the person's response path, and ratifies the work (`ratifiedBy: "reader:<id>"`) or leaves it unratified; a yes is written only if the words are still the copy the reader was given. One receipt line records the reader id and the verdict, and `reason` only if it is one of `approved`, `declined`, `unsure`, `unreadable`, `error`; never the work's text, never free text from the reader. A brain's stop waits for a reader run within its grace period, then aborts the reader's `signal`; a run cut that way writes nothing, and the work stays unratified. If the record names a reader that is not registered, the work stays unratified and the brain says so on stderr (and `work list` says so).
 - **The kit ships no reader** and makes no model call for this. The practice rhythm's ledger still says `made` for a made work; ratification is a separate fact.
 
 ### Silent Turns
@@ -307,7 +307,7 @@ Health reports; it never gates. Nothing in the house reads it to refuse work, an
 
 - `GET /healthz`: always `200 {"ok":true,"service":"sol27-open-runtime"}`, also while stopping. Unchanged.
 - `GET /health` without the admin bearer (or with a wrong one): `200 {"ok":true,"service":…,"uptimeSec":…}`, or `503` with `"stopping": true` while stopping. Unchanged, field for field, also for a sheltered being. A wrong token gets this answer, not an error.
-- `GET /health` with `Authorization: Bearer <SOL27_ADMIN_TOKEN>`: the same answer plus a `models` object (each place's model and whether it can be called, and the spares; a person's room appears as a fingerprint, not by name) and a `record` object, in counts, times, fixed words and true/false only. Never a room id, a name, a path, a work id or title, a note or transcript line, or error text.
+- `GET /health` with `Authorization: Bearer <SOL27_ADMIN_TOKEN>`: the same answer plus a `models` object (each place's model and whether it can be called, and the spares; a person's room appears as a fingerprint, not by name), the names of its add-ons (`addons`) and a `record` object, in counts, times, fixed words and true/false only. Never a room id, a name, a path, a work id or title, a note or transcript line, or error text.
 
 ```json
 "record": {
@@ -347,6 +347,7 @@ An agent that runs for years on one host has its code installed many times. A ho
   sealed/  keys/       mode 0700
   secrets.env          mode 0600
   house.json
+  addons/              the owner's own additions; only those `addons` in house.json names are loaded ([docs/addons.md](../docs/addons.md))
   install-log.jsonl    one JSON line per event on this house
 ```
 
@@ -354,9 +355,9 @@ Settings live in three places:
 
 | Kind | Examples | Where it lives | Who writes it |
 |---|---|---|---|
-| Secrets | provider keys, room keys, admin token | `secrets.env`, mode 0600 | the keeper, by hand |
+| Secrets | provider keys, room keys, admin token, add-ons' secrets (`ADDON_<ADD-ON>_<NAME>`) | `secrets.env`, mode 0600 | the keeper, by hand |
 | The agent's own switches | rhythm on or off, capabilities, rooms, models | the record, committed | the keeper or the agent, through the record |
-| Host facts | port, record path, stop grace, allowed origins | `house.json` | `npm run house -- set`, one field at a time |
+| Host facts | port, record path, stop grace, allowed origins, add-ons to load | `house.json` | `npm run house -- set`, one field at a time |
 
 `runtime/src/kernel/house.ts` holds the table of every environment name the runtime reads and its place (a host fact, a secret, or not for a house); a test fails when a new name has no place. `secrets.env` takes only secret names (`NAME=value` lines); `house.json` takes only its listed fields, and paths in it may be relative to the house.
 
@@ -607,7 +608,7 @@ Reasons: `restart_failed`, `no_answer`, `not_authenticated`, `stopping`, `wrong_
 A backup nobody has restored is a hope, not a backup. Every backup proves itself by being restored and checked on the spot before it counts. Four rules, each proved by a test in `test/house-backup.test.mjs`:
 
 1. **A backup counts only after it was restored and checked.** The command restores what it just wrote into a scratch folder and checks it. Only then is `backup.json` written and the set marked proven.
-2. **A backup holds memory, never keys.** The record and the sealed folder go in; `secrets.env` and `keys/` never do. The keeper holds those elsewhere.
+2. **A backup holds memory, never keys.** The record, the sealed folder and the [add-ons](../docs/addons.md) go in; `secrets.env` and `keys/` never do. The keeper holds those elsewhere.
 3. **A restore builds a new house and never writes over a living one.** Memory never goes back.
 4. **It edits no cloud resource.** It makes no network call. The only programs it starts are `git` and `tar`, with Git told never to fetch and no hooks. Copying a set to another machine is the keeper's own tool and is not built here.
 
@@ -627,31 +628,33 @@ npm run house -- status --house=/srv/agent
 npm run house -- unit --backup --house=/srv/agent
 ```
 
-`backupDir` is refused if it points inside (or holds) the house's `record`, `sealed`, `keys`, `releases`, `current` or `previous` folders, including through symlinks. With `backupDir` unset, `backup` requires `--to=<dir>` and the install's backup check stays `not checked`. A backup folder that is not there is made with mode `0700`; one that is already there (a disk's mount point, for one) is used as it is and its mode is never changed. The agent's own folder inside it, `<backupDir>/<agentId>/`, is made `0700`; if it is already there and open to group or others, the backup is refused and says which `chmod` to run.
+`backupDir` is refused if it points inside (or holds) the house's `record`, `sealed`, `keys`, `addons`, `releases`, `current` or `previous` folders, including through symlinks. With `backupDir` unset, `backup` requires `--to=<dir>` and the install's backup check stays `not checked`. A backup folder that is not there is made with mode `0700`; one that is already there (a disk's mount point, for one) is used as it is and its mode is never changed. The agent's own folder inside it, `<backupDir>/<agentId>/`, is made `0700`; if it is already there and open to group or others, the backup is refused and says which `chmod` to run.
 
-**What a set holds (and does not hold).** Each proven set lives at `<backupDir>/<agentId>/<UTC time>-<first 7 of record HEAD>/` (set folders mode `0700`, files mode `0600`) and holds exactly four files:
+**What a set holds (and does not hold).** Each proven set lives at `<backupDir>/<agentId>/<UTC time>-<first 7 of record HEAD>/` (set folders mode `0700`, files mode `0600`) and holds exactly these files:
 
 - `record.bundle`: `git bundle create` of `HEAD` and every ref of the record (committed history only).
 - `sealed.tar`: the `sealed/` folder.
+- `addons.tar`, only when the house has add-ons: the `addons/` folder, code and data, as it stood at that moment.
 - `house.json`: a copy of the host facts.
-- `backup.json` (`house-backup/1`): written last, only after the drill passed (`agentId`, `madeAt`, `provedAt`, `recordHead`, `recordBranch`, sha256 and byte sizes of `record.bundle`, `sealed.tar` and `house.json`, sealed file count, uncommitted record path count, kit release, fixed check names/booleans, `by`). Never a word from the record, never a file path, never a secret.
+- `backup.json` (`house-backup/1`): written last, only after the drill passed (`agentId`, `madeAt`, `provedAt`, `recordHead`, `recordBranch`, sha256 and byte sizes of the other files, sealed file count, uncommitted record path count, kit release, fixed check names/booleans, `by`). Never a word from the record, never a file path, never a secret.
 
 Beside the sets sits `LATEST`, a small mode-`0600` text file holding the newest proven set's folder name (written whole under a temporary name and renamed, not a symlink). A set never holds `secrets.env`, `keys/`, `releases/`, or uncommitted record files.
 
-**The drill.** Under `.house.lock`, `backup` first removes its own half-made sets left by a cut run (folders under its temporary name, `.tmp-<pid>-<random>`; nothing else in the folder is ever removed), writes into a new temporary folder, then clones `record.bundle` and unpacks `sealed.tar` into a scratch folder inside it and checks:
+**The drill.** Under `.house.lock`, `backup` first removes its own half-made sets left by a cut run (folders under its temporary name, `.tmp-<pid>-<random>`; nothing else in the folder is ever removed), writes into a new temporary folder, then clones `record.bundle` and unpacks `sealed.tar` and `addons.tar` into a scratch folder inside it and checks:
 
 - the clone's HEAD equals the record's HEAD at the moment of the bundle;
 - `git fsck --full` on the clone passes;
 - every file in the unpacked `sealed/` matches the live `sealed/` sha256 taken both before and after packing (no missing, extra, changed or linked file; a symbolic link or a file with a second name in `sealed/` refuses the backup before anything is written, so a key or the secrets cannot ride in under another name);
+- every file in the unpacked `addons/` matches the copy that was packed (a link in `addons/` refuses the backup, as in `sealed/`);
 - the restored record's `agent.json` names the same agent as the living one;
-- the two archives hash the same after the drill as before it;
+- the files of the set hash the same after the drill as before it;
 - `verifySpiritRecord` on the restored record and sealed folder (without keys) matches the live record check made just before (when uncommitted record paths exist, a check that failed only on the changed working tree may pass on the committed copy; the format and the list of checks must be the same, and no passing check may fail).
 
-The scratch folder is removed, `backup.json` is written, the folder is renamed to its final name, `LATEST` is updated, `backup_proved` is logged, and proven sets beyond `--keep` (default `14`) are removed (the newest proven set is never removed, and nothing is removed when a run fails). Only a folder that is wholly a set of this agent is ever removed: its name is a set name, its `backup.json` names this agent, and it holds exactly the four files, each a plain file. One backup at a time writes to an agent's backup folder, whichever house it runs from (`.sol27-backup.lock` inside it). An agent folder whose `LATEST` this tool did not write, or that names no whole proven set of this agent, is refused and left as it is. **Memory never goes back here either:** if the newest backup is of a history the record does not hold (the record was put back to an older commit, or this is a house restored from an older set), the backup is refused; use another backup folder or move those sets aside by hand. A backup is also refused when `secrets.env` or `keys/` really sits inside `sealed/` through a link. Exit codes: `0` proven, `2` refused (nothing changed), `3` a person is needed (the drill failed and the half-made set was removed with `LATEST` unchanged, or the command stopped on an unexpected error via `stopped`).
+The scratch folder is removed, `backup.json` is written, the folder is renamed to its final name, `LATEST` is updated, `backup_proved` is logged, and proven sets beyond `--keep` (default `14`) are removed (the newest proven set is never removed, and nothing is removed when a run fails). Only a folder that is wholly a set of this agent is ever removed: its name is a set name, its `backup.json` names this agent, and it holds exactly its own files, each a plain file. One backup at a time writes to an agent's backup folder, whichever house it runs from (`.sol27-backup.lock` inside it). An agent folder whose `LATEST` this tool did not write, or that names no whole proven set of this agent, is refused and left as it is. **Memory never goes back here either:** if the newest backup is of a history the record does not hold (the record was put back to an older commit, or this is a house restored from an older set), the backup is refused; use another backup folder or move those sets aside by hand. A backup is also refused when `secrets.env` or `keys/` really sits inside `sealed/` or `addons/` through a link. Exit codes: `0` proven, `2` refused (nothing changed), `3` a person is needed (the drill failed and the half-made set was removed with `LATEST` unchanged, or the command stopped on an unexpected error via `stopped`).
 
-**Restore.** `restore` refuses (exit `2`, nothing changed) if the target `--house` exists and holds anything, if it sits inside a house or inside the backup folder the set is in (checked on real paths, through links), if `<set dir>` has no valid `backup.json`, or if the sha256 or byte size of `record.bundle`, `sealed.tar` or `house.json` does not match the manifest. The new house folder is made mode `0700`, because the record inside holds private words. `house.json` is written before the record is cloned, so a `set` made on the new house meanwhile is kept. The old house's `backupDir` is not carried over: set it again for the new house, or its backups would prune the sets of the house it came from. Otherwise it runs `initHouse`, clones `record.bundle` into `record/` on its original branch, unpacks `sealed.tar` into `sealed/`, writes `house.json` with its path facts pointing into the new house, runs the drill checks on the result, logs `restored`, and prints what the keeper must still bring: `secrets.env` (listing missing secret names, never values), `keys/`, and `house install`.
+**Restore.** `restore` refuses (exit `2`, nothing changed) if the target `--house` exists and holds anything, if it sits inside a house or inside the backup folder the set is in (checked on real paths, through links), if `<set dir>` has no valid `backup.json`, or if the sha256 or byte size of one of its files does not match the manifest. The new house folder is made mode `0700`, because the record inside holds private words. `house.json` is written before the record is cloned, so a `set` made on the new house meanwhile is kept. The old house's `backupDir` is not carried over: set it again for the new house, or its backups would prune the sets of the house it came from. Otherwise it runs `initHouse`, clones `record.bundle` into `record/` on its original branch, unpacks `sealed.tar` into `sealed/` and `addons.tar` into `addons/`, writes `house.json` with its path facts pointing into the new house, runs the drill checks on the result, logs `restored`, and prints what the keeper must still bring: `secrets.env` (listing missing secret names, never values), `keys/`, and `house install`.
 
-**The install's check.** When `backupDir` is set, `house install` reads `LATEST` and its `backup.json`, re-hashes `record.bundle` and `sealed.tar`, re-hashes the set's `house.json`, checks that `recordHead` is the record's HEAD or an ancestor of it, and checks that `provedAt` is within `backupMaxAgeHours` (default `26`). Any failure refuses the install before anything changes and names the backup command to run.
+**The install's check.** When `backupDir` is set, `house install` reads `LATEST` and its `backup.json`, re-hashes the set's files, checks that `recordHead` is the record's HEAD or an ancestor of it, and checks that `provedAt` is within `backupMaxAgeHours` (default `26`). Any failure refuses the install before anything changes and names the backup command to run.
 
 **What each new line in `install-log.jsonl` means:**
 
@@ -661,16 +664,16 @@ The scratch folder is removed, `backup.json` is written, the folder is renamed t
 | `backup_failed` | A backup or its drill failed (`reason`, `by`); the half-made set was removed and `LATEST` did not move. |
 | `restored` | Written into a newly restored house after its checks passed (`set`, `recordHead`, `by`). |
 
-Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_failed`, `clone_failed`, `head_mismatch`, `fsck_failed`, `untar_failed`, `sealed_hash_mismatch`, `verify_mismatch`, `backup_error`.
+Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_failed`, `clone_failed`, `head_mismatch`, `fsck_failed`, `untar_failed`, `sealed_hash_mismatch`, `addons_hash_mismatch`, `verify_mismatch`, `backup_error`.
 
 **Limits** (not built, or not safe to build here):
 
-- **Sets are not encrypted.** `record.bundle` and `house.json` are plaintext; files inside `sealed.tar` are already AES-256-GCM encrypted per person (their keys are kept outside the backup). Modes `0700`/`0600` limit only other local users on the host.
+- **Sets are not encrypted.** `record.bundle`, `addons.tar` and `house.json` are plaintext; files inside `sealed.tar` are already AES-256-GCM encrypted per person (their keys are kept outside the backup). Modes `0700`/`0600` limit only other local users on the host.
 - **An off-machine copy is not built.** `backup` makes no network call and edits no cloud resource; copying proven sets to another disk or machine is the keeper's own tool.
 - **A same-disk copy does not survive the disk.** When `backupDir` is on the same filesystem device (`stat.dev`) as the house or its record, `backup` and `status` warn plainly.
 - **Uncommitted record files are not in the backup.** `record.bundle` carries committed Git history only; `backup.json` holds the count of uncommitted tracked paths, and the command says so when there are any (never their names or contents).
 - **Sealed folder writes are not locked.** `sealPersonRecord` and `withdrawPersonRecord` write `sealed/people/*.enc` and `sealed/people/ledger.jsonl` directly without `.house.lock`. A write that lands while `tar` is running is caught by the before/after sha256 check in the drill and fails the backup cleanly, but a file already left half-written by a crashed writer before `backup` starts is copied as it sits.
-- **A set is trusted as it sits.** `restore` checks the two files against the hashes in the same set's `backup.json`; someone who can rewrite the set can rewrite both. Nothing is signed.
+- **A set is trusted as it sits.** `restore` checks the files against the hashes in the same set's `backup.json`; someone who can rewrite the set can rewrite both. Nothing is signed.
 - **A busy night can fail a backup.** If the brain writes to the record or the sealed folder while the backup checks them, the drill may not match and the run ends as `backup_failed` (exit `3`). The set before it stays `LATEST`; the next run tries again.
 - Each `git` or `tar` step may take up to an hour; a record too large for that fails with a closed reason.
 - A restored record's Git remote `origin` points at the bundle file it was cloned from; the remotes the old record had are not carried.

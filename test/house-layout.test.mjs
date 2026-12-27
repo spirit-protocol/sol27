@@ -304,7 +304,7 @@ function fakeRelease(houseDir, name, poison) {
 function probeSettings(houseModule, cwd, args, env, names, watch = null) {
   const code =
     `const { startSettings } = await import(${JSON.stringify(pathToFileURL(houseModule).href)});\n` +
-    `const r = startSettings(process.argv.slice(1));\n` +
+    `const r = await startSettings(process.argv.slice(1));\n` +
     `const names = ${JSON.stringify(names)};\n` +
     `const watch = ${JSON.stringify(watch)};\n` +
     'const env = Object.fromEntries(names.filter((n) => n in process.env).map((n) => [n, process.env[n]]));\n' +

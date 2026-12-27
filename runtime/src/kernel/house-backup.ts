@@ -7,8 +7,8 @@
  *
  *   1. A backup counts only after it was restored and checked. Every backup restores what it just
  *      wrote into a scratch folder and checks it; only then is the set marked proven.
- *   2. A backup holds memory, never keys. The record and the sealed folder go in; `secrets.env`
- *      and `keys/` never do. The keeper holds those elsewhere.
+ *   2. A backup holds memory, never keys. The record, the sealed folder and the owner's add-ons go
+ *      in; `secrets.env` and `keys/` never do. The keeper holds those elsewhere.
  *   3. A restore builds a new house and never writes over a living one. Memory never goes back.
  *   4. It edits no cloud resource. No network call at all. The only programs it starts are `git`
  *      and `tar`.
@@ -21,6 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { tryAcquireFileLock, type HeldLock } from './file-lock.ts'
 import {
+  ADDONS_DIR,
   appendHouseLog,
   backupDirProblem,
   CURRENT_LINK,
@@ -54,6 +55,8 @@ export const BACKUP_MANIFEST_FILE = 'backup.json'
 export const BACKUP_LATEST_FILE = 'LATEST'
 export const RECORD_BUNDLE_FILE = 'record.bundle'
 export const SEALED_TAR_FILE = 'sealed.tar'
+/** Only in a set of a house that has add-ons. */
+export const ADDONS_TAR_FILE = 'addons.tar'
 export const DEFAULT_BACKUP_KEEP = 14
 export const DEFAULT_BACKUP_MAX_AGE_HOURS = 26
 
@@ -79,6 +82,7 @@ export const BACKUP_REASONS = Object.freeze([
   'fsck_failed',
   'untar_failed',
   'sealed_hash_mismatch',
+  'addons_hash_mismatch',
   'verify_mismatch',
   'backup_error',
 ] as const)
@@ -86,11 +90,12 @@ export type BackupReason = (typeof BACKUP_REASONS)[number]
 
 const REASON_TEXT: Record<BackupReason, string> = {
   bundle_failed: 'git bundle could not write the record',
-  tar_failed: 'tar could not pack the sealed folder',
+  tar_failed: 'tar could not pack the sealed folder or the add-ons',
   clone_failed: 'git clone could not restore the bundle in the drill',
   head_mismatch: "the restored clone's HEAD did not match the record's HEAD",
   fsck_failed: 'git fsck failed on the restored clone',
-  untar_failed: 'tar could not unpack the sealed archive in the drill',
+  untar_failed: 'tar could not unpack the sealed archive or the add-ons',
+  addons_hash_mismatch: 'unpacked add-ons did not match the ones that were packed',
   sealed_hash_mismatch: 'unpacked sealed files did not match the live sealed folder',
   verify_mismatch: 'verifySpiritRecord on the restored set did not match the live record',
   backup_error: 'the backup could not be completed',
@@ -123,6 +128,7 @@ export interface BackupManifest {
     recordBundle: BackupFileInfo
     sealedTar: BackupFileInfo
     houseJson: BackupFileInfo
+    addonsTar?: BackupFileInfo
   }
   sealedFileCount: number
   uncommittedCount: number
@@ -455,7 +461,8 @@ export function parseBackupManifest(raw: unknown): BackupManifest | null {
   const recordBundle = checkFile(files.recordBundle)
   const sealedTar = checkFile(files.sealedTar)
   const houseJson = checkFile(files.houseJson)
-  if (!recordBundle || !sealedTar || !houseJson) return null
+  const addonsTar = files.addonsTar === undefined ? undefined : checkFile(files.addonsTar)
+  if (!recordBundle || !sealedTar || !houseJson || addonsTar === null) return null
   if (typeof o.sealedFileCount !== 'number' || !Number.isInteger(o.sealedFileCount) || o.sealedFileCount < 0) return null
   if (typeof o.uncommittedCount !== 'number' || !Number.isInteger(o.uncommittedCount) || o.uncommittedCount < 0) return null
   if (o.kitRelease !== null && o.kitRelease !== undefined && typeof o.kitRelease !== 'string') return null
@@ -478,7 +485,7 @@ export function parseBackupManifest(raw: unknown): BackupManifest | null {
     provedAt: o.provedAt,
     recordHead: o.recordHead,
     recordBranch,
-    files: { recordBundle, sealedTar, houseJson },
+    files: { recordBundle, sealedTar, houseJson, ...(addonsTar ? { addonsTar } : {}) },
     sealedFileCount: o.sealedFileCount,
     uncommittedCount: o.uncommittedCount,
     kitRelease: typeof o.kitRelease === 'string' ? o.kitRelease : null,
@@ -539,10 +546,27 @@ function cleanHalfMadeSets(agentBackupDir: string): number {
   return removed
 }
 
-/** The four files of a set, and nothing else. */
-const SET_INVENTORY = Object.freeze([BACKUP_MANIFEST_FILE, HOUSE_FILE, RECORD_BUNDLE_FILE, SEALED_TAR_FILE].sort())
+/** The files of a set that its `backup.json` vouches for. */
+const vouchedFiles = (files: BackupManifest['files']): Array<[string, BackupFileInfo]> => [
+  [RECORD_BUNDLE_FILE, files.recordBundle],
+  [SEALED_TAR_FILE, files.sealedTar],
+  [HOUSE_FILE, files.houseJson],
+  ...(files.addonsTar ? [[ADDONS_TAR_FILE, files.addonsTar] as [string, BackupFileInfo]] : []),
+]
 
-/** True when `full` is a proven set of `agentId` made by this code: its name, its manifest and exactly its four files. */
+/** The first file of a set that is not there, or not as its `backup.json` says. */
+function wrongFile(setDir: string, vouched: BackupManifest['files']): { file: string; missing: boolean } | null {
+  const files = vouchedFiles(vouched)
+  const gone = files.find(([file]) => !isRegularFile(path.join(setDir, file)))
+  if (gone) return { file: gone[0], missing: true }
+  for (const [file, was] of files) {
+    const is = sha256AndBytes(path.join(setDir, file))
+    if (is.sha256 !== was.sha256 || is.bytes !== was.bytes) return { file, missing: false }
+  }
+  return null
+}
+
+/** True when `full` is a proven set of `agentId` made by this code: its name, its manifest and exactly its own files. */
 function isOwnProvenSet(full: string, name: string, agentId: string): BackupManifest | null {
   if (!SET_NAME_RE.test(name)) return null
   let st: fs.Stats
@@ -560,8 +584,9 @@ function isOwnProvenSet(full: string, name: string, agentId: string): BackupMani
   } catch {
     return null
   }
-  if (names.length !== SET_INVENTORY.length || names.some((n, k) => n !== SET_INVENTORY[k])) return null
-  // Four plain files: a folder or a link under one of the names is not a set of ours.
+  const own = [BACKUP_MANIFEST_FILE, ...vouchedFiles(manifest.files).map(([file]) => file)].sort()
+  if (names.length !== own.length || names.some((n, k) => n !== own[k])) return null
+  // Plain files: a folder or a link under one of the names is not a set of ours.
   if (!names.every((n) => isRegularFile(path.join(full, n)))) return null
   return manifest
 }
@@ -569,7 +594,7 @@ function isOwnProvenSet(full: string, name: string, agentId: string): BackupMani
 /**
  * Remove this agent's proven sets beyond the newest `keep`. Never removes `newestSetName`, and
  * never a folder that is not wholly a set of this agent (another agent's, or one holding anything
- * besides the four files).
+ * besides its own files).
  */
 function pruneProvenSets(agentBackupDir: string, keep: number, newestSetName: string, agentId: string): string[] {
   const proven: Array<{ name: string; provedMs: number }> = []
@@ -628,7 +653,7 @@ function cloneArgsFor(branch: string | null, bundlePath: string, dest: string): 
 // ── backup ─────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Create a proven backup set of `houseDir`: bundle the record, pack the sealed folder, copy
+ * Create a proven backup set of `houseDir`: bundle the record, pack the sealed folder and the add-ons, copy
  * `house.json` (never `secrets.env` or `keys/`), restore into a scratch folder and check it.
  * Only after the drill passes is `backup.json` written, the set renamed, and `LATEST` updated.
  */
@@ -745,7 +770,7 @@ async function backupLocked(
     return refuse(`sealed folder is missing at ${house.paths.sealed}`)
   }
 
-  // The secrets file and the keys folder may not really live inside sealed/ (through a link): they would be packed.
+  // The secrets file and the keys folder may not really live inside sealed/ or addons/ (through a link): they would be packed.
   const realOrNull = (p: string): string | null => {
     try {
       return fs.realpathSync(p)
@@ -753,15 +778,18 @@ async function backupLocked(
       return null
     }
   }
-  const sealedReal = realOrNull(house.paths.sealed)
+  const addonsDir = path.join(dir, ADDONS_DIR)
+  const packed = [
+    ['the sealed folder', realOrNull(house.paths.sealed)],
+    [`${ADDONS_DIR}/`, realOrNull(addonsDir)],
+  ] as const
   for (const [what, p] of [
     [SECRETS_FILE, path.join(dir, SECRETS_FILE)],
     ['keys', house.paths.keys],
   ] as const) {
     const real = realOrNull(p)
-    if (sealedReal !== null && real !== null && isInside(real, sealedReal)) {
-      return refuse(`${what} really sits inside the sealed folder (through a link); it would be packed into the backup`)
-    }
+    const into = packed.find(([, folder]) => folder !== null && real !== null && isInside(real, folder))
+    if (into) return refuse(`${what} really sits inside ${into[0]} (through a link); it would be packed into the backup`)
   }
 
   // Check or create backup folder and agent backup folder with mode 0700.
@@ -847,6 +875,11 @@ async function backupLocked(
       return refuse('the sealed folder holds a link (symbolic or hard) or a special file and cannot be backed up safely')
     }
 
+    const liveAddons = fs.existsSync(addonsDir) ? hashTreeFiles(addonsDir) : new Map<string, string>()
+    if (!liveAddons) {
+      return refuse(`${ADDONS_DIR}/ holds a link (symbolic or hard) or a special file and cannot be backed up safely`)
+    }
+
     const liveVerify = verifySpiritRecord({
       recordDir: house.paths.record,
       sealedDir: house.paths.sealed,
@@ -889,12 +922,26 @@ async function backupLocked(
       const sealedAfter = hashTreeFiles(house.paths.sealed)
       if (!sealedAfter) return failBackup('sealed_hash_mismatch')
 
+      // The add-ons as they stand now: what they keep may change while they run, so a copy is packed.
+      const addonsTarPath = path.join(tmpSetDir, ADDONS_TAR_FILE)
+      const addonsCopy = path.join(tmpSetDir, '.addons')
+      if (liveAddons.size > 0) {
+        fs.cpSync(addonsDir, addonsCopy, { recursive: true, preserveTimestamps: true })
+        const res = await runProgram(run, 'tar', ['-c', '-f', addonsTarPath, '-C', addonsCopy, '.'])
+        if (res.code !== 0 || !isRegularFile(addonsTarPath)) return failBackup('tar_failed')
+        fs.chmodSync(addonsTarPath, 0o600)
+      }
+
       // 3. Copy house.json (never secrets.env or keys/).
       writePrivateAtomic(houseCopyPath, fs.readFileSync(path.join(dir, HOUSE_FILE), 'utf8'))
 
       // What the drill is about to check is what the set will hold: hashed now, and again after.
-      const bundleBefore = sha256AndBytes(bundlePath)
-      const tarBefore = sha256AndBytes(tarPath)
+      const files: BackupManifest['files'] = {
+        recordBundle: sha256AndBytes(bundlePath),
+        sealedTar: sha256AndBytes(tarPath),
+        houseJson: sha256AndBytes(houseCopyPath),
+        ...(liveAddons.size > 0 ? { addonsTar: sha256AndBytes(addonsTarPath) } : {}),
+      }
 
       deps.hooks?.afterWrite?.(tmpSetDir)
 
@@ -934,6 +981,17 @@ async function backupLocked(
         return failBackup('sealed_hash_mismatch')
       }
 
+      if (files.addonsTar) {
+        const scratchAddons = path.join(scratchDir, ADDONS_DIR)
+        fs.mkdirSync(scratchAddons, { mode: 0o700 })
+        const res = await runProgram(run, 'tar', ['-x', '-f', addonsTarPath, '-C', scratchAddons])
+        if (res.code !== 0) return failBackup('untar_failed')
+        const copied = hashTreeFiles(addonsCopy)
+        const unpacked = hashTreeFiles(scratchAddons)
+        if (!copied || !unpacked || !sameHashMaps(copied, unpacked)) return failBackup('addons_hash_mismatch')
+        fs.rmSync(addonsCopy, { recursive: true, force: true })
+      }
+
       const restoredVerify = verifySpiritRecord({
         recordDir: scratchRecord,
         sealedDir: scratchSealed,
@@ -947,17 +1005,7 @@ async function backupLocked(
       fs.rmSync(scratchDir, { recursive: true, force: true })
 
       // 5. Write backup.json only after the drill passed.
-      const bundleInfo = sha256AndBytes(bundlePath)
-      const tarInfo = sha256AndBytes(tarPath)
-      if (
-        bundleInfo.sha256 !== bundleBefore.sha256 ||
-        bundleInfo.bytes !== bundleBefore.bytes ||
-        tarInfo.sha256 !== tarBefore.sha256 ||
-        tarInfo.bytes !== tarBefore.bytes
-      ) {
-        return failBackup('backup_error')
-      }
-      const houseInfo = sha256AndBytes(houseCopyPath)
+      if (wrongFile(tmpSetDir, files)) return failBackup('backup_error')
       const { name: setName, atMs } = uniqueSetName(agentBackupDir, now(), recordHead)
       const provedAt = new Date(atMs).toISOString()
 
@@ -968,11 +1016,7 @@ async function backupLocked(
         provedAt,
         recordHead,
         recordBranch,
-        files: {
-          recordBundle: bundleInfo,
-          sealedTar: tarInfo,
-          houseJson: houseInfo,
-        },
+        files,
         sealedFileCount: unpackedSealed.size,
         uncommittedCount,
         kitRelease: releaseOfCode(KIT_ROOT, dir),
@@ -999,8 +1043,8 @@ async function backupLocked(
         set: setName,
         recordHead,
         sizes: {
-          recordBundle: bundleInfo.bytes,
-          sealedTar: tarInfo.bytes,
+          recordBundle: files.recordBundle.bytes,
+          sealedTar: files.sealedTar.bytes,
         },
         by,
       })
@@ -1010,12 +1054,12 @@ async function backupLocked(
 
       // 9. Print keeper summary.
       const sameDevice = sameDeviceAsHouse(backupDir, house)
-      const totalBytes = bundleInfo.bytes + tarInfo.bytes
+      const totalBytes = files.recordBundle.bytes + files.sealedTar.bytes + (files.addonsTar?.bytes ?? 0)
       say(out, 'ok', `set: ${finalSetDir}`)
       say(
         out,
         'ok',
-        `size: ${formatBytes(totalBytes)} (${RECORD_BUNDLE_FILE} ${formatBytes(bundleInfo.bytes)}, ${SEALED_TAR_FILE} ${formatBytes(tarInfo.bytes)}, ${manifest.sealedFileCount} sealed file${manifest.sealedFileCount === 1 ? '' : 's'})`
+        `size: ${formatBytes(totalBytes)} (${RECORD_BUNDLE_FILE} ${formatBytes(files.recordBundle.bytes)}, ${SEALED_TAR_FILE} ${formatBytes(files.sealedTar.bytes)}, ${manifest.sealedFileCount} sealed file${manifest.sealedFileCount === 1 ? '' : 's'}${files.addonsTar ? `, ${ADDONS_TAR_FILE} ${formatBytes(files.addonsTar.bytes)}` : ''})`
       )
       say(out, 'ok', `drill: restored into a scratch folder and checked (HEAD ${recordHead.slice(0, 7)}, git fsck, record verify, sealed hashes)`)
       say(out, 'note', `keys/ and ${SECRETS_FILE} are NOT in this backup; keep them separately`)
@@ -1156,24 +1200,10 @@ async function restoreInner(
   const bundlePath = path.join(setDir, RECORD_BUNDLE_FILE)
   const tarPath = path.join(setDir, SEALED_TAR_FILE)
   const houseSrcPath = path.join(setDir, HOUSE_FILE)
-  if (!isRegularFile(bundlePath)) return refuse(`backup set ${setDir} is missing ${RECORD_BUNDLE_FILE}`)
-  if (!isRegularFile(tarPath)) return refuse(`backup set ${setDir} is missing ${SEALED_TAR_FILE}`)
-  if (!isRegularFile(houseSrcPath)) return refuse(`backup set ${setDir} is missing ${HOUSE_FILE}`)
-
   // Verify sha256 and byte sizes before creating anything in newDir.
-  const bundleActual = sha256AndBytes(bundlePath)
-  if (bundleActual.sha256 !== manifest.files.recordBundle.sha256 || bundleActual.bytes !== manifest.files.recordBundle.bytes) {
-    return refuse(`${RECORD_BUNDLE_FILE} sha256 or size does not match ${BACKUP_MANIFEST_FILE}`)
-  }
-  const tarActual = sha256AndBytes(tarPath)
-  if (tarActual.sha256 !== manifest.files.sealedTar.sha256 || tarActual.bytes !== manifest.files.sealedTar.bytes) {
-    return refuse(`${SEALED_TAR_FILE} sha256 or size does not match ${BACKUP_MANIFEST_FILE}`)
-  }
-
-  const houseActual = sha256AndBytes(houseSrcPath)
-  if (houseActual.sha256 !== manifest.files.houseJson.sha256 || houseActual.bytes !== manifest.files.houseJson.bytes) {
-    return refuse(`${HOUSE_FILE} sha256 or size does not match ${BACKUP_MANIFEST_FILE}`)
-  }
+  const wrong = wrongFile(setDir, manifest.files)
+  if (wrong?.missing) return refuse(`backup set ${setDir} is missing ${wrong.file}`)
+  if (wrong) return refuse(`${wrong.file} sha256 or size does not match ${BACKUP_MANIFEST_FILE}`)
 
   let restoredHouseObj: Record<string, unknown>
   try {
@@ -1210,6 +1240,15 @@ async function restoreInner(
   const untarRes = await runProgram(run, 'tar', ['-x', '-f', tarPath, '-C', sealedDest])
   if (untarRes.code !== 0) return failRestore('untar_failed')
   fs.chmodSync(sealedDest, 0o700)
+
+  // 4. And the add-ons, if the set has any.
+  if (manifest.files.addonsTar) {
+    const addonsDest = path.join(newDir, ADDONS_DIR)
+    fs.mkdirSync(addonsDest, { mode: 0o700 })
+    const res = await runProgram(run, 'tar', ['-x', '-f', path.join(setDir, ADDONS_TAR_FILE), '-C', addonsDest])
+    if (res.code !== 0) return failRestore('untar_failed')
+    fs.chmodSync(addonsDest, 0o700)
+  }
 
   // 5. Run the same checks as the drill on the restored house.
   const headRes = await runProgram(run, 'git', ['-C', recordDest, 'rev-parse', '--verify', '--quiet', 'HEAD'])
@@ -1323,25 +1362,9 @@ export async function verifyLatestBackupForInstall(
   }
 
   // Verify hashes still match the files on disk.
-  const bundlePath = path.join(setDir, RECORD_BUNDLE_FILE)
-  const tarPath = path.join(setDir, SEALED_TAR_FILE)
-  const houseCopyPath = path.join(setDir, HOUSE_FILE)
-  if (!isRegularFile(bundlePath) || !isRegularFile(tarPath) || !isRegularFile(houseCopyPath)) {
-    return { ok: false, detail: `latest backup set ${latestName} is missing one of its files` }
-  }
-  const bundleInfo = sha256AndBytes(bundlePath)
-  const tarInfo = sha256AndBytes(tarPath)
-  const houseInfo = sha256AndBytes(houseCopyPath)
-  if (
-    houseInfo.sha256 !== manifest.files.houseJson.sha256 ||
-    houseInfo.bytes !== manifest.files.houseJson.bytes ||
-    bundleInfo.sha256 !== manifest.files.recordBundle.sha256 ||
-    bundleInfo.bytes !== manifest.files.recordBundle.bytes ||
-    tarInfo.sha256 !== manifest.files.sealedTar.sha256 ||
-    tarInfo.bytes !== manifest.files.sealedTar.bytes
-  ) {
-    return { ok: false, detail: `latest backup set ${latestName} hashes no longer match its files` }
-  }
+  const wrong = wrongFile(setDir, manifest.files)
+  if (wrong?.missing) return { ok: false, detail: `latest backup set ${latestName} is missing one of its files` }
+  if (wrong) return { ok: false, detail: `latest backup set ${latestName} hashes no longer match its files` }
 
   // Verify manifest.recordHead is the record's HEAD or an ancestor of it.
   const headRes = await runProgram(run, 'git', ['-C', house.paths.record, 'rev-parse', '--verify', '--quiet', 'HEAD'])

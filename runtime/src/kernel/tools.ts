@@ -53,6 +53,8 @@ export interface ToolContext {
    * the moment a tool brings some back. `runTool` sets it and acts on it.
    */
   heardOutside: boolean
+  /** Ends with the turn. */
+  signal?: AbortSignal
 }
 
 export interface ToolOutcome {
@@ -71,6 +73,8 @@ export interface HouseTool {
   sends?: boolean
   /** ...unless its definition says it may be used even then. */
   sendsAfterOutsideWords?: boolean
+  /** Only on a tool that is not built in (`addTool` in `addons.ts`): what the model is told of it, and the rooms that have it. */
+  added?: { description: string; input_schema: Record<string, unknown>; rooms: readonly string[] }
 }
 
 export function appendReceipt(
@@ -891,15 +895,16 @@ export const HOUSE_TOOLS = new Map<string, HouseTool>([
  * brings from outside reach the model as material, and from then on the turn may send nothing out.
  */
 export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+  const tool = HOUSE_TOOLS.get(name)
   if (name !== 'recall') {
     if (ctx.scope.visibility === 'public') return { ok: false, summary: `${name} is refused in public rooms` }
-    if (!roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
+    const added = tool?.added
+    if (added ? ctx.trial || !added.rooms.includes(ctx.room) : !roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
       return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
     }
   }
   // In a stopped house nothing acts; looking things up is left to the keeper.
   if (name !== 'recall' && isStopped(ctx.recordDir || RECORD_DIR)) return { ok: false, summary: `${name} was not used: this house is stopped.` }
-  const tool = HOUSE_TOOLS.get(name)
   if (!tool) return { ok: false, summary: `Unsupported tool "${name}" in open runtime.` }
   if (tool.sends && ctx.heardOutside && !tool.sendsAfterOutsideWords) {
     return {
@@ -911,5 +916,5 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (!out.outside) return out
   ctx.heardOutside = true
   const words = out.data ? `${out.summary}\n${JSON.stringify(out.data)}` : out.summary
-  return { ok: out.ok, outside: true, summary: asMaterial(words, `what the tool ${name} brought back`) }
+  return { ok: out.ok, outside: true, summary: asMaterial(words, `what the tool ${name} brought back`), ...(out.images ? { images: out.images } : {}) }
 }

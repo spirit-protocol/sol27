@@ -312,7 +312,7 @@ if (isMainModule(import.meta)) {
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): the record and keys come from the house.
   // Outside one, nothing changes: this script never read `.env.local`.
   try {
-    startSettings(process.argv.slice(2), { dotenv: false })
+    await startSettings(process.argv.slice(2), { dotenv: false })
   } catch (err) {
     if (!(err instanceof HouseError)) throw err
     console.error(err.message)

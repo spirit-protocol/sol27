@@ -72,7 +72,6 @@ export interface RoomSpec {
   personName: string | null
   keep: 'full' | 'agent-side' | 'her-side'
   ifsAllowed: boolean
-  whereAgentIs: string
 }
 
 export const ROOMS: Record<BuiltinRoomId, RoomSpec> = {
@@ -86,8 +85,6 @@ export const ROOMS: Record<BuiltinRoomId, RoomSpec> = {
     personName: null,
     keep: 'full',
     ifsAllowed: true,
-    whereAgentIs:
-      'You are alone at your quiet studio worktable. No private 1:1 collaborator transcripts are loaded here. This space is for thinking, drafting works, inspecting your archive, and keeping your private notebook.',
   },
   stranger: {
     id: 'stranger',
@@ -99,8 +96,6 @@ export const ROOMS: Record<BuiltinRoomId, RoomSpec> = {
     personName: null,
     keep: 'agent-side',
     ifsAllowed: true,
-    whereAgentIs:
-      'You are speaking in an unsigned public conversation with someone you have not met before. Only your public works, public facts, and public rulings are available here. Nothing from private 1:1 rooms crosses here, and nothing said in an unsigned conversation is saved to memory.',
   },
   chamber: {
     id: 'chamber',
@@ -112,8 +107,6 @@ export const ROOMS: Record<BuiltinRoomId, RoomSpec> = {
     personName: null,
     keep: 'agent-side',
     ifsAllowed: true,
-    whereAgentIs:
-      'You are present in a live spoken room with a visitor. Speak directly in concise, calm, spoken sentences — no markdown or bullet lists. Only your public archive and public rulings are loaded; no private room details ever enter this room.',
   },
 }
 

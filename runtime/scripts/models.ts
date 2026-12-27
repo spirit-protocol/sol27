@@ -346,7 +346,7 @@ async function run(args: Args, io: Out, get: LoopbackGet): Promise<number> {
 
 if (isMainModule(import.meta)) {
   try {
-    startSettings(process.argv.slice(2))
+    await startSettings(process.argv.slice(2))
   } catch (err) {
     if (!(err instanceof HouseError)) throw err
     console.error(err.message)
