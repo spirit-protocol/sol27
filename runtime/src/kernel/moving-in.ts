@@ -169,7 +169,9 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
     return room && heldFor(room, said?.trim() ?? 'mine_to_tell')
   }
 
-  let [held, closed, wait] = [0, 0, 0]
+  /** Only `true` is a yes. Anything else that stands there (null, "false", "pending") says that there was none yet. */
+  const notYet = (row: Row): Row | null => (row.ratified === undefined || typeof row.ratified === 'boolean' ? null : { ratified: false })
+  let [held, closed, wait, undecided] = [0, 0, 0, 0]
   const count = (telling: string | null) => {
     if (telling) telling === NOBODY ? closed++ : held++
     return telling
@@ -180,17 +182,20 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
       const file = path.join(f.parentPath, f.name)
       if (!f.isFile()) continue
       if (f.name.endsWith('.jsonl')) {
-        mendRows(file, (row) => {
+        mendRows(file, (was) => {
+          const no = notYet(was)
+          if (no) undecided++
+          const row = { ...was, ...no }
           const waits = file === works ? waiting(row) : null
           if (waits) wait++
           const telling = waits ? null : count(better(row, shelf, file))
-          const now = waits ?? (telling && { telling })
-          if (!now) return null
           // The yes compares the row with the work's own file, so the two say the same.
           const own = file === works && /^[\w.-]+$/.test(String(row.id)) ? path.join(dir, 'new', `${row.id}.json`) : ''
-          const made = own && readJson(own)
-          if (made) fs.writeFileSync(own, `${JSON.stringify({ ...made, ...now }, null, 2)}\n`)
-          return { ...row, ...now }
+          const made = own ? readJson(own) : null
+          const now = { ...no, ...waits, ...(telling ? { telling } : {}) }
+          const there = { ...(made && notYet(made)), ...now }
+          if (made && Object.keys(there).length > 0) fs.writeFileSync(own, `${JSON.stringify({ ...made, ...there }, null, 2)}\n`)
+          return Object.keys(now).length > 0 ? { ...row, ...now } : null
         })
       }
       if (!f.name.endsWith('.md')) continue
@@ -222,6 +227,7 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
   const changed: string[] = []
   if (held > 0) changed.push(`${held} ${held === 1 ? 'thing was' : 'things were'} held for one room by where they were written or what they were made from. They say so themselves now, in "telling".`)
   if (closed > 0) changed.push(`${closed} ${closed === 1 ? 'thing names' : 'things name'} a person or a room, and did not say that it may be told there. Nobody is told ${closed === 1 ? 'it' : 'them'} here until you say who may be ("telling: ${NOBODY}").`)
+  if (undecided > 0) changed.push(`${undecided} ${undecided === 1 ? 'row says' : 'rows say'} neither true nor false under "ratified". That is read as not yet: ${undecided === 1 ? 'it waits' : 'they wait'} for a yes, and strangers are not told ${undecided === 1 ? 'it' : 'them'}.`)
   if (wait > 0) changed.push(`${wait} ${wait === 1 ? 'work' : 'works'} that nobody said yes to ${wait === 1 ? 'has' : 'have'} a picture out of a person's room, or one whose trace is lost. It waits there for that person's yes, and where the trace is lost nobody is told until a keeper says yes: npm run work -- list --unratified.`)
   if (unknown.size > 0) changed.push(`Some name a room that is not here (${[...unknown].slice(0, 9).join(', ')}${unknown.size > 9 ? ', ...' : ''}). What was held for it, nobody is told.`)
   return changed

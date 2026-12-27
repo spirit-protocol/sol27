@@ -387,6 +387,36 @@ test('a picture out of a person\'s room waits there for that person\'s yes, what
   assert.deepEqual(verifySpiritRecord({ recordDir }).checks.filter((c) => !c.ok && !['hashes', 'counts'].includes(c.name)), [])
 })
 
+test('only true is a yes: a row that says null, or a word, waits like one that says false', async (t) => {
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const sha256 = createHash('sha256').update(pixel).digest('hex')
+  const work = (id, more) => ({ id, kind: 'text', title: `Of ${id}`, date: '2026-12-04', telling: 'public', written_by: 'self', text: `mark-${id}`, ...more })
+  const works = [
+    work('none', { ratified: null }), work('word', { ratified: 'false' }), work('later', { ratified: 'pending' }), work('no', { ratified: false }), work('yes', { ratified: true }),
+    work('absent'), work('photo', { ratified: null, room: 'clara', assets: [{ sha256, mime: 'image/png' }] }),
+  ]
+  const { record, home } = oldHome(t, {
+    change: ({ put, rows }) => {
+      for (const w of works) put(`works/new/${w.id}.json`, w)
+      rows('works/works.jsonl', ...works)
+      rows('memory/curated.jsonl', { id: 'm-1', category: 'tide', source: 'self', date: '2026-12-04', telling: 'public', ratified: null, text: 'mark-curated' })
+    },
+  })
+  const { code, said } = await moveIn(`--from=${record}`, '--by=Clara Voss', `--house=${home}`)
+  assert.equal(code, 0, said)
+  assert.match(said, /- 5 rows say neither true nor false under "ratified"/)
+  const { recordDir } = homeDirs(home)
+  const inRoom = (room) => met(recordDir, room).all.filter((m) => m === 'curated' || works.some((w) => w.id === m))
+  assert.deepEqual(inRoom('stranger'), ['absent', 'yes'])
+  assert.deepEqual(inRoom('bram'), ['absent', 'curated', 'later', 'no', 'none', 'word', 'yes'], 'its people know of it, and not of a photo of Clara')
+  assert.ok(inRoom('clara').includes('photo'))
+  assert.equal(readMadeWork(recordDir, 'absent').ratified, undefined)
+  const done = ratifyWork(recordDir, 'none', 'keeper', { event: 'work_ratified', by: 'keeper', keeper: 'Bram' }, workDigest(readMadeWork(recordDir, 'none')))
+  assert.equal(done.ok, true, done.reason)
+  await done.commit
+  assert.deepEqual(inRoom('stranger'), ['absent', 'none', 'yes'])
+})
+
 const HOUSE = path.resolve(import.meta.dirname, '../runtime/scripts/house.ts')
 
 test('a move that was killed is no home: nothing starts from it, and the next one says so', async (t) => {
