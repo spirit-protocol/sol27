@@ -156,6 +156,12 @@ export function rulingWords(r: Record<string, unknown>): string {
   return String(words ?? '').trim()
 }
 
+/** What the agent said against a ruling that stands all the same. */
+export function dissentIn(r: Record<string, unknown>): string {
+  const words = r.agent_dissent ?? r.agentDissent
+  return typeof words === 'string' && words.trim() ? `I disagreed: ${words.trim()}` : ''
+}
+
 /** Law as it stands now: no drafts, notes or superseded rows. */
 export function isStandingLaw(r: Record<string, unknown>): boolean {
   if (!r || typeof r !== 'object' || !['active', 'standing'].includes(String(r.status ?? 'active'))) return false

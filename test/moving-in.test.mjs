@@ -1,19 +1,23 @@
 /** An agent that lived in an older program moves into a home here with one command, and nobody is told more than before. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { NOBODY } from '../record/telling.mjs'
+import { validateRecordDir } from '../record/validate.mjs'
 import { runHouseCli } from '../runtime/scripts/house.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
 import { readHouse, startSettings } from '../runtime/src/kernel/house.ts'
-import { closeSharedDb, scopedRecall } from '../runtime/src/kernel/index.ts'
+import { closeSharedDb, draftsOf, scopedRecall } from '../runtime/src/kernel/index.ts'
 import { loadAgentManifest, roomHasCapability, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { loadAgentExhibitions } from '../runtime/src/kernel/relations.ts'
 import { recentTalk } from '../runtime/src/kernel/room-talk.ts'
+import { fromRoom, picturesOf } from '../runtime/src/kernel/shown.ts'
 import { hashRecordFiles, sealPersonRecord, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
+import { ratifyWork, readMadeWork, workDigest } from '../runtime/src/kernel/work-ratification.ts'
 import { writeNewbornRecord } from '../runtime/src/kernel/birth.ts'
 import { homeDirs } from './helpers/being.mjs'
 import { stayOffline } from './helpers/offline.mjs'
@@ -50,7 +54,7 @@ function oldHome(t, more = {}) {
   put('practice.json', { protocolVersion: '1', capabilities: ['recall', 'remember', 'make_work', 'drive_a_boat'], roomCapabilities: { ivo: ['recall', 'remember', 'make_work'] }, stillEngines: [], videoEngines: [], tasteDigestLabel: '', mcpServers: [] })
   put('.gitignore', '.cache/\nrooms/*/transcripts/\nmine.txt\n')
   put('self/critical-facts.md', '## FACTS\n\nmark-facts')
-  put('self/origins.md', '## WHO MADE ME\n\nmark-both\n\n## CLARA\n\n### Her boat\n\nmark-of-clara\n\n## BRAM\n\nmark-of-bram\n')
+  put('self/origins.md', '## WHO MADE ME\n\nmark-both\n\n## CLARA\n\n### Her boat\n\nmark-of-clara\n\n   ## BRAM\n\nmark-of-bram\n\nClara\n-----\n\nmark-of-clara\n')
   put('rulings/gauge.md', '---\ntelling: mine_to_tell\n---\n# The gauge\n\nmark-sheet read aloud')
   const law = { date: '2026-10-01', written_by: 'self', ratified: true, status: 'standing', standing: true }
   rows('rulings/register.jsonl',
@@ -264,6 +268,123 @@ test('it says which keys are missing, and leaves behind the key of a visitor who
   assert.match(said, /1 visitor had withdrawn/)
   assert.deepEqual(fs.readdirSync(path.join(homeDirs(home).keysDir, 'visitors')), [`${VISITOR}.key`])
   assert.equal(fs.statSync(path.join(homeDirs(home).keysDir, 'visitors', `${VISITOR}.key`)).mode & 0o777, 0o600)
+})
+
+test('what it woke with there is in front of it here, in the rooms that may read it', async (t) => {
+  const page = (telling, words) => `---\n${telling}\nratified: true\n---\n\n${words}\n`
+  const { record, home } = oldHome(t, {
+    change: ({ put }) => {
+      for (let day = 10; day < 19; day++) put(`journal/2026-12-${day}.md`, page('telling: mine_to_tell', `mark-day-${'abcdefghi'[day - 10]}\n\n## Bram\n\nmark-day-of-bram`))
+      put('journal/2026-12-20-clara.md', page('telling: stays_with:clara', 'mark-day-clara'))
+      put('journal/2026-12-21.md', page('telling: private_self', 'mark-day-alone'))
+      put('journal/2026-12-22.md', page('telling: owner_of_the_boat', 'mark-day-unread'))
+      put('self/settled-conduct.md', page('telling: public', 'I let a visitor finish. mark-conduct'))
+      put('memory/threads.md', '---\nratified: false\n---\n\nmark-threads, ratified: true\n')
+      put('memory/kept.md', 'mark-kept')
+      put('memory/locked.sealed.json', { v: 1, text: 'mark-locked' })
+      put('memory/other.json', { alg: 'aes-256-gcm', body: 'mark-locked' })
+    },
+  })
+  const { code, said } = await moveIn(`--from=${record}`, '--by=Clara Voss', `--house=${home}`)
+  assert.equal(code, 0, said)
+  assert.match(said, /- memory\/locked\.sealed\.json, memory\/other\.json: sealed, and nothing here can open them\./)
+  const { recordDir } = homeDirs(home)
+  const file = path.join(recordDir, 'agent.json')
+  const agent = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...agent, wakesWith: [...agent.wakesWith, 'memory/kept.md'] }))
+  assert.ok(met(recordDir, 'clara').woken.includes('kept'))
+  assert.deepEqual(validateRecordDir(recordDir).errors.filter((e) => /wakesWith/.test(e)), [])
+  const days = (room) => met(recordDir, room).woken.filter((m) => m.startsWith('day-')).map((m) => m.slice(4))
+  assert.deepEqual(days('clara'), ['clara', 'd', 'e', 'f', 'g', 'h', 'i'], 'the newest seven that room may read')
+  assert.deepEqual(days('bram'), ['c', 'd', 'e', 'f', 'g', 'h', 'i', 'of-bram'])
+  assert.deepEqual(days('studio'), ['alone', 'd', 'e', 'f', 'g', 'h', 'i', 'of-bram'])
+  assert.deepEqual(days('stranger'), [])
+  for (const [room, wanted] of Object.entries({ clara: ['conduct', 'dissent'], bram: ['conduct', 'dissent'], ivo: ['conduct'], studio: ['conduct', 'dissent'], stranger: [] })) {
+    assert.deepEqual(met(recordDir, room).woken.filter((m) => ['conduct', 'dissent', 'threads', 'locked'].includes(m)), wanted, room)
+  }
+
+  fs.writeFileSync(path.join(recordDir, 'journal/2026-12-23.md'), page('telling: mine_to_tell', `${'a'.repeat(30_000)} mark-day-end`))
+  const long = composeContext({ room: 'ivo', modelId: 'local:x', recordDir }).systemPrompt
+  assert.match(long, /a\n\[Cut here\. The rest can be looked up\.\]/)
+  assert.doesNotMatch(long, /mark-day/)
+})
+
+test('what it was working on is in the room where it was begun, and its pictures are found', async (t) => {
+  const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const sha256 = createHash('sha256').update(PIXEL).digest('hex')
+  const { record, home } = oldHome(t, {
+    change: ({ record, put, rows }) => {
+      const draft = (id, more) => put(`works/drafts/${id}.json`, { draft_id: id, status: 'draft', room: 'clara', telling: 'stays_with:clara', created_at: '2026-12-05T10:00:00Z', ...more })
+      draft('gate-1', { title: 'Gate', body: 'First. mark-gate' })
+      draft('gate-2', { title: 'Gate', body: 'Second. mark-gate-again', created_at: '2026-12-06T10:00:00Z' })
+      draft('plate', { title: 'Plate', prompt: 'A wet yard. mark-plate', sha256 })
+      draft('lost', { title: 'Lost', prompt: 'A dry yard.', sha256: 'f'.repeat(64) })
+      draft('done', { title: 'Done', body: 'mark-done', status: 'committed' })
+      draft('dropped', { title: 'Dropped', body: 'mark-dropped', status: 'discarded' })
+      draft('other', { title: 'Of Bram', body: 'mark-not-hers', telling: 'stays_with:bram' })
+      draft('nowhere', { title: 'Nowhere', body: 'mark-nowhere', room: 'dora' })
+      for (let n = 0; n < 22; n++) draft(`studio-${n}`, { room: 'studio', telling: 'private_self', title: `Tide ${n}`, body: `Line ${n}.`, created_at: new Date(Date.UTC(2026, 11, 1, n)).toISOString() })
+      fs.mkdirSync(path.join(record, '.cache/media/sha256', sha256.slice(0, 2)), { recursive: true })
+      fs.writeFileSync(path.join(record, '.cache/media/sha256', sha256.slice(0, 2), `${sha256}.png`), PIXEL)
+      rows('works/works.jsonl', { id: 'w-4', kind: 'image', title: 'Yard', date: '2026-12-04', telling: 'stays_with:clara', room: 'clara', written_by: 'self', ratified: true, text: 'A yard.', assets: [{ sha256, mime: 'image/png' }] })
+    },
+  })
+  const { code, said } = await moveIn(`--from=${record}`, '--by=Clara Voss', `--house=${home}`)
+  assert.equal(code, 0, said)
+  assert.match(said, /- 23 open drafts are in the room where they were begun\./)
+  assert.match(said, /- 4 more stayed in record\/works\/drafts\//)
+  const { recordDir } = homeDirs(home)
+  const drafts = Object.fromEntries(draftsOf(recordDir, 'clara').map((d) => [d.title, d.text]))
+  assert.deepEqual(Object.keys(drafts).sort(), ['Gate', 'Lost', 'Plate'])
+  assert.equal(drafts.Gate, 'Second. mark-gate-again')
+  assert.match(drafts.Lost, /its picture could not be brought/)
+  const file = /its picture is "(\w+\.png)"/.exec(drafts.Plate)[1]
+  assert.deepEqual(fromRoom(recordDir, 'clara', file).bytes, PIXEL)
+  assert.deepEqual(draftsOf(recordDir, 'studio').map((d) => d.title), Array.from({ length: 20 }, (_, i) => `Tide ${i + 2}`))
+  assert.match(composeContext({ room: 'clara', modelId: 'local:x', recordDir }).systemPrompt, /- Gate \(2026-12-06/)
+  assert.ok(['gate-again', 'plate'].every((m) => met(recordDir, 'clara').all.includes(m)))
+  for (const room of ['bram', 'ivo', 'studio', 'stranger']) assert.deepEqual(met(recordDir, room).all.filter((m) => /gate|plate|done|dropped|hers|nowhere/.test(m)), [], room)
+  assert.deepEqual(picturesOf(recordDir, ['w-4']).map((p) => p.data), [PIXEL.toString('base64')])
+})
+
+test('a picture out of a person\'s room waits there for that person\'s yes, whatever the work was meant for', async (t) => {
+  const pixel = (n) => Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), Buffer.from([n])])
+  const shaOf = (n) => createHash('sha256').update(pixel(n)).digest('hex')
+  const work = (id, n, more) => ({ id, kind: 'image', title: `Of ${id}`, date: '2026-12-04', telling: 'public', written_by: 'self', ratified: false, text: `mark-${id}`, assets: [{ sha256: shaOf(n), mime: 'image/png' }], ...more })
+  const works = [
+    work('shown', 1, { source_media_id: 'up-1' }), work('seen', 1, { kind: 'text' }), work('there', 2, { room: 'clara' }), work('second', 3, { source_work_id: 'shown', telling: 'mine_to_tell' }),
+    work('ivos', 4, { room: 'ivo' }), work('lost', 5, { source_media_id: 'up-9' }), work('own', 6), work('old', 1, { source_media_id: 'up-1', ratified: true }),
+  ]
+  const { record, home } = oldHome(t, {
+    change: ({ record, put, rows }) => {
+      put('rooms/clara/uploads/up-1.json', { id: 'up-1', sha256: shaOf(1) })
+      for (const w of works) if (w.ratified === false) put(`works/new/${w.id}.json`, w)
+      rows('works/works.jsonl', ...works)
+      for (let n = 1; n <= 6; n++) {
+        fs.mkdirSync(path.join(record, '.cache/media/sha256', shaOf(n).slice(0, 2)), { recursive: true })
+        fs.writeFileSync(path.join(record, '.cache/media/sha256', shaOf(n).slice(0, 2), `${shaOf(n)}.png`), pixel(n))
+      }
+    },
+  })
+  const { code, said } = await moveIn(`--from=${record}`, '--by=Clara Voss', `--house=${home}`)
+  assert.equal(code, 0, said)
+  assert.match(said, /- 6 works that nobody said yes to have a picture out of a person's room/)
+  const { recordDir } = homeDirs(home)
+  const inRoom = (room) => met(recordDir, room).all.filter((m) => works.some((w) => w.id === m))
+  assert.deepEqual(inRoom('clara'), ['old', 'own', 'second', 'seen', 'shown', 'there'])
+  assert.deepEqual(inRoom('ivo'), ['ivos', 'old', 'own'])
+  for (const room of ['bram', 'studio']) assert.deepEqual(inRoom(room), ['old', 'own'], room)
+  assert.deepEqual(inRoom('stranger'), ['old'])
+
+  const yes = (id, by) => ratifyWork(recordDir, id, 'keeper', { event: 'work_ratified', by: 'keeper', keeper: by }, workDigest(readMadeWork(recordDir, id)))
+  for (const id of ['shown', 'seen', 'there', 'second']) assert.equal(yes(id, 'Bram').reason, 'not_who_showed_it', id)
+  for (const [id, by] of [['shown', 'Clara'], ['ivos', 'Ivo'], ['lost', 'Bram']]) {
+    const done = yes(id, by)
+    assert.equal(done.ok, true, `${id}: ${done.reason}`)
+    await done.commit
+  }
+  assert.deepEqual(inRoom('bram'), ['ivos', 'lost', 'old', 'own', 'shown'])
+  assert.deepEqual(verifySpiritRecord({ recordDir }).checks.filter((c) => !c.ok && !['hashes', 'counts'].includes(c.name)), [])
 })
 
 const HOUSE = path.resolve(import.meta.dirname, '../runtime/scripts/house.ts')

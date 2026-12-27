@@ -22,7 +22,7 @@ import {
   waitsForItsWriters,
 } from './protocol.ts'
 import { publicPage, publicRows, publicSelfNote, SELF_NOTES } from './public-record.ts'
-import { activeClaims, isStandingLaw, isUnratifiedWork, rulingWords } from './relations.ts'
+import { activeClaims, dissentIn, isStandingLaw, isUnratifiedWork, rulingWords } from './relations.ts'
 import { readRoomMemory, roomMemoryBlock, RoomMemoryUnreadable } from './room-memory.ts'
 
 export interface ComposedManifestMeta {
@@ -90,6 +90,7 @@ interface Shelves {
   pageRaw: string
   notes: string[]
   settled: string
+  journal: string
   rulings: Row[]
   claims: Row[]
   works: Row[]
@@ -102,6 +103,7 @@ function publicShelves(recordDir: string): Shelves {
     pageRaw: page.raw,
     notes: SELF_NOTES.map((file) => publicSelfNote(recordDir, file)),
     settled: publicSelfNote(recordDir, 'self/settled.md'),
+    journal: '',
     rulings: publicRows(recordDir, 'rulings'),
     claims: publicRows(recordDir, 'claims'),
     works: publicRows(recordDir, 'works'),
@@ -113,11 +115,32 @@ function withoutSectionsOf(names: readonly string[], text: string): string {
   if (names.length === 0) return text
   const named = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map((n) => RegExp.escape(n)).join('|')})(?![\\p{L}\\p{N}])`, 'iu')
   let closed = 0
-  return text.split('\n').filter((line) => {
-    const height = /^#{1,6}(?=\s)/.exec(line)?.[0].length
+  return text.split('\n').filter((line, i, lines) => {
+    const under = line.trim() ? /^ {0,3}(?:(=+)|--+)\s*$/.exec(lines[i + 1] ?? '') : null
+    const height = /^ {0,3}(#{1,6})(?=\s)/.exec(line)?.[1].length ?? (under ? (under[1] ? 1 : 2) : undefined)
     if (height && (!closed || height <= closed)) closed = named.test(line) ? height : 0
     return !closed
   }).join('\n').trim()
+}
+
+const JOURNAL_PAGES = 7
+const JOURNAL_CHARS = 20_000
+
+/** The newest pages of its journal (`journal/<date>.md`) that this room may read, the newest last. */
+function recentJournal(recordDir: string, mayRead: (r: Row) => boolean, others: readonly string[], unreadable: string[]): string {
+  const dir = path.join(recordDir, 'journal')
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => /^\d{4}-\d\d-\d\d.*\.md$/.test(n)).sort().reverse() : []
+  const pages: string[] = []
+  let left = JOURNAL_CHARS
+  for (const name of names) {
+    if (pages.length === JOURNAL_PAGES || left <= 0) break
+    const text = readBlock(recordDir, `journal/${name}`, unreadable)
+    if (!mayRead({ telling: tellingOfText(text, 'private_self') })) continue
+    const words = withoutSectionsOf(others, text.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*/, '').trim())
+    if (words) pages.unshift(`### ${name.slice(0, -3)}\n${words.length > left ? `${words.slice(0, left).toWellFormed()}\n[Cut here. The rest can be looked up.]` : words}`)
+    left -= words.length
+  }
+  return pages.join('\n\n')
 }
 
 function ownShelves(recordDir: string, agent: AgentManifest, scope: ScopeToken, unreadable: string[]): Shelves {
@@ -131,12 +154,13 @@ function ownShelves(recordDir: string, agent: AgentManifest, scope: ScopeToken, 
   }
   /** What another person's name stands over (`## Ada`) is not told in this room. The studio is told all of it. */
   const others = scope.room === 'studio' ? [] : agent.personRooms.filter((p) => p.id !== scope.room).flatMap((p) => [p.id, p.displayName])
-  const wakesWith = [agent.wakesWith ?? []].flat().filter((file) => /^(?:self|rulings)\/[\w.-]+\.md$/.test(file))
+  const wakesWith = [agent.wakesWith ?? []].flat().filter((file) => /^(?:self|rulings|memory)\/[\w.-]+\.md$/.test(file))
   return {
     page,
     pageRaw: page,
     notes: [...SELF_NOTES.map(note), ...wakesWith.map((file) => withoutSectionsOf(others, note(file)))],
     settled: note('self/settled.md'),
+    journal: recentJournal(recordDir, mayRead, others, unreadable),
     rulings: rows('rulings/register.jsonl').filter((r) => isStandingLaw(r) && mayRead(r)),
     claims: activeClaims(rows('claims/claims.jsonl')).filter(mayRead),
     works: rows('works/works.jsonl').filter(mayRead),
@@ -258,7 +282,7 @@ export function composeContext(opts: {
   // 3. Standing rulings
   const { rulings } = shelves
   if (rulings.length > 0) {
-    selfBlocks.push({ name: 'rulings', text: `## STANDING RULINGS\n${rulings.map((r) => `- [${r.ref ?? r.id}] ${rulingWords(r)}`).join('\n')}` })
+    selfBlocks.push({ name: 'rulings', text: `## STANDING RULINGS\n${rulings.map((r) => `- [${r.ref ?? r.id}] ${[rulingWords(r), isPublic ? '' : dissentIn(r)].filter(Boolean).join(' ')}`).join('\n')}` })
   }
 
   // 4. Claims as they stand: what is still open, then the newest. Says so when there are more.
@@ -271,6 +295,9 @@ export function composeContext(opts: {
 
   // 5. Settled self notes
   if (shelves.settled) selfBlocks.push({ name: 'settled', text: `## SETTLED\n${shelves.settled}` })
+
+  // 5b. The last pages of its journal (never in a public room)
+  if (shelves.journal) roomBlocks.push({ name: 'journal', text: `## FROM YOUR JOURNAL\n\n${shelves.journal}` })
 
   // 6. Private room profile & handoff (NEVER loaded in public rooms)
   if (!isPublic) {
