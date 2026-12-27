@@ -17,6 +17,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { heardInRoom, keptForInRoom } from '../../../record/telling.mjs'
 import type { IndexItem } from './index.ts'
 
 export const MEMORY_FILE_NAME = 'memory.jsonl'
@@ -39,6 +40,8 @@ export interface MemoryRow {
   quote?: string
   quoteFrom?: { file: string; time: string }
   replaces?: string[]
+  /** A note it was filed from was written in a turn that had read words from outside. */
+  heard_outside?: true
 }
 
 export interface PassedRow {
@@ -83,7 +86,7 @@ function shapeRow(raw: unknown, room: string): RoomMemoryRow | null {
     id: r.id,
     at: r.at,
     room,
-    telling: typeof r.telling === 'string' ? r.telling : '',
+    telling: keptForInRoom(r, room),
     written_by: 'self',
     // Anything but an explicit `true` is not ratified.
     ratified: r.ratified === true,
@@ -97,6 +100,7 @@ function shapeRow(raw: unknown, room: string): RoomMemoryRow | null {
     row.quoteFrom = { file: qf.file, time: qf.time }
   }
   if (isStringList(r.replaces)) row.replaces = r.replaces
+  if (r.heard_outside === true) row.heard_outside = true
   return row
 }
 
@@ -129,11 +133,11 @@ export function readRoomMemory(recordDir: string, room: string, opts: { strict?:
   return out
 }
 
-/** Memory rows no row names in `replaces`, in file order. */
+/** Memory rows of the room that no row names in `replaces`, in file order. */
 export function liveMemoryRows(rows: readonly RoomMemoryRow[]): MemoryRow[] {
   const replaced = new Set<string>()
   for (const r of rows) if (r.kind === 'memory') for (const id of r.replaces ?? []) replaced.add(id)
-  return rows.filter((r): r is MemoryRow => r.kind === 'memory' && !replaced.has(r.id))
+  return rows.filter((r): r is MemoryRow => r.kind === 'memory' && !replaced.has(r.id) && heardInRoom(r, r.room))
 }
 
 /** Note ids named by any memory or passed row: out of the pile for good. */
@@ -204,10 +208,10 @@ export function memoryIndexItem(room: string, row: MemoryRow): IndexItem {
     title: `${room} · filed memory · ${row.topic}`,
     subtitle: 'not yet ratified',
     date: row.at.slice(0, 10),
-    telling: row.telling || 'private_self',
+    telling: row.telling,
     source: memoryFileRel(room),
     body: row.quote ? `${row.text}\n\n"${row.quote}"` : row.text,
-    meta_json: JSON.stringify({ ratified: false, room, memory_id: row.id }),
+    meta_json: JSON.stringify({ ratified: false, room, memory_id: row.id, ...(row.heard_outside ? { heard_outside: true } : {}) }),
   }
 }
 

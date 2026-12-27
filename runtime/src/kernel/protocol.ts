@@ -68,7 +68,7 @@ export interface AgentManifest {
   website?: string
   category?: string
   operatingState?: AgentOperatingState
-  /** Written `false` at conception; absent on pre-existing beings (absent = open). Read by `kernel/gestation.ts`. */
+  /** Written `false` at conception; absent means closed. Read by `kernel/gestation.ts`. */
   publicDoorsEnabled?: boolean
   /** Conception lifecycle (`stage: 'gestation'` until graduation); other fields are free-form. */
   lifecycle?: { stage: string; publicDoorsEnabled?: boolean; [k: string]: unknown }

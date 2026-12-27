@@ -8,7 +8,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { keptFor, keptForInFrontMatter } from '../../../record/telling.mjs'
+import { heardInRoom, keptFor, keptForInFrontMatter } from '../../../record/telling.mjs'
 import { RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
 import { modelFor } from './models.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
@@ -127,7 +127,7 @@ function ownShelves(recordDir: string, scope: ScopeToken, unreadable: string[]):
 
 function lastHandoffNote(recordDir: string, room: string): string {
   const notes = readJsonlSafe<Record<string, unknown>>(path.join(recordDir, 'rooms', room, 'notes.jsonl'))
-  const last = notes.filter((n) => n?.kind === 'handoff' && n.room === room && typeof n.text === 'string' && n.text.trim()).at(-1)
+  const last = notes.filter((n) => n?.kind === 'handoff' && n.room === room && heardInRoom(n, room) && typeof n.text === 'string' && n.text.trim()).at(-1)
   return last ? `Left by you, ${last.at ?? last.date}:\n${String(last.text).trim()}` : ''
 }
 
@@ -251,11 +251,15 @@ export function composeContext(opts: {
 
   // 6. Private room profile & handoff (NEVER loaded in public rooms)
   if (!isPublic) {
-    const profile = readBlock(recordDir, `rooms/${opts.room}/profile.md`, unreadable)
+    const ofRoom = (file: string) => {
+      const text = readBlock(recordDir, `rooms/${opts.room}/${file}`, unreadable)
+      return heardInRoom({ telling: keptForInFrontMatter(text) }, opts.room) ? text : ''
+    }
+    const profile = ofRoom('profile.md')
     if (profile) roomBlocks.push({ name: 'room-profile', text: `## ROOM PROFILE (${opts.room})\n${profile}` })
     // The note the being last left itself (`remember` with kind "handoff") comes before the file a keeper wrote.
     const left = lastHandoffNote(recordDir, opts.room)
-    const handoff = left || readBlock(recordDir, `rooms/${opts.room}/handoff.md`, unreadable)
+    const handoff = left || ofRoom('handoff.md')
     if (handoff) roomBlocks.push({ name: 'handoff', text: `## HANDOFF\n${handoff}` })
     // 6b. The room's own filed memory (dreaming), live rows only, cut at a fixed size. Not ratified,
     // so it is never loaded in a public room, whatever a row's telling says.

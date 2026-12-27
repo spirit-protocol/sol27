@@ -10,6 +10,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { heardInRoom } from '../../../record/telling.mjs'
 import type { ChatTurnInput } from './mind.ts'
 import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
 
@@ -48,13 +49,13 @@ function transcriptFiles(recordDir: string, room: string): string[] {
     .map((n) => path.join(dir, n))
 }
 
-function parseRows(text: string): Row[] {
+function parseRows(text: string, room: string): Row[] {
   const rows: Row[] = []
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue
     try {
       const row = JSON.parse(line) as Row
-      if (row && typeof row === 'object') rows.push(row)
+      if (row && typeof row === 'object' && heardInRoom(row, room)) rows.push(row)
     } catch {
       // a torn line was never a whole row
     }
@@ -97,7 +98,7 @@ export function findTurn(recordDir: string, room: string, turnId: string): RoomT
   const rows: Row[] = []
   for (const file of transcriptFiles(recordDir, room)) {
     const text = fs.readFileSync(file, 'utf8')
-    if (text.includes(mark)) rows.unshift(...parseRows(text).filter((r) => r.turnId === turnId))
+    if (text.includes(mark)) rows.unshift(...parseRows(text, room).filter((r) => r.turnId === turnId))
   }
   return groupTurns(rows)[0] ?? null
 }
@@ -148,7 +149,7 @@ export function recentTalk(recordDir: string, room: string, exceptTurn?: string)
   let rows: Row[] = []
   let turns: RoomTurn[] = []
   for (const file of transcriptFiles(recordDir, room)) {
-    rows = [...parseRows(fs.readFileSync(file, 'utf8')), ...rows]
+    rows = [...parseRows(fs.readFileSync(file, 'utf8'), room), ...rows]
     turns = groupTurns(rows).filter((t) => !exceptTurn || t.turnId !== exceptTurn)
     if (turns.length >= RECENT_TURNS) break
   }

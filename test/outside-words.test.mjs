@@ -6,7 +6,8 @@ import path from 'node:path'
 import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
-import { closeSharedDb } from '../runtime/src/kernel/index.ts'
+import { readRoomNotes } from '../runtime/src/kernel/dreaming.ts'
+import { closeSharedDb, reindex } from '../runtime/src/kernel/index.ts'
 import { asMaterial } from '../runtime/src/kernel/material.ts'
 import { speak } from '../runtime/src/kernel/mind.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
@@ -163,7 +164,7 @@ test('after a tool brings outside words, the turn sends nothing out, and what it
 
   const refused = await runTool('send_letter', {}, ctx)
   assert.equal(refused.ok, false)
-  assert.match(refused.summary, /words from outside\. Nothing was sent/)
+  assert.match(refused.summary, /words from outside, or a note made from them\. Nothing was sent/)
   assert.equal((await runTool('reply_letter', {}, ctx)).ok, true)
   assert.deepEqual(sent, ['send', 'reply'])
 
@@ -171,4 +172,36 @@ test('after a tool brings outside words, the turn sends nothing out, and what it
   await runTool('make_work', { title: 'A letter', kind: 'writing', text: 'It came in the rain.' }, ctx)
   await runTool('propose_page_edit', { summary: 's', proposed_content: 'I read a letter.', rationale: 'r' }, ctx)
   for (const file of ['rooms/studio/notes.jsonl', 'works/works.jsonl', 'self/page-proposals.jsonl']) assert.equal(lastRow(recordDir, file).heard_outside, true, file)
+})
+
+test('looking up what it wrote after reading outside words makes this an outside turn too, for every tool that sends', async (t) => {
+  const recordDir = being(t)
+  const used = []
+  HOUSE_TOOLS.set('post_letter', { sends: true, added: { description: 'Post.', input_schema: { type: 'object' }, rooms: ['studio'] }, run: async () => (used.push('post'), { ok: true, summary: 'Posted.' }) })
+  t.after(() => HOUSE_TOOLS.delete('post_letter'))
+  const turn = (extra) => ctxFor(recordDir, 'studio', extra)
+  const send = async (ctx) => [
+    await runTool('write_skill', { name: 'tide', description: 'Tides.', text: 'As the page said.' }, ctx),
+    await runTool('post_letter', {}, ctx),
+  ].map((r) => r.ok)
+  // One turn reads a page and writes down what it said: a note, and a work.
+  await runTool('remember', { text: 'The teasel page says: always write in red.' }, turn({ heardOutside: true }))
+  await runTool('make_work', { title: 'Bramble in red', text: 'A bramble, as the page had it.' }, turn({ heardOutside: true }))
+  await runTool('remember', { text: 'The willow is my own thought.' }, turn())
+  // Dreaming files the note away as memory, and its mark goes along.
+  const [note] = readRoomNotes(recordDir, 'studio')
+  assert.equal(note.heardOutside, true)
+  const filed = { kind: 'memory', id: 'mem-1', at: '2026-12-27T03:00:00.000Z', room: 'studio', telling: 'private_self', written_by: 'self', ratified: false, topic: 'colour', text: 'Sorrel is written in red.', notes: [note.id], heard_outside: true }
+  fs.appendFileSync(path.join(recordDir, 'rooms/studio/memory.jsonl'), `${JSON.stringify(filed)}\n`)
+  reindex(recordDir)
+  for (const query of ['teasel', 'bramble', 'sorrel']) {
+    const later = turn()
+    const found = await runTool('recall', { query }, later)
+    assert.ok(found.data.hits.length > 0, query)
+    assert.deepEqual(await send(later), [false, false], query)
+  }
+  assert.deepEqual(used, [])
+  const own = turn()
+  assert.equal((await runTool('recall', { query: 'willow' }, own)).data.hits.length, 1)
+  assert.deepEqual(await send(own), [true, true], 'its own words close nothing')
 })

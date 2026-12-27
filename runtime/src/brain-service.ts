@@ -26,7 +26,7 @@ import {
   isShelteredGestation,
   SHELTERED_GESTATION_ERROR,
 } from './kernel/gestation.ts'
-import { HouseError, releaseOfCode, startSettings, type StartSettings } from './kernel/house.ts'
+import { HouseError, missingSecrets, releaseOfCode, startSettings, type StartSettings } from './kernel/house.ts'
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { MakerError } from './kernel/makers/index.ts'
@@ -622,6 +622,9 @@ if (isMainModule(import.meta)) {
     const boundPort = addr && typeof addr === 'object' ? addr.port : port
     console.log(`[sol27-open-runtime] listening on http://${host}:${boundPort} (record=${recordDir})`)
     if (isStopped(recordDir)) console.log('[sol27-open-runtime] this house is stopped: private messages are saved, nothing answers until npm run resume')
+    if (settings.mode === 'house') {
+      for (const need of missingSecrets(settings.house.dir)) console.error(`[sol27-open-runtime] ${need.name} is not in ${settings.house.dir}/secrets.env: ${need.why} cannot be used until it is, and this is started again`)
+    }
     rhythm?.start()
     dreaming?.start()
     added?.start()

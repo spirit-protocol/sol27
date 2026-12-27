@@ -50,7 +50,8 @@ export interface ToolContext {
   recordDir: string
   /**
    * This turn has heard words from outside the house: true from the start in a public room, and from
-   * the moment a tool brings some back. `runTool` sets it and acts on it.
+   * the moment a tool brings some back, or `recall` finds what was written in such a turn.
+   * `runTool` acts on it, for every tool that sends.
    */
   heardOutside: boolean
   /** Ends with the turn. */
@@ -738,6 +739,8 @@ function executeRecall(input: Record<string, unknown>, ctx: ToolContext): ToolOu
     },
     ctx.recordDir || RECORD_DIR
   )
+  // What the agent wrote after reading outside words may hold them, so a turn that looks it up has heard them too.
+  if (result.hits.some((h) => h.meta?.heard_outside === true)) ctx.heardOutside = true
   return {
     ok: true,
     summary: `Found ${result.hits.length} that this room may see.`,
@@ -916,7 +919,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (tool.sends && ctx.heardOutside && !tool.sendsAfterOutsideWords) {
     return {
       ok: false,
-      summary: `${name} was not used: this turn has read words from outside. Nothing was sent or written. It can be used in a turn that has not.`,
+      summary: `${name} was not used: this turn has read words from outside, or a note made from them. Nothing was sent or written. It can be used in a turn that has not.`,
     }
   }
   const out = await tool.run(input, ctx)
