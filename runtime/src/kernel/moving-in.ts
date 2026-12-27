@@ -10,12 +10,13 @@ import { frontOf, heardInRoom, idOf, keptFor, keptForInRoom, NOBODY } from '../.
 import { layOutHome, RECORD_IGNORES, refuseUnlessEmpty } from './birth.ts'
 import { appendHouseLog, HOUSE_FILE, isInside, realThroughAncestors, recordProblem, UNFINISHED_MOVE, unfinishedMove } from './house.ts'
 import { closeSharedDb, readJsonl, reindex } from './index.ts'
+import { oneLine } from './material.ts'
 import { loadAgentManifest, ORIGIN_LETTER, scopeForAgentRoom, waitsForItsWriters, type AgentManifest } from './protocol.ts'
 import { gitCommitRecord } from './record-io.ts'
 import { runRestoreDrill } from './restore-drill.ts'
 import { folder, openShown, pictureFile } from './shown.ts'
 import { buildRecordManifest, countSealedPeople, hashRecordFiles } from './spirit-record.ts'
-import { draftIdOf, oneLine } from './tools.ts'
+import { draftIdOf } from './tools.ts'
 
 type Row = Record<string, unknown>
 

@@ -23,7 +23,7 @@ import { enqueueGitOp } from './git-queue.ts'
 import { writeFileAtomic } from './house.ts'
 import { draftItem, indexItemIncremental, noteItem, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
 import type { Picture } from './makers/index.ts'
-import { asMaterial } from './material.ts'
+import { asMaterial, oneLine } from './material.ts'
 import { modelNameFor } from './models.ts'
 import { loadAgentManifest, ORIGIN_LETTER, roomHasCapability, waitsForItsWriters, type PracticeCapability } from './protocol.ts'
 import {
@@ -800,9 +800,6 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
   appendReceipt(ctx.recordDir, { tool: 'remember', room: ctx.room, id, telling }, ctx.room)
   return { ok: true, summary: `Saved note ${id} (telling: ${telling}).`, data: { id, telling } }
 }
-
-/** A title stands in its later instructions, so it is one line of words, whatever it was made from. */
-export const oneLine = (title: unknown): string => String(title ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200)
 
 /** It makes pictures where it may make works, once its table names what makes them. */
 const mayDraw = (room: string, recordDir: string): boolean => modelNameFor(recordDir, 'picture') !== undefined && roomHasCapability(room, 'make_work', { recordDir })

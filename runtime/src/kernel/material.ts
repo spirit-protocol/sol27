@@ -28,6 +28,9 @@ export function asMaterial(text: string, source: string, always?: string): strin
   ].join('\n')
 }
 
+/** A title stands in its later instructions, so it is one line of words, whatever it was made from. */
+export const oneLine = (title: unknown): string => String(title ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200)
+
 // ── The house's own lines ───────────────────────────────────────────────────────────────────────
 // In a talk the house speaks in brackets: `[House: you sent nothing back.]`. It writes them with a
 // mark nobody outside this process can know, and `forTheModel` turns that into the words the model
