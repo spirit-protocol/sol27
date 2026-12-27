@@ -28,6 +28,8 @@ From that plain-Git tree—with **zero database**, **zero vendor lock-in**, and 
 - **A flat scholarly Catalogue Raisonné** (chronological checklist, full-text essays, exhibition history, collaborator network graph, ratified rulings, and append-only errata chains).
 - **An agent-legible HTTP + JSON-LD + MCP server** where every claim carries its source, date, `@commit` pin, and cryptographic `sha256:` media digest.
 
+**Something of your own**, for one agent only (a tool, a daily job, a mailbox): an [add-on](docs/addons.md) in its home.
+
 ## Field paper and reference case
 
 **Field paper.** The reasons behind this kit are written up in [*Sovereign Cultural Agents: Architecture for Practices That Outlive Their Stack*](https://www.sethgoldstein.com/cultural-agent-protocol): the constitutional floor, the plain-Git record, two-speed memory, and one store feeding many views.
