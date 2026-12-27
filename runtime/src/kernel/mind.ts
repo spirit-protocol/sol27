@@ -93,9 +93,9 @@ export const PUBLIC_MAX_TOKENS = 4_096
 export const MAX_ROUNDS = 12
 export const CALL_TIMEOUT_MS = 240_000
 
-function toolsForRoom(room: RoomId, recordDir: string, trial: boolean, skills: boolean): ToolDef[] {
+function toolsForRoom(room: RoomId, isPublic: boolean, recordDir: string, trial: boolean, skills: boolean): ToolDef[] {
   const builtIn = TOOL_DEFINITIONS.filter(
-    (def) => def.name === 'recall' || (def.name === 'read_skill' ? skills : def.name === 'look_at' ? mayBeShown() : roomHasCapability(room, def.name as PracticeCapability, { recordDir }))
+    (def) => def.name === 'recall' || (def.name === 'read_skill' ? skills : def.name === 'look_at' ? !isPublic && mayBeShown() : roomHasCapability(room, def.name as PracticeCapability, { recordDir }))
   ).map((def) => ({ name: def.name, description: def.description, schema: def.input_schema }))
   const added = [...HOUSE_TOOLS].flatMap(([name, { added: tool }]) =>
     !trial && tool?.rooms.includes(room) ? [{ name, description: tool.description + (tool.more?.(room) ?? ''), schema: tool.input_schema }] : []
@@ -296,7 +296,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     recordDir,
     systemFor,
     history: talk(params.history),
-    tools: toolsForRoom(room, recordDir, trial, skills !== ''),
+    tools: toolsForRoom(room, isPublic, recordDir, trial, skills !== ''),
     useTool: (name, input, modelId) => {
       toolContext.modelId = modelId
       return runTool(name, input, toolContext)

@@ -6,6 +6,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { bare } from './bare.ts'
 import type { Picture } from './makers/maker.ts'
 import { asMaterial } from './material.ts'
 import { flushFolder, noteRoomWrite, type ToolContext, type ToolOutcome } from './tools.ts'
@@ -25,7 +26,7 @@ interface Shown {
 
 export const MOST_AT_ONCE = 4
 /** The makers take a picture of 5 MB once it is base64. */
-const MOST_BYTES = 3_750_000
+export const MOST_BYTES = 3_750_000
 /** A longer paper is cut here, and says so. */
 const MOST_WORDS = 150_000
 
@@ -47,7 +48,10 @@ export function openShown(input: readonly ShownInput[]): Shown[] | string {
     if (bytes.length > MOST_BYTES) return `"${name}" is ${(bytes.length / 1e6).toFixed(1)} MB, and the most is ${MOST_BYTES / 1e6} MB. Save it smaller and show it again.`
     const kind = KINDS.find(([, , is]) => is(bytes))
     if (!kind) return `"${name}" cannot be shown. A picture has to be a PNG, JPEG or WebP, and a paper a PDF or plain text.`
-    out.push({ name, file: `${crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${kind[0]}`, mediaType: kind[1], bytes })
+    // Whichever door it came through, and whatever that door did with it first.
+    const kept = kind[1].startsWith('image/') ? bare(bytes, kind[1]) : bytes
+    if (!kept) return `"${name}" cannot be shown: the picture is broken. Save it again as a PNG or JPEG.`
+    out.push({ name, file: `${crypto.createHash('sha256').update(kept).digest('hex').slice(0, 12)}.${kind[0]}`, mediaType: kind[1], bytes: kept })
   }
   return out
 }

@@ -125,7 +125,7 @@ test('the page may show it a photo once its keeper turned that on, and names it 
   const { call, page, asked } = await reed(t)
   const key = await page('clara')
   t.after(() => delete process.env.SOL27_PICTURES)
-  const photo = { name: 'jetty.jpg', data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]).toString('base64') }
+  const photo = { name: 'jetty.jpg', data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64') }
   const say = (message, pictures) => call('/talk/say', { key, body: { message, pictures, turnId: `page-${message.length}-abcdef` }, pieces: true })
   assert.equal((await call('/talk/room', { key })).pictures, false)
   assert.equal((await say('Look.', [photo])).error, 'cannot_be_shown')

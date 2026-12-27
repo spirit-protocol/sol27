@@ -126,7 +126,9 @@ export function alternating(lines: readonly ChatTurnInput[]): ChatTurnInput[] {
 
 type Said = RoomTurn & { fromHouse: boolean }
 
-const shownWith = (shown: RoomTurn['shown']): string => (shown.length > 0 ? `\n[House: shown with this: ${shown.map((s) => `"${s.name}" (${s.file})`).join(', ')}. look_at brings it back.]` : '')
+/** Its name was given by whoever made the file, so it stands with the person's words, and not in the house's line. */
+const shownWith = (shown: RoomTurn['shown']): string =>
+  shown.length > 0 ? `\n${shown.map((s) => `"${s.name}"`).join(', ')}\n[House: shown with this, and kept here as ${shown.map((s) => s.file).join(', ')}. look_at brings one back.]` : ''
 
 function turnLines(turn: Said, max: number): ChatTurnInput[] {
   const cut = (text: string) => (text.length > max ? `${text.slice(0, max)} [House: cut here; the whole line is in the transcript.]` : text)
