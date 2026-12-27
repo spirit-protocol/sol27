@@ -84,6 +84,8 @@ npm run validate -- --strict
 npm test
 ```
 
+Changing the code? See [CONTRIBUTING.md](./CONTRIBUTING.md): the tests, and the leak check that keeps private things out of this public repository.
+
 ### 2. Scaffold & Boot Your Own Artist World
 Scaffold a brand-new sovereign `<slug>-record/` repository in one command (complete with starter SHA-256 PNG plates, schemas, an initial Git commit, and a sealed `MANIFEST.json` pinned to that commit SHA):
 
