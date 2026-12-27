@@ -8,6 +8,8 @@
  *
  * Enforces `ScopeToken` tool access and `scanPublicEgress` on public doors.
  */
+import fs from 'node:fs'
+import path from 'node:path'
 import { composeContext, scanPublicEgress, type ComposedContext } from './compose.ts'
 import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, isMakerDown, sharedBreaker, swapReasonFor, type ProviderCircuitBreaker } from './failover.ts'
@@ -55,6 +57,8 @@ export interface SpeakParams {
   breaker?: ProviderCircuitBreaker
   /** Longest wait for one call. */
   callTimeoutMs?: number
+  /** Told what each answered call used, as it comes, so that a turn which fails later is counted too. */
+  onUsage?: (usage: Usage) => void
 }
 
 export interface SpeakResult {
@@ -79,9 +83,9 @@ export const PUBLIC_MAX_TOKENS = 4_096
 export const MAX_ROUNDS = 12
 export const CALL_TIMEOUT_MS = 240_000
 
-function toolsForRoom(room: RoomId, recordDir: string, trial: boolean): ToolDef[] {
+function toolsForRoom(room: RoomId, recordDir: string, trial: boolean, skills: boolean): ToolDef[] {
   const builtIn = TOOL_DEFINITIONS.filter(
-    (def) => def.name === 'recall' || roomHasCapability(room, def.name as PracticeCapability, { recordDir })
+    (def) => def.name === 'recall' || (def.name === 'read_skill' ? skills : roomHasCapability(room, def.name as PracticeCapability, { recordDir }))
   ).map((def) => ({ name: def.name, description: def.description, schema: def.input_schema }))
   const added = [...HOUSE_TOOLS].flatMap(([name, { added: tool }]) =>
     !trial && tool?.rooms.includes(room) ? [{ name, description: tool.description, schema: tool.input_schema }] : []
@@ -128,6 +132,7 @@ async function play(opts: {
   fetchImpl?: typeof fetch
   breaker?: ProviderCircuitBreaker
   callTimeoutMs?: number
+  onUsage?: (usage: Usage) => void
 }): Promise<Played> {
   const { first, place, signal, tools } = opts
   const breaker = opts.breaker ?? sharedBreaker
@@ -189,6 +194,7 @@ async function play(opts: {
       })
       usage.calls++
       for (const k of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) usage[k] += answer.usage[k]
+      opts.onUsage?.(answer.usage)
       if (answer.stop === 'refused') throw new MakerError(`${by.maker.label} refused this request`, 'refused')
       if (answer.stop === 'length' && !answer.text) {
         throw new MakerError(`${by.maker.label} ran out of room before it said anything`, 'cut_short')
@@ -250,13 +256,15 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
   const { room } = params
   const trial = Boolean(params.trial)
   const first = params.modelId ? getModel(params.modelId) : modelFor(recordDir, room)
-  let composed!: ComposedContext
-  const systemFor = (modelId: string, takeover?: { from: string; reason: SwapReason }): SystemText => {
-    composed = composeContext({ room, modelId, trial, compound: params.compound, declaredSpeaker: params.declaredSpeaker, takeover, recordDir })
-    return { system: composed.systemPrompt, steady: composed.stableSystemPrompt.length }
-  }
   const scope = scopeForAgentRoom(room, loadAgentManifest(recordDir), { compound: params.compound })
   const isPublic = scope.visibility === 'public'
+  // Most agents have none, and then nothing of it is loaded.
+  const skills = !isPublic && fs.existsSync(path.join(recordDir, 'skills')) ? (await import('./skills.ts')).skillsBlock(recordDir, scope) : ''
+  let composed!: ComposedContext
+  const systemFor = (modelId: string, takeover?: { from: string; reason: SwapReason }): SystemText => {
+    composed = composeContext({ room, modelId, trial, compound: params.compound, declaredSpeaker: params.declaredSpeaker, takeover, skills, recordDir })
+    return { system: composed.systemPrompt, steady: composed.stableSystemPrompt.length }
+  }
   // One for the whole turn, so that a tool knows what the tools before it brought in from outside.
   const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic, signal: params.signal }
   const played = await play({
@@ -265,7 +273,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     recordDir,
     systemFor,
     history: talk(params.history),
-    tools: toolsForRoom(room, recordDir, trial),
+    tools: toolsForRoom(room, recordDir, trial, skills !== ''),
     useTool: (name, input, modelId) => {
       toolContext.modelId = modelId
       return runTool(name, input, toolContext)
@@ -275,6 +283,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     fetchImpl: params.fetchImpl,
     breaker: params.breaker,
     callTimeoutMs: params.callTimeoutMs,
+    onUsage: params.onUsage,
   })
 
   if (isPublic && played.text) {

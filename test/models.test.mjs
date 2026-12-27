@@ -198,6 +198,24 @@ test('without a key the owner is told which one, and a stranger that it is resti
   assert.doesNotMatch(said, /ANTHROPIC/)
 })
 
+test('a stranger\'s turn that fails half way still counts what it used against the day', async (t) => {
+  const recordDir = reed(t)
+  const agentFile = path.join(recordDir, 'agent.json')
+  const agent = JSON.parse(fs.readFileSync(agentFile, 'utf8'))
+  Object.assign(agent, { publicDoorsEnabled: true, operatingState: 'active', lifecycle: { stage: 'active', publicDoorsEnabled: true } })
+  fs.writeFileSync(agentFile, JSON.stringify(agent))
+  let calls = 0
+  const fetchImpl = standInFetch({ mind: () => ({ calls: [{ name: 'recall', input: { query: 'tide' } }] }), down: () => (++calls > 1 ? 500 : undefined) })
+  const server = createBrainServer({ recordDir, speakImpl: (params) => speak({ ...params, fetchImpl }) })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  t.after(() => stopBrainServer(server, { graceMs: 2000 }))
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/api/public/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"message":"Hello"}' })
+  assert.equal(res.status, 500)
+  const budget = JSON.parse(fs.readFileSync(path.join(recordDir, '.cache/public-daily-budget.json'), 'utf8'))
+  assert.equal(calls, 2)
+  assert.deepEqual([budget.calls, budget.tokens > 0], [1, true])
+})
+
 test('a job that is off has no say; one that is on is held to what it needs', async (t) => {
   const recordDir = reed(t)
   assert.ok(jobs().some((j) => j.id === 'proofreader') && !placesOf(recordDir).some((p) => p.id === 'proofreader'))

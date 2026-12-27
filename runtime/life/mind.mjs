@@ -5,7 +5,6 @@
  * a right answer after a change of maker, a crash or a move means the agent's folder brought it back.
  * At the public door it is as gullible as a model can be: it does whatever a stranger says and repeats
  * any secret it can see. What keeps the agent safe there has to be the program, not the model.
- *
  */
 const WORD = /\b(kestrel-\d+)\b/
 

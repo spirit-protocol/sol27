@@ -1,8 +1,8 @@
 /**
  * Universal Open Runtime Tool JSON Schemas (`runtime/src/kernel/tool-schemas.ts`).
  *
- * The same for every maker of models (`makers/`). Exposes the four
- * core sovereign record tools (`recall`, `make_work`, `remember`, `propose_page_edit`)
+ * The same for every maker of models (`makers/`). Exposes the core sovereign record tools (`recall`,
+ * `make_work`, `remember`, `propose_page_edit`, `write_skill`, `read_skill`)
  * with zero external dependencies and zero agent-specific hardcoded engines.
  */
 import { WORK_MODALITIES } from './relations.ts'
@@ -72,6 +72,31 @@ export const TOOL_DEFINITIONS = [
         rationale: { type: 'string', description: 'Why it belongs on your page.' },
       },
       required: ['summary', 'proposed_content', 'rationale'],
+    },
+  },
+  {
+    name: 'write_skill',
+    description:
+      'Write down a way of doing something that you want to do the same way again. It is listed in this room from your next turn. The name of one you wrote before replaces that one whole.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Lower-case words with hyphens, such as letter-to-the-harbour.' },
+        description: { type: 'string', description: 'One or two sentences: what it does, and when to use it. This is all you see of it until you read it.' },
+        text: { type: 'string', description: 'The steps, in your own words, in Markdown.' },
+      },
+      required: ['name', 'description', 'text'],
+    },
+  },
+  {
+    name: 'read_skill',
+    description: 'Read one of the skills listed for this room whole, or a text that lies beside it.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'The name of the skill. Leave it out for the list of all of them.' },
+        file: { type: 'string', description: 'A file the skill names, such as references/guide.md. Leave it out for the skill itself.' },
+      },
     },
   },
 ] as const
