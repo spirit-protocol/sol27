@@ -790,8 +790,11 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
   return { ok: true, summary: `Saved note ${id} (telling: ${telling}).`, data: { id, telling } }
 }
 
+/** A title stands in its later instructions, so it is one line of words, whatever it was made from. */
+const oneLine = (title: unknown): string => String(title ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200)
+
 function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
-  const title = String(input.title ?? '').trim()
+  const title = oneLine(input.title)
   const rawKind = String(input.kind ?? 'writing').trim().toLowerCase()
   const text = String(input.text ?? input.body ?? '').trim()
   if (!title) return { ok: false, summary: 'make_work requires a title' }
@@ -869,7 +872,7 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
 }
 
 function executeKeepDraft(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
-  const title = String(input.title ?? '').trim()
+  const title = oneLine(input.title)
   const words = String(input.body ?? '').trim()
   if (!title || !words) return { ok: false, summary: 'keep_draft needs a title and a body.' }
   if (ctx.trial) return { ok: true, summary: `[trial] keep_draft dry-run for "${title}"`, data: { trial: true } }
