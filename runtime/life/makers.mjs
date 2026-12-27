@@ -10,7 +10,7 @@
  * LIFE_DOWN  a file: { "<maker>": 503 | "hang" }, read at each request, real or not
  */
 import fs from 'node:fs'
-import { standInFetch } from '../stand-ins/makers.mjs'
+import { shutTheWeb, standInFetch } from '../stand-ins/makers.mjs'
 import mind from './mind.mjs'
 
 const HOSTS = { anthropic: 'api.anthropic.com', google: 'generativelanguage.googleapis.com', openai: 'api.openai.com' }
@@ -29,6 +29,7 @@ const log = ({ maker, model, status, problem, body }) =>
 
 const real = globalThis.fetch
 const stoodIn = standInFetch({ mind, log, down })
+if (keys.size === 0) shutTheWeb()
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(input instanceof Request ? input.url : input)
   const maker = Object.keys(HOSTS).find((m) => url.protocol === 'https:' && url.host === HOSTS[m])

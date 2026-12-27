@@ -14,6 +14,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../record/typed-path.mjs'
 import { RECORD_DIR } from '../src/kernel/config.ts'
 import { pictureFile } from '../src/kernel/shown.ts'
 import { startSettings, withoutHouseArgs } from '../src/kernel/house.ts'
@@ -100,7 +101,7 @@ function readWorkRows(recordDir: string): Array<Record<string, unknown>> {
 export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<number> {
   const cmd = argv[0]
   const rest = argv.slice(1)
-  const recordDir = path.resolve(getOpt(rest, '--record') ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
+  const recordDir = typedPath(getOpt(rest, '--record') ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
   if (!cmd || !['ratify', 'show', 'list'].includes(cmd)) {
     io.err(USAGE)
     return 2

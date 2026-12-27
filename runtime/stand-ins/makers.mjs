@@ -22,6 +22,10 @@
  *                  a status such as 503, 'unreachable', or 'hang' (no answer until the caller gives up).
  */
 import { createHash, randomUUID } from 'node:crypto'
+import dns from 'node:dns/promises'
+import http from 'node:http'
+import https from 'node:https'
+import { syncBuiltinESMExports } from 'node:module'
 import { findModel } from '../src/kernel/makers/index.ts'
 
 class Broken extends Error {}
@@ -527,6 +531,31 @@ function searched({ maker, question }, what) {
     stop_reason: what.paused ? 'pause_turn' : 'end_turn',
     usage: { ...usage, server_tool_use: { web_search_requests: 1 } },
   }
+}
+
+/**
+ * For a whole program: a page it opens does not come over fetch but over http and https, with its name looked up
+ * first. Neither goes out: every page is one that could not be reached. This machine itself is still reached.
+ */
+export function shutTheWeb() {
+  const nothingOut = (host) => new Error(`The stand-ins let nothing out: ${host}`)
+  const { lookup } = dns
+  dns.lookup = async (host, ...more) => {
+    if (!LOOPBACK.has(host)) throw nothingOut(host)
+    return lookup(host, ...more)
+  }
+  for (const way of [http, https]) {
+    const { request } = way
+    way.request = (to, ...more) => {
+      const host = typeof to === 'string' ? new URL(to).hostname : (to.hostname ?? to.host ?? 'localhost')
+      if (LOOPBACK.has(host) || host === '::1') return request(to, ...more)
+      const cut = { agent: undefined, createConnection: (_, done) => void done(nothingOut(host)) }
+      if (typeof to !== 'string' && !(to instanceof URL)) return request({ ...to, ...cut }, ...more)
+      return request(to, { ...(typeof more[0] === 'object' ? more[0] : {}), ...cut }, more.find((f) => typeof f === 'function'))
+    }
+    way.get = (...all) => way.request(...all).end()
+  }
+  syncBuiltinESMExports()
 }
 
 export function standInFetch({ mind, draw = aPoint, web = () => ({ text: 'Nothing is known of it.' }), log = () => {}, down = {} }) {

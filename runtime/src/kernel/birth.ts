@@ -21,8 +21,9 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../../record/typed-path.mjs'
 import { validateRecordDir } from '../../../record/validate.mjs'
-import { initHouse, ROOM_KEY_PREFIX, secretNames, SECRETS_FILE } from './house.ts'
+import { initHouse, inTheProgram, ROOM_KEY_PREFIX, secretNames, SECRETS_FILE } from './house.ts'
 import { closeSharedDb, reindex } from './index.ts'
 import { findModel, FIRST_MODELS, unknownModel } from './makers/index.ts'
 import { runRestoreDrill } from './restore-drill.ts'
@@ -126,7 +127,10 @@ function checkId(id: string): string {
   return id
 }
 
+/** A new home goes into a folder of its own, outside the program. */
 export function refuseUnlessEmpty(dir: string): void {
+  const open = inTheProgram(dir)
+  if (open) throw new Error(`${open} Nothing was created.`)
   if (!fs.existsSync(dir)) return
   if (!fs.statSync(dir).isDirectory()) throw new Error(`${dir} is a file, not a folder. Nothing was created.`)
   if (fs.readdirSync(dir).length > 0) {
@@ -389,7 +393,7 @@ export function layOutHome(house: string, rooms: string[]): void {
 
 /** Make one new agent in a home of its own, prove it, or leave nothing behind. */
 export function birth(opts: BirthOptions): BirthResult {
-  const house = path.resolve(opts.house)
+  const house = typedPath(opts.house)
   const id = checkId(String(opts.id ?? '').trim())
   const coCreator = oneLine('The co-creator', opts.coCreator, 120)
   const consent = parseConsent(opts.consent, coCreator)

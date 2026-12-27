@@ -1,5 +1,6 @@
 /** It searches the web and opens pages, with the model its keeper gave it for that, and carries nothing out in an address. */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -203,4 +204,28 @@ test('a page is read as its words and what it links to; what it links to may be 
   assert.equal((await get('/hostile', more)).ok, true)
   assert.ok(Date.now() - began < 3_000, 'a page written to be slow is not')
   assert.match((await openPage({ address: `${base}/` }, fresh())).summary, /private network/, 'and this machine is not opened outside a test')
+})
+
+test('with the stand-ins on, a page is not fetched and its name is not looked up', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-shut-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(dir, 'mind.mjs'), 'export default () => "Yes."\n')
+  const root = path.join(import.meta.dirname, '..')
+  const said = execFileSync(process.execPath, ['--import', path.join(root, 'runtime/stand-ins/preload.mjs'), '--input-type=module', '-e', `
+    import http from 'node:http'
+    import { fetchBounded, validateOrigin } from ${JSON.stringify(path.join(root, 'tools/safe-fetch.mjs'))}
+    console.log(await validateOrigin('https://reed.invalid/').catch((err) => err.message))
+    // An address kept for documents: nothing is there, whatever this test does.
+    for (const protocol of ['http:', 'https:']) console.log((await fetchBounded({ protocol, hostname: '192.0.2.1', port: 9, hostHeader: 'reed.invalid', pinnedIp: '192.0.2.1', pinnedFamily: 4 }, '/', { timeoutMs: 1000 })).error)
+    await new Promise((done) => http.get('http://192.0.2.1:9/').on('error', (err) => done(console.log(err.message))))
+    const server = http.createServer((req, res) => res.end('here')).listen(0, '127.0.0.1', async () => {
+      const at = await validateOrigin('http://localhost:' + server.address().port, { allowLoopback: true })
+      console.log((await fetchBounded(at, '/')).bytes.toString())
+      server.close()
+    })
+  `], { encoding: 'utf8', env: { ...process.env, STAND_IN_MIND: path.join(dir, 'mind.mjs') } })
+  assert.deepEqual(said.trim().split('\n'), [
+    'DNS lookup failed for reed.invalid: The stand-ins let nothing out: reed.invalid',
+    'The stand-ins let nothing out: 192.0.2.1', 'The stand-ins let nothing out: 192.0.2.1', 'The stand-ins let nothing out: 192.0.2.1', 'here',
+  ])
 })

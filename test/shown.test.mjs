@@ -223,7 +223,7 @@ test('in the terminal a file is shown only when a person asks for it on a line o
   const kept = () => fs.existsSync(path.join(recordDir, 'rooms/clara/shown')) ? fs.readdirSync(path.join(recordDir, 'rooms/clara/shown')).length : 0
   const NOBODY = /could not be reached/
   await type('', /To show it a photo/)
-  await type(`Dear Clara,\n/show "${letter}"\n1234\n`, /with others[^]*(could not be reached[^]*){2}/)
+  await type(`Dear Clara,\n/show "${letter}"\n1234\n`, /with others[^]*could not be reached/)
   assert.equal(kept(), 0, 'a line in a pasted mail is only words')
   assert.match(await type(`/show ${path.join(house, 'secrets.env')}\n`, /\n\n/), /home of an agent/)
   assert.ok((await type(`/show "${letter}"\n`, /type \d{4}/)).includes(JSON.stringify(letter)))
@@ -236,6 +236,6 @@ test('in the terminal a file is shown only when a person asks for it on a line o
   assert.equal(kept(), 1)
   const rows = fs.readdirSync(path.join(recordDir, 'rooms/clara/transcripts')).flatMap((f) => fs.readFileSync(path.join(recordDir, 'rooms/clara/transcripts', f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)))
   assert.deepEqual(rows.filter((r) => r.role === 'user').map((r) => [r.text, r.shown?.map((s) => s.name) ?? []]), [
-    ['Dear Clara,', []], [`/show "${letter}"`, []], ['1234', []], ['Another thing.', []], ['What is it?', ['a letter.txt']],
+    [`Dear Clara,\n/show "${letter}"\n1234`, []], ['Another thing.', []], ['What is it?', ['a letter.txt']],
   ])
 })

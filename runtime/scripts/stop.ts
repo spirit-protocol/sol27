@@ -10,6 +10,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../record/typed-path.mjs'
 import { isMainModule } from '../src/kernel/config.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { houseDirFromArgs, readHouse, writeFileAtomic } from '../src/kernel/house.ts'
@@ -56,7 +57,7 @@ export async function runStopCli(argv: string[], io: Out = defaultIo): Promise<n
     io.err(USAGE)
     return 2
   }
-  recordDir = path.resolve(recordDir)
+  recordDir = typedPath(recordDir)
   if (!fs.existsSync(path.join(recordDir, 'agent.json'))) {
     io.err(`No agent record at ${recordDir}. Nothing was changed.`)
     return 2

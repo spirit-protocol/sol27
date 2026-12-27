@@ -10,6 +10,7 @@
  */
 import path from 'node:path'
 import readline from 'node:readline'
+import { typedPath } from '../../../record/typed-path.mjs'
 import { isMainModule, RECORD_DIR, type RoomId } from '../kernel/config.ts'
 import { isShelteredGestation, SHELTERED_GESTATION_ERROR } from '../kernel/gestation.ts'
 import { HouseError, startSettings } from '../kernel/house.ts'
@@ -204,7 +205,7 @@ if (isMainModule(import.meta)) {
     process.stderr.write(`${err.message}\n`)
     process.exit(2)
   }
-  const recordDir = path.resolve(process.env.SOL27_RECORD_DIR || RECORD_DIR)
+  const recordDir = typedPath(process.env.SOL27_RECORD_DIR || RECORD_DIR)
   const rl = readline.createInterface({ input: process.stdin })
   rl.on('line', async (line) => {
     const trimmed = line.trim()

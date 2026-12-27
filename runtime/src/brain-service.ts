@@ -19,6 +19,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { typedPath } from '../../record/typed-path.mjs'
 import { isMainModule, mayBeShown, RECORD_DIR } from './kernel/config.ts'
 import { ProviderCircuitBreaker } from './kernel/failover.ts'
 import { drainGitQueues } from './kernel/git-queue.ts'
@@ -27,11 +28,11 @@ import {
   isShelteredGestation,
   SHELTERED_GESTATION_ERROR,
 } from './kernel/gestation.ts'
-import { HouseError, missingSecrets, releaseOfCode, startMcp, startSettings, type StartSettings } from './kernel/house.ts'
+import { HouseError, missingSecrets, releaseOfCode, shellWord, startMcp, startSettings, type StartSettings } from './kernel/house.ts'
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { MakerError } from './kernel/makers/index.ts'
-import { heardTalk, PUBLIC_LINE_CHARS, signTalk, visitorMessage } from './kernel/material.ts'
+import { heardTalk, PUBLIC_LINE_CHARS, signTalk, TOO_LONG, visitorMessage } from './kernel/material.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { modelsHealth } from './kernel/models.ts'
 import { createPracticeRhythm } from './kernel/practice-rhythm.ts'
@@ -152,7 +153,7 @@ function logRequestError(err: unknown): void {
 }
 
 export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
-  const recordDir = path.resolve(opts.recordDir ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
+  const recordDir = typedPath(opts.recordDir ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
   const defaultTrial = Boolean(opts.defaultTrial)
   const speakImpl = opts.speakImpl ?? speak
   const breaker = opts.breaker ?? new ProviderCircuitBreaker()
@@ -398,9 +399,13 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           sendJson(res, parsed.status, { error: parsed.error }, cors)
           return
         }
-        const message = String(parsed.body.message ?? '').trim().slice(0, PUBLIC_LINE_CHARS)
+        const message = String(parsed.body.message ?? '').trim()
         if (!message) {
           sendJson(res, 400, { error: 'message is required' }, cors)
+          return
+        }
+        if (message.length > PUBLIC_LINE_CHARS) {
+          sendJson(res, 400, { error: 'too_long', message: TOO_LONG }, cors)
           return
         }
         // The visitor's client brings the talk back; only lines under the house's own token are real turns.
@@ -696,7 +701,7 @@ if (isMainModule(import.meta)) {
   }
   const host = (process.env.SOL27_BRAIN_HOST || '127.0.0.1').trim()
   const port = Number(process.env.SOL27_BRAIN_PORT || process.env.PORT || 2727)
-  const recordDir = path.resolve(process.env.SOL27_RECORD_DIR || RECORD_DIR)
+  const recordDir = typedPath(process.env.SOL27_RECORD_DIR || RECORD_DIR)
   const graceSec = stopGraceSecFromEnv(process.env.SOL27_STOP_GRACE_SEC)
   const trial = process.argv.includes('--trial')
   // In a house, which `releases/<commit>/` this code runs from (this file is runtime/src/brain-service.ts).
@@ -714,7 +719,7 @@ if (isMainModule(import.meta)) {
   const added = trial ? null : addons?.clock
   if (added) attachBrainWork(server, added)
   server.once('error', (err: NodeJS.ErrnoException) => {
-    console.error(`[sol27-open-runtime] ${err.code === 'EADDRINUSE' ? `port ${port} is taken: this agent's brain is running already, or another program is there` : err.message}`)
+    console.error(`[sol27-open-runtime] ${err.code === 'EADDRINUSE' ? `port ${port} is taken: this agent's brain is running already, or another program is there. If it is another, give this one a port of its own: ${settings.mode === 'house' ? `npm run house -- set port ${port < 65_535 ? port + 1 : 2728} --by="Your Name" --house=${shellWord(settings.house.dir)}` : 'SOL27_BRAIN_PORT=<port>'}` : err.message}`)
     process.exit(2)
   })
   server.listen(port, host, async () => {

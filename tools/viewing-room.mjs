@@ -8,8 +8,8 @@
 //
 // Keep VIEWING_ROOM_PUBLIC_RELEASE_APPROVED = false unless multi-party consent is ratified.
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
+import { typedPath } from '../record/typed-path.mjs'
 
 export const VIEWING_ROOM_PUBLIC_RELEASE_APPROVED = false
 export const VALID_AUTHORSHIP_TIERS = new Set(['primary-agent', 'hybrid-derivative', 'witness-external'])
@@ -166,8 +166,7 @@ export function parseChaptersVtt(vttText) {
 
 function resolveRefPath(rawPath, baseDir) {
   if (!rawPath || typeof rawPath !== 'string') return ''
-  const expanded = rawPath.startsWith('~/') ? join(homedir(), rawPath.slice(2)) : rawPath
-  return isAbsolute(expanded) ? expanded : resolve(baseDir, expanded)
+  return typedPath(rawPath, baseDir)
 }
 
 function readJsonReadOnly(p) {

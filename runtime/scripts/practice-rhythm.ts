@@ -12,6 +12,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../record/typed-path.mjs'
 import { isMainModule, RECORD_DIR } from '../src/kernel/config.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { HouseError, startMcp, startSettings, type StartSettings, withoutHouseArgs } from '../src/kernel/house.ts'
@@ -96,7 +97,7 @@ export async function runPracticeRhythmCli(
 ): Promise<number> {
   const cmd = argv[0]
   const rest = argv.slice(1)
-  const recordDir = path.resolve(getOpt(rest, '--record') ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
+  const recordDir = typedPath(getOpt(rest, '--record') ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
   if (!cmd || !['on', 'off', 'status', 'run-now'].includes(cmd)) {
     io.err(USAGE)
     return 2

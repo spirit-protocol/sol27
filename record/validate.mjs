@@ -16,6 +16,7 @@ import {
   PRIVATE_SCOPE_RE,
 } from '../tools/record/privacy-fence.mjs'
 import { slugify } from '../tools/record/normalizers.mjs'
+import { typedPath } from './typed-path.mjs'
 import { keptFor } from './telling.mjs'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -794,9 +795,9 @@ if (isDirectRun) {
     } else if ((a === '--record-dir' || a === '--record') && rawArgs[i + 1]) {
       targets.push(rawArgs[++i])
     } else if (a.startsWith('--record-dir=')) {
-      targets.push(a.slice(13))
+      targets.push(typedPath(a.slice(13)))
     } else if (a.startsWith('--record=')) {
-      targets.push(a.slice(9))
+      targets.push(typedPath(a.slice(9)))
     } else if (!a.startsWith('-')) {
       targets.push(a)
     }

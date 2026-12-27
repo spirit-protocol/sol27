@@ -266,9 +266,9 @@ test('without options it asks; only a yes typed by itself makes the being, in th
   const own = await answered(scratch(t), ['wren', 'Wren', 'Birds.', 'Jordan Rivera', path.join(dir, 'wren'), 'local:tide', 'http://127.0.0.1:9', ''].join('\n'), 'yes\n')
   assert.match(own.said, /tide \(local\) plays it, and needs no key/)
   assert.equal(readJson(dir, 'wren', 'house.json').localModelUrl, 'http://127.0.0.1:9')
-  assert.match(run('../src/doors/cli.ts', [`--house=${path.join(dir, 'wren')}`], dir, 'One.\nTwo.\n').said, /Local model could not be reached at http:\/\/127\.0\.0\.1:9/)
+  assert.match(run('../src/doors/cli.ts', [`--house=${path.join(dir, 'wren')}`], dir, 'One.\n\nTwo.\n/exit\nThree.\n').said, /Local model could not be reached at http:\/\/127\.0\.0\.1:9/)
   const talk = fs.readdirSync(path.join(dir, 'wren', 'record', 'rooms'), { recursive: true }).filter((f) => f.endsWith('.jsonl')).map((f) => fs.readFileSync(path.join(dir, 'wren', 'record', 'rooms', f), 'utf8')).join('')
-  assert.ok(talk.includes('"One."') && talk.includes('"Two."'), 'lines sent at once are all written down')
+  assert.deepEqual(talk.trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.role === 'user').map((r) => r.text), ['One.\n\nTwo.'], 'lines sent at once are one message, up to a line that leaves')
 
   const nobody = run('../src/doors/cli.ts', [], dir, 'Hello?\n')
   assert.match(nobody.said, /Which agent\? Say where its home is/)

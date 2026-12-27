@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../../record/typed-path.mjs'
 import { frontOf, heardInRoom, idOf, keptFor, keptForInRoom, NOBODY } from '../../../record/telling.mjs'
 import { layOutHome, RECORD_IGNORES, refuseUnlessEmpty } from './birth.ts'
 import { appendHouseLog, HOUSE_FILE, isInside, realThroughAncestors, recordProblem, UNFINISHED_MOVE, unfinishedMove } from './house.ts'
@@ -362,8 +363,8 @@ function cutLooseFromTheOldHome(recordDir: string, agent: AgentManifest): string
 }
 
 export function moveIn(opts: { from: string; sealed?: string; keys?: string; house: string; by: string }): MovedIn {
-  const house = path.resolve(opts.house)
-  const source = path.resolve(opts.from)
+  const house = typedPath(opts.house)
+  const source = typedPath(opts.from)
   const by = opts.by.trim()
   if (!by || by.length > 120 || /[\u0000-\u001f\u007f]/.test(by)) throw new Error('Say who is moving it, on one line, with --by="<name>". Nothing was moved.')
   if (fs.existsSync(path.join(source, HOUSE_FILE))) throw new Error(`${source} is a home of this program already. Stop its brain, copy the whole folder, and start it there. Nothing was moved.`)
@@ -379,7 +380,7 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
     throw new Error('Its new home cannot stand inside its old record, nor around it. Nothing was moved.')
   }
   const beside = (what: 'sealed' | 'keys') =>
-    opts[what] ? path.resolve(opts[what]) : ([`${source}-${what}`, path.join(path.dirname(source), what)].find((d) => fs.existsSync(d)) ?? null)
+    opts[what] ? typedPath(opts[what]) : ([`${source}-${what}`, path.join(path.dirname(source), what)].find((d) => fs.existsSync(d)) ?? null)
   const folders = { sealed: beside('sealed'), keys: beside('keys') }
   for (const dir of Object.values(folders)) if (dir && !fs.existsSync(dir)) throw new Error(`There is no folder ${dir}. Nothing was moved.`)
   const link = [source, folders.sealed, folders.keys].map((dir) => dir && linkIn(dir, new Set([path.join(source, '.cache')]))).find(Boolean)

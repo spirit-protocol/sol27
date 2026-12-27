@@ -10,6 +10,7 @@ import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { roomKey } from '../runtime/src/doors/talk.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
+import { PUBLIC_LINE_CHARS } from '../runtime/src/kernel/material.ts'
 import { speak } from '../runtime/src/kernel/mind.ts'
 import { standInFetch } from '../runtime/stand-ins/makers.mjs'
 import { born } from './helpers/being.mjs'
@@ -62,6 +63,24 @@ test('the page says nothing by itself, takes nothing from anywhere else, and run
   const hash = (tag) => crypto.createHash('sha256').update(html.match(new RegExp(`<${tag}>([^]*?)</${tag}>`))[1]).digest('base64')
   assert.match(rules, /default-src 'none'; connect-src 'self'/)
   for (const tag of ['script', 'style']) assert.ok(rules.includes(`${tag}-src 'sha256-${hash(tag)}'`))
+})
+
+test('a private room takes a letter of any length; the public door takes 4,000 characters, and says so', async (t) => {
+  const { base, call, open, page, asked } = await reed(t)
+  open()
+  const letter = `${STORY}\n`.repeat(20).trim()
+  assert.ok(letter.length > PUBLIC_LINE_CHARS)
+  const key = await page('clara')
+  assert.equal((await call('/talk/say', { key, body: { message: letter } })).reply, STORY)
+  assert.equal((await call('/talk/room', { key })).turns[0].you, letter)
+  const before = asked.length
+  const refused = await call('/api/public/chat', { body: { message: letter } })
+  assert.deepEqual([refused.status, refused.message], [400, 'That is too long: at most 4000 characters at a time.'])
+  assert.equal(asked.length, before, 'no model is asked about half of it')
+  assert.equal((await call('/api/public/chat', { body: { message: 'x'.repeat(PUBLIC_LINE_CHARS) } })).status, 200)
+  const html = await (await fetch(`${base}/talk`)).text()
+  assert.doesNotMatch(html, /maxlength/)
+  assert.equal(Number(html.match(/const MOST = (\d+)/)[1]), PUBLIC_LINE_CHARS)
 })
 
 test('a key opens one private room, and nothing else opens it', async (t) => {

@@ -94,6 +94,7 @@ export const forTheModel = (text: string): string => notTheHouse(text).replaceAl
 const TALK_KEY = crypto.randomBytes(32)
 export const PUBLIC_TALK_LINES = 12
 export const PUBLIC_LINE_CHARS = 4_000
+export const TOO_LONG = `That is too long: at most ${PUBLIC_LINE_CHARS} characters at a time.`
 
 /** The last lines of a client's `history`, in the exact form that is signed. */
 function readTalk(raw: unknown): ChatTurnInput[] {

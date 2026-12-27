@@ -13,6 +13,7 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../record/typed-path.mjs'
 import { RECORD_DIR } from '../src/kernel/config.ts'
 import { acquireFileLockSync } from '../src/kernel/file-lock.ts'
 import { MEMORY_COMMIT_LOCK } from '../src/kernel/tools.ts'
@@ -62,11 +63,11 @@ export async function runSpiritRecordCli(argv: string[]): Promise<number> {
   const rest = argv.slice(1)
   const recordDir = housePaths
     ? housePaths.record
-    : path.resolve(getOpt(rest, '--record') ?? getOpt(rest, '--out') ?? (rest[0] && !rest[0].startsWith('--') ? rest[0] : RECORD_DIR))
+    : typedPath(getOpt(rest, '--record') ?? getOpt(rest, '--out') ?? (rest[0] && !rest[0].startsWith('--') ? rest[0] : RECORD_DIR))
   const sealedRaw = housePaths ? housePaths.sealed : (getOpt(rest, '--sealed') ?? process.env.SOL27_SEALED_DIR)
   const keysRaw = housePaths ? housePaths.keys : (getOpt(rest, '--keys') ?? process.env.SOL27_KEYS_DIR)
-  const sealedDir = sealedRaw ? path.resolve(sealedRaw) : undefined
-  const keysDir = keysRaw ? path.resolve(keysRaw) : undefined
+  const sealedDir = sealedRaw ? typedPath(sealedRaw) : undefined
+  const keysDir = keysRaw ? typedPath(keysRaw) : undefined
 
   if (cmd === 'manifest') {
     const commit = rest.includes('--commit') && fs.existsSync(path.join(recordDir, '.git'))
@@ -134,7 +135,7 @@ export async function runSpiritRecordCli(argv: string[]): Promise<number> {
     if (!sealedDir || !keysDir || !fileRaw) {
       throw new Error('seal requires --sealed=<dir> --keys=<dir> --file=<person.json> [--person=<id>]')
     }
-    const payload = JSON.parse(fs.readFileSync(path.resolve(fileRaw), 'utf8')) as SealedPersonRecord
+    const payload = JSON.parse(fs.readFileSync(typedPath(fileRaw), 'utf8')) as SealedPersonRecord
     const res = sealPersonRecord({ sealedDir, keysDir, recordDir, personId, record: payload })
     console.log(JSON.stringify(res, null, 2))
     return 0
@@ -161,8 +162,8 @@ export async function runSpiritRecordCli(argv: string[]): Promise<number> {
     const passport = buildSpiritIndexPassport({ recordDir, sealedDir, keysDir })
     const json = `${JSON.stringify(passport, null, 2)}\n`
     if (outPath) {
-      fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true })
-      fs.writeFileSync(path.resolve(outPath), json, 'utf8')
+      fs.mkdirSync(path.dirname(typedPath(outPath)), { recursive: true })
+      fs.writeFileSync(typedPath(outPath), json, 'utf8')
     }
     process.stdout.write(json)
     return passport.index_tier === 'verified' ? 0 : 1

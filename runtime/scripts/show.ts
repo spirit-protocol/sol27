@@ -12,9 +12,10 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { exportStaticBundle } from '../../tools/export-static-bundle.mjs'
 import { openForPerson } from '../../tools/open-folder.mjs'
+import { typedPath } from '../../record/typed-path.mjs'
 import { isMainModule } from '../src/kernel/config.ts'
 import { isShelteredGestation } from '../src/kernel/gestation.ts'
-import { HOUSE_ENV, HouseError, readHouse, recordProblem, setHouseFact, shellWord } from '../src/kernel/house.ts'
+import { houseDirFromArgs, HouseError, readHouse, recordProblem, setHouseFact, shellWord } from '../src/kernel/house.ts'
 import { loadAgentManifest } from '../src/kernel/protocol.ts'
 import { readJsonlStrict } from '../src/kernel/spirit-record.ts'
 
@@ -36,7 +37,7 @@ export async function runShow(argv: string[]): Promise<number> {
     args: argv,
     options: { house: { type: 'string' }, out: { type: 'string' }, world: { type: 'string' }, talk: { type: 'string' }, 'no-open': { type: 'boolean' } },
   })
-  const dir = values.house ?? process.env[HOUSE_ENV]
+  const dir = houseDirFromArgs(argv)
   if (!dir) throw new HouseError(USAGE)
   const house = readHouse(dir)
   const recordDir = house.paths.record
@@ -49,7 +50,7 @@ export async function runShow(argv: string[]): Promise<number> {
     return 1
   }
 
-  const out = path.resolve(values.out ?? path.join(PLACES, agent.agentId))
+  const out = typedPath(values.out ?? path.join(PLACES, agent.agentId))
   const home = fs.realpathSync(house.dir)
   const parent = path.dirname(out)
   checkOut(out, house.dir, agent.agentId)

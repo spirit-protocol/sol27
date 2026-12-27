@@ -416,6 +416,9 @@ test('in a house the environment carries no settings: the brain listens on house
   assert.match(ok.output().stdout, new RegExp(`record=${path.join(dir, 'record').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
   const res = await fetch(`http://127.0.0.1:${port}/healthz`)
   assert.equal(res.status, 200)
+  const second = startBrain(t, entry, [`--house=${dir}`], cleanEnv(dir), dir)
+  assert.equal((await second.exited).code, 2)
+  assert.ok(second.output().stderr.includes(`port ${port} is taken`) && second.output().stderr.includes(`npm run house -- set port ${port + 1} --by="Your Name" --house=${dir}`), second.output().stderr)
   ok.child.kill('SIGTERM')
   assert.equal((await ok.exited).code, 0, ok.output().stderr)
 
