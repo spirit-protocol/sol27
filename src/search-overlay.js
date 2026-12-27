@@ -261,7 +261,7 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
           address: `#/text/${t.id}`,
           permalink: `#/text/${t.id}${suffix}`,
           title: cleanTitle,
-          date: t.publishedDate ?? '',
+          date: t.dateLabel || t.publishedDate || '',
           snippet: stripMarkdown(t.excerpt ?? '', cleanTitle),
           thumbUrl: t.thumbUrl ?? t.image ?? null,
           placeId: pl?.placeId ?? null,

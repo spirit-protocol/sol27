@@ -1,0 +1,58 @@
+# Publish a particular walk
+
+Put an optional `spatial/release.json` in the record used for the public export.
+An absent file keeps the ordinary walk. A present file requires the matching
+agent ID and an explicit public declaration. For example, given two public
+artworks and a public essay:
+
+```json
+{
+  "schema": "public-walk/1",
+  "telling": "public",
+  "agentId": "kiln",
+  "rows": ["chalk", "shale", "paper"],
+  "rooms": [
+    {"id": "east", "title": "East", "workIds": ["shale", "chalk"]},
+    {"id": "practice-hall", "title": "Reading"}
+  ],
+  "walks": [{
+    "slug": "stone", "title": "Stone",
+    "stops": [{"kind":"work","id":"chalk","caption":"Look up"}, {"kind":"text","id":"paper"}]
+  }],
+  "labels": {"works": {"chalk": {"dateMade":"2026-03-01","physical_size_cm":"12 × 8 cm"}}},
+  "conversation": "link"
+}
+```
+
+- Omit a list to use the usual public set. Supply `rows` for exact source
+  work and writing IDs and `images` for exact hosted generation IDs. Empty
+  lists select none. Checks for visibility, consent and approval still apply.
+  `samples` maps a YYYY-MM to up to six selected image IDs in display order.
+  `people` can omit unused cards but must keep the agent and credited people.
+- `rooms` sets the itinerary. Reuse a room by ID or name its old ID in
+  `from`. A gallery can specify an ordered list of compiled work IDs.
+  For an exact hanging, add `plan` with width, depth, height and one frame
+  per work, in order. Use metres, with `pos` [x,y,z] from the entrance,
+  `size` [width,height] and `rotY` in radians. Optional wall and surface
+  labels select the existing paired, lightbox and plinth treatments.
+- Leaving a work off a wall or out of a tour keeps its catalogue entry.
+  To withdraw it, omit it from the explicit selection and check other
+  separately published material, including captions, sound, films and posts.
+  The selection does not edit references inside independent public prose.
+- A supplied tour replaces the default stops. Use 1–12 stops referencing
+  a selected work, text, room, ruling or exhibition. `walks: []` removes tours.
+  To use recorded guides, include only the released tracks under
+  `audio-guide/<agentId>/<roomId>.mp3`. The link option keeps the disclosure
+  and opens the existing conversation address without loading an iframe.
+- Key labels by compiled ID. Allowed fields and checks are in
+  [release.mjs](../tools/record/release.mjs). For an unknown publication date
+  use `publishedDate: null`, `dateVerified: false` and an explicit `dateLabel`.
+  The wire format uses the catalogue's 0000-00-00 placeholder. Dated statements
+  carry value, source (kind and label), date and status. Corrections still come
+  from public superseding claims. Use `pressRoles` to identify additional
+  publication roles in public relations.
+
+Freeze the input record and media together. Rebuild the export and reopen the
+source after changes. Check the manifest, search and lineage on that export.
+A release cannot attach new media or authorize private material. The original
+record and the release instructions themselves never belong in the served folder.

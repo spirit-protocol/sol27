@@ -82,7 +82,7 @@ function makeTextStele(txt, skin, accentColor, scope) {
     const maxW = w - 76
     ctx.fillStyle = accentColor
     ctx.font = `bold 16px ${skin.fontMono}`
-    ctx.fillText(fitCanvasLine(ctx, `${steleKindLabel(txt)} · ${txt.publishedDate ?? ''}`, maxW), 38, 62)
+    ctx.fillText(fitCanvasLine(ctx, `${steleKindLabel(txt)} · ${txt.dateLabel ?? txt.publishedDate ?? ''}`, maxW), 38, 62)
 
     ctx.fillStyle = '#f4f4f2'
     ctx.font = `bold 28px ${skin.fontDisplay}`
@@ -463,7 +463,7 @@ export function buildPracticeHall(store, placeDef, opts = {}) {
         ctx.fillText(fitCanvasLine(ctx, imagedEntry.title ?? '', maxCapW), 28, 56)
         ctx.fillStyle = '#8fd4c8'
         ctx.font = `16px ${skin.fontMono}`
-        ctx.fillText(fitCanvasLine(ctx, `${imagedEntry.publishedDate} · MANIFESTO IMAGE`, maxCapW), 28, 96)
+        ctx.fillText(fitCanvasLine(ctx, `${imagedEntry.dateLabel || imagedEntry.publishedDate} · MANIFESTO IMAGE`, maxCapW), 28, 96)
         ctx.restore()
       }, scope)
       const cap = new THREE.Mesh(new THREE.PlaneGeometry(iw, 0.2), new THREE.MeshBasicMaterial({ map: capTex, toneMapped: false }))
@@ -477,11 +477,11 @@ export function buildPracticeHall(store, placeDef, opts = {}) {
         id: imagedEntry.id,
         item: {
           epistemicSource: 'photographed',
-          epistemicNote: `Manifesto image + text (${imagedEntry.publishedDate}, record copy dated ${String(rec.generatedAt ?? '').slice(0, 10)}).`,
+          epistemicNote: `Manifesto image + text (${imagedEntry.dateLabel || imagedEntry.publishedDate}, record copy dated ${String(rec.generatedAt ?? '').slice(0, 10)}).`,
           monthGroup: { monthKey: node.monthKey, ids: node.entries.map((e) => e.id), count: node.entries.length },
         },
         title: imagedEntry.title,
-        sub: `${imagedEntry.publishedDate} · Manifesto image & prompt`,
+        sub: `${imagedEntry.dateLabel || imagedEntry.publishedDate} · Manifesto image & prompt`,
       })
     }
 
@@ -495,11 +495,11 @@ export function buildPracticeHall(store, placeDef, opts = {}) {
         epistemicSource: 'plan',
         epistemicNote: isMonth
           ? `${node.entries.length} entries in ${node.monthKey} (record copy dated ${String(rec.generatedAt ?? '').slice(0, 10)}).`
-          : `${target.kind} dated ${target.publishedDate}.`,
+          : `${target.kind} dated ${target.dateLabel || target.publishedDate}.`,
         ...(isMonth ? { monthGroup: { monthKey: node.monthKey, ids: node.entries.map((e) => e.id), count: node.entries.length } } : {}),
       },
       title: isMonth ? `${node.monthKey} (${node.entries.length} entries)` : target.title,
-      sub: isMonth ? `Browse all ${node.entries.length} · ${target.title}` : `${target.publishedDate} · ${target.kind}`,
+      sub: isMonth ? `Browse all ${node.entries.length} · ${target.title}` : `${target.dateLabel || target.publishedDate} · ${target.kind}`,
     })
     datedMeshes.push({ group: g, sinceDate: node.sinceDate })
   })
@@ -560,10 +560,10 @@ export function buildPracticeHall(store, placeDef, opts = {}) {
       id: txt.id,
       item: {
         epistemicSource: 'plan',
-        epistemicNote: `${kindLabel} dated ${txt.publishedDate}.`,
+        epistemicNote: `${kindLabel} dated ${txt.dateLabel || txt.publishedDate}.`,
       },
       title: txt.title,
-      sub: `${txt.publishedDate} · ${kindLabel}`,
+      sub: `${txt.dateLabel || txt.publishedDate} · ${kindLabel}`,
     })
     datedMeshes.push({ group: g, sinceDate: node.sinceDate })
   })
