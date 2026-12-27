@@ -802,6 +802,7 @@ export function loadGitAgentRecord({
     exhibitions.push({
       id: slug,
       title: scrub(ex.title ?? slug),
+      ...(release && (ex.role === 'talk' || ex.kind === 'talk') ? {excludeFromExhibitions:true} : {}),
       role: ex.role ?? 'exhibition',
       kind: ex.role === 'talk' ? 'talk' : (ex.kind ?? ex.role ?? 'exhibition'),
       ...(ex.proseKind ? { proseKind: ex.proseKind } : {}),
@@ -2280,7 +2281,11 @@ export function loadGitAgentRecord({
   for (const wit of witness) {
     if (wit.author && wit.author !== agent.name) {
       const authorRole = wit.kind === 'interview' ? 'Interviewer / Critic' : 'Critic / Essayist'
-      const pid = addPerson(wit.author, wit.author, 'person', authorRole, wit.outlet || 'witness')
+      // An outlet credited under its own name is still the publication.
+      const outlet = release && wit.author === wit.outlet
+        ? people.find(p => p.kind === 'institution' && p.name === wit.outlet && p.roles.includes('publication'))
+        : null
+      const pid = outlet?.id ?? addPerson(wit.author, wit.author, 'person', authorRole, wit.outlet || 'witness')
       const personObj = people.find((p) => p.id === pid)
       if (personObj) {
         personObj.witnessIds = [...new Set([...(personObj.witnessIds ?? []), wit.id])]
@@ -2994,6 +2999,24 @@ export function loadGitAgentRecord({
     })
   }
 
+  // The release may hang decisions in a specific order. Always read their
+  // words from the public record after attribution and redaction.
+  if (release?.readingIds) {
+    const current = new Map(rulings.filter(r => r.standing !== false).map(r => [r.id, r]))
+    const layers = release.readingIds.map(id => {
+      const r = current.get(id)
+      if (!r) throw new Error('Invalid public release: reading decision')
+      return {
+        id: `layer-${r.id}`, side: 'inside', entityKind: 'ruling', entityId: r.id,
+        kind: r.overruled ? 'STEWARD OVERRIDE · RECORDED RULING' : 'STANDING RULING · PUBLIC LAW',
+        title: r.title, sinceDate: r.date, date: r.date, source: `${r.date} · rulings/register.jsonl`,
+        text: r.ruling, fullText: r.ruling, written_by: r.written_by, byPersonId: r.byPersonId,
+      }
+    })
+    const front = readingInsideLayers.filter(l => l.entityKind !== 'ruling')
+    if (front.length + layers.length > 6) throw new Error('Invalid public release: too many readings')
+    readingInsideLayers.splice(0, readingInsideLayers.length, ...front, ...layers)
+  }
   const insideShown = readingInsideLayers.slice(0, 6)
   places.push({
     id: 'reading-room',
@@ -3118,6 +3141,16 @@ export function loadGitAgentRecord({
   // Compile declarative guided walks from cultural-agent.spatial/v1 (plus universal intro walk)
   const workLookup = new Map(works.map((w) => [w.id, w]))
   const textLookup = new Map(texts.map((t) => [t.id, t]))
+  // Link-only editions use the approved conversation address for every
+  // public door, even when a historical exhibition describes a frame.
+  if (release?.conversation === 'link' && agentEncounterUrl) {
+    for (const p of places) {
+      if (p.kind !== 'encounter-pavilion' || (!p.liveEndpoint && !p.href)) continue
+      p.href = agentEncounterUrl
+      p.liveEndpoint = { ...(typeof p.liveEndpoint === 'object' ? p.liveEndpoint : {}),
+        url: agentEncounterUrl, protocol: 'link' }
+    }
+  }
   if (release?.rooms) places = hangRooms(release.rooms, places, works, buildSingleRowGalleryWing, scrubPublicValue)
   const placeLookup = new Map(places.map((p) => [p.id, p]))
   const exLookup = new Map(exhibitions.map((e) => [e.id, e]))

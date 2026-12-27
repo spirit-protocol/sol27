@@ -1,6 +1,7 @@
 // An optional, explicit public edition. It can narrow the compiler's public set,
 // never authorize another record, attach an asset or replace the privacy rules.
 import { readFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import { join } from 'node:path'
 import { slugify, ISO_DATE_RE } from './normalizers.mjs'
 
@@ -22,7 +23,7 @@ export function readRelease(root) {
   try { raw = readFileSync(join(root, 'spatial/release.json'), 'utf8') }
   catch (err) { if (err.code === 'ENOENT') return null; throw err }
   const r = JSON.parse(raw)
-  fields(r, ['schema','telling','agentId','rows','people','images','pressRoles','samples','labels','rooms','walks','conversation'])
+  fields(r, ['schema','telling','agentId','rows','people','images','pressRoles','samples','labels','rooms','walks','conversation','earlyEra','readingIds'])
   requireField(r.schema === 'public-walk/1' && r.telling === 'public' && typeof r.agentId === 'string' && r.agentId, 'declaration')
   const agent = JSON.parse(readFileSync(join(root, 'agent.json'), 'utf8'))
   requireField(r.agentId === slugify(agent.agentId ?? agent.id, ''), 'agent')
@@ -31,7 +32,15 @@ export function readRelease(root) {
     fields(r.samples, Object.keys(r.samples).filter(k => /^\d{4}-(0[1-9]|1[0-2])$/.test(k)))
     for (const list of Object.values(r.samples)) requireField(ids(list).size <= 6, 'samples')
   }
+  if ('earlyEra' in r) {
+    fields(r.earlyEra, ['id','label'])
+    const {id,label} = r.earlyEra
+    requireField(typeof id === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(id) &&
+      !['all','studio','studio-chat','chat','manifesto','month','total','samples','motion','film','constructor','other','social','x','instagram'].includes(id) &&
+      typeof label === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} .-]{0,63}$/u.test(label), 'early era')
+  }
   if ('conversation' in r) requireField(r.conversation === 'link', 'conversation')
+  if ('readingIds' in r) requireField(ids(r.readingIds).size <= 5, 'reading list')
   if ('rooms' in r) {
     requireField(Array.isArray(r.rooms) && r.rooms.length, 'rooms')
     ids(r.rooms.map(room => room.id))
@@ -57,11 +66,12 @@ export function readRelease(root) {
 // Only catalogue fields, on entities the normal compiler already published.
 // In particular no raw markup, media URLs, approval flags or asset pointers.
 const columns = {
-  works: 'subtitle date dateMade dateLabel dateVerified firstShownDate dateDue forecastStatus physicalSpec physical_size_cm counterpart_physical_size_cm aspectRatio wallCaption seriesContext created curatorNote companionExhibition onViewNow',
+  works: 'sitterCredit sitterCountry subtitle date dateMade dateLabel dateVerified firstShownDate dateDue forecastStatus physicalSpec physical_size_cm counterpart_physical_size_cm aspectRatio wallCaption seriesContext created curatorNote companionExhibition onViewNow',
   texts: 'title status publishedDate date dateLabel dateVerified order',
   bodies: 'line dates venue',
-  exhibitions: 'dates description premise physical_size_cm publicFacts onView',
-  rulings: 'title attributionPrefix byPersonId',
+  people: 'roles',
+  exhibitions: 'installation dates description premise physical_size_cm publicFacts onView',
+  rulings: 'agentPosition stewardRuling title attributionPrefix byPersonId',
 }
 const validDay = v => typeof v === 'string' && ISO_DATE_RE.test(v) &&
   Number.isFinite(Date.parse(v)) && new Date(v).toISOString().startsWith(v)
@@ -81,6 +91,18 @@ export function applyLabels(labels, tables, clean) {
       fields(values, columns[kind].split(' '))
       const row = byId.get(id)
       for (const [key, v] of Object.entries(values)) {
+        if (key === 'installation') {
+          fields(v, ['workId','caption'])
+          const ptr = tables.works.find(w => w.id === v.workId)?.mediaPointer
+          requireField(ptr?.sha256 && ptr.url && !row.media.length, 'installation')
+          row.media.push({url:ptr.url,sha256:ptr.sha256,pointer:ptr.pointer,kind:'installation-view',caption:text(v.caption)})
+          continue
+        }
+        if (key === 'roles') {
+          requireField(Array.isArray(v), 'roles')
+          row.roles = [...new Set([...row.roles,...v.map(text)])]
+          continue
+        }
         if (key === 'dateVerified') requireField(typeof v === 'boolean', key)
         else if (key === 'status') requireField(v === 'unverified', key)
         else if (key === 'order') requireField(Number.isSafeInteger(v) && v > 0, key)
@@ -108,6 +130,7 @@ export function applyLabels(labels, tables, clean) {
         }
         row[key] = key === 'publishedDate' && v === null ? '0000-00-00' : v
       }
+      if (row.note && isDeepStrictEqual(row.note, row.curatorNote)) delete row.note
       if (row.publishedDate === '0000-00-00') requireField(row.dateVerified === false && row.dateLabel, 'unknown date')
       if (row.dateVerified === true) requireField(validDay(row.date), 'verified date')
     }
@@ -118,7 +141,7 @@ export function hangRooms(spec, places, works, gallery, clean) {
   const rooms = new Map(places.map(p => [p.id,p]))
   const artwork = new Map(works.map(w => [w.id,w]))
   return spec.map(entry => {
-    const captions = ['title','railTitle','shortRailTitle','roomLabel','wallPlaque']
+    const captions = ['displayKind','kindLabel','title','railTitle','shortRailTitle','roomLabel','wallPlaque']
     fields(entry, ['id','from','workIds','plan',...captions])
     requireField(slugify(entry.id) === entry.id, 'room ID')
     const base = rooms.get(entry.from ?? entry.id)

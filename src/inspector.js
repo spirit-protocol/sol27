@@ -300,8 +300,8 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
 
       // (c) Primary Artist / Curatorial Note (above the fold)
       if (entity.wallCaption) visitorBody += `<p>${esc(entity.wallCaption)}</p>`
-      if (entity.note?.value) {
-        visitorBody += `<blockquote class="sw-visitor-note">${esc(entity.note.value)}</blockquote>`
+      if (entity.note?.value || entity.curatorNote?.value) {
+        visitorBody += `<blockquote class="sw-visitor-note">${esc(entity.note?.value || entity.curatorNote.value)}</blockquote>`
       } else if (!entity.wallCaption && entity.artistSentence === null) {
         visitorBody += `<p class="sw-visitor-muted">Presented without wall text, by the artist’s choice.</p>`
       }
@@ -485,6 +485,9 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         <div class="sw-claim-head"><span class="sw-k">${standingTag}${entity.date ? ` · ${esc(formatDateHuman(entity.date))}` : ''}</span></div>
         <div class="sw-v">${renderMarkdownSafe(entity.ruling ?? '', entity.title)}</div>
       </div>`
+      for (const [label, value] of [['Steward',entity.stewardRuling], [store.raw.agent.name,entity.agentPosition]]) {
+        if (value) visitorBody += `<div class="sw-claim"><div class="sw-claim-head">${esc(label)}</div><div class="sw-v">${esc(value)}</div></div>`
+      }
       registrarBody += `<div class="sw-claim"><div class="sw-meta">By: ${esc(store.personName(entity.byPersonId))} · Source: ${esc(entity.source?.label)}</div></div>`
       registrarBody += renderCorrections(store, id, asOfDate)
     } else if (kind === 'person') {

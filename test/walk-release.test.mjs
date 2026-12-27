@@ -183,3 +183,45 @@ test('a picture, film or post kept for somebody is in no index, with a selection
     assert.doesNotMatch(text,/(?:said|shown|picture|film)-[123]/)
   }
 })
+test('a public era can have a stable name without changing the bulk or selection rules', t => {
+  const open = fixture(t)
+  writeFileSync(join(open.recordDir,'generations/images.jsonl'), JSON.stringify({
+    id:'clay',kind:'image',access:'hosted',date,class:'early',canonical_url:'https://example.org/clay.jpg',
+  }))
+  assert.equal(open().generations.getEntityById('clay').era, 'early')
+  const earlyEra = {id:'kilns',label:'Early kilns'}
+  const index = open({...root,images:['clay'],earlyEra}).generations
+  assert.equal(index.getEntityById('clay').era, 'kilns')
+  assert.equal(index.getEntityById('clay').rawClass,'kilns')
+  assert.equal(index.getSummary().eraCounts.kilns,1)
+  assert.equal(index.getSummary().months[0].kilns,1)
+  assert.equal(index.query({era:'kilns'}).total,1)
+  assert.equal(index.query({era:'early'}).total,1)
+  assert.equal(index.isBulkArchiveImage('clay'),true)
+  for (const id of ['chat','studio-chat','month','__proto__'])
+    assert.throws(()=>open({...root,earlyEra:{...earlyEra,id}}),/early era/)
+})
+
+test('plate credit, country and roles do not displace facts or attach unpublished media',t=>{
+  const open = fixture(t)
+  const s = open({...root, labels:{people:{kiln:{roles:['Ceramist']}},
+    works:{chalk:{sitterCredit:'Clay',sitterCountry:'Fiction'}}}})
+  const r = s.getRecord().rec
+  assert.equal(r.works.find(w=>w.id==='chalk').sitterCredit,'Clay')
+  assert.ok(r.people[0].roles.includes('Ceramist'))
+  assert.ok(r.people[0].roles.length>1)
+})
+
+test('the reading wall only hangs public standing decisions, in release order', t => {
+  const open = fixture(t,{archive:false})
+  mkdirSync(join(open.recordDir,'rulings'),{recursive:true})
+  const rows = ['east','west','north','south','old','other'].map(id=>({
+    date,id,ratified:true,written_by:'self',standing:id!=='old',telling:id==='other'?'stewards':'public',fact:'Read '+id,
+  }))
+  writeFileSync(join(open.recordDir,'rulings/register.jsonl'),rows.map(r=>JSON.stringify(r)).join('\n')+'\n')
+  const rec = open({...root,readingIds:['south','east']}).getRecord().rec
+  const wall = rec.places.find(p=>p.id==='reading-room').readingLayers.filter(l=>l.entityKind==='ruling')
+  assert.deepEqual(wall.map(l=>l.text),['Read south','Read east'])
+  for (const readingIds of [['unknown'],['east','east'],['other'],['old']])
+    assert.throws(()=>open({...root,readingIds}).getRecord(),/Invalid public release/)
+})
