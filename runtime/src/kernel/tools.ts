@@ -20,7 +20,7 @@ import { promisify } from 'node:util'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
-import { clipLargeFileExcerpt, indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf } from './index.ts'
+import { clipLargeFileExcerpt, indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf, workItem } from './index.ts'
 import { asMaterial } from './material.ts'
 import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
 import {
@@ -723,27 +723,26 @@ export function appendTranscriptTurn(opts: {
 
 function executeRecall(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
   const query = String(input.query ?? '').trim()
-  if (!query) return { ok: false, summary: 'recall requires a non-empty query' }
-  const shelfRaw = typeof input.shelf === 'string' && input.shelf !== 'all' ? (input.shelf as Shelf) : undefined
-  const shelvesRaw = Array.isArray(input.shelves)
-    ? (input.shelves.filter((s): s is Shelf => typeof s === 'string' && s !== 'all') as Shelf[])
-    : undefined
-  const shelves = shelvesRaw && shelvesRaw.length > 0 ? shelvesRaw : shelfRaw ? [shelfRaw] : undefined
+  const rulingRef = typeof input.ruling_ref === 'string' && input.ruling_ref.trim() ? input.ruling_ref : undefined
+  const workIds = Array.isArray(input.work_ids) && input.work_ids.length > 0 ? input.work_ids.map(String) : undefined
+  if (!query && !rulingRef && !workIds) return { ok: false, summary: 'recall needs something to look for: a query, a ruling_ref or work_ids.' }
+  const asked = Array.isArray(input.shelves) ? (input.shelves.filter((s) => typeof s === 'string') as Shelf[]) : []
+  const shelves = asked.length > 0 ? asked : undefined
   const limit = Math.max(1, Math.min(20, Number(input.limit) || 8))
   const result = scopedRecall(
     ctx.scope,
     {
       query,
       shelves,
-      rulingRef: typeof input.ruling_ref === 'string' ? input.ruling_ref : undefined,
-      workIds: Array.isArray(input.work_ids) ? input.work_ids.map(String) : undefined,
+      rulingRef,
+      workIds,
       limit,
     },
     ctx.recordDir || RECORD_DIR
   )
   return {
     ok: true,
-    summary: `Found ${result.hits.length} scoped matches for "${query}".`,
+    summary: `Found ${result.hits.length} that this room may see.`,
     data: { count: result.hits.length, hits: result.hits },
   }
 }
@@ -856,6 +855,11 @@ function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): Tool
     appendJsonlLine(worksIndex, JSON.stringify(workRecord))
   } finally {
     indexLock.release()
+  }
+  try {
+    indexItemIncremental(workItem(workRecord), ctx.recordDir) // so that it finds what it just made
+  } catch {
+    // Non-fatal: the next rebuild of the index has it.
   }
   try {
     workWatch.getStore()?.(workId)

@@ -322,7 +322,7 @@ const text = (v: unknown): string | null => (v === undefined || v === null || v 
 const joined = (parts: unknown[], by: string) => parts.filter(Boolean).map(String).join(by)
 const edition = (w: Row) => (text(w.edition_number) === null ? null : `Edition ${String(w.edition_number)}`)
 
-function workItem(w: Row): IndexItem {
+export function workItem(w: Row): IndexItem {
   const id = String(w.id)
   return {
     id: `work:${id}`,
