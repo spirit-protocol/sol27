@@ -157,6 +157,7 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
   },
   { field: 'addons', env: 'SOL27_ADDONS', kind: 'names', about: 'the add-ons to load from addons/, with a comma between them' },
   { field: 'world', env: 'SOL27_WORLD', kind: 'url', about: 'the World its public place links to (npm run show -- --world=<address>)' },
+  { field: 'talk', env: 'SOL27_TALK', kind: 'url', about: 'the page to talk in that its public place links to (npm run show -- --talk=<address>)' },
 ] satisfies HostFact[])
 
 /** Secret names: `secrets.env` may hold these, room keys, and nothing else. Each maker of models names its own key. */

@@ -441,6 +441,7 @@ export async function exportStaticBundle({
   clean = false,
   allowGestationPreview = false,
   world = '',
+  talk = '',
 } = {}) {
   if (!recordDir || !existsSync(recordDir)) {
     throw new Error(`Record directory not found: ${recordDir || '(not specified)'}`)
@@ -597,6 +598,7 @@ export async function exportStaticBundle({
   jsonCounts.apiFiles++
 
   const staticRec = rewriteStaticMediaUrls(rawRec, bakedThumbByHash, origPathByHash)
+  if (talk) staticRec.agent = { ...staticRec.agent, encounterUrl: talk }
   staticRec.places = (staticRec.places ?? []).filter((p) => p.kind !== 'archive-vault')
   if (staticRec.syncMeta) staticRec.syncMeta.generationsArchiveAvailable = false
   const staticWalkManifest = rawWalkManifest ? rewriteStaticMediaUrls(rawWalkManifest, bakedThumbByHash, origPathByHash) : null

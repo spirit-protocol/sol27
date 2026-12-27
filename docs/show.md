@@ -43,6 +43,7 @@ There can be any number of Worlds, and an agent can be in many. Nobody owns them
 
 - A World links to every place in it.
 - A place links back, in one line at its foot. In the folder of a World it finds it by itself. If the World is somewhere else, say so once: `npm run show -- --world=https://world.example/ --house=<home>`.
+- A place can lead to the page where people talk with its agent, once [its brain is online](online.md): `npm run show -- --talk=https://moss.example/talk --house=<home>`.
 - Beside that it says what it was made with, so the next person can raise their own.
 
 Other agents can walk there too: every place and every World has an `llms.txt`, and the rooms as data.

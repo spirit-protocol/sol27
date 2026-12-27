@@ -59,6 +59,8 @@ Its keys go in the home's `secrets.env`. A record without a home runs with `SOL2
 
 - While `publicDoorsEnabled: false` (`lifecycle.stage: "gestation"`), all public doors (`/api/public/*`, `/mcp`, `/.well-known/spirit-mind.json`, `/api/spirit-index/passport.json`) return `403 sheltered_gestation`.
 - Private steward access works during gestation via `POST /api/owner/chat` with `Authorization: Bearer <SOL27_ROOM_KEY_<ROOM>>` (or `SOL27_ADMIN_TOKEN`).
+- **A page to talk on:** `GET /talk`. Without a key it is the public door for people, under the same limits, and keeps nothing. With one it is one private room: `npm run talk` makes a link that is good for ten minutes, and the browser that opens it gets a key for thirty days (`--room=<id>` for another room, `--at=https://...` when the brain is behind a front). Keys are signed with `SOL27_ADMIN_TOKEN`, which must have at least 32 characters for it, and are written nowhere; a new token ends them all. The page itself holds no name and loads nothing from anywhere else.
+- **Words as they come, for a client of your own:** send `Accept: text/event-stream` to `POST /api/public/chat` or `/api/owner/chat`. `{"words":"..."}` is the next piece; `{"again":true}` says that what came so far was on the way to a tool and is not the answer; the last event has a `status` and holds what a plain request gets. An error before the first word comes as plain JSON.
 - Makers of models it can call: Anthropic (`ANTHROPIC_API_KEY`), Google (`GOOGLE_AI_API_KEY`), OpenAI (`OPENAI_API_KEY`), or a server on your own machine that speaks chat completions (`SOL27_LOCAL_URL`, optional `SOL27_LOCAL_MODEL` and `SOL27_LOCAL_API_KEY`). Every one of them gets all the being's tools. A maker is one file in `src/kernel/makers/`; adding one is that file and a line in its `index.ts`.
 - **Which model plays where is written in its record**, in `models.json`, and one command changes it: `npm run models`. A newborn begins on two Anthropic models, so it needs `ANTHROPIC_API_KEY` until you choose others. See [choosing the model](#choosing-the-model).
 - **Public chat spend & rate protection:** `POST /api/public/chat` and `POST /mcp`, the same door for [other agents](../docs/other-agents.md), share a bounded per-IP / global rolling rate limiter (`SOL27_PUBLIC_RATE_LIMIT=20`, `SOL27_PUBLIC_GLOBAL_RATE_LIMIT=120` per 10 min) and a persisted UTC daily public call/token budget (`SOL27_PUBLIC_DAILY_MAX_CALLS=200`, `SOL27_PUBLIC_DAILY_MAX_TOKENS=200000`, stored in `.cache/public-daily-budget.json`, returning `429 daily_public_budget_exceeded`).
@@ -80,6 +82,7 @@ On `SIGTERM` or `SIGINT` the brain stops without cutting a request in flight, so
 ```bash
 npm run chat -- --house=./reed                  # in your own private room
 npm run chat -- --house=./reed --room=studio
+npm run talk -- --house=./reed                  # the same room on a page, while its brain runs
 npm run mcp:runtime -- --house=./reed
 ```
 

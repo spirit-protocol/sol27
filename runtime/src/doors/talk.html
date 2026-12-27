@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0b0c">
+<title>Talk</title>
+<style>
+:root { --bg: #0b0b0c; --surface: #121316; --ink: #f2f2f0; --muted: #8e9299; --border: #2a2c31; --focus: #8fd4c8; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
+  background: var(--bg); color: var(--ink);
+  font: 400 17px/1.6 "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-text-size-adjust: 100%;
+}
+header, form, .note { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: max(14px, env(safe-area-inset-top)); padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+h1 { margin: 0; font-size: 12px; line-height: 1.3; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; }
+#where { color: var(--muted); font: 400 11px/1.3 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .06em; text-align: right; }
+main { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+#talk { max-width: 712px; margin: 0 auto; padding: 28px 16px 20px; }
+#talk > div { margin: 0 0 26px; overflow-wrap: anywhere; }
+#talk p { margin: 0 0 .8em; white-space: pre-wrap; }
+#talk p:last-child { margin-bottom: 0; }
+.you { margin-left: auto !important; width: fit-content; max-width: 85%; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); }
+.aside, .way { color: var(--muted); font-size: 15px; }
+.wait::after { content: "…"; color: var(--muted); animation: wait 1.6s ease-in-out infinite; }
+@keyframes wait { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .wait::after { animation: none; } }
+a { color: inherit; text-underline-offset: 3px; }
+code { font: 400 .88em/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+form { display: flex; align-items: flex-end; gap: 8px; width: 100%; max-width: 712px; margin: 0 auto; padding-top: 12px; }
+textarea {
+  flex: 1; min-width: 0; max-height: 40dvh; padding: 11px 13px; resize: none; border-radius: 0;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--border); font: inherit; line-height: 1.45;
+}
+textarea::placeholder { color: var(--muted); }
+button { min-height: 48px; padding: 0 18px; border: 1px solid var(--ink); border-radius: 0; background: var(--ink); color: var(--bg); font: 600 12px/1 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: .1em; text-transform: uppercase; cursor: pointer; touch-action: manipulation; }
+button:disabled { opacity: .35; cursor: default; }
+button.small { min-height: 40px; margin-top: 10px; background: none; color: var(--ink); border-color: var(--border); }
+.note { max-width: 712px; margin: 0 auto; width: 100%; padding-top: 8px; padding-bottom: max(12px, env(safe-area-inset-bottom)); color: var(--muted); font-size: 13px; line-height: 1.45; }
+.note button { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+:focus-visible, .note button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><h1 id="name">&nbsp;</h1><span id="where"></span></header>
+<main id="scroll"><div id="talk" role="log" aria-live="off"></div><div id="said" role="status" aria-live="polite" class="heard"></div></main>
+<form id="form" hidden>
+  <textarea id="text" rows="1" maxlength="4000" aria-label="Your message" placeholder="Say something" enterkeyhint="send"></textarea>
+  <button id="send" disabled>Send</button>
+</form>
+<div class="note" id="note"></div>
+<noscript><div class="note">This page needs JavaScript. It loads nothing from anywhere else.</div></noscript>
+<script>
+const $ = (id) => document.getElementById(id)
+const [talk, scroll, form, text, send] = ['talk', 'scroll', 'form', 'text', 'send'].map($)
+const SAVED = 'sol27-talk'
+// Shown inside another page, it is the public door, whatever key this browser holds.
+const framed = window.top !== window
+let key = null
+let name = 'It'
+let busy = false
+/** A stranger's talk lives here and nowhere else. */
+let lines = []
+let talkToken
+
+const store = {
+  get: () => { try { return localStorage.getItem(SAVED) } catch { return null } },
+  set: (v) => { try { v ? localStorage.setItem(SAVED, v) : localStorage.removeItem(SAVED) } catch { /* a private window: it lasts as long as the page */ } },
+}
+
+// ── What is on the page ─────────────────────────────────────────────────────
+
+function add(kind, words = '') {
+  const el = document.createElement('div')
+  el.className = kind
+  if (words) write(el, words)
+  talk.append(el)
+  return el
+}
+/** Plain text, with bold, slanted, code and web addresses. Never as HTML. */
+function write(el, words) {
+  el.replaceChildren(...words.trim().split(/\n{2,}/).map((part) => {
+    const p = document.createElement('p')
+    const mark = /\*\*([^*\n]+)\*\*|(?<![\w*])\*([^*\s][^*\n]*)\*(?![\w*])|`([^`\n]+)`|(https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?])/g
+    let at = 0
+    for (const m of part.matchAll(mark)) {
+      const as = m[1] ? 'strong' : m[2] ? 'em' : m[3] ? 'code' : 'a'
+      const inner = document.createElement(as)
+      inner.textContent = m[1] ?? m[2] ?? m[3] ?? m[4]
+      if (as === 'a') Object.assign(inner, { href: m[4], target: '_blank', rel: 'noopener noreferrer' })
+      p.append(part.slice(at, m.index), inner)
+      at = m.index + m[0].length
+    }
+    p.append(part.slice(at))
+    return p
+  }))
+}
+const atEnd = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80
+const toEnd = () => { scroll.scrollTop = scroll.scrollHeight }
+function note(words, button, act) {
+  $('note').replaceChildren(words)
+  if (!button) return
+  const b = Object.assign(document.createElement('button'), { type: 'button', textContent: button })
+  b.addEventListener('click', act)
+  $('note').append(' ', b)
+}
+function title(who, where) {
+  name = who
+  document.title = who
+  $('name').textContent = who
+  $('where').textContent = where
+}
+
+// ── To the brain and back ───────────────────────────────────────────────────
+
+const headers = () => ({ 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) })
+async function get(path, more) {
+  const res = await fetch(path, { headers: headers(), cache: 'no-store', ...more })
+  return { ...(await res.json().catch(() => ({}))), status: res.status }
+}
+/** Say something. `hear` is given each piece; what is returned is the end of it. A line that breaks is thrown. */
+async function ask(path, body, hear) {
+  const res = await fetch(path, { method: 'POST', headers: { ...headers(), Accept: 'text/event-stream' }, body: JSON.stringify(body) })
+  if (!res.headers.get('content-type')?.includes('event-stream')) return { ...(await res.json()), status: res.status }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  for (let rest = ''; ;) {
+    const { done, value } = await reader.read()
+    if (done) throw new Error('cut')
+    const events = (rest + decoder.decode(value, { stream: true })).split('\n\n')
+    rest = events.pop()
+    for (const e of events) {
+      if (!e.startsWith('data: ')) continue
+      const event = JSON.parse(e.slice(6))
+      if (event.status) return event
+      hear(event)
+    }
+  }
+}
+
+/** Why there is no answer, in a sentence. */
+function why({ status, error, message, retryAfterSec }) {
+  if (error === 'rate_limited') return `That was a lot at once. Come back in ${Math.max(1, Math.ceil(retryAfterSec / 60))} min.`
+  if (error === 'daily_public_budget_exceeded') return `${name} has talked with as many people today as it can. Come back tomorrow.`
+  if (error === 'stopping') return `${name} is being started again. Try in half a minute.`
+  if (status === 403) return 'This door is closed now.'
+  if (status === 401) return 'Your key to this room has ended. Its keeper can make you a new link with: npm run talk'
+  if (message) return message
+  return key ? 'The answer did not come. Your words are kept.' : 'The answer did not come.'
+}
+
+const pause = (ms) => new Promise((go) => setTimeout(go, ms))
+const seen = () => document.hidden ? new Promise((go) => document.addEventListener('visibilitychange', go, { once: true })) : null
+
+async function say(words, turnId = crypto.randomUUID?.() ?? `page-${Date.now()}-${Math.random().toString(36).slice(2)}`, el = add('it')) {
+  busy = true
+  send.disabled = true
+  el.className = 'it wait'
+  el.replaceChildren()
+  toEnd()
+  let heard = ''
+  let drawn = false
+  const hear = ({ words: more, again }) => {
+    const follow = atEnd()
+    if (again) {
+      // It said this on its way to look something up.
+      const way = document.createElement('div')
+      way.className = 'way'
+      write(way, heard)
+      el.replaceChildren(...[...el.querySelectorAll('.way')], way)
+      heard = ''
+    } else {
+      heard += more
+      if (drawn) return
+      drawn = true
+      requestAnimationFrame(() => {
+        drawn = false
+        if (!busy || !heard.trim()) return
+        const stay = atEnd()
+        const now = document.createElement('div')
+        write(now, heard)
+        el.replaceChildren(...[...el.querySelectorAll('.way')], now)
+        if (stay) toEnd()
+      })
+    }
+    if (follow) toEnd()
+  }
+  let end
+  for (let tries = 0; !end; tries++) {
+    try {
+      end = await ask(key ? '/talk/say' : '/api/public/chat', key ? { message: words, turnId } : { message: words, history: lines, talkToken }, hear)
+    } catch {
+      // The line broke: a phone went to sleep, or the net was gone. A room knows the turn by its id and
+      // gives the same answer, once; a stranger's talk is kept nowhere, so asking again is up to them.
+      if (!key || tries >= 5) end = { status: 0 }
+      else {
+        await seen()
+        await pause(Math.min(1000 * 2 ** tries, 8000))
+        heard = ''
+        el.replaceChildren()
+      }
+    }
+  }
+  const follow = atEnd()
+  busy = false
+  el.className = 'it'
+  if (end.status === 200) {
+    if (end.reply) write(el, end.reply)
+    else Object.assign(el, { className: 'aside', textContent: `${name} said nothing to this.` })
+    $('said').textContent = end.reply ?? ''
+    if (!key) {
+      lines = [...lines, { role: 'user', text: words }, { role: 'assistant', text: end.reply }].slice(-12)
+      talkToken = end.talkToken
+    }
+  } else {
+    el.className = 'aside'
+    el.textContent = why(end)
+    if (![401, 403].includes(end.status) && end.error !== 'daily_public_budget_exceeded') {
+      const again = Object.assign(document.createElement('button'), { type: 'button', className: 'small', textContent: 'Try again' })
+      again.addEventListener('click', () => { if (!busy) void say(words, turnId, el) })
+      el.append(document.createElement('br'), again)
+    }
+  }
+  if (follow) toEnd()
+  fit()
+}
+
+// ── The line at the foot ────────────────────────────────────────────────────
+
+function fit() {
+  text.style.height = 'auto'
+  text.style.height = `${text.scrollHeight + 2}px`
+  send.disabled = busy || !text.value.trim()
+}
+text.addEventListener('input', fit)
+text.addEventListener('keydown', (e) => {
+  // On a keyboard Enter sends and Shift+Enter makes a line. Never in the middle of composing a letter.
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !matchMedia('(hover: hover)').matches) return
+  e.preventDefault()
+  form.requestSubmit()
+})
+form.addEventListener('submit', (e) => {
+  e.preventDefault()
+  const words = text.value.trim()
+  if (busy || !words) return
+  text.value = ''
+  add('you').append(Object.assign(document.createElement('p'), { textContent: words }))
+  void say(words)
+  fit()
+})
+
+// ── Coming in ───────────────────────────────────────────────────────────────
+
+function leave() {
+  store.set(null)
+  location.reload()
+}
+async function enter() {
+  const link = location.hash.slice(1)
+  // The link is a key: it does not stay in the address or the history.
+  if (link) history.replaceState(null, '', location.pathname)
+  if (!framed) {
+    key = link || store.get()
+    if (link) {
+      const { key: lasting } = await get('/talk/enter', { method: 'POST' })
+      if (lasting) store.set(lasting)
+      key = store.get() ?? lasting
+      if (!key) {
+        title('Talk', '')
+        add('aside', 'This link has ended: it opens a room for ten minutes. Its keeper can make a new one with: npm run talk')
+        return
+      }
+    }
+  }
+  if (key) {
+    const room = await get('/talk/room')
+    if (room.ok) {
+      title(room.displayName, room.with ? `with ${room.with}` : room.label)
+      for (const t of room.turns) {
+        if (t.you) add('you').append(Object.assign(document.createElement('p'), { textContent: t.you }))
+        if (t.it) add('it', t.it)
+        else if (t.you) add('aside', t.silent ? `${name} said nothing to this.` : 'This was not answered.')
+      }
+      if (!room.turns.length) add('aside', `This is your private room with ${name}. Say something.`)
+      note('A private room. What is said here is kept in its home.', 'Leave it on this device', leave)
+      return true
+    }
+    if (room.status !== 401) throw new Error('no room')
+    key = null
+    store.set(null)
+  }
+  const door = await get('/api/public/opener')
+  if (door.ok) {
+    title(door.displayName, 'an AI agent')
+    add(door.opener ? 'it' : 'aside', door.opener || `You are talking with ${name}, an AI agent. Say something.`)
+    note('You are a stranger here, and can only hear what is public. Its home keeps nothing of this talk: it is gone when you close the page.')
+    return true
+  }
+  title('Closed', '')
+  add('aside', door.status === 403 ? 'The public door of this agent is closed.' : why(door))
+}
+enter().then(
+  (open) => {
+    form.hidden = !open
+    fit()
+    toEnd()
+    if (open && !framed && matchMedia('(hover: hover)').matches) text.focus()
+  },
+  () => {
+    add('aside', 'Nobody is there: its brain is not running, or this device is offline.')
+    note('', 'Try again', () => location.reload())
+  },
+)
+</script>
+</body>
+</html>
