@@ -20,10 +20,12 @@
  *     secrets.env          mode 0600
  *     house.json
  *     addons/              the owner's own additions (`addons.ts`); loaded only when house.json names them
+ *     mcp.json, mcp/       tools from MCP servers (`mcp.ts`): which are allowed; the servers' own folders
  *     install-log.jsonl    one JSON line per event on this house
  *
  * In a house the process environment carries no settings: `enterHouse` refuses to start if the
- * environment already holds any name the house owns, and never reads a `.env.local`.
+ * environment already holds any name the house owns, and never reads a `.env.local`. A maker's key
+ * that a shell exports for other programs is set aside, never used.
  *
  * `ENV_TABLE` below is the one list of every environment name the runtime reads, with its place.
  * A test reads the runtime sources and fails when a name has no place.
@@ -51,6 +53,7 @@ export const RELEASES_DIR = 'releases'
 export const CURRENT_LINK = 'current'
 export const PREVIOUS_LINK = 'previous'
 export const ADDONS_DIR = 'addons'
+export const MCP_FILE = 'mcp.json'
 /** Held around every read-change-write of house.json. */
 export const HOUSE_LOCK_FILE = '.house.lock'
 /** How long `set` waits for another `set` to finish. */
@@ -152,8 +155,8 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
 export const secretNames = (): string[] => [...makers().map((m) => m.key), 'SOL27_ADMIN_TOKEN', 'SOL27_STUDIO_KEY']
 /** Any name with this prefix is a room key, and a secret. */
 export const ROOM_KEY_PREFIX = 'SOL27_ROOM_KEY_'
-/** A secret of an add-on: ADDON_<its name>_<name>. */
-const ADDON_SECRET_RE = /^ADDON_[A-Z][A-Z0-9]*_[A-Z0-9][A-Z0-9_]*$/
+/** A secret of an add-on, ADDON_<its name>_<name>, or of an MCP server, MCP_<its name>_<name>. */
+const ADDED_SECRET_RE = /^(?:ADDON|MCP)_[A-Z][A-Z0-9]*_[A-Z0-9][A-Z0-9_]*$/
 
 /** Names the runtime knows that a house does not take from `house.json` or `secrets.env`. */
 export interface NotForAHouse {
@@ -198,7 +201,7 @@ export function placeOfEnv(name: string): EnvPlace {
 }
 
 export function isSecretName(name: string): boolean {
-  return secretNames().includes(name) || ADDON_SECRET_RE.test(name) || (name.startsWith(ROOM_KEY_PREFIX) && name.length > ROOM_KEY_PREFIX.length)
+  return secretNames().includes(name) || ADDED_SECRET_RE.test(name) || (name.startsWith(ROOM_KEY_PREFIX) && name.length > ROOM_KEY_PREFIX.length)
 }
 
 /** True when a house owns `name`, so the environment of a process in a house may not carry it. */
@@ -803,7 +806,7 @@ export function readSecrets(houseDir: string): Map<string, string> {
     if (fact) throw new HouseError(`${where}: ${name} is a host fact: it belongs in ${HOUSE_FILE} as "${fact.field}"`)
     if (!isSecretName(name)) {
       throw new HouseError(
-        `${where}: ${name} is not a secret this runtime reads (secrets: ${secretNames().join(', ')}, ${ROOM_KEY_PREFIX}<ROOM>, ADDON_<ADD-ON>_<NAME>)`
+        `${where}: ${name} is not a secret this runtime reads (secrets: ${secretNames().join(', ')}, ${ROOM_KEY_PREFIX}<ROOM>, ADDON_<ADD-ON>_<NAME>, MCP_<SERVER>_<NAME>)`
       )
     }
     if (out.has(name)) throw new HouseError(`${where}: ${name} is given twice`)
@@ -891,12 +894,14 @@ export interface EnteredHouse {
 /**
  * Run this process inside a house: refuse if the environment already carries any name the house
  * owns (listing names, never values), then set `process.env` from `house.json` and `secrets.env`.
- * No `.env.local` is read.
+ * No `.env.local` is read. Many people export a maker's key in their shell: that one is taken out
+ * of the environment instead, so that only the key in `secrets.env` can be used.
  */
 export function enterHouse(houseDir: string, env: NodeJS.ProcessEnv = process.env): EnteredHouse {
   const dir = path.resolve(houseDir)
+  const aside = [...new Set(makers().map((m) => m.key))].filter((name) => env[name] !== undefined)
   const carried = Object.keys(env)
-    .filter((name) => isHouseOwnedEnv(name))
+    .filter((name) => isHouseOwnedEnv(name) && !aside.includes(name))
     .sort()
   if (carried.length > 0) {
     throw new HouseError(
@@ -911,6 +916,10 @@ export function enterHouse(houseDir: string, env: NodeJS.ProcessEnv = process.en
   }
   const house = readHouse(dir)
   const secrets = readSecrets(dir)
+  for (const name of aside) {
+    delete env[name]
+    if (!secrets.has(name)) console.error(`${name} in your shell is not used: this agent uses only the keys in ${path.join(dir, SECRETS_FILE)}.`)
+  }
   const set: string[] = []
   for (const fact of HOST_FACTS) {
     const value = house.facts[fact.field]
@@ -1041,6 +1050,12 @@ export async function startSettings(
   }
   if (opts.dotenv !== false) loadEnv()
   return { mode: 'plain' }
+}
+
+/** The tools of its MCP servers, for a process that runs turns. Nothing is loaded without a mcp.json. */
+export async function startMcp(settings: StartSettings): Promise<import('./mcp.ts').McpTools | null> {
+  if (settings.mode !== 'house' || !fs.existsSync(path.join(settings.house.dir, MCP_FILE))) return null
+  return new (await import('./mcp.ts')).McpTools(settings.house)
 }
 
 // ── Fingerprint ─────────────────────────────────────────────────────────────

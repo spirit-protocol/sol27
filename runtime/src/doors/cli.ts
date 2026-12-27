@@ -8,7 +8,7 @@
 import path from 'node:path'
 import readline from 'node:readline'
 import { isMainModule, RECORD_DIR } from '../kernel/config.ts'
-import { HouseError, shellWord, startSettings } from '../kernel/house.ts'
+import { HouseError, shellWord, startMcp, startSettings } from '../kernel/house.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from '../kernel/protocol.ts'
 import { HouseStopped } from '../kernel/stop.ts'
@@ -42,6 +42,10 @@ async function main() {
   const trial = argv.includes('--trial')
   const agent = loadAgentManifest(recordDir)
 
+  const mcp = trial ? null : await startMcp(settings)
+  if (mcp) console.log('Starting its tools...')
+  await mcp?.ready
+
   const toMend =
     settings.mode === 'house'
       ? ` Put it in ${settings.house.dir}/secrets.env and start this again, or choose a model of another maker with: npm run models -- --house=${shellWord(settings.house.dir)}`
@@ -52,6 +56,9 @@ async function main() {
   console.log('Type a message and press Enter. Type /exit to leave.\n')
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  let turn: Promise<unknown> = Promise.resolve()
+  // The last turn may still be using a tool.
+  rl.on('close', () => void turn.catch(() => {}).then(() => mcp?.close()))
   // A private room remembers its own talk; a public room or a trial writes nothing, so it is kept here.
   const remembers = !trial && scopeForAgentRoom(room, agent).visibility === 'private'
   const history: ChatTurnInput[] = []
@@ -70,7 +77,7 @@ async function main() {
       }
       history.push({ role: 'user', text })
       try {
-        const res = await runTurn({
+        const answer = runTurn({
           room,
           history: remembers ? undefined : history.slice(-16),
           userMessage: text,
@@ -78,6 +85,8 @@ async function main() {
           trial,
           recordDir,
         })
+        turn = answer
+        const res = await answer
         history.push({ role: 'assistant', text: res.reply })
         console.log(`\n${res.reply}\n`)
       } catch (err) {

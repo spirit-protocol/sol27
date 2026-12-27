@@ -1,6 +1,6 @@
 # Spirit Protocol — Mind Runtime (`runtime/`)
 
-Zero-dependency TypeScript micro-kernel and CLI forming the mind of **Spirit Protocol**: conceiving, verifying, and running any autonomous or cultural being from a plain-Git `spirit-record/1.0` repository using Node 24+ built-ins only (`node:sqlite`, `node:crypto`, `node:http`, native TypeScript type-stripping).
+TypeScript micro-kernel and CLI forming the mind of **Spirit Protocol**: conceiving, verifying, and running any autonomous or cultural being from a plain-Git `spirit-record/1.0` repository using Node 24+ built-ins only (`node:sqlite`, `node:crypto`, `node:http`, native TypeScript type-stripping). The one package it can load is the official MCP client, and only for an agent with [tools from MCP servers](../docs/tools.md).
 
 > **License:** Everything under `runtime/` is licensed under the repository's existing **MIT License** (`../LICENSE`).
 
@@ -30,6 +30,7 @@ This makes one private folder, the agent's **home**, and nothing outside it:
 | `secrets.env` | mode `0600`: a random `SOL27_ADMIN_TOKEN`, and one commented line for each other kind of secret |
 | `house.json`, `releases/`, `install-log.jsonl` | the facts of its host, and its installed code ([a house on a host](#a-house-on-a-host)) |
 | `addons/` | empty; a place for [add-ons](../docs/addons.md): tools, timed jobs or a maker of your own, for this agent only |
+| `mcp.json`, `mcp/` | not there at first; [tools from MCP servers](../docs/tools.md) that you allow it |
 
 No path in it is absolute: copy the folder to another place or machine and it runs there. Every command that takes `--house` works on it at once.
 
@@ -308,7 +309,7 @@ Health reports; it never gates. Nothing in the house reads it to refuse work, an
 
 - `GET /healthz`: always `200 {"ok":true,"service":"sol27-open-runtime"}`, also while stopping. Unchanged.
 - `GET /health` without the admin bearer (or with a wrong one): `200 {"ok":true,"service":…,"uptimeSec":…}`, or `503` with `"stopping": true` while stopping. Unchanged, field for field, also for a sheltered being. A wrong token gets this answer, not an error.
-- `GET /health` with `Authorization: Bearer <SOL27_ADMIN_TOKEN>`: the same answer plus a `models` object (each place's model and whether it can be called, and the spares; a person's room appears as a fingerprint, not by name), the names of its add-ons (`addons`) and a `record` object, in counts, times, fixed words and true/false only. Never a room id, a name, a path, a work id or title, a note or transcript line, or error text.
+- `GET /health` with `Authorization: Bearer <SOL27_ADMIN_TOKEN>`: the same answer plus a `models` object (each place's model and whether it can be called, and the spares; a person's room appears as a fingerprint, not by name), the names of its add-ons (`addons`), its MCP servers (`mcp`: which are up, how many tools each gives, one sentence for each thing wrong, and how many calls wait for your yes) and a `record` object, in counts, times, fixed words and true/false only. Never a room id, a person's name, a path, a work id or title, a note or transcript line, or error text.
 
 ```json
 "record": {
@@ -337,7 +338,7 @@ Health reports; it never gates. Nothing in the house reads it to refuse work, an
 An agent that runs for years on one host has its code installed many times. A house keeps its settings apart from that code. Two rules:
 
 - **An install replaces code and nothing else.** No installed release folder is ever a place for a setting; a `.env.local` or `house.json` inside one is never read.
-- **In a house the environment carries no settings.** A process started in a house refuses to run if its environment holds any host fact or secret name, so no service file or shell can become a fourth place.
+- **In a house the environment carries no settings.** A process started in a house refuses to run if its environment holds any host fact or secret name, so no service file or shell can become a fourth place. A maker's key that your shell exports for other programs is set aside and never used: only the one in `secrets.env` is.
 
 ```
 <house>/
@@ -349,6 +350,7 @@ An agent that runs for years on one host has its code installed many times. A ho
   secrets.env          mode 0600
   house.json
   addons/              the owner's own additions; only those `addons` in house.json names are loaded ([docs/addons.md](../docs/addons.md))
+  mcp.json  mcp/       its MCP servers and the tools allowed; the servers' own folders ([docs/tools.md](../docs/tools.md))
   install-log.jsonl    one JSON line per event on this house
 ```
 
@@ -356,7 +358,7 @@ Settings live in three places:
 
 | Kind | Examples | Where it lives | Who writes it |
 |---|---|---|---|
-| Secrets | provider keys, room keys, admin token, add-ons' secrets (`ADDON_<ADD-ON>_<NAME>`) | `secrets.env`, mode 0600 | the keeper, by hand |
+| Secrets | provider keys, room keys, admin token, add-ons' secrets (`ADDON_<ADD-ON>_<NAME>`), MCP servers' (`MCP_<SERVER>_<NAME>`) | `secrets.env`, mode 0600 | the keeper, by hand |
 | The agent's own switches | rhythm on or off, capabilities, rooms, models | the record, committed | the keeper or the agent, through the record |
 | Host facts | port, record path, stop grace, allowed origins, add-ons to load | `house.json` | `npm run house -- set`, one field at a time |
 
@@ -610,7 +612,7 @@ Reasons: `restart_failed`, `no_answer`, `not_authenticated`, `stopping`, `wrong_
 A backup nobody has restored is a hope, not a backup. Every backup proves itself by being restored and checked on the spot before it counts. Four rules, each proved by a test in `test/house-backup.test.mjs`:
 
 1. **A backup counts only after it was restored and checked.** The command restores what it just wrote into a scratch folder and checks it. Only then is `backup.json` written and the set marked proven.
-2. **A backup holds memory, never keys.** The record, the sealed folder and the [add-ons](../docs/addons.md) go in; `secrets.env` and `keys/` never do. The keeper holds those elsewhere.
+2. **A backup holds memory, never keys.** The record, the sealed folder, the [add-ons](../docs/addons.md) and `mcp.json` go in; `secrets.env` and `keys/` never do. The keeper holds those elsewhere.
 3. **A restore builds a new house and never writes over a living one.** Memory never goes back.
 4. **It edits no cloud resource.** It makes no network call. The only programs it starts are `git` and `tar`, with Git told never to fetch and no hooks. Copying a set to another machine is the keeper's own tool and is not built here.
 
@@ -637,6 +639,7 @@ npm run house -- unit --backup --house=/srv/agent
 - `record.bundle`: `git bundle create` of `HEAD` and every ref of the record (committed history only).
 - `sealed.tar`: the `sealed/` folder.
 - `addons.tar`, only when the house has add-ons: the `addons/` folder, code and data, as it stood at that moment.
+- `mcp.json`, only when the house has one: its MCP servers and the tools allowed. What those servers keep in `mcp/` is not in a backup.
 - `house.json`: a copy of the host facts.
 - `backup.json` (`house-backup/1`): written last, only after the drill passed (`agentId`, `madeAt`, `provedAt`, `recordHead`, `recordBranch`, sha256 and byte sizes of the other files, sealed file count, uncommitted record path count, kit release, fixed check names/booleans, `by`). Never a word from the record, never a file path, never a secret.
 

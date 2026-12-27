@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { isMainModule, RECORD_DIR } from '../src/kernel/config.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
-import { HouseError, startSettings, withoutHouseArgs } from '../src/kernel/house.ts'
+import { HouseError, startMcp, startSettings, type StartSettings, withoutHouseArgs } from '../src/kernel/house.ts'
 import { closeSharedDb } from '../src/kernel/index.ts'
 import { MAX_ROUNDS, type speak } from '../src/kernel/mind.ts'
 import {
@@ -310,14 +310,18 @@ export async function runPracticeRhythmCli(
 if (isMainModule(import.meta)) {
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): the record and keys come from the house.
   // Outside one, nothing changes: this script never read `.env.local`.
+  let settings: StartSettings
   try {
-    await startSettings(process.argv.slice(2), { dotenv: false })
+    settings = await startSettings(process.argv.slice(2), { dotenv: false })
   } catch (err) {
     if (!(err instanceof HouseError)) throw err
     console.error(err.message)
     process.exit(2)
   }
+  const mcp = process.argv.includes('run-now') ? await startMcp(settings) : null
+  await mcp?.ready
   runPracticeRhythmCli(withoutHouseArgs(process.argv.slice(2)))
+    .finally(() => mcp?.close())
     .then((code) => {
       process.exitCode = code
     })

@@ -54,6 +54,8 @@ export interface AddedTool {
   outside?: boolean
   /** It sends something out of the house: refused once the turn has read outside words. */
   sends?: boolean
+  /** Said after the description in one room, at the start of a turn there. */
+  more?(room: string): string
   run(input: Record<string, unknown>, ctx: { room: string; signal: AbortSignal }): ToolOutcome | Promise<ToolOutcome>
 }
 
@@ -71,17 +73,17 @@ export function addTool(from: string, tool: AddedTool, recordDir: string, limitM
   for (const room of rooms) needPrivateRoom(recordDir, room, `The tool "${name}"`)
   if (typeof tool.run !== 'function') throw new Error(`The tool "${name}" needs a run function.`)
   HOUSE_TOOLS.set(name, {
-    added: { description, input_schema, rooms: [...rooms] },
+    added: { description, input_schema, rooms: [...rooms], more: tool.more },
     sends: tool.sends === true,
     async run(input, ctx) {
       const limit = AbortSignal.timeout(limitMs)
       const signal = ctx.signal ? AbortSignal.any([ctx.signal, limit]) : limit
       try {
-        const { ok, summary, data, images } = await until(signal, () => tool.run(input, { room: ctx.room, signal }))
+        const { ok, summary, data, images, outside = tool.outside !== false } = await until(signal, () => tool.run(input, { room: ctx.room, signal }))
         if (summary === undefined && data === undefined) throw new Error('A tool must return { ok, summary, data }.')
         for (const p of images ?? []) if (![p?.label, p?.mediaType, p?.data].every((v) => v && typeof v === 'string')) throw new Error('A picture needs a label, a mediaType and its data in base64.')
         // Only what can be written as JSON goes on, so that nothing later in the turn can trip on it.
-        return { ...JSON.parse(JSON.stringify({ summary: String(summary ?? 'It brought this back.'), data, images })), ok: ok !== false, outside: tool.outside !== false }
+        return { ...JSON.parse(JSON.stringify({ summary: String(summary ?? 'It brought this back.'), data, images })), ok: ok !== false, outside }
       } catch (err) {
         console.error(`[add-on ${from}] the tool ${name} failed:`, err)
         return { ok: false, summary: limit.aborted ? `${name} took too long and was ended.` : `${name} did not work this time.` }
