@@ -57,6 +57,8 @@ export interface SpeakParams {
   breaker?: ProviderCircuitBreaker
   /** Longest wait for one call. */
   callTimeoutMs?: number
+  /** Told what each answered call used, as it comes, so that a turn which fails later is counted too. */
+  onUsage?: (usage: Usage) => void
 }
 
 export interface SpeakResult {
@@ -130,6 +132,7 @@ async function play(opts: {
   fetchImpl?: typeof fetch
   breaker?: ProviderCircuitBreaker
   callTimeoutMs?: number
+  onUsage?: (usage: Usage) => void
 }): Promise<Played> {
   const { first, place, signal, tools } = opts
   const breaker = opts.breaker ?? sharedBreaker
@@ -191,6 +194,7 @@ async function play(opts: {
       })
       usage.calls++
       for (const k of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) usage[k] += answer.usage[k]
+      opts.onUsage?.(answer.usage)
       if (answer.stop === 'refused') throw new MakerError(`${by.maker.label} refused this request`, 'refused')
       if (answer.stop === 'length' && !answer.text) {
         throw new MakerError(`${by.maker.label} ran out of room before it said anything`, 'cut_short')
@@ -279,6 +283,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     fetchImpl: params.fetchImpl,
     breaker: params.breaker,
     callTimeoutMs: params.callTimeoutMs,
+    onUsage: params.onUsage,
   })
 
   if (isPublic && played.text) {
