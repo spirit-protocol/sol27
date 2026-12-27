@@ -469,11 +469,16 @@ async function hangingModelServer(t) {
   return { url: `http://127.0.0.1:${port}`, hit: hit.promise }
 }
 
+/** The agent plays on that server's model. */
+function playLocally(recordDir) {
+  fs.writeFileSync(path.join(recordDir, 'models.json'), JSON.stringify({ default: 'local:stand-in' }))
+}
+
 function startLocalModelTurn(port) {
   return fetch(`http://127.0.0.1:${port}/api/owner/chat`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${STUDIO_KEY}` },
-    body: JSON.stringify({ room: 'studio', message: 'hold on', modelId: 'local-stand-in' }),
+    body: JSON.stringify({ room: 'studio', message: 'hold on' }),
   }).catch(() => null)
 }
 
@@ -491,6 +496,7 @@ test('process: SIGTERM on an idle brain exits 0', async (t) => {
 
 test('process: a turn past SOL27_STOP_GRACE_SEC is cut, reported on stderr, and the exit is non-zero', async (t) => {
   const { recordDir } = birthTempBeing(t, 'stop-proc-cut')
+  playLocally(recordDir)
   const model = await hangingModelServer(t)
   const brain = await spawnBrain(t, recordDir, { SOL27_LOCAL_URL: model.url, SOL27_STOP_GRACE_SEC: '0.5' })
   void startLocalModelTurn(brain.port)
@@ -505,6 +511,7 @@ test('process: a turn past SOL27_STOP_GRACE_SEC is cut, reported on stderr, and 
 
 test('process: a second signal during the grace period exits at once', async (t) => {
   const { recordDir } = birthTempBeing(t, 'stop-proc-twice')
+  playLocally(recordDir)
   const model = await hangingModelServer(t)
   const brain = await spawnBrain(t, recordDir, { SOL27_LOCAL_URL: model.url, SOL27_STOP_GRACE_SEC: '60' })
   void startLocalModelTurn(brain.port)

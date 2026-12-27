@@ -1,12 +1,11 @@
 /**
- * Multi-Provider Circuit Breaker & Configurable Warm Hours (`runtime/src/kernel/failover.ts`).
+ * When a maker of models fails (`runtime/src/kernel/failover.ts`): the class of the failure, and the
+ * breaker that remembers which maker is down. Who takes over is the agent's own list (`models.ts`),
+ * applied in `mind.ts`. Also the configurable warm hours.
  *
  * Uses configurable `SOL27_TIMEZONE` (default `'UTC'`) with zero hardcoded city/venue defaults.
  */
-import { getModelSpec, isModelAvailable } from './config.ts'
-import { speak, type ModelSwap, type SpeakParams, type SpeakResult, type SwapReason } from './mind.ts'
-
-export type { ModelSwap, SwapReason }
+import { MakerError, type FailureReason } from './makers/index.ts'
 
 export class ProviderCircuitBreaker {
   private failures = new Map<string, number>()
@@ -69,59 +68,22 @@ export function isWithinWarmHours(
 }
 
 /**
- * Classify a provider failure into a fixed reason word. Only the class is kept; the error's text is
+ * The class of a failed model call, as a fixed word. Only the class is kept; the error's text is
  * never copied into the record, the response or the agent's context.
  */
-export function swapReasonFor(err: unknown): SwapReason {
+export function swapReasonFor(err: unknown): FailureReason {
+  if (err instanceof MakerError) return err.reason
   if (err instanceof Error && err.name === 'TimeoutError') return 'timeout'
-  const msg = err instanceof Error ? err.message : String(err)
-  if (/ is not set\b/.test(msg)) return 'not_configured'
-  const status = msg.match(/\((\d{3})\)/)?.[1]
+  const status = (err instanceof Error ? err.message : String(err)).match(/\((\d{3})\)/)?.[1]
   if (status === '429') return 'rate_limited'
-  if (status && status.startsWith('5')) return 'provider_unavailable'
+  if (status?.startsWith('5')) return 'provider_unavailable'
   return 'provider_error'
 }
+
+/** Whether a failure means the maker itself is down: it answered 5xx, was not reachable, or ran out of time. */
+export const isMakerDown = (reason: FailureReason): boolean => reason === 'provider_unavailable' || reason === 'timeout'
 
 /** True when the error is an abort (the turn was cut by a stop), not a provider failure. */
 export function isAbortError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError'
-}
-
-/**
- * Speak with the turn's model; if its provider fails, hand the turn to one fallback model. The
- * fallback is told it took over (`takeover`), and the result carries `swap` (asked, spoke, reason
- * class), reported as one stderr line. Privacy and egress refusals, and a turn cut by a stop, never fail over.
- */
-export async function speakWithFailover(
-  params: SpeakParams,
-  breaker: ProviderCircuitBreaker = sharedBreaker,
-  speakImpl: typeof speak = speak
-): Promise<SpeakResult> {
-  const primaryId = params.modelId || 'claude-opus-5-5'
-  const primarySpec = getModelSpec(primaryId)
-  try {
-    const res = await speakImpl(params)
-    breaker.recordSuccess(primarySpec.provider)
-    return { ...res, swap: null }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    // Never fail over on privacy fence refusals
-    if (/privacy|egress/i.test(msg)) throw err
-    // A turn cut by a stop is not a provider failure: no fallback, nothing counted against the provider.
-    if (params.signal?.aborted || isAbortError(err)) throw err
-    breaker.recordFailure(primarySpec.provider)
-    const fallbackId = primarySpec.provider === 'anthropic' ? 'gemini-4-neon' : 'claude-sonnet-5-5'
-    const fallbackSpec = getModelSpec(fallbackId)
-    if (!breaker.isOpen(fallbackSpec.provider) && isModelAvailable(fallbackSpec)) {
-      const reason = swapReasonFor(err)
-      const res = await speakImpl({ ...params, modelId: fallbackId, takeover: { from: primarySpec.id, reason } })
-      breaker.recordSuccess(fallbackSpec.provider)
-      const swap: ModelSwap = { asked: primarySpec.id, spoke: res.modelId || fallbackSpec.id, reason }
-      process.stderr.write(
-        `[sol27] model swap in room "${params.room}": asked ${swap.asked}, spoke ${swap.spoke} (${swap.reason})\n`
-      )
-      return { ...res, swap }
-    }
-    throw err
-  }
 }

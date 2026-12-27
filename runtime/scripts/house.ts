@@ -24,6 +24,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { isMainModule } from '../src/kernel/config.ts'
+import '../src/kernel/dreaming.ts' // declares its job, whose model may need a key
 import {
   backupHouse,
   backupStatus,

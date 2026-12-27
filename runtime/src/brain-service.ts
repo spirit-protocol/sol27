@@ -29,6 +29,7 @@ import { HouseError, releaseOfCode, startSettings, type StartSettings } from './
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
+import { modelsHealth } from './kernel/models.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
 import { createDreaming } from './kernel/dreaming.ts'
 import { createPracticeRhythm } from './kernel/practice-rhythm.ts'
@@ -242,6 +243,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           if (verifyAdminAuth(req)) {
             body.release = release
             body.record = recordHealth.report()
+            body.models = modelsHealth(recordDir)
           }
           sendJson(res, 503, body, stoppingHeaders)
           return
@@ -266,6 +268,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         if (verifyAdminAuth(req)) {
           body.release = release
           body.record = recordHealth.report()
+          body.models = modelsHealth(recordDir)
         }
         sendJson(res, 200, body, cors)
         return
@@ -432,7 +435,6 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             room: requestedRoom,
             history: [...prior, { role: 'user', text: message.slice(0, 4000) }],
             userMessage: message.slice(0, 4000),
-            modelId: typeof parsed.body.modelId === 'string' ? parsed.body.modelId : undefined,
             trial: typeof parsed.body.trial === 'boolean' ? parsed.body.trial : defaultTrial,
             recordDir,
             breaker,

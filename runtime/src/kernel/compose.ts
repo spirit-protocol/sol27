@@ -11,8 +11,9 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { getModelSpec, RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
+import { RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
 import { getActiveClaims } from './index.ts'
+import { modelFor } from './models.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
 import {
   loadAgentManifest,
@@ -162,8 +163,7 @@ export function composeContext(opts: {
   const practice = loadPracticeManifest(recordDir)
   const scope = scopeForAgentRoom(opts.room, agent, { compound: opts.compound })
   const roomSpec = resolveRoomSpecForAgent(opts.room, agent)
-  const resolvedModelId = opts.modelId || roomSpec.defaultModel || agent.defaultModel || 'claude-opus-5-5'
-  const modelSpec = getModelSpec(resolvedModelId)
+  const modelId = opts.modelId ?? modelFor(recordDir, opts.room).model.id
   const trial = Boolean(opts.trial)
   const isPublic = scope.visibility === 'public'
   const clock = opts.asOf ?? new Date()
@@ -297,7 +297,7 @@ export function composeContext(opts: {
   const volatileParts = [`Current date${isPublic ? '' : '/time'}: ${nowStr}`]
   if (opts.declaredSpeaker) volatileParts.push(`Speaker: ${opts.declaredSpeaker}`)
   if (trial) volatileParts.push('Mode: trial (dry-run — no memory writes)')
-  volatileParts.push(...houseModelLines(modelSpec.id, opts.takeover, isPublic, recordDir))
+  volatileParts.push(...houseModelLines(modelId, opts.takeover, isPublic, recordDir))
   const volatileSystemPrompt = volatileParts.join('\n')
   const systemPrompt = `${stableSystemPrompt}\n\n---\n\n${volatileSystemPrompt}`.trim()
 
@@ -310,7 +310,7 @@ export function composeContext(opts: {
   return {
     room: opts.room,
     scope,
-    modelId: modelSpec.id,
+    modelId,
     trial,
     selfStablePrompt,
     roomStablePrompt,

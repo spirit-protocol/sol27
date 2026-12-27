@@ -25,7 +25,8 @@ import { isSecretName } from './house.ts'
 import { indexItemIncremental, removeIndexItems } from './index.ts'
 import { askAlone } from './mind.ts'
 import { isValidTimeZone, localMoment } from './practice-rhythm.ts'
-import { getStudioRoomIds, loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
+import { EACH_ROOM, modelFor, registerJob } from './models.ts'
+import { getStudioRoomIds, loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
 import {
   dealtNoteIds,
   liveMemoryRows,
@@ -72,7 +73,6 @@ export const MAX_TOPIC = 40
 export const MAX_QUOTE = 400
 /** A secret value shorter than this is too common a string to look for. */
 export const MIN_SECRET_LENGTH = 8
-export const DREAM_MAX_TOKENS = 4096
 /** Interval of the brain's clock. */
 export const DEFAULT_TICK_INTERVAL_MS = 60_000
 
@@ -553,6 +553,7 @@ export function inspectDreamLock(recordDir: string): { held: boolean; live: bool
 // ── Scheduler ───────────────────────────────────────────────────────────────────────────────────
 
 export interface DreamModelRequest {
+  recordDir: string
   room: string
   modelId: string
   system: string
@@ -563,8 +564,23 @@ export interface DreamModelRequest {
 /** The model call of one room's run. The default is `askAlone` (no tools, no composed context). */
 export type DreamModel = (req: DreamModelRequest) => Promise<{ text: string; modelId: string }>
 
+// Its own line in the model table, once it is switched on. Without one, each room's notes stay with
+// the model that room already uses.
+registerJob({
+  id: 'dreaming',
+  what: 'files the day of each room at night',
+  follows: EACH_ROOM,
+  active: (recordDir) => readDreaming(recordDir).state === 'on',
+})
+
 export const defaultDreamModel: DreamModel = (req) =>
-  askAlone({ modelId: req.modelId, system: req.system, prompt: req.prompt, signal: req.signal, maxTokens: DREAM_MAX_TOKENS })
+  askAlone({
+    modelId: req.modelId,
+    system: req.system,
+    prompt: req.prompt,
+    signal: req.signal,
+    job: { place: 'dreaming', recordDir: req.recordDir },
+  })
 
 export interface DreamingOptions {
   recordDir: string
@@ -830,7 +846,6 @@ export class Dreaming {
     const agent = loadAgentManifest(recordDir)
     const scope = scopeForAgentRoom(room, agent)
     if (scope.visibility !== 'private') return null
-    const modelId = resolveRoomSpecForAgent(room, agent).defaultModel || agent.defaultModel || 'claude-opus-5-5'
     const live = liveMemoryRows(pile.rows)
     const lines = personLinesFor(recordDir, room, pile.pile.map((n) => n.date))
     entry.notesRead = pile.pile.length
@@ -847,7 +862,16 @@ export class Dreaming {
         return this.record(room, entry, [], [])
       }
     }
+    let modelId: string
+    try {
+      modelId = modelFor(recordDir, 'dreaming', room).model.id
+    } catch {
+      // The model table cannot say (its own health line tells why): nothing is sent to anyone.
+      entry.houseFault = 'provider_error'
+      return this.record(room, entry, [], [])
+    }
     const call = this.dreamModel({
+      recordDir,
       room,
       modelId,
       system: DREAM_SYSTEM,

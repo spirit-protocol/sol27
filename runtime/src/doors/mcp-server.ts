@@ -14,6 +14,7 @@ import { isMainModule, RECORD_DIR, type RoomId } from '../kernel/config.ts'
 import { isShelteredGestation, SHELTERED_GESTATION_ERROR } from '../kernel/gestation.ts'
 import { HouseError, startSettings } from '../kernel/house.ts'
 import { scopedRecall, type Shelf } from '../kernel/index.ts'
+import { modelNameFor } from '../kernel/models.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from '../kernel/passport.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../kernel/protocol.ts'
 import { getGitHead, runTool } from '../kernel/tools.ts'
@@ -138,7 +139,7 @@ export async function handleMcpRequest(
       const out = await runTool('remember', args, {
         room,
         scope,
-        modelId: agent.defaultModel,
+        modelId: modelNameFor(recordDir, room) ?? 'unknown',
         trial: false,
         recordDir,
       })

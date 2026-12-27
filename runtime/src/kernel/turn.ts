@@ -1,15 +1,16 @@
 /**
  * Unified Turn Pipeline (`runtime/src/kernel/turn.ts`).
  *
- * Runs `speakWithFailover`, persists private-room transcripts strictly inside the active
+ * Runs `speak`, persists private-room transcripts strictly inside the active
  * `ScopeToken` (a turn that ends with nothing sent is kept as a silence row, never dropped; a turn
  * the house fails keeps the person's line, marked `houseFault`, and no line for the agent), commits what a private turn wrote into the record's Git history (one commit per
  * turn), and keeps public Open Door turns zero-disk-write by default.
  */
 import { RECORD_DIR, type RoomId } from './config.ts'
-import { isAbortError, ProviderCircuitBreaker, sharedBreaker, speakWithFailover, swapReasonFor } from './failover.ts'
+import { isAbortError, ProviderCircuitBreaker, sharedBreaker, swapReasonFor } from './failover.ts'
 import { speak, type ChatTurnInput, type ModelSwap, type SpeakResult } from './mind.ts'
-import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
+import { modelNameFor } from './models.ts'
+import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
 import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
 
 export interface RunTurnOptions {
@@ -53,9 +54,8 @@ export async function runTurn(
   // writes to another room.
   const room = opts.room
   const agent = loadAgentManifest(recordDir)
-  const spec = resolveRoomSpecForAgent(room, agent)
   const scope = scopeForAgentRoom(room, agent, { compound: opts.compound })
-  const modelId = opts.modelId || spec.defaultModel || agent.defaultModel || 'claude-opus-5-5'
+  const modelId = opts.modelId ?? modelNameFor(recordDir, room)
   const isPublic = scope.visibility === 'public'
 
   const commitMemory = !opts.trial && !isPublic
@@ -77,22 +77,19 @@ export async function runTurn(
     }
     let result: SpeakResult
     try {
-      result = await speakWithFailover(
-        {
-          room,
-          history: opts.history,
-          modelId,
-          trial: opts.trial,
-          maxTokens: opts.maxTokens,
-          compound: opts.compound,
-          declaredSpeaker: opts.speakerName,
-          recordDir,
-          signal: opts.signal,
-          fetchImpl: opts.fetchImpl,
-        },
-        opts.breaker ?? sharedBreaker,
-        watchedSpeak
-      )
+      result = await watchedSpeak({
+        room,
+        history: opts.history,
+        modelId,
+        trial: opts.trial,
+        maxTokens: opts.maxTokens,
+        compound: opts.compound,
+        declaredSpeaker: opts.speakerName,
+        recordDir,
+        signal: opts.signal,
+        fetchImpl: opts.fetchImpl,
+        breaker: opts.breaker ?? sharedBreaker,
+      })
     } catch (err) {
       // The house failed mid-turn: the person's words are kept, marked as a house fault, with no line
       // for the agent (this is not a silence of the agent's choosing). The error is thrown as before.

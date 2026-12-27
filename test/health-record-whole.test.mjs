@@ -130,6 +130,9 @@ function assertShape(body, types) {
 }
 
 const ALLOWED_WORDS = new Set(['sol27-open-runtime', 'absent', 'off', 'on', 'malformed', 'made', 'declined', 'blank'])
+/** The names of models and of the places everyone has; a person's room is a fingerprint, never its id. */
+const MODEL_WORD = /^(agent\.json|any-failure|(claude|gpt|gemini)-[a-z0-9.-]+)$/
+const PLACE = /^(studio|stranger|chamber|dreaming|room-[0-9a-f]{12})$/
 const RECORD_KEYS = {
   verify: ['checkedAt', 'error', 'failedChecks', 'maxAgeSec', 'ok', 'running', 'waiting'],
   git: ['lastCommitAt', 'readAt', 'repository', 'uncommitted'],
@@ -141,12 +144,15 @@ const RECORD_KEYS = {
 function assertNoWords(body, recordDir) {
   assert.deepEqual(Object.keys(body.record).sort(), Object.keys(RECORD_KEYS).sort())
   for (const [group, keys] of Object.entries(RECORD_KEYS)) assert.deepEqual(Object.keys(body.record[group]).sort(), keys)
+  assert.deepEqual(Object.keys(body.models).sort(), ['from', 'ok', 'places', 'spares'])
+  assert.ok(Object.keys(body.models.places).length >= 4)
+  for (const place of Object.keys(body.models.places)) assert.match(place, PLACE)
   const walk = (v, where) => {
     if (v === null || typeof v === 'boolean') return
     if (typeof v === 'number') return assert.ok(Number.isFinite(v), where)
     if (typeof v === 'string') {
       assert.ok(
-        ISO_RE.test(v) || /^\d{4}-\d{2}-\d{2}$/.test(v) || ALLOWED_WORDS.has(v),
+        ISO_RE.test(v) || /^\d{4}-\d{2}-\d{2}$/.test(v) || ALLOWED_WORDS.has(v) || (where.startsWith('body.models.') && MODEL_WORD.test(v)),
         `${where} holds a string that is not a time, a date or a fixed word: ${v}`
       )
       return

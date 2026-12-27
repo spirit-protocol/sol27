@@ -1,12 +1,10 @@
 /**
  * Universal Open Runtime Tool JSON Schemas (`runtime/src/kernel/tool-schemas.ts`).
  *
- * Shared across Anthropic, Gemini, and OpenAI-compatible turns, exposing the four
+ * The same for every maker of models (`makers/`). Exposes the four
  * core sovereign record tools (`recall`, `make_work`, `remember`, `propose_page_edit`)
  * with zero external dependencies and zero agent-specific hardcoded engines.
  */
-import { RECORD_DIR } from './config.ts'
-import { loadAgentManifest, loadPracticeManifest } from './protocol.ts'
 import { WORK_MODALITIES } from './relations.ts'
 
 export const MAKE_WORK_KINDS = [...WORK_MODALITIES, 'manifesto', 'poem', 'essay', 'note'] as const
@@ -108,35 +106,3 @@ export const TOOL_DEFINITIONS = [
     },
   },
 ] as const
-
-/**
- * Build agent-scoped tool definitions derived strictly from the record's own manifests.
- */
-export function getToolDefinitionsForAgent(recordDir = RECORD_DIR): Array<Record<string, unknown>> {
-  const agent = loadAgentManifest(recordDir)
-  const practice = loadPracticeManifest(recordDir)
-  const engineEnum = [...new Set([...(practice.stillEngines ?? []), 'text'])]
-
-  return TOOL_DEFINITIONS.map((def) => {
-    if (def.name === 'make_work') {
-      return {
-        ...def,
-        input_schema: {
-          ...def.input_schema,
-          properties: {
-            ...def.input_schema.properties,
-            engine: {
-              type: 'string',
-              ...(engineEnum.length > 0 ? { enum: engineEnum } : {}),
-              description:
-                engineEnum.length > 1
-                  ? `Configured engine for ${agent.displayName} (${engineEnum.join(', ')}).`
-                  : 'Text engine ("text").',
-            },
-          },
-        },
-      }
-    }
-    return def as unknown as Record<string, unknown>
-  })
-}
