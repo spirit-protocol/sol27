@@ -259,7 +259,7 @@ test('an add-on keeps things, reads its secret, brings its own maker, and opens 
     agent.maker({
       id: 'marsh', label: 'Marsh', key: 'ADDON_POST_API_KEY',
       models: [{ id: 'reedmace-2', label: 'Reedmace', maxOutput: 4000, seesImages: false, takesTools: true, price: null, notes: '' }],
-      ask: async ({ messages, signal }) => messages.at(-1).text === 'Wait.'
+      ask: async ({ messages, signal }) => messages.at(-1).text.endsWith('Wait.')
         ? new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
         : { text: 'Thank you, I will read it.', calls: [], carry: null, stop: 'end', usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } },
     })

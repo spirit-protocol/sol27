@@ -432,11 +432,11 @@ function nameSpare(recordDir) {
 /** The real `speak`, whose first maker answers 503 with the provider error; the spare says `reply`. */
 function swappingStandIn(reply = REPLY_WORDS) {
   const calls = []
-  const spare = standInFetch({ mind: () => reply, log: (e) => calls.push({ modelId: e.model, system: e.request?.system }) })
+  const spare = standInFetch({ mind: () => reply, log: (e) => calls.push({ modelId: e.model, system: `${e.request?.system}${e.request?.messages.at(-1).text}` }) })
   const fetchImpl = async (url, init) => {
     const body = JSON.parse(init.body)
     if (!String(body.model).startsWith('claude-')) return spare(url, init)
-    calls.push({ modelId: body.model, system: [body.system].flat().map((b) => b.text ?? b).join('') })
+    calls.push({ modelId: body.model, system: [body.system].flat().map((b) => b.text ?? b).join('') + JSON.stringify(body.messages) })
     return new Response(PROVIDER_ERROR_TEXT, { status: 503 })
   }
   return { speakImpl: (params) => speak({ ...params, fetchImpl }), calls }

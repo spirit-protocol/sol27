@@ -69,11 +69,6 @@ export type Message =
 export interface AskRequest {
   model: Model
   system: string
-  /**
-   * How many characters at the start of `system` stay the same from one turn to the next. For a maker
-   * whose cache has to be told where to look.
-   */
-  steady?: number
   messages: Message[]
   tools: ToolDef[]
   /**

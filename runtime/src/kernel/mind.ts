@@ -101,10 +101,15 @@ function toolsForRoom(room: RoomId, recordDir: string, trial: boolean, skills: b
   return [...builtIn, ...added]
 }
 
-/** The system text, and how much of its beginning stays the same from turn to turn. */
+/** The system text, and what is only true now (the clock, the model). That goes with the person's message, after all that stays the same from turn to turn: a maker's cache holds a beginning. */
 interface SystemText {
   system: string
-  steady?: number
+  now?: string
+}
+
+const withNow = (messages: Message[], now?: string): Message[] => {
+  const last = messages.findLastIndex((m) => m.role === 'person')
+  return messages.map((m, i) => (now && i === last && m.role === 'person' ? { ...m, text: `[House: ${now}]\n\n${m.text}` } : m))
 }
 
 /** For a model that does not see: the line that went with each picture, and that there was one. */
@@ -196,8 +201,8 @@ async function play(opts: {
     try {
       answer = await by.maker.ask({
         model: by.model,
-        ...system,
-        messages: by.model.seesImages ? messages : messages.map(inWords),
+        system: system.system,
+        messages: withNow(by.model.seesImages ? messages : messages.map(inWords), system.now),
         tools,
         mayCall,
         maxTokens: Math.min(opts.maxTokens, by.model.maxOutput),
@@ -279,7 +284,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
   let composed!: ComposedContext
   const systemFor = (modelId: string, takeover?: { from: string; reason: SwapReason }): SystemText => {
     composed = composeContext({ room, modelId, trial, compound: params.compound, declaredSpeaker: params.declaredSpeaker, takeover, skills, recordDir })
-    return { system: composed.systemPrompt, steady: composed.stableSystemPrompt.length }
+    return isPublic ? { system: composed.systemPrompt } : { system: composed.stableSystemPrompt, now: composed.volatileSystemPrompt }
   }
   // One for the whole turn, so that a tool knows what the tools before it brought in from outside.
   const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic, signal: params.signal }

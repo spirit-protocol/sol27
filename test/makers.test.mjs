@@ -166,9 +166,16 @@ test('Claude is told what to cache: what stays from turn to turn, and in a turn 
   assert.ok(log.every((e) => e.body.cache_control?.type === 'ephemeral'))
   assert.equal(steady[0].length, 1)
   assert.ok(steady[0][0].includes('Reed Marsh') && !steady[0][0].includes('Current date'), 'the clock is outside what is cached')
-  const later = await turn(recordDir, { mind: () => 'Yes.', room: 'studio' })
-  assert.equal(typeof later.log[0].body.system[1].text, 'string')
-  assert.ok(later.log[0].body.system[1].text.includes('Current date'))
+  const lastWords = (e) => e.body.messages.findLast((m) => typeof m.content === 'string' && m.role === 'user').content
+  assert.match(lastWords(log[0]), /^\[House: Current date\/time: /, 'it comes with the message, after what is cached')
+  const day = ['One.', 'Yes.', 'Two.', 'Yes.', 'Three.'].map((text, i) => ({ role: i % 2 ? 'assistant' : 'user', text }))
+  const later = await turn(recordDir, { mind: () => 'Yes.', history: day.slice(0, 3) })
+  const third = await turn(recordDir, { mind: () => 'Yes.', history: day })
+  const held = (e) => e.body.messages.findIndex((m) => Array.isArray(m.content) && m.content.some((b) => b.cache_control))
+  const [one, two] = [later.log[0], third.log[0]]
+  assert.equal(one.body.messages[held(one)].role, 'assistant', 'the talk before this message is held too')
+  assert.deepEqual(two.body.messages.slice(0, held(one)), one.body.messages.slice(0, held(one)), 'and the next turn begins with the same')
+  assert.ok(held(two) > held(one))
 })
 
 test('the talk goes on from one maker to the next, turn after turn', async (t) => {
@@ -204,7 +211,7 @@ for (const [from, to] of [[CLAUDE, GPT], [GPT, GEMINI], [GEMINI, CLAUDE], [CLAUD
     // The new model was told what was already said and done, and whom it took over from.
     const { request } = log[3]
     assert.equal(request.messages.filter((m) => m.role === 'tools').length, 2)
-    assert.match(request.system, new RegExp(`model ${to} took over this turn from model ${from} \\(provider_unavailable\\)`))
+    assert.match(request.messages.find((m) => m.role === 'person').text, new RegExp(`model ${to} took over this turn from model ${from} \\(provider_unavailable\\)`))
   })
 }
 
@@ -362,7 +369,8 @@ test('a maker this program never heard of works with tools once it is registered
   const history = [{ role: 'user', text: 'Look.', images: [{ label: 'The jetty', mediaType: 'image/png', data: PIXEL }] }]
   const { result } = await turn(recordDir, { mind: () => assert.fail('not a stand-in'), history })
   assert.equal(result.reply, 'Kept.')
-  assert.deepEqual(asked[0].messages, [{ role: 'person', text: 'Look.\n[A picture you cannot see: The jetty]' }], 'it does not see, so it is told')
+  assert.equal(asked[0].messages.length, 1)
+  assert.ok(asked[0].messages[0].text.endsWith(']\n\nLook.\n[A picture you cannot see: The jetty]') && !asked[0].messages[0].images, 'it does not see, so it is told')
   assert.equal(result.provider, 'marshlight')
   assert.deepEqual(notesIn(recordDir), ['The heron came back.'])
   assert.equal(asked[0].maxTokens, 9_000, "never more than the model's own limit")

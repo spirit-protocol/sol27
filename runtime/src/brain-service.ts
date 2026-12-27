@@ -511,12 +511,12 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           sendJson(res, 400, { error: 'message is required' }, cors)
           return
         }
-        // With no history sent, the room's own transcript is read instead (see `runTurn`).
-        const prior = !fromPage && Array.isArray(parsed.body.history)
+        const trial = !fromPage && typeof parsed.body.trial === 'boolean' ? parsed.body.trial : defaultTrial
+        // The room keeps its own talk, and `runTurn` reads it there. Only a trial, which keeps nothing, has to send it.
+        const prior = trial && !fromPage && Array.isArray(parsed.body.history)
           ? (parsed.body.history as Array<{ role?: string; text?: string }>)
               .filter((h) => (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
-              .slice(-16)
-              .map((h): ChatTurnInput => ({ role: h.role as 'user' | 'assistant', text: String(h.text).slice(0, 4000) }))
+              .map((h): ChatTurnInput => ({ role: h.role as 'user' | 'assistant', text: String(h.text) }))
           : []
         const result = await runTurn(
           {
@@ -524,7 +524,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             history: prior.length > 0 ? [...prior, { role: 'user', text: message }] : undefined,
             userMessage: message,
             turnId: typeof parsed.body.turnId === 'string' ? parsed.body.turnId : undefined,
-            trial: !fromPage && typeof parsed.body.trial === 'boolean' ? parsed.body.trial : defaultTrial,
+            trial,
             recordDir,
             breaker,
             onText: answer.onText,

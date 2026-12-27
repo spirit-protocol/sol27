@@ -329,7 +329,7 @@ test('the whole program runs against the stand-ins, and a swap reaches it withou
   const recordDir = reed(t)
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-stand-ins-'))
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }))
-  fs.writeFileSync(path.join(cwd, 'mind.mjs'), 'export default (r) => `${r.maker} heard: ${r.messages.at(-1).text}`\n')
+  fs.writeFileSync(path.join(cwd, 'mind.mjs'), 'export default (r) => `${r.maker} heard: ${r.messages.at(-1).text.split("]").at(-1).trim()}`\n')
   const child = spawn(process.execPath, ['--import', path.join(RUNTIME, 'stand-ins', 'preload.mjs'), path.join(RUNTIME, 'src', 'brain-service.ts')], {
     cwd,
     env: offlineEnv(
