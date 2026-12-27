@@ -56,7 +56,11 @@ async function main() {
   const remembers = !trial && scopeForAgentRoom(room, agent).visibility === 'private'
   const history: ChatTurnInput[] = []
 
+  // The input can end (Ctrl-D, or a pipe) while an answer is on its way.
+  let ended = false
+  rl.on('close', () => (ended = true))
   const promptNext = () => {
+    if (ended) return
     rl.question('> ', async (line) => {
       const text = line.trim()
       if (!text) return promptNext()

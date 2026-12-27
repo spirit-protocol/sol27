@@ -26,7 +26,20 @@ export function keptFor(row) {
   return { ...row, telling: who.size === 1 && /^[a-z0-9_-]+$/.test(one) ? `stays_with:${one}` : NOBODY, public: false }
 }
 
-/** The same, for the front matter of a text. Null when it names nobody. */
+/**
+ * Who a row in the folder of a private room (`rooms/<room>/`) is for. What lies in a person's folder is for
+ * that person's room and no other, whatever it says; when it says that it is somebody else's, it is nobody's.
+ */
+export function keptForInRoom(row, room) {
+  const said = String(keptFor(row)?.telling ?? '').trim()
+  if (room === 'studio') return said || 'private_self'
+  return NAMED.test(said) && said.toLowerCase().replace(NAMED, '') !== room.toLowerCase() ? NOBODY : `stays_with:${room}`
+}
+
+/** Whether that room itself is told of it. */
+export const heardInRoom = (row, room) => (room === 'studio' ? !NAMED.test(keptForInRoom(row, room)) : keptForInRoom(row, room) !== NOBODY)
+
+/** The same as `keptFor`, for the front matter of a text. Null when it names nobody. */
 export function keptForInFrontMatter(text) {
   const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ''
   const row = {}

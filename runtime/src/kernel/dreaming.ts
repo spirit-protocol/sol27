@@ -20,6 +20,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { heardInRoom } from '../../../record/telling.mjs'
 import { inspectFileLock, tryAcquireFileLock, type HeldLock } from './file-lock.ts'
 import { isSecretName } from './house.ts'
 import { indexItemIncremental, removeIndexItems } from './index.ts'
@@ -238,6 +239,7 @@ export interface PileNote {
   date: string
   at: string
   text: string
+  heardOutside: boolean
 }
 
 /** The room's notes file exists but cannot be read. */
@@ -269,12 +271,12 @@ export function readRoomNotes(recordDir: string, room: string): PileNote[] {
       continue
     }
     if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || typeof r.text !== 'string') continue
-    if (typeof r.room === 'string' && r.room !== room) continue
+    if ((typeof r.room === 'string' && r.room !== room) || !heardInRoom(r, room)) continue
     if (seen.has(r.id)) continue
     seen.add(r.id)
     const at = typeof r.at === 'string' ? r.at : ''
     const date = typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : at.slice(0, 10)
-    out.push({ id: r.id, date, at, text: r.text })
+    out.push({ id: r.id, date, at, text: r.text, heardOutside: r.heard_outside === true })
   }
   return out
 }
@@ -331,7 +333,7 @@ export function personLinesFor(recordDir: string, room: string, days: readonly s
         continue
       }
       if (!r || r.role !== 'user' || r.silent === true || typeof r.text !== 'string' || !r.text.trim()) continue
-      if (typeof r.room === 'string' && r.room !== room) continue
+      if ((typeof r.room === 'string' && r.room !== room) || !heardInRoom(r, room)) continue
       if (typeof r.speaker === 'string' && HOUSE_SPEAKERS.has(r.speaker)) continue
       const time = typeof r.time === 'string' ? r.time : typeof r.at === 'string' ? r.at : ''
       if (!time) continue
@@ -521,6 +523,7 @@ export function checkDreamAnswer(
       notes,
       ...(quote !== undefined ? { quote, quoteFrom } : {}),
       ...(replaces ? { replaces } : {}),
+      ...(ctx.pile.some((n) => n.heardOutside && notes.includes(n.id)) || ctx.live.some((l) => l.heard_outside && replaces?.includes(l.id)) ? { heard_outside: true as const } : {}),
     }
     // The record's own check, on the line as written and on every decoded value.
     if (jsonTripsParaphraseCheck(JSON.stringify(row), row)) return null

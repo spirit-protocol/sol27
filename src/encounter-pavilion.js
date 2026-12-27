@@ -1105,17 +1105,21 @@ export function buildEncounterPavilion(store, placeDef, opts = {}) {
     blocks.push([-0.76, steleZ + 1.04, 0.76, steleZ + 1.66])
   }
 
+  // Match the opening angle of the former 64 cm display at the real 46 cm scale.
+  // Do not move the lectern entrance or put the visitor inside the bench.
+  const entrance = meta.isTalk ? -0.92 : Math.min(-0.92, Math.max(steleZ + 1.85,
+    steleZ + 0.19 + (-0.92 - steleZ - 0.20) * (0.46 / 0.64)))
   const placeConfig = {
     title: meta.title,
     eye: 1.6,
     pace: 1.05,
-    start: { x: 0, z: -0.92, yaw: 0, pitch: -0.04 },
+    start: { x: 0, z: entrance, yaw: 0, pitch: -0.04 },
     ground: {
       rect: [-W / 2 + 0.65, -D + 0.68, W / 2 - 0.65, -0.60],
       blocks,
     },
     walk: [
-      { x: 0, z: -0.92, yaw: 0, pitch: -0.04, hold: 2.2 },
+      { x: 0, z: entrance, yaw: 0, pitch: -0.04, hold: 2.2 },
       { x: 0, z: steleZ + 2.02, yaw: 0, pitch: -2 * D2, hold: 3.4 },
       { x: -1.65, z: -D / 2, yaw: 90 * D2, hold: 3.0 },
       { x: 1.65, z: -D / 2, yaw: -90 * D2, hold: 3.0 },

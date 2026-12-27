@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { keptFor, keptForInFrontMatter, NOBODY } from '../record/telling.mjs'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
+import { readRoomNotes } from '../runtime/src/kernel/dreaming.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb, scopedRecall } from '../runtime/src/kernel/index.ts'
 import { publicRows, publicSelfNote } from '../runtime/src/kernel/public-record.ts'
@@ -68,7 +69,7 @@ const holding = (text) => [...text.matchAll(new RegExp(`.{0,160}${KEPT}`, 'g'))]
 /** All a room is given at the start of a turn, and all it can find. */
 function heardIn(recordDir, room) {
   const scope = scopeForAgentRoom(room, loadAgentManifest(recordDir))
-  const found = ['marigold', 'word', KEPT, ''].map((query) => scopedRecall(scope, { query, limit: 50 }, recordDir).hits)
+  const found = ['marigold', 'teasel', 'word', KEPT, ''].map((query) => scopedRecall(scope, { query, limit: 50 }, recordDir).hits)
   const named = ['ruling:R-1', 'ruling:R-2', 'claim:c-1', 'work:w-1'].map((source_id) => scopedRecall(scope, { source_id }, recordDir).hits)
   return JSON.stringify([composeContext({ room, modelId: 'local:x', recordDir }).systemPrompt, found, named])
 }
@@ -129,4 +130,35 @@ test('two people, or a name that is no room, and it is nobody\'s; an empty name 
   assert.equal(keptForInFrontMatter('---\nstays_with: clara\nstays_with: bram\n---\n'), NOBODY)
   assert.equal(keptForInFrontMatter('---\ntelling: stays_with:clara\n---\n'), 'stays_with:clara')
   assert.equal(keptForInFrontMatter('---\nstays_with:\n  - clara\n---\n'), NOBODY)
+})
+
+test("what lies in one person's folder reaches no other room, whatever a row in it says", async (t) => {
+  const recordDir = record(t)
+  const day = '2026-12-20'
+  const at = `${day}T10:00:00.000Z`
+  const words = (shelf, telling) => `Teasel ${shelf} ${telling}: the word is ${KEPT}.`
+  const tellings = [undefined, 'public', 'private_self', 'stays_with:clara', 'stays_with:bram', 'stays_with:studio']
+  const put = (rel, row) => {
+    const file = path.join(recordDir, 'rooms/clara', rel)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.appendFileSync(file, `${JSON.stringify(row)}\n`)
+  }
+  tellings.forEach((telling, n) => {
+    const said = { telling, date: day, at, room: 'clara' }
+    put('summaries.jsonl', { ...said, id: `s-${n}`, summary: words('summary', telling) })
+    put('history.jsonl', { ...said, session_id: `h-${n}`, turns: [{ role: 'user', text: words('history', telling) }] })
+    put('facts.jsonl', { ...said, id: `f-${n}`, text: words('fact', telling) })
+    put('notes.jsonl', { ...said, id: `n-${n}`, kind: 'handoff', text: words('note', telling) })
+    put('memory.jsonl', { ...said, kind: 'memory', id: `mem-${n}`, topic: 'teasel', text: words('filed', telling), written_by: 'self', ratified: false, notes: ['elsewhere'] })
+    put(`transcripts/${day}.jsonl`, { ...said, id: `t-${n}`, turnId: `t-${n}`, role: 'user', speaker: 'Clara Voss', time: at, text: words('spoken', telling) })
+  })
+  fs.writeFileSync(path.join(recordDir, 'rooms/clara/profile.md'), `---\ntelling: stays_with:bram\n---\n${words('profile', 'stays_with:bram')}`)
+  for (const room of ['bram', 'studio', 'stranger', 'chamber']) assert.deepEqual(holding(heardIn(recordDir, room)), [], `${room} heard it`)
+  const clara = heardIn(recordDir, 'clara')
+  for (const shelf of ['summary', 'history', 'fact', 'note', 'filed', 'spoken']) {
+    for (const telling of ['undefined', 'public', 'private_self', 'stays_with:clara']) assert.ok(clara.includes(words(shelf, telling)), `Clara's own room has the ${shelf}, ${telling}`)
+  }
+  // Marked for somebody else in Clara's folder: nobody's, until a person sets it right.
+  assert.ok(!/Teasel \w+ stays_with:(bram|studio)/.test(clara), 'nor is it given to Clara')
+  assert.deepEqual(readRoomNotes(recordDir, 'clara').map((n) => n.id), ['n-0', 'n-1', 'n-2', 'n-3'])
 })

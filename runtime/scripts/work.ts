@@ -190,8 +190,8 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
 
 if (import.meta.main) {
   Promise.resolve()
-    .then(() => {
-      startSettings(process.argv.slice(2), { dotenv: false })
+    .then(async () => {
+      await startSettings(process.argv.slice(2), { dotenv: false })
       return runWorkCli(withoutHouseArgs(process.argv.slice(2)))
     })
     .then((code) => {

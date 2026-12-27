@@ -74,4 +74,4 @@ An add-on runs with everything the agent has, its keys and private words include
 
 ## Where it is kept
 
-Never in the record, and never in anything exported. `npm run house -- backup` takes `addons/` along, `data/` included, and `restore` brings it back; it refuses a folder that holds links (such as `node_modules/.bin`), because a link can lead to your secrets.
+Never in the record, and never in anything exported. `npm run house -- backup` takes `addons/` along, `data/` included, and `restore` brings it back; it refuses a folder that holds links, because a link can lead to your secrets. So does the agent when it starts. If your add-on needs packages, install them without links: `npm install --no-bin-links`.

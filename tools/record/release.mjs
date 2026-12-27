@@ -147,7 +147,7 @@ export function hangRooms(spec, places, works, gallery, clean) {
   const artwork = new Map(works.map(w => [w.id,w]))
   return spec.map(entry => {
     const captions = ['displayKind','kindLabel','title','railTitle','shortRailTitle','roomLabel','wallPlaque']
-    fields(entry, ['id','from','workIds','plan',...captions])
+    fields(entry, ['id','from','workIds','plan','monthlyWall',...captions])
     requireField(slugify(entry.id) === entry.id, 'room ID')
     const base = rooms.get(entry.from ?? entry.id)
     requireField(base || (!entry.from && entry.title && entry.workIds), 'room')
@@ -155,6 +155,10 @@ export function hangRooms(spec, places, works, gallery, clean) {
     for (const k of captions) if (k in entry) {
       requireField(typeof entry[k] === 'string' && entry[k].trim(), k)
       room[k] = clean(entry[k])
+    }
+    if ('monthlyWall' in entry) {
+      requireField(room.kind === 'archive-vault' && typeof entry.monthlyWall === 'boolean', 'monthly wall')
+      room.monthlyWall = entry.monthlyWall
     }
     if ('workIds' in entry) {
       const rows = [...ids(entry.workIds)].map(id => artwork.get(id))
