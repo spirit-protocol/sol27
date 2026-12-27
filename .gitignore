@@ -3,6 +3,7 @@ node_modules/
 .DS_Store
 var/
 dist/
+places/
 *.log
 .cache/
 /tmp/

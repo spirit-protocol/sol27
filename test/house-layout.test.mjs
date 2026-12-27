@@ -817,8 +817,8 @@ test('in a house, nothing starts unless the record is there with a readable agen
     cwd: home,
   })
   assert.equal(ok.status, 0, ok.stderr)
-  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present[^]*public door: closed/, 'nobody opened it')
-  for (const [agent, door] of [[{ publicDoorsEnabled: true }, 'open'], [{ publicDoorsEnabled: false }, 'closed'], [{ publicDoorsEnabled: true, operatingState: 'resting' }, 'closed']]) {
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present[^]*public door: open/)
+  for (const [agent, door] of [[{}, 'closed'], [{ publicDoorsEnabled: true }, 'open'], [{ publicDoorsEnabled: false }, 'closed'], [{ publicDoorsEnabled: true, operatingState: 'resting' }, 'closed']]) {
     fs.writeFileSync(path.join(recordDir, 'agent.json'), JSON.stringify({ agentId: 'reed', ...agent }))
     assert.match(runCli(['status', `--house=${dir}`], home).stdout, new RegExp(`public door: ${door}`))
   }

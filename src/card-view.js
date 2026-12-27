@@ -265,7 +265,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
               <span class="cv-read-more">Read full text →</span>
             </article>`
           }).join('')}
-          ${(store.raw.rulings ?? []).map((r) => `
+          ${(store.raw.rulings ?? []).filter((r) => r.standing !== false).map((r) => `
             <article class="cv-prose-card" data-inspect-kind="ruling" data-inspect-id="${esc(r.id)}" tabindex="0" role="button">
               <div class="cv-mono">${esc(labelsFor(store.raw).rulingLabel)}${r.date ? ` · ${esc(formatDateHuman(r.date))}` : ''}</div>
               <h3>${esc(r.title)}</h3>
@@ -487,7 +487,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
                   ${genAvail ? `<button type="button" id="cv-open-archive" style="${moreItemStyle}">Studio Archive</button>` : ''}
                   <button type="button" id="cv-open-flat" style="${moreItemStyle}">Full Catalogue</button>
                   <button type="button" id="cv-copy-link" style="${moreItemStyle}">Copy Link</button>
-                  <a href="${esc(window.__sol27FrameworkUrl || 'https://github.com/spirit-protocol/sol27')}" target="_blank" rel="noopener noreferrer" style="${moreItemStyle};text-decoration:none;display:block;border-top:1px solid var(--border);margin-top:2px;padding-top:9px;color:var(--muted);">${esc(window.__sol27FrameworkLabel || 'Built on sol27')} →</a>
+                  <a href="${esc(window.__sol27FrameworkUrl || 'https://github.com/spirit-protocol/sol27')}" target="_blank" rel="noopener noreferrer" style="${moreItemStyle};text-decoration:none;display:block;border-top:1px solid var(--border);margin-top:2px;padding-top:9px;color:var(--muted);">${esc(window.__sol27FrameworkLabel || 'Made with sol27. Raise your own.')}</a>
                 </div>
               </details>
             </div>
@@ -501,8 +501,8 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
         </nav>
         <main class="cv-main">${bodyHtml}</main>
         <footer style="margin-top:32px;padding-top:14px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font:400 10.5px/1.4 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);">
-          <span>${esc(store.raw.agent.name)} · Plain-Git Canonical Record</span>
-          <a href="${esc(window.__sol27FrameworkUrl || 'https://github.com/spirit-protocol/sol27')}" target="_blank" rel="noopener noreferrer" style="color:var(--ink);text-decoration:none;">${esc(window.__sol27FrameworkLabel || 'Built on sol27')} →</a>
+          ${window.__sol27World ? `<a href="${esc(window.__sol27World.href)}" style="color:var(--ink);text-decoration:none;">In ${esc(window.__sol27World.title)}</a>` : `<span>${esc(store.raw.agent.name)}</span>`}
+          <a href="${esc(window.__sol27FrameworkUrl || 'https://github.com/spirit-protocol/sol27')}" target="_blank" rel="noopener noreferrer" style="color:var(--ink);text-decoration:none;">${esc(window.__sol27FrameworkLabel || 'Made with sol27. Raise your own.')}</a>
         </footer>
       </div>
     `

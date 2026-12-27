@@ -962,7 +962,7 @@ test('Canonical Public Origin in /llms.txt: SOLWORLD_PUBLIC_ORIGIN / SOL27_PUBLI
   try {
     // 1. No env var, no X-Forwarded-Host -> uses req.headers.host
     const directTxt = await (await fetch(`${base}/llms.txt`)).text()
-    assert.match(directTxt, new RegExp(`Museum URL: http://127\\.0\\.0\\.1:${port}`))
+    assert.match(directTxt, new RegExp(`Address: http://127\\.0\\.0\\.1:${port}`))
     assert.match(directTxt, new RegExp(`http://127\\.0\\.0\\.1:${port}/api/room-view/light-chambers\\.json`))
 
     // 2. Behind reverse proxy (X-Forwarded-Proto + X-Forwarded-Host) -> prints public HTTPS URL, NOT internal host
@@ -974,7 +974,7 @@ test('Canonical Public Origin in /llms.txt: SOLWORLD_PUBLIC_ORIGIN / SOL27_PUBLI
         },
       })
     ).text()
-    assert.match(proxyTxt, /Museum URL: https:\/\/museum\.clara-voss\.example\b/)
+    assert.match(proxyTxt, /Address: https:\/\/museum\.clara-voss\.example\b/)
     assert.match(proxyTxt, /https:\/\/museum\.clara-voss\.example\/api\/room-view\/light-chambers\.json/)
     assert.doesNotMatch(proxyTxt, /127\.0\.0\.1/)
 
@@ -988,7 +988,7 @@ test('Canonical Public Origin in /llms.txt: SOLWORLD_PUBLIC_ORIGIN / SOL27_PUBLI
         },
       })
     ).text()
-    assert.match(envTxt, /Museum URL: https:\/\/world\.clara-voss\.example\b/)
+    assert.match(envTxt, /Address: https:\/\/world\.clara-voss\.example\b/)
     assert.match(envTxt, /https:\/\/world\.clara-voss\.example\/api\/room-view\/light-chambers\.json/)
     assert.match(envTxt, /mcp-server\.mjs --url https:\/\/world\.clara-voss\.example\b/)
     assert.doesNotMatch(envTxt, /internal-alb-12345/)
@@ -997,7 +997,7 @@ test('Canonical Public Origin in /llms.txt: SOLWORLD_PUBLIC_ORIGIN / SOL27_PUBLI
     delete process.env.SOLWORLD_PUBLIC_ORIGIN
     process.env.SOL27_PUBLIC_ORIGIN = 'https://gallery.clara-voss.example'
     const sol27EnvTxt = await (await fetch(`${base}/llms.txt`)).text()
-    assert.match(sol27EnvTxt, /Museum URL: https:\/\/gallery\.clara-voss\.example\b/)
+    assert.match(sol27EnvTxt, /Address: https:\/\/gallery\.clara-voss\.example\b/)
   } finally {
     if (prevSolworldOrigin === undefined) delete process.env.SOLWORLD_PUBLIC_ORIGIN
     else process.env.SOLWORLD_PUBLIC_ORIGIN = prevSolworldOrigin

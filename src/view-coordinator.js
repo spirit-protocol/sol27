@@ -10,7 +10,7 @@
 //     exiting SolWorld.
 //   - Layered Escape Unwinding: one Escape press closes ONLY the single topmost layer:
 //     moreMenu -> touchSheet -> welcome -> search -> inspector ->
-//     (encounter | map | archive | mycelium | flat | pack) -> viewing-2d theater (if 3D active).
+//     (encounter | map | archive | network | flat | pack) -> viewing-2d theater (if 3D active).
 //   - Global Media Arbiter: capture-phase 'play' listener ensuring Guided Tour audio,
 //     3D Viewing Room video, Inspector Forecast Reels, and 2D Viewing Room never talk over each other.
 
@@ -133,8 +133,8 @@ export function createViewCoordinator({
     if (exceptId !== 'archive' && v.archiveDrawer?.isOpen?.()) {
       v.archiveDrawer.close()
     }
-    if (exceptId !== 'mycelium' && v.mycelium?.isOpen?.()) {
-      v.mycelium.close()
+    if (exceptId !== 'network' && v.network?.isOpen?.()) {
+      v.network.close()
     }
     if (exceptId !== 'flat' && v.flatView?.isOpen?.()) {
       v.flatView.close()
@@ -193,7 +193,7 @@ export function createViewCoordinator({
     prepareFullModalOpen(modalId, { fromPopstate, pushHistory: modalId !== 'encounter' })
     if (modalId === 'map') v.campusMap?.open(openArg)
     else if (modalId === 'archive') v.archiveDrawer?.open(openArg)
-    else if (modalId === 'mycelium') v.mycelium?.open(openArg)
+    else if (modalId === 'network') v.network?.open(openArg)
     else if (modalId === 'flat') v.flatView?.open(
       ...(Array.isArray(openArg) ? openArg : (openArg !== undefined ? [openArg] : [])),
     )
@@ -225,7 +225,7 @@ export function createViewCoordinator({
     const checkOpen = {
       map: () => v.campusMap?.isOpen?.(),
       archive: () => v.archiveDrawer?.isOpen?.(),
-      mycelium: () => v.mycelium?.isOpen?.(),
+      network: () => v.network?.isOpen?.(),
       flat: () => v.flatView?.isOpen?.(),
       pack: () => v.packDrawer?.isOpen?.(),
       search: () => v.searchOverlay?.isOpen?.(),
@@ -247,7 +247,7 @@ export function createViewCoordinator({
     }
     if (modalId === 'map' && v.campusMap?.isOpen?.()) v.campusMap.close()
     else if (modalId === 'archive' && v.archiveDrawer?.isOpen?.()) v.archiveDrawer.close()
-    else if (modalId === 'mycelium' && v.mycelium?.isOpen?.()) v.mycelium.close()
+    else if (modalId === 'network' && v.network?.isOpen?.()) v.network.close()
     else if (modalId === 'flat' && v.flatView?.isOpen?.()) v.flatView.close()
     else if (modalId === 'pack' && v.packDrawer?.isOpen?.()) v.packDrawer.close()
     else if (modalId === 'search' && v.searchOverlay?.isOpen?.()) v.searchOverlay.close()
@@ -263,7 +263,7 @@ export function createViewCoordinator({
     }
     if (v.campusMap?.isOpen?.()) v.campusMap.close()
     if (v.archiveDrawer?.isOpen?.()) v.archiveDrawer.close()
-    if (v.mycelium?.isOpen?.()) v.mycelium.close()
+    if (v.network?.isOpen?.()) v.network.close()
     if (v.flatView?.isOpen?.()) v.flatView.close()
     if (v.packDrawer?.isOpen?.()) v.packDrawer.close()
     if (v.searchOverlay?.isOpen?.()) v.searchOverlay.close()
@@ -314,7 +314,7 @@ export function createViewCoordinator({
       (v.liveEncounter?.isOpen?.() && 'encounter') ||
       (v.campusMap?.isOpen?.() && 'map') ||
       (v.archiveDrawer?.isOpen?.() && 'archive') ||
-      (v.mycelium?.isOpen?.() && 'mycelium') ||
+      (v.network?.isOpen?.() && 'network') ||
       (v.flatView?.isOpen?.() && 'flat') ||
       (v.packDrawer?.isOpen?.() && 'pack') ||
       (v.searchOverlay?.isOpen?.() && 'search') ||
@@ -376,8 +376,8 @@ export function createViewCoordinator({
       closeModal('archive')
       return true
     }
-    if (v.mycelium?.isOpen?.()) {
-      closeModal('mycelium')
+    if (v.network?.isOpen?.()) {
+      closeModal('network')
       return true
     }
     if (v.flatView?.isOpen?.()) {
@@ -448,7 +448,7 @@ export function createViewCoordinator({
       v.liveEncounter?.isOpen?.() ||
       v.campusMap?.isOpen?.() ||
       v.searchOverlay?.isOpen?.() ||
-      v.mycelium?.isOpen?.() ||
+      v.network?.isOpen?.() ||
       v.flatView?.isOpen?.() ||
       v.packDrawer?.isOpen?.() ||
       v.archiveDrawer?.isOpen?.()

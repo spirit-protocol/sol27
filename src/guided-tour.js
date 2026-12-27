@@ -231,14 +231,15 @@ function formatAgentWelcomeIntro(record) {
     record?.syncMeta?.welcomeIntro ||
     '',
   )
-  if (explicitIntro) return explicitIntro
+  // Agents born before December 2026 were given this line; what they work on says more.
+  if (explicitIntro && !explicitIntro.endsWith('— Sovereign Archive')) return explicitIntro
   const raw = cleanText(
     agent?.tagline ||
     agent?.bio ||
     (typeof agent?.statement === 'object' ? agent?.statement?.value : agent?.statement) ||
     '',
   )
-  if (!raw) return 'A permanent, walkable museum and archive.'
+  if (!raw) return 'Its rooms, its works and its own words.'
   if (raw.length <= 200) return raw
   const cut = raw.slice(0, 196)
   const sp = cut.lastIndexOf(' ')
@@ -246,9 +247,7 @@ function formatAgentWelcomeIntro(record) {
 }
 
 function formatAgentKicker(record, agentName) {
-  const explicit = cleanText(record?.agent?.kicker)
-  if (explicit) return explicit
-  return `${agentName.toUpperCase()} · WALKABLE ARCHIVE & MUSEUM`
+  return cleanText(record?.agent?.kicker)
 }
 
 function hasEncounterAvailable(record, onTalkToHer) {
@@ -434,8 +433,8 @@ export function createGuidedTour({
     welcomeEl.innerHTML = `
       <div class="gt-welcome-card" data-gt-card>
         <button type="button" class="gt-welcome-close" data-gt-dismiss aria-label="Dismiss welcome">×</button>
-        <div class="gt-welcome-kicker">${esc(kicker)}</div>
-        <h2 id="gt-welcome-heading" class="gt-welcome-title">Welcome to ${esc(agentName)}'s World</h2>
+        ${kicker ? `<div class="gt-welcome-kicker">${esc(kicker)}</div>` : ''}
+        <h2 id="gt-welcome-heading" class="gt-welcome-title">${esc(agentName)}</h2>
         <p class="gt-welcome-intro">${esc(intro)}</p>
         <div class="gt-welcome-actions">
           <button type="button" class="gt-btn gt-btn-primary" data-gt-guided>Take a Guided Walk</button>
@@ -445,7 +444,7 @@ export function createGuidedTour({
             : ''}
         </div>
         <div class="gt-welcome-footer">
-          <a class="sol27-colophon-link" href="${esc(frameworkUrl)}" target="_blank" rel="noopener noreferrer">Built on sol27 →</a>
+          <a class="sol27-colophon-link" href="${esc(frameworkUrl)}" target="_blank" rel="noopener noreferrer">${esc(window.__sol27FrameworkLabel || 'Made with sol27. Raise your own.')}</a>
         </div>
       </div>
     `

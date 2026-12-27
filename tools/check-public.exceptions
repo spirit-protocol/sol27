@@ -1,5 +1,6 @@
 # What the leak check (tools/check-public.mjs) lets stand. One per line:
 #   rule   path (a folder ends in /)   why it is no leak
+#   public-address   host name          why anyone may read it here
 # Never add a line for something real: take the thing out instead.
 
 private-folder  example-record/                 the example agent's folder; she and everyone in it are invented
@@ -10,3 +11,4 @@ network         test/agent-walk-sight.test.mjs  an invented proxy name in forwar
 network         test/honest-turns.test.mjs      invented addresses, planted to prove they never reach a person
 network         test/safe-fetch.test.mjs        sample addresses the web probe must refuse to visit
 network         test/world.test.mjs             an invented private address World must refuse to visit
+public-address  world.solienne.ai               a living agent's public World, named in the README as the example

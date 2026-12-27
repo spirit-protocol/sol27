@@ -345,9 +345,9 @@ function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null, recordD
     const agentName = String(agentMeta?.name ?? '').trim()
     if (agentName) {
       const escName = escapeHtml(agentName)
-      const escTitle = escapeHtml(`${agentName} · Walkable Archive & Museum`)
+      const escTitle = escName
       const escDesc = escapeHtml(
-        String(agentMeta?.tagline || `Walk ${agentName}'s 3D galleries, catalogue raisonné, and canonical record. Built on sol27.`).trim(),
+        String(agentMeta?.tagline || `The rooms, works and words of ${agentName}. Made with sol27.`).trim(),
       )
       html = html
         .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escTitle}</title>`)
@@ -440,6 +440,7 @@ export async function exportStaticBundle({
   skipThumbs = false,
   clean = false,
   allowGestationPreview = false,
+  world = '',
 } = {}) {
   if (!recordDir || !existsSync(recordDir)) {
     throw new Error(`Record directory not found: ${recordDir || '(not specified)'}`)
@@ -608,6 +609,7 @@ export async function exportStaticBundle({
   const staticPackInfo = {
     ...rawPackInfo,
     staticBundle: true,
+    ...(world ? { world } : {}),
     ...(gestationPreview ? { gestationPreview: true } : {}),
     legacyRoutesEnabled: false,
     studioPreviewMode: false,
@@ -659,6 +661,7 @@ export async function exportStaticBundle({
   // to invite crawlers and agents in)
   if (!gestationPreview) {
     const llmsText = buildLlmsTxt(staticRec, {
+      world,
       commit: rawPackInfo.drivers.gitRecord.gitHead ?? 'local',
     })
     assertPublicPrivacyFence('llms.txt', llmsText, forbiddenPaths, privacyPatterns)
@@ -785,6 +788,7 @@ if (isDirectRun) {
       printUsage()
       process.exit(0)
     }
+    console.error('npm run show -- --house=<home> is the new name for this. The old one goes in the next version.')
     const { outDir, manifest } = await exportStaticBundle(args)
     if (manifest.gestationPreview) {
       console.warn('GESTATION PREVIEW: steward preview of a sheltered record (noindex, nofollow); not a public release.')

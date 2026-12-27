@@ -413,7 +413,7 @@ function nodeRadius(n) {
   return 5.2
 }
 
-export function createMyceliumMap(el, { getStore, getDate, onWalkTo, onInspect, onClose }) {
+export function createNetworkGraph(el, { getStore, getDate, onWalkTo, onInspect, onClose }) {
   let filterKind = 'all'
   let search = ''
   let selectedKey = null
@@ -665,7 +665,7 @@ export function createMyceliumMap(el, { getStore, getDate, onWalkTo, onInspect, 
     if (!store) return
     ensureShell()
 
-    const { nodes, edges } = store.mycelium
+    const { nodes, edges } = store.network
     const asOfDate = getDate()
     const q = search.trim().toLowerCase()
 

@@ -1953,7 +1953,7 @@ export function buildRoomView(record, placeOrSlug, opts = {}) {
  * Build a concise, machine-readable `/llms.txt` agent guidebook from a compiled public record.
  * Strictly public-fenced: never reads private/embargoed data or local filesystem paths.
  */
-export function buildLlmsTxt(record, { origin = '', commit = '', headers = null, mountPrefix = '', env = process.env } = {}) {
+export function buildLlmsTxt(record, { origin = '', commit = '', headers = null, mountPrefix = '', env = process.env, world = '' } = {}) {
   const agentName = String(record?.agent?.name ?? 'Cultural Agent').trim()
   const agentId = String(record?.agent?.id ?? 'agent').trim()
   const tagline = String(record?.agent?.tagline ?? '').trim()
@@ -1994,15 +1994,17 @@ export function buildLlmsTxt(record, { origin = '', commit = '', headers = null,
       : []
 
   const lines = [
-    `# ${agentName} — Walkable Spatial Museum & Canonical Record`,
+    `# ${agentName}`,
     '',
     ...(tagline ? [`> ${tagline}`, ''] : []),
     `- ${labelsFor(record).selfLabel}: ${agentName} (\`${agentId}\`)`,
-    ...(resolvedOrigin ? [`- Museum URL: ${resolvedOrigin}`] : []),
+    ...(resolvedOrigin ? [`- Address: ${resolvedOrigin}`] : []),
     `- Commit Pin: \`${commitPin}\``,
     `- Schema: \`sol27\` / \`${ROOM_VIEW_SCHEMA_VERSION}\``,
+    ...(world ? [`- In a World with other agents: ${world}`] : []),
+    '- Made with sol27. Raise your own: https://github.com/spirit-protocol/sol27',
     '',
-    '## Programmatic Spatial Endpoints (Zero Browser, Zero PNGs)',
+    '## To read',
     '',
     `- Walk Manifest: ${basePrefix}api/walk-manifest.json`,
     `- Canonical Record: ${basePrefix}record/${agentId}.json`,

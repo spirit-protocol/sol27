@@ -1,5 +1,5 @@
 // Pure data & time-state engine for Cultural Agent Museum Records (solworld.record/v1).
-// Builds a rich bidirectional Obsidian-style Mycelium graph across places, bodies, works,
+// Builds a rich bidirectional graph across places, bodies, works,
 // exhibitions, texts, rulings, events, people, corrections — and hydrates extra sourced
 // edges from var/solworld-pack/people/graph.json when available locally.
 import { VOCABULARY_PRESETS, labelsFor } from './vocabulary.js'
@@ -59,7 +59,7 @@ export function buildCanonicalEntityUrl(kind, id, store = null) {
   return `${origin}${pathname}#/${kind}/${safeId}${shortCommit ? `@${shortCommit}` : ''}`
 }
 
-export function formatScholarlyCitation(entity, kind, store = null, url = '') {
+export function formatCitation(entity, kind, store = null, url = '') {
   const rec = store?.raw ?? store ?? null
   const agentName = String(rec?.agent?.name ?? labelsFor(rec).nameFallback).trim() || labelsFor(rec).nameFallback
   const rawTitle = kind === 'text'
@@ -253,7 +253,7 @@ export function indexRecord(rec, packGraph = null) {
       const list = correctionsByTarget.get(targetId) ?? []
       return asOfDate ? list.filter((c) => c.date > asOfDate) : []
     },
-    mycelium: buildMycelium(rec, maps, packGraph),
+    network: buildNetwork(rec, maps, packGraph),
   }
 }
 
@@ -275,7 +275,7 @@ export function applySkin(skin) {
   r.setProperty('--c-corr', skin.room.correction)
 }
 
-export function buildMycelium(rec, maps, packGraph = null) {
+export function buildNetwork(rec, maps, packGraph = null) {
   const nodes = []
   const edges = []
   const seen = new Set()

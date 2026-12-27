@@ -4,7 +4,7 @@
 //   - Epistemic Material Coding: Photographed vs Measured Plan / Rendering vs Inferred wireframe
 //   - Opposite-wall corridor pairing (AI backlit left wall; human self-photos on thin nylon wires right wall)
 //   - Smooth Animated Time Control (tick): Correction Seams glide proud; pre-existence items ghost out smoothly
-//   - Interactive Relationships as Architecture: Contributor Pillars + 3D mycelium filaments + Mute/Isolate Pillar
+//   - Interactive Relationships as Architecture: Contributor Pillars + 3D threads + Mute/Isolate Pillar
 import * as THREE from 'three'
 import { addRoomDoorways } from './room-doorways.js'
 import { getRoomGuide } from './guided-tour.js'
@@ -532,7 +532,7 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
         workAnchors.set(work.id, new THREE.Vector3(item.pos[0], item.pos[1] + ih / 2, item.pos[2]))
 
         // Beside-pair hanging: counterpart hangs BESIDE the primary work on the SAME wall
-        // (full colour, equal backlit lightbox transparency when paired lightboxes, zero mycelium threads).
+        // (full colour, equal backlit lightbox transparency when paired lightboxes, zero threads).
         if (work.counterpartImage && item.wall === 'pair-beside') {
           const hw = iw * 0.62
           const hh = ih * 0.62
@@ -691,7 +691,7 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
     timeItems.push({ group: g, sinceDate: item.sinceDate ?? null, contributorIds })
   }
 
-  // ── Relationships as Architecture: Contributor Pillars & 3D Mycelium Threads ─
+  // ── Relationships as Architecture: Contributor Pillars & 3D Threads ─
   const threadGroup = new THREE.Group()
   threadGroup.name = 'authorship-threads'
   const majorContributors = rec.people.filter((p) =>

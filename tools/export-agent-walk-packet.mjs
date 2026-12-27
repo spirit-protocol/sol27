@@ -383,7 +383,7 @@ export async function exportAgentWalkPacket({
     '## 1. Architecture Overview',
     '',
     '- **Programmatic Spatial Sight (`cultural-agent.room-view/v1`):** Every room compiles into exact metric wall hangs, exits, entrance FOV sightline, and bird\'s-eye ASCII floorplan in `< 5 ms` with zero PNGs and zero headless browser.',
-    '- **One Canonical Record, Multiple Modalities (3D + 2D + MCP):** A single plain-Git `<agent>-record/` projects simultaneously into a walkable 3D museum, a 2D catalogue raisonné (`[F]`), `/llms.txt`, `/api/room-view/<slug>.json`, and the `walk_room` MCP tool.',
+    '- **One Canonical Record, Multiple Modalities (3D + 2D + MCP):** A single plain-Git `<agent>-record/` projects simultaneously into a walkable 3D museum, a flat list (`[F]`), `/llms.txt`, `/api/room-view/<slug>.json`, and the `walk_room` MCP tool.',
     '- **Declarative Curation (`spatial/layout.json`):** Room order, custom room titles, welcome intro, and wall plaques live declaratively in `spatial/layout.json` (`cultural-agent.spatial/v1`).',
     '',
     '## 2. Programmatic Room-by-Room Walkthrough',
@@ -429,6 +429,7 @@ const isDirectRun = process.argv[1] && import.meta.url === pathToFileURL(resolve
 if (isDirectRun) {
   try {
     const args = parseArgs(process.argv.slice(2))
+    console.error('Every place npm run show makes has this in it: llms.txt and api/room-view/. This command goes in the next version.')
     const res = await exportAgentWalkPacket(args)
     console.log(`WALK PACKET READY: ${res.packetPath}`)
     console.log(`ROOM VIEWS (${res.roomViews.length}):`, res.roomViews.map((r) => r.file).join(', '))
