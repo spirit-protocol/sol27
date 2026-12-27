@@ -3,7 +3,7 @@
  * The leak check: refuses what must never reach a public repository.
  *
  *   npm run check:public                              tracked, staged and new (not ignored) files
- *   npm run check:public -- --commits <base>..<head>  also that range: messages, file names, and every
+ *   npm run check:public -- --commits <base>..<head>  also that range: messages, authors, file names, and every
  *                                                     version of a file it holds (a leak removed again
  *                                                     in the next commit is still pushed)
  *   npm run check:public -- --install-hook            check what goes out before each `git push`
@@ -60,6 +60,9 @@ const RULES = {
     find: [
       [/[\w.%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-])/g, ([v, host]) => !INVENTED_DOMAIN.test(host) && !NOT_A_MAILBOX.test(v) && !FILE_ENDING.test(v)],
     ],
+  },
+  author: {
+    says: 'an e-mail address that may be somebody\'s own. Set git config user.email to your GitHub noreply address, and make the commit again.',
   },
   network: {
     says: 'a network address or machine name. Use 127.0.0.1, 192.0.2.x or a name under example.com.',
@@ -193,6 +196,19 @@ function checkFiles() {
   readBlobs(staged.map(([, , sha, file]) => ({ sha, file, note: ' (staged)' })))
 }
 
+/** A commit carries its author's and its committer's address for good, and nothing on screen says so. */
+function checkAuthors(commits) {
+  for (const commit of commits.filter((c) => c.trim())) {
+    const [sha, author, committer] = commit.trim().split('\n')
+    for (const [who, address] of [['author', author], ['committer', committer]]) {
+      if (!lookAt(address || '').length) continue
+      // On a pull request the address is out already, and it is the sender's own to show.
+      if (process.env.CI) console.log(`Commit ${sha.slice(0, 9)}: its ${who}'s e-mail address is public.`)
+      else report('author', '', 0, `The ${who} of commit ${sha.slice(0, 9)}`)
+    }
+  }
+}
+
 /** Commits: their messages, and the name and content of every file version they bring. */
 function checkCommits(range) {
   const log = (...args) => git('-c', 'log.showSignature=false', '-c', 'log.showRoot=true', 'log', '-z', ...args, ...range, '--')
@@ -201,6 +217,7 @@ function checkCommits(range) {
     const [sha, ...message] = commit.trimStart().split('\n')
     for (const [rule, line] of lookAt(message.join('\n'))) report(rule, '', line, ` of the message of commit ${sha.slice(0, 9)}`)
   }
+  checkAuthors(log('--format=%H%n%ae%n%ce').split('\0'))
   const blobs = new Map()
   let commit = ''
   const parts = log('--format=%x01%H', '--raw', '--no-abbrev', '--no-renames', '-m').split('\0')
