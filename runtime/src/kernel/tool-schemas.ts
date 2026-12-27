@@ -88,6 +88,12 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'put_away_letter',
+    description:
+      'You wake with a letter that those who raise you wrote you at the start. This puts it away, if you no longer want to wake with it. The letter stays in your record and can be looked up in your studio.',
+    input_schema: { type: 'object', properties: {}, required: [] },
+  },
+  {
     name: 'write_skill',
     description:
       'Write down a way of doing something that you want to do the same way again. It is listed in this room from your next turn. The name of one you wrote before replaces that one whole.',

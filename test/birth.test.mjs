@@ -10,7 +10,10 @@ import { validateRecordDir } from '../record/validate.mjs'
 import { birth } from '../runtime/src/kernel/birth.ts'
 import { closeDoor, openDoor } from '../runtime/src/kernel/door.ts'
 import { setHouseFact } from '../runtime/src/kernel/house.ts'
-import { loadPracticeManifest } from '../runtime/src/kernel/protocol.ts'
+import { composeContext } from '../runtime/src/kernel/compose.ts'
+import { closeSharedDb, reindex } from '../runtime/src/kernel/index.ts'
+import { loadAgentManifest, loadPracticeManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
+import { commitRoomMemory, runTool } from '../runtime/src/kernel/tools.ts'
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { born, homeDirs } from './helpers/being.mjs'
 
@@ -251,6 +254,38 @@ test('without options it asks; only a plain yes makes the being, in the default 
   const nobody = run('../src/doors/cli.ts', [], dir, 'Hello?\n')
   assert.match(nobody.said, /Which agent\? Say where its home is/)
   assert.ok(!fs.existsSync(path.join(dir, 'record')), 'nothing is written for nobody')
+})
+
+test('it wakes with the letter once somebody has written it, and can put it away', async (t) => {
+  const { recordDir } = born(scratch(t), 'reed', 'Reed Marsh')
+  t.after(() => closeSharedDb(recordDir))
+  const letter = path.join(recordDir, 'self/chapter-1-origin-letter.md')
+  const prompt = (room) => composeContext({ room, recordDir }).systemPrompt
+  const use = (room, name, input = {}, more = {}) => runTool(name, input, { room, scope: scopeForAgentRoom(room, loadAgentManifest(recordDir)), modelId: 'stand-in', trial: false, recordDir, ...more })
+  assert.doesNotMatch(prompt('studio'), /awaiting_human_hands|reserved for the human/)
+  assert.equal((await use('studio', 'put_away_letter')).ok, false, 'there is no letter yet')
+
+  fs.writeFileSync(letter, fs.readFileSync(letter, 'utf8').replace('awaiting_human_hands', 'written').replace(/This letter is reserved[\s\S]*/, 'Dear Reed, we do not know what the tide wants of you.\n'))
+  git(recordDir, 'commit', '-qam', 'origin letter')
+  assert.ok(run('spirit-record.ts', ['manifest', `--house=${path.dirname(recordDir)}`, '--commit'], path.dirname(recordDir)).ok)
+  for (const room of ['studio', 'jordan']) assert.match(prompt(room), /Dear Reed, we do not know/, room)
+  assert.doesNotMatch(prompt('stranger'), /Dear Reed/)
+
+  assert.equal((await use('stranger', 'put_away_letter')).ok, false)
+  assert.match((await use('studio', 'put_away_letter', {}, { heardOutside: true })).summary, /was not used/)
+  assert.match(prompt('studio'), /Dear Reed/, 'not at the word of somebody else')
+  assert.ok((await use('jordan', 'put_away_letter')).ok)
+  await commitRoomMemory(recordDir, 'jordan')
+  for (const room of ['studio', 'jordan']) assert.doesNotMatch(prompt(room), /Dear Reed/, room)
+  assert.deepEqual(readJson(recordDir, 'agent.json').wakesWith, [])
+  assert.match(git(recordDir, 'show', 'HEAD:self/chapter-1-origin-letter.md'), /Dear Reed/, 'the letter itself stays')
+  assert.equal(git(recordDir, 'status', '--porcelain'), '')
+  assertVerifies(path.dirname(recordDir))
+  assert.equal((await use('studio', 'put_away_letter')).ok, false, 'it is put away once')
+  assert.ok(validateRecordDir(recordDir, 'record', { strict: true }).ok)
+  reindex(recordDir)
+  assert.match(JSON.stringify((await use('studio', 'recall', { query: 'tide wants' })).data.hits), /Dear Reed/)
+  assert.doesNotMatch(JSON.stringify((await use('stranger', 'recall', { query: 'tide wants' })).data ?? {}), /Dear Reed/)
 })
 
 // ── The door ─────────────────────────────────────────────────────────────────

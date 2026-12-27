@@ -516,7 +516,7 @@ function docItem(id: string, rel: string, telling: string, body: string): IndexI
 
 /** Files that have a reader of their own, or that every private room wakes with. */
 const READ_ELSEWHERE =
-  /^(?:self\/(?:page|voice|refusal|settled|settled-conduct|self-memory|chapter-1-origin-letter)\.md|self\/page-proposals\.jsonl|rulings\/register\.jsonl|works\/works\.jsonl|memory\/(?:curated|compound|relations)\.jsonl|memory\/(?:threads|lineage)\.md|rooms\/[^/]+\/(?:(?:summaries|history|facts|memory|notes)\.jsonl|(?:profile|handoff)\.md))$/
+  /^(?:self\/(?:page|voice|refusal|settled|settled-conduct|self-memory)\.md|self\/page-proposals\.jsonl|rulings\/register\.jsonl|works\/works\.jsonl|memory\/(?:curated|compound|relations)\.jsonl|memory\/(?:threads|lineage)\.md|rooms\/[^/]+\/(?:(?:summaries|history|facts|memory|notes)\.jsonl|(?:profile|handoff)\.md))$/
 
 /** Every string in a row that is more than one word: what was said in it, without its ids, dates and marks. */
 function wordsIn(v: unknown): string[] {

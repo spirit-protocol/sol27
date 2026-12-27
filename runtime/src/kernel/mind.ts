@@ -11,13 +11,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { composeContext, scanPublicEgress, type ComposedContext } from './compose.ts'
-import { mayBeShown, RECORD_DIR, type RoomId } from './config.ts'
+import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, isMakerDown, sharedBreaker, swapReasonFor, type ProviderCircuitBreaker } from './failover.ts'
 import { costOf, isSpent, refuseIfSpent, spend } from './money.ts'
 import { getModel, hasKey, MakerError, type Answer, type FailureReason, type FoundModel, type Message, type Picture, type ToolDef, type Usage } from './makers/index.ts'
 import { modelFor, readTable, unsuitable } from './models.ts'
-import { loadAgentManifest, roomHasCapability, scopeForAgentRoom, type PracticeCapability } from './protocol.ts'
-import { HOUSE_TOOLS, runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
+import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
+import { HOUSE_TOOLS, mayUse, runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
 
 export interface ChatTurnInput {
   role: 'user' | 'assistant'
@@ -95,7 +95,7 @@ export const CALL_TIMEOUT_MS = 240_000
 
 function toolsForRoom(room: RoomId, isPublic: boolean, recordDir: string, trial: boolean, skills: boolean): ToolDef[] {
   const builtIn = TOOL_DEFINITIONS.filter(
-    (def) => def.name === 'recall' || (def.name === 'read_skill' ? skills : def.name === 'look_at' ? !isPublic && mayBeShown() : roomHasCapability(room, def.name as PracticeCapability, { recordDir }))
+    (def) => def.name === 'recall' || (!isPublic && (def.name !== 'read_skill' || skills) && mayUse(def.name, room, recordDir))
   ).map((def) => ({ name: def.name, description: def.description, schema: def.input_schema }))
   const added = [...HOUSE_TOOLS].flatMap(([name, { added: tool }]) =>
     !trial && tool?.rooms.includes(room) ? [{ name, description: tool.description + (tool.more?.(room) ?? ''), schema: tool.input_schema }] : []

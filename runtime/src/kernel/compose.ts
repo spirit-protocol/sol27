@@ -19,6 +19,7 @@ import {
   loadVenueConfig,
   resolveRoomSpecForAgent,
   scopeForAgentRoom,
+  waitsForItsWriters,
 } from './protocol.ts'
 import { publicPage, publicRows, publicSelfNote, SELF_NOTES } from './public-record.ts'
 import { activeClaims, isStandingLaw, isUnratifiedWork, rulingWords } from './relations.ts'
@@ -126,7 +127,7 @@ function ownShelves(recordDir: string, agent: AgentManifest, scope: ScopeToken, 
   /** A note of its own is for every private room, unless it says who it is for. */
   const note = (file: string) => {
     const text = readBlock(recordDir, file, unreadable)
-    return mayRead({ telling: tellingOfText(text, 'public') }) ? text : ''
+    return mayRead({ telling: tellingOfText(text, 'public') }) && !waitsForItsWriters(text) ? text : ''
   }
   /** What another person's name stands over (`## Ada`) is not told in this room. The studio is told all of it. */
   const others = scope.room === 'studio' ? [] : agent.personRooms.filter((p) => p.id !== scope.room).flatMap((p) => [p.id, p.displayName])

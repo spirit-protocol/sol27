@@ -42,6 +42,10 @@ export function isSafeSlug(value: string): boolean {
   )
 }
 
+/** The letter that those who raise an agent write it at the start. Its file says so while it waits for them. */
+export const ORIGIN_LETTER = 'self/chapter-1-origin-letter.md'
+export const waitsForItsWriters = (text: string): boolean => text.includes('status: awaiting_human_hands')
+
 export type DynamicRoomSpec = Omit<RoomSpec, 'id'> & { id: string }
 
 export type PracticeCapability =

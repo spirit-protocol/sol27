@@ -20,10 +20,11 @@ import { promisify } from 'node:util'
 import { mayBeShown, RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
+import { writeFileAtomic } from './house.ts'
 import { draftItem, indexItemIncremental, noteItem, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
 import type { Picture } from './makers/index.ts'
 import { asMaterial } from './material.ts'
-import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
+import { loadAgentManifest, ORIGIN_LETTER, roomHasCapability, waitsForItsWriters, type PracticeCapability } from './protocol.ts'
 import {
   defaultGitAuthorForAgent,
   getGitCommitDiff as getGitCommitDiffIo,
@@ -793,6 +794,20 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
 /** A title stands in its later instructions, so it is one line of words, whatever it was made from. */
 const oneLine = (title: unknown): string => String(title ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200)
 
+const wakesWithLetter = (recordDir: string): boolean => {
+  const letter = path.join(recordDir, ORIGIN_LETTER)
+  return Boolean(loadAgentManifest(recordDir).wakesWith?.includes(ORIGIN_LETTER)) && fs.existsSync(letter) && !waitsForItsWriters(fs.readFileSync(letter, 'utf8'))
+}
+
+/** Whether a private room has this built-in tool. Those not named here go by `practice.json`. */
+export function mayUse(name: string, room: string, recordDir: string): boolean {
+  // Every private room may read its skills, which are the agent's, like its page, and look at what was shown there.
+  if (name === 'recall' || name === 'read_skill') return true
+  if (name === 'look_at') return mayBeShown()
+  if (name === 'put_away_letter') return wakesWithLetter(recordDir)
+  return roomHasCapability(room, name as PracticeCapability, { recordDir })
+}
+
 function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
   const title = oneLine(input.title)
   const rawKind = String(input.kind ?? 'writing').trim().toLowerCase()
@@ -919,6 +934,18 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
   return { ok: true, summary: `Logged page edit proposal ${id} for steward ratification.`, data: { id } }
 }
 
+/** The letter stays where it is; only the list of what it wakes with changes, and stays there when empty. */
+function executePutAwayLetter(_: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
+  if (ctx.trial) return { ok: true, summary: '[trial] put_away_letter dry-run', data: { trial: true } }
+  const file = path.join(ctx.recordDir, 'agent.json')
+  const agent = JSON.parse(fs.readFileSync(file, 'utf8'))
+  agent.wakesWith = agent.wakesWith.filter((page: string) => page !== ORIGIN_LETTER)
+  noteRoomWrite(ctx.recordDir, ctx.room, file)
+  writeFileAtomic(file, `${JSON.stringify(agent, null, 2)}\n`, 0o644)
+  appendReceipt(ctx.recordDir, { tool: 'put_away_letter', room: ctx.room }, ctx.room)
+  return { ok: true, summary: 'The letter is put away: from your next turn you no longer wake with it. It can be looked up in your studio.' }
+}
+
 /** The house's tools by name. What each asks of the model is in `tool-schemas.ts`. */
 export const HOUSE_TOOLS = new Map<string, HouseTool>([
   ['recall', { run: executeRecall }],
@@ -926,6 +953,7 @@ export const HOUSE_TOOLS = new Map<string, HouseTool>([
   ['make_work', { run: executeMakeWork }],
   ['keep_draft', { run: executeKeepDraft }],
   ['propose_page_edit', { run: executeProposePageEdit }],
+  ['put_away_letter', { sends: true, run: async (input, ctx) => executePutAwayLetter(input, ctx) }],
   ['read_skill', { run: async (input, ctx) => (await import('./skills.ts')).readSkill(input, ctx) }],
   ['look_at', { run: async (input, ctx) => (await import('./shown.ts')).lookAt(input, ctx) }],
   ['write_skill', { sends: true, run: async (input, ctx) => (await import('./skills.ts')).writeSkill(input, ctx) }],
@@ -940,8 +968,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name !== 'recall') {
     if (ctx.scope.visibility === 'public') return { ok: false, summary: `${name} is refused in public rooms` }
     const added = tool?.added
-    // Every private room may read its skills, which are the agent's, like its page, and look at what was shown there.
-    if (added ? ctx.trial || !added.rooms.includes(ctx.room) : name === 'look_at' ? !mayBeShown() : name !== 'read_skill' && !roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
+    if (added ? ctx.trial || !added.rooms.includes(ctx.room) : !mayUse(name, ctx.room, ctx.recordDir || RECORD_DIR)) {
       return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
     }
   }

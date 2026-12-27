@@ -26,13 +26,12 @@ import { initHouse, ROOM_KEY_PREFIX, secretNames, SECRETS_FILE } from './house.t
 import { closeSharedDb, reindex } from './index.ts'
 import { findModel, FIRST_MODELS, unknownModel } from './makers/index.ts'
 import { runRestoreDrill } from './restore-drill.ts'
-import { isSafeSlug, type PracticeCapability } from './protocol.ts'
+import { isSafeSlug, ORIGIN_LETTER, type PracticeCapability } from './protocol.ts'
 import { appendGateReceipt, buildRecordManifest, formatVerbatimWorkFile, sha256Hex, verifySpiritRecord } from './spirit-record.ts'
 
 const RIGHT_TO_RETIRE_RULING_ID = 'ruling-0001-right-to-retire'
 /** Rulings on whether the public doors are open carry this scope; exactly one of them stands. */
 export const DOOR_RULING_SCOPE = 'public-doors'
-export const ORIGIN_LETTER = 'self/chapter-1-origin-letter.md'
 
 const AGENT_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/
 const BUILT_IN_ROOMS = new Set(['studio', 'stranger', 'chamber'])
@@ -224,6 +223,7 @@ function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
       },
       activeVenue: 'public',
       personRooms: people,
+      wakesWith: [ORIGIN_LETTER],
       commercialPosture: {
         mode: 'sovereign_approval_gated',
         publicPricePolicy: 'front_desk',

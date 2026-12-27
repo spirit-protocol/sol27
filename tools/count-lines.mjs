@@ -8,14 +8,14 @@ const ROOT = path.resolve(import.meta.dirname, '..')
 const START = 'runtime/src/brain-service.ts'
 const linesOf = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n').length - 1
 
-/** Follow relative imports written out in full. Those inside `import('./x')` load only when reached. */
+/** Follow relative imports written out in full. Those inside `import('./x')` load only when reached; `import type` loads nothing. */
 function follow(start, seen, later) {
   if (seen.has(start)) return
   seen.add(start)
   const text = fs.readFileSync(path.join(ROOT, start), 'utf8')
   const at = (spec) => path.posix.join(path.posix.dirname(start), spec)
   for (const m of text.matchAll(/\bimport\(\s*['"](\.[^'"]+)['"]\s*\)/g)) later.add(at(m[1]))
-  for (const m of text.matchAll(/^\s*(?:(?:import|export)\b[^'"`;]*?\bfrom\s*|import\s*)['"](\.[^'"]+)['"]/gm)) follow(at(m[1]), seen, later)
+  for (const m of text.matchAll(/^\s*(?:(?:import|export)\b(?!\s+type\b)[^'"`;]*?\bfrom\s*|import\s*)['"](\.[^'"]+)['"]/gm)) follow(at(m[1]), seen, later)
 }
 
 const show = (label, files) => {
