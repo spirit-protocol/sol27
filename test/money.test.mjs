@@ -131,6 +131,9 @@ test('a picture or a search that was paid for is counted when nothing usable cam
   assert.equal(await costs(flare, [400]), FULL, 'a refusal')
   for (const status of [401, 429, 500, 503]) assert.equal(await costs(flare, [status]), 0, `${status}`)
   assert.equal(await costs(flare, [new TypeError('fetch failed')]), 0, 'it was never reached')
+  assert.equal(await costs(flare, [new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })]), 0)
+  assert.equal(await costs(flare, [new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET' } })]), FULL, 'the line broke after it was asked')
+  assert.equal(await costs(flare, [{ data: [], usage: { input_tokens: 0, output_tokens: -1_000 } }]), FULL, 'nothing takes from what was spent')
   assert.equal(await costs(flare, [new Error('given up')], AbortSignal.abort()), FULL, 'the maker may be at it still')
 
   const usage = { input_tokens: 0, output_tokens: 1_000_000, server_tool_use: { web_search_requests: 2 } }

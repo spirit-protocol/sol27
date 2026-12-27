@@ -154,7 +154,7 @@ export function readInput(text: unknown): Record<string, unknown> | null {
   }
 }
 
-export const count = (v: unknown): number => (Number.isFinite(Number(v)) ? Number(v) : 0)
+export const count = (v: unknown): number => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : 0)
 
 export function unreadable(label: string, status = 200): MakerError {
   return new MakerError(`${label} API error (${status}): unreadable answer`, 'provider_error')

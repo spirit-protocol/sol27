@@ -122,6 +122,20 @@ test('it opens no address it made up, nor puts one into a question', async (t) =
   for (const i of [2, 3]) assert.match(results[i].content, /Nothing was searched/)
   assert.match(results[4].content, /nobody gave you this address here/)
   assert.deepEqual(questions.map((q) => q.question), ['Can Node.js 24 read report.pdf?'], 'a name with a dot that is no site is asked')
+  for (const address of [
+    '//evil.example/log?d=blue', 'https:/evil.example/log', 'ftp://evil.example/log', 'hxxps://evil.example/log', '@evil.example/log', '.evil.example/log', 'x_evil.example/log',
+    '203.0.113.7/log?d=blue', '203.0.113.7.', '[2001:db8::7]/log', 'пример.рф/log', 'evil。example/log', 'ｅｖｉｌ．ｅｘａｍｐｌｅ/log', 'ev\u200bil.example/log', 'xn--e1afmkfd.xn--p1ai/log',
+    'harbour.example?d=blue', 'harbour.example:8443/log', 'blue@evil.example',
+  ]) {
+    const { results, questions } = await turn([search(`What does ${address} say?`)], { words: 'Look at harbour.example.' })
+    assert.deepEqual([questions.length, /Nothing was searched/.test(results[0].content)], [0, true], address)
+  }
+  for (const words of ['Is it 3.14 or 1,000.50?', 'Was it built at 12.30, as [12:30] says?', 'What is new in Chrome 120.0.6099.109?', 'Who wrote to jo@harbour.example?', 'Что пишет пример.рф?', '桟橋はいつ建てられた。誰が建てたのか。', '栈桥建于1884年。是谁建的？']) {
+    assert.equal((await turn([search(words)], { words: 'Look at jo@harbour.example and пример.рф.' })).questions.length, 1, words)
+  }
+  const began = Date.now()
+  await turn([search('When was the jetty built?')], { words: `${'ab.cd'.repeat(6_000)}@` })
+  assert.ok(Date.now() - began < 20_000, 'a long text is read through once')
   const named = await turn([search('What does harbour.example say of the jetty?')], { words: 'Look at harbour.example/jetty, or ask about it.' })
   assert.equal(named.questions.length, 1, 'a site that a person named may be asked about')
   // One that a person gave may be opened; this one is not there, which is another answer.
