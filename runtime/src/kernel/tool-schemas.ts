@@ -99,4 +99,13 @@ export const TOOL_DEFINITIONS = [
       },
     },
   },
+  {
+    name: 'look_at',
+    description: 'Look again at a picture or a paper that was shown to you in this room.',
+    input_schema: {
+      type: 'object',
+      properties: { file: { type: 'string', description: 'Its file name, as it stands beside the message it came with.' } },
+      required: ['file'],
+    },
+  },
 ] as const

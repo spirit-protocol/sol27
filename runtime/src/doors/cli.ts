@@ -5,12 +5,15 @@
  * Usage:
  *   npm run chat -- --house=<home> [--room=<id>] [--model=<id>] [--trial]
  */
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
-import { isMainModule, RECORD_DIR } from '../kernel/config.ts'
+import { isMainModule, mayBeShown, RECORD_DIR } from '../kernel/config.ts'
 import { HouseError, shellWord, startMcp, startSettings } from '../kernel/house.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
 import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from '../kernel/protocol.ts'
+import type { ShownInput } from '../kernel/shown.ts'
 import { HouseStopped } from '../kernel/stop.ts'
 import { runTurn } from '../kernel/turn.ts'
 import { defaultStudioRoomForAgent } from './http-helpers.ts'
@@ -53,7 +56,7 @@ async function main() {
 
   const { personName, label } = resolveRoomSpecForAgent(room, agent)
   console.log(`You are with ${agent.displayName}, ${personName ? `in its private room with ${personName}` : `in: ${label}`}${trial ? '. This is a trial: nothing is kept' : ''}.`)
-  console.log('Type a message and press Enter. Type /exit to leave.\n')
+  console.log(`Type a message and press Enter. ${mayBeShown() ? 'To show it a photo or a paper: /show <file> and your words. ' : ''}Type /exit to leave.\n`)
 
   // A private room remembers its own talk; a public room or a trial writes nothing, so it is kept here.
   const remembers = !trial && scopeForAgentRoom(room, agent).visibility === 'private'
@@ -67,9 +70,22 @@ async function main() {
   for (;;) {
     if (!ended) rl.prompt()
     const next = await lines.next()
-    const text = next.done ? '/exit' : next.value.trim()
+    let text = next.done ? '/exit' : next.value.trim()
     if (text === '/exit' || text === '/quit') break
     if (!text) continue
+    let pictures: ShownInput[] | undefined
+    if (/^\/show(\s|$)/.test(text)) {
+      // The file as a terminal writes it when it is dropped there: in quotes, or with a backslash before each space.
+      const [, file = '', words = ''] = text.slice(5).trim().match(/^("[^"]*"|'[^']*'|(?:\\.|\S)+)\s*([^]*)$/) ?? []
+      const at = /^["']/.test(file) ? file.slice(1, -1) : file.replace(/\\(.)/g, '$1').replace(/^~(?=\/)/, os.homedir())
+      try {
+        pictures = [{ name: path.basename(at), data: fs.readFileSync(at).toString('base64') }]
+      } catch {
+        console.log('\nThat file could not be read. Write: /show <file> and your words.\n')
+        continue
+      }
+      text = words || 'Look at this.'
+    }
     history.push({ role: 'user', text })
     // The words as they come. What was said on the way to a tool stays on the screen, on lines of its own.
     let shown = ''
@@ -82,6 +98,7 @@ async function main() {
         room,
         history: remembers ? undefined : history.slice(-16),
         userMessage: text,
+        pictures,
         modelId,
         trial,
         recordDir,

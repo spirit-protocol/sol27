@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
+import { mayBeShown, RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
 import { indexItemIncremental, noteItem, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
@@ -200,7 +200,7 @@ function journalAppend(recordDir: string, room: string, rel: string): boolean {
 }
 
 /** Put a folder's own list of names on disk, so a new file in it outlives a power cut. */
-function flushFolder(dir: string): void {
+export function flushFolder(dir: string): void {
   const fd = fs.openSync(dir, 'r')
   try {
     fs.fsyncSync(fd)
@@ -685,6 +685,8 @@ export function appendTranscriptTurn(opts: {
   modelId?: string
   /** The house swapped models inside this turn: which was asked, which spoke, and a reason class. */
   swap?: { asked: string; spoke: string; reason: string } | null
+  /** What the person showed with these words (`shown.ts`). */
+  shown?: Array<{ name: string; file: string }>
   /** Why the house failed the turn: a fixed class word, never error text. */
   houseFault?: string
 }): { file: string } {
@@ -704,6 +706,7 @@ export function appendTranscriptTurn(opts: {
     ...(opts.swap ? { swap: { asked: opts.swap.asked, spoke: opts.swap.spoke, reason: opts.swap.reason } } : {}),
     ...(opts.houseFault ? { houseFault: opts.houseFault } : {}),
     ...(opts.silent ? { silent: true } : {}),
+    ...(opts.shown?.length ? { shown: opts.shown.map(({ name, file }) => ({ name, file })) } : {}),
     text,
   }
   if (!noteRoomWrite(opts.recordDir, opts.room, file)) throw new Error('the pending-write journal could not be written')
@@ -896,6 +899,7 @@ export const HOUSE_TOOLS = new Map<string, HouseTool>([
   ['make_work', { run: executeMakeWork }],
   ['propose_page_edit', { run: executeProposePageEdit }],
   ['read_skill', { run: async (input, ctx) => (await import('./skills.ts')).readSkill(input, ctx) }],
+  ['look_at', { run: async (input, ctx) => (await import('./shown.ts')).lookAt(input, ctx) }],
   ['write_skill', { sends: true, run: async (input, ctx) => (await import('./skills.ts')).writeSkill(input, ctx) }],
 ])
 
@@ -908,8 +912,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name !== 'recall') {
     if (ctx.scope.visibility === 'public') return { ok: false, summary: `${name} is refused in public rooms` }
     const added = tool?.added
-    // Every private room may read its skills: they are the agent's, like its page.
-    if (added ? ctx.trial || !added.rooms.includes(ctx.room) : name !== 'read_skill' && !roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
+    // Every private room may read its skills, which are the agent's, like its page, and look at what was shown there.
+    if (added ? ctx.trial || !added.rooms.includes(ctx.room) : name === 'look_at' ? !mayBeShown() : name !== 'read_skill' && !roomHasCapability(ctx.room, name as PracticeCapability, { recordDir: ctx.recordDir || RECORD_DIR })) {
       return { ok: false, summary: `Tool "${name}" is not enabled for room "${ctx.room}".` }
     }
   }

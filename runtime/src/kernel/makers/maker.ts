@@ -48,7 +48,7 @@ export interface ToolCall {
   input: Record<string, unknown> | null
 }
 
-/** A picture, with the line of text that goes before it. */
+/** A picture, or a paper as a PDF, with the line of text that goes before it. */
 export interface Picture {
   label: string
   mediaType: string
