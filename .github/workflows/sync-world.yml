@@ -250,4 +250,4 @@ jobs:
           set -euo pipefail
           aws cloudfront create-invalidation \
             --distribution-id "${CF_DIST_ID}" \
-            --paths "/record/*" "/api/*" "/index.html" "/og-preview.jpg" >/dev/null
+            --paths "/record/*" "/api/*" "/llms.txt" "/DEPLOY-MANIFEST.json" "/index.html" "/og-preview.jpg" >/dev/null
