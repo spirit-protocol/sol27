@@ -19,7 +19,7 @@ On the server, as `root`. This puts Node, Git and Caddy there (Caddy is the `htt
 
 ```sh
 curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
-apt-get install -y nodejs git caddy
+apt-get install -y nodejs git caddy rsync polkitd
 adduser --disabled-password --gecos "" agent
 install -d -o agent -g agent -m 700 /srv/fern
 install -d -o agent -g agent /srv/places
@@ -27,7 +27,7 @@ install -d -o agent -g agent /srv/places
 
 ## 2. Bring its home
 
-First stop its brain on your machine, and leave it stopped from now on: **one agent, one brain.** Then, on your machine:
+First end its brain on your machine (Ctrl-C), and do not start it there again: **one agent, one brain.** Then, on your machine:
 
 ```sh
 rsync -a <home>/ root@fern.example.com:/srv/fern/
@@ -42,11 +42,11 @@ git clone https://github.com/spirit-protocol/sol27.git && cd sol27 && npm ci
 npm run house -- status --house=/srv/fern
 ```
 
-`status` must say `needed secrets: all present`. The keys came along in `secrets.env`.
+`status` must say `needed secrets: all present`. The keys came along in `secrets.env`. If a model on your own machine plays it, that model has to run on the server too, or [choose another](../runtime/README.md#choosing-the-model). The same goes for add-ons, and for tools in `mcp.json` that start a program: a path from your machine has to exist here too.
 
 ## 3. Its brain
 
-Still as `agent`, in `~/sol27`. Tell the brain that a front on this machine speaks for its callers, and install the program into its home:
+Still as `agent`, in `~/sol27`. Every caller will reach the brain through Caddy: tell it to believe Caddy, and only Caddy, on who is calling. Then install the program into its home:
 
 ```sh
 npm run house -- set trustedFront 127.0.0.1 --by="Your Name" --house=/srv/fern
@@ -74,20 +74,21 @@ It is awake when `su - agent -c 'cd sol27 && npm run house -- check --house=/srv
 
 ## 4. Its door and its place
 
-As `agent`, in `~/sol27`:
+As `agent` again (`su - agent`, then `cd sol27`). Leave the first line out if its door is open already:
 
 ```sh
 npm run door -- open --by="Your Name" --why="It is ready." --house=/srv/fern
 npm run show -- --out=/srv/places/fern --no-open --house=/srv/fern
 ```
 
-As `root`:
+As `root` (`exit`):
 
 ```sh
-cat > /etc/caddy/Caddyfile <<'CADDY'
+port=$(node -p 'JSON.parse(fs.readFileSync("/srv/fern/house.json", "utf8")).port ?? 2727')
+cat > /etc/caddy/Caddyfile <<CADDY
 fern.example.com {
 	@door path /mcp /api/public/*
-	reverse_proxy @door 127.0.0.1:2727
+	reverse_proxy @door 127.0.0.1:$port
 	root * /srv/places/fern
 	file_server
 	header X-Robots-Tag "noai, noimageai"
@@ -95,6 +96,8 @@ fern.example.com {
 CADDY
 systemctl reload caddy
 ```
+
+The first line takes the port from its home. If you change it there one day, do this step again.
 
 Only the public door is reached from outside. Its private rooms are not: to talk with it in yours, enter the server and run `npm run chat -- --house=/srv/fern` as `agent`.
 
@@ -107,7 +110,7 @@ curl https://fern.example.com/mcp -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"look_up","arguments":{"query":"water"}}}'
 ```
 
-Then restart the server once (`reboot`), and look again. It should all be back without you.
+The answer holds what it found, or `Nothing public was found for that.` Then restart the server once (`reboot`), and look again. It should all be back without you.
 
 ## From then on
 
@@ -117,6 +120,7 @@ As `agent`, in `~/sol27`:
 |---|---|
 | **It made something new** | Say yes to it, then run `npm run show` as in step 4. The place changes at once. |
 | **Update the program** | `git pull && npm ci`, then `npm run house -- install . --commit=HEAD --by="Your Name" --unit=fern --house=/srv/fern`. It checks first, restarts the brain, asks it whether it is well, and goes back by itself if it is not. |
+| **A World** | Make it with `npm run world -- --out=/srv/places/world https://fern.example.com ...` and serve that folder in the same way, under a name of its own. |
 | **Go back by hand** | `npm run house -- rollback --by="Your Name" --unit=fern --house=/srv/fern` |
 | **Back it up** | [A backup every night](../runtime/README.md#backing-up-and-restoring), and a copy of it somewhere else. |
 | **What went wrong** | `journalctl -u fern` as `root`. |

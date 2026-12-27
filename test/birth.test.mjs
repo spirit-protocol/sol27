@@ -240,6 +240,17 @@ test('without options it asks; only a plain yes makes the being, in the default 
   assert.ok(yes.ok, yes.said)
   assert.match(yes.said, /in the line OPENAI_API_KEY=/)
   assertVerifies(path.join(dir, '.sol27', 'beings', 'reed'))
+
+  const own = run('birth.ts', [], scratch(t), ['wren', 'Wren', 'Birds.', 'Jordan Rivera', path.join(dir, 'wren'), 'local:tide', 'http://127.0.0.1:9', 'yes', ''].join('\n'))
+  assert.match(own.said, /tide \(local\) plays it, and needs no key/)
+  assert.equal(readJson(dir, 'wren', 'house.json').localModelUrl, 'http://127.0.0.1:9')
+  assert.match(run('../src/doors/cli.ts', [`--house=${path.join(dir, 'wren')}`], dir, 'One.\nTwo.\n').said, /Local model could not be reached at http:\/\/127\.0\.0\.1:9/)
+  const talk = fs.readdirSync(path.join(dir, 'wren', 'record', 'rooms'), { recursive: true }).filter((f) => f.endsWith('.jsonl')).map((f) => fs.readFileSync(path.join(dir, 'wren', 'record', 'rooms', f), 'utf8')).join('')
+  assert.ok(talk.includes('"One."') && talk.includes('"Two."'), 'lines sent at once are all written down')
+
+  const nobody = run('../src/doors/cli.ts', [], dir, 'Hello?\n')
+  assert.match(nobody.said, /Which agent\? Say where its home is/)
+  assert.ok(!fs.existsSync(path.join(dir, 'record')), 'nothing is written for nobody')
 })
 
 test('breeding is off: the command says so and writes nothing', (t) => {

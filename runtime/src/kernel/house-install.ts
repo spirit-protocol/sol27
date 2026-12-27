@@ -512,11 +512,12 @@ async function installLocked(
   let house
   let by: string
   let from: string | null
+  let earlier: string | null
   try {
     house = readHouse(dir)
     by = checkBy(dir, opts.by)
     from = releaseName(dir, house.current, CURRENT_LINK)
-    releaseName(dir, house.previous, PREVIOUS_LINK)
+    earlier = releaseName(dir, house.previous, PREVIOUS_LINK)
   } catch (err) {
     return refuse(err instanceof HouseError ? err.message : 'the house could not be read')
   }
@@ -671,6 +672,9 @@ async function installLocked(
 
   out(`Rolling back by itself: ${CURRENT_LINK} -> ${RELEASES_DIR}/${from}`)
   pointLink(dir, CURRENT_LINK, from)
+  // As it was before the try, so that `rollback` by hand still leads to the release before this one.
+  if (earlier === null) fs.rmSync(path.join(dir, PREVIOUS_LINK), { force: true })
+  else pointLink(dir, PREVIOUS_LINK, earlier)
   let back: WalkResult
   if (!(await restartBrain(deps.restart))) back = { ok: false, reason: 'restart_failed' }
   else back = await walk(ctx, from, before)

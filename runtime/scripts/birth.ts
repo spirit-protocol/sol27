@@ -14,10 +14,12 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 import { birth, type BirthOptions } from '../src/kernel/birth.ts'
-import { shellWord } from '../src/kernel/house.ts'
+import { HOST_FACTS, parseFactValue, setHouseFact, shellWord } from '../src/kernel/house.ts'
 import { makers } from '../src/kernel/makers/index.ts'
 import { modelFor } from '../src/kernel/models.ts'
 
+/** Where Ollama answers; other servers say their address when they start. */
+const OLLAMA = 'http://127.0.0.1:11434'
 const homeFor = (id: string) => path.join(os.homedir(), '.sol27', 'beings', id)
 
 function fromFlags(argv: string[]): BirthOptions {
@@ -50,7 +52,7 @@ function fromFlags(argv: string[]): BirthOptions {
 }
 
 /** The few questions, when no option was given. Null when the person says no. */
-async function fromQuestions(): Promise<BirthOptions | null> {
+async function fromQuestions(): Promise<(BirthOptions & { localUrl?: string }) | null> {
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity })
   const lines = input[Symbol.asyncIterator]()
   const ask = async (prompt: string) => {
@@ -67,28 +69,32 @@ async function fromQuestions(): Promise<BirthOptions | null> {
     const coCreator = await ask('Your name or alias, kept in its record as co-creator:')
     const house = (await ask(`Folder for its home [${homeFor(id)}]:`)) || homeFor(id)
     const known = makers().filter((m) => !m.keyOptional)
-    const who = await ask(`Whose model will play it: ${known.map((m) => m.id).join(', ')}, or the id of one model? [${known[0].id}]:`)
+    const who = await ask(`Whose model will play it: ${known.map((m) => m.id).join(', ')}, the id of one model, or local:<name> for one on your own machine? [${known[0].id}]:`)
     const model = known.find((m) => m.id === who.toLowerCase())?.models[0].id ?? (who || undefined)
-    const statement = `I consent to create ${id} in sheltered gestation.`
+    const localUrl = who.startsWith('local:') ? parseFactValue(HOST_FACTS.find((f) => f.field === 'localModelUrl')!, (await ask(`Where that model answers [${OLLAMA}]:`)) || OLLAMA) as string : undefined
+    const statement = `I consent to create ${id}, private until I open its door.`
     if ((await ask(`${statement} Type yes to confirm:`)) !== 'yes') return null
-    return { id, name, practice, coCreator, house, model, consent: `${new Date().toISOString().slice(0, 10)}: ${statement}` }
+    return { id, name, practice, coCreator, house, model, localUrl, consent: `${new Date().toISOString().slice(0, 10)}: ${statement}` }
   } finally {
     input.close()
   }
 }
 
 async function main(argv: string[]): Promise<void> {
-  const opts = argv.length > 0 ? fromFlags(argv) : await fromQuestions()
+  const opts: (BirthOptions & { localUrl?: string }) | null = argv.length > 0 ? fromFlags(argv) : await fromQuestions()
   if (!opts) return console.log('Cancelled. Nothing was created.')
   const res = birth(opts)
+  if (opts.localUrl) setHouseFact(res.house, 'localModelUrl', opts.localUrl, 'birth')
   const house = shellWord(res.house)
   console.log(`${res.name} is born, in ${res.house}`)
   console.log(`Its record verifies and a restored copy wakes whole. Private rooms: ${res.rooms.join(', ')}. Public doors are closed.`)
   console.log('Next:')
   const { model, maker } = modelFor(path.join(res.house, 'record'), res.rooms[0])
-  console.log(`  1. ${model.label} plays it. Put your key for ${maker.label} in ${res.secretsFile}, in the line ${maker.key}= (take its # away).`)
-  console.log(`  2. Talk with it: npm run chat -- --house=${house}`)
-  console.log(`  3. Write its origin letter by hand: ${res.originLetter}`)
+  console.log(`  1. Say where it lives, once in each terminal: export SOL27_HOUSE=${house}`)
+  console.log(maker.keyOptional
+    ? `  2. ${model.label} plays it, and needs no key. Its server has to be running.`
+    : `  2. ${model.label} plays it. Put your key for ${maker.label} in ${res.secretsFile}, in the line ${maker.key}= (take its # away).`)
+  console.log('  3. Talk with it: npm run chat')
   console.log('README.md goes on from there: its days, another model, its public door, a copy, a stop.')
 }
 

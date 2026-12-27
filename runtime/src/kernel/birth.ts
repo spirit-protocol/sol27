@@ -83,7 +83,6 @@ export interface BirthResult {
   sealedDir: string
   keysDir: string
   secretsFile: string
-  originLetter: string
   /** The private rooms it was born with, the studio first. */
   rooms: string[]
 }
@@ -412,7 +411,6 @@ export function birth(opts: BirthOptions): BirthResult {
       sealedDir: path.join(house, 'sealed'),
       keysDir: path.join(house, 'keys'),
       secretsFile: path.join(house, SECRETS_FILE),
-      originLetter: path.join(recordDir, ORIGIN_LETTER),
       rooms: ['studio', ...people.map((p) => p.id)],
     }
   } catch (err) {

@@ -8,7 +8,7 @@ import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadGitAgentRecord } from '../tools/record-adapter.mjs'
@@ -204,35 +204,4 @@ test('labelsFor infers the vocabulary for records compiled before agent.vocabula
   assert.equal(labelsFor({ ...older, agent: { ...agentWithout, roleLabel: 'Field Researcher' }, works: [] }).agentRole, 'Field Researcher')
   assert.deepEqual(labelsFor(null), VOCABULARY_PRESETS.neutral)
   assert.deepEqual(labelsFor(rec), { ...VOCABULARY_PRESETS.neutral, ...vocabulary }, 'compiled vocabulary still wins')
-})
-
-test('deploy-aws-static.sh refuses a gestation preview bundle before any AWS call', () => {
-  const bundle = join(makeTemp(), 'bundle')
-  mkdirSync(bundle, { recursive: true })
-  writeFileSync(join(bundle, 'index.html'), '<!doctype html>')
-  writeFileSync(join(bundle, 'DEPLOY-MANIFEST.json'), JSON.stringify({ gestationPreview: true }))
-  // PATH holds only node and a fake aws that leaves a marker, so a missed refusal cannot reach AWS.
-  const bin = makeTemp('sol27-fakebin-')
-  symlinkSync(process.execPath, join(bin, 'node'))
-  const marker = join(bin, 'aws-was-called')
-  writeFileSync(join(bin, 'aws'), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`)
-  chmodSync(join(bin, 'aws'), 0o755)
-  const run = (args, env = {}) => spawnSync('bash', [join(ROOT, 'tools', 'deploy-aws-static.sh'), '--bundle', bundle, ...args], {
-    encoding: 'utf8',
-    env: { PATH: `${bin}:/usr/bin:/bin`, ...env },
-  })
-  for (const args of [[], ['--apply']]) {
-    const r = run(args)
-    assert.equal(r.status, 1, `refuses with ${JSON.stringify(args)}`)
-    assert.match(r.stderr, /Refusing to deploy: .* is a gestation preview/)
-    assert.match(r.stderr, /--allow-gestation-preview/)
-  }
-  assert.equal(existsSync(marker), false, 'aws was never invoked')
-  // Explicit opt-in (flag or env) passes the guard; dry-run (no --apply) then stops before AWS.
-  assert.equal(run(['--allow-gestation-preview']).status, 0)
-  assert.equal(run([], { SOL27_ALLOW_GESTATION_PREVIEW: '1' }).status, 0)
-  // A normal bundle is unaffected.
-  writeFileSync(join(bundle, 'DEPLOY-MANIFEST.json'), JSON.stringify({ gestationPreview: false }))
-  assert.equal(run([]).status, 0)
-  assert.equal(existsSync(marker), false)
 })

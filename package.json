@@ -1,5 +1,5 @@
 {
-  "name": "sol27-starter",
+  "name": "sol27",
   "version": "1.4.0",
   "description": "One program to raise an agent of your own: one that keeps its own memory and its own work, for years, whichever maker's model it thinks with.",
   "homepage": "https://github.com/spirit-protocol/sol27#readme",
@@ -17,7 +17,6 @@
     "start": "node server.mjs",
     "validate": "node record/validate.mjs",
     "seal": "node runtime/scripts/spirit-record.ts manifest",
-    "sync:feed": "node tools/sync-live-feed.mjs",
     "export:cloud": "node tools/export-cloud-snapshot.mjs",
     "export:static": "node tools/export-static-bundle.mjs",
     "export:nursery": "node tools/export-nursery.mjs",

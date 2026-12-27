@@ -674,6 +674,10 @@ if (isMainModule(import.meta)) {
   // The timed jobs of this agent's own add-ons, if it has any.
   const added = trial ? null : addons?.clock
   if (added) attachBrainWork(server, added)
+  server.once('error', (err: NodeJS.ErrnoException) => {
+    console.error(`[sol27-open-runtime] ${err.code === 'EADDRINUSE' ? `port ${port} is taken: this agent's brain is running already, or another program is there` : err.message}`)
+    process.exit(2)
+  })
   server.listen(port, host, () => {
     const addr = server.address()
     const boundPort = addr && typeof addr === 'object' ? addr.port : port

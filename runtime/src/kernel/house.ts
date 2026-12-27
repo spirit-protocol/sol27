@@ -36,7 +36,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { ADMIN_TOKEN_MIN_LENGTH, loadEnv, ROOM_KEY_MIN_LENGTH } from './config.ts'
+import { ADMIN_TOKEN_MIN_LENGTH, loadEnv, RECORD_DIR, ROOM_KEY_MIN_LENGTH } from './config.ts'
 import { acquireFileLockSync } from './file-lock.ts'
 import { findModel, makers } from './makers/index.ts'
 import { placeReports, readTable } from './models.ts'
@@ -1053,6 +1053,11 @@ export async function startSettings(
     return { mode: 'house', house: entered.house, set: entered.set, addons }
   }
   if (opts.dotenv !== false) loadEnv()
+  // Never begin with nobody: a talk would be written into whatever folder this was started from.
+  const named = process.env.SOL27_RECORD_DIR || argv.some((a) => a === '--record' || a.startsWith('--record='))
+  if (opts.requireRecord !== false && !named && recordProblem(RECORD_DIR)) {
+    throw new HouseError(`Which agent? Say where its home is, once in each terminal: export ${HOUSE_ENV}=<home>   (or add --house=<home>)`)
+  }
   return { mode: 'plain' }
 }
 

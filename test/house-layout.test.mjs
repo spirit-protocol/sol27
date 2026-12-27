@@ -349,7 +349,7 @@ test('nothing under a release folder is a setting', (t) => {
 
   // Control: the same code from the same folder outside a house does read the poison, so the
   // checks above would see it.
-  const control = probeSettings(houseModule, rel, [], cleanEnv(rel), ['SOL27_TIMEZONE'], poison)
+  const control = probeSettings(houseModule, rel, ['--record=x'], cleanEnv(rel), ['SOL27_TIMEZONE'], poison)
   assert.equal(control.mode, 'plain')
   assert.equal(control.watchSeen, true)
   assert.equal(control.env.SOL27_TIMEZONE, poison)
@@ -361,7 +361,7 @@ test('without --house and SOL27_HOUSE, start-up reads .env.local as before', (t)
   fs.writeFileSync(path.join(cwd, '.env.local'), 'SOL27_TIMEZONE=Europe/Paris\nSOL27_BRAIN_PORT=4555\n')
   // This runs the checkout's own runtime, so loadEnv also reads <checkout>/runtime/.env.local if a
   // developer has one: the probe prints only the planted names.
-  const out = probeSettings(path.join(RUNTIME, 'src/kernel/house.ts'), cwd, [], cleanEnv(cwd), [
+  const out = probeSettings(path.join(RUNTIME, 'src/kernel/house.ts'), cwd, ['--record=x'], cleanEnv(cwd), [
     'SOL27_TIMEZONE',
     'SOL27_BRAIN_PORT',
     'SOL27_HOUSE',
