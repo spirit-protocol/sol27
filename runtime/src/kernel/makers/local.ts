@@ -25,11 +25,42 @@ function toWire(m: Message): Array<Record<string, unknown>> {
   return [{ role: 'assistant', content: m.text, ...(calls.length > 0 ? { tool_calls: calls } : {}) }]
 }
 
+/** An answer in pieces: the words, and each call by its number, its input as text that grows. */
+function inPieces(label: string, onText: (words: string) => void) {
+  const message: Record<string, unknown> = { role: 'assistant', content: '' }
+  const calls: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> = []
+  let finish: unknown = null
+  let usage: unknown
+  return {
+    take(event: Record<string, unknown>) {
+      if (event.error) throw new MakerError(`${label} broke off its answer`, 'provider_unavailable')
+      usage = event.usage ?? usage
+      const choice: unknown = Array.isArray(event.choices) ? event.choices[0] : undefined
+      if (!isRecord(choice)) return
+      finish = choice.finish_reason ?? finish
+      const more = isRecord(choice.delta) ? choice.delta : {}
+      if (more.refusal) message.refusal = more.refusal
+      if (typeof more.content === 'string' && more.content) {
+        message.content += more.content
+        onText(more.content)
+      }
+      for (const c of Array.isArray(more.tool_calls) ? more.tool_calls.filter(isRecord) : []) {
+        const call = (calls[Number(c.index ?? 0)] ??= { id: '', type: 'function', function: { name: '', arguments: '' } })
+        const f = isRecord(c.function) ? c.function : {}
+        call.id ||= String(c.id ?? '')
+        call.function.name ||= String(f.name ?? '')
+        call.function.arguments += f.arguments ?? ''
+      }
+    },
+    whole: () => (finish ? { choices: [{ message: { ...message, ...(calls.length > 0 ? { tool_calls: calls } : {}) }, finish_reason: finish }], usage } : null),
+  }
+}
+
 export async function askChat(
   request: AskRequest,
   at: { label: string; url: string; key: string; model?: string }
 ): Promise<Answer> {
-  const { tools } = request
+  const { tools, onText } = request
   const data = await post(
     request,
     at.label,
@@ -43,7 +74,9 @@ export async function askChat(
         ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) }
         : {}),
       ...(tools.length > 0 && !request.mayCall ? { tool_choice: 'none' } : {}),
-    }
+      ...(onText ? { stream: true, stream_options: { include_usage: true } } : {}),
+    },
+    onText && inPieces(at.label, onText)
   )
   const choice: unknown = Array.isArray(data.choices) ? data.choices[0] : undefined
   if (!isRecord(choice) || !isRecord(choice.message)) throw unreadable(at.label)

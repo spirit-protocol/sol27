@@ -11,7 +11,9 @@
  *                  { maker, model, system, messages, tools, mayCall, maxTokens } with the messages in
  *                  the program's own neutral shape
  *                  (a picture as `images` on its message or result) and returns a text, or
- *                  { text?, calls?: [{ name, input }], stop?: 'length' | 'refused', garbled?: true }.
+ *                  { text?, calls?: [{ name, input }], stop?: 'length' | 'refused', garbled?: true,
+ *                  breaks?: 'error' | 'end' }. Asked for pieces, it answers in pieces; one that `breaks`
+ *                  gives half of them, and then the maker's error, or nothing more.
  *   log(entry)     is given each request: { maker, model, status, problem?, request?, body }.
  *   down           { [maker or model id]: how } or a function ({ maker, model }) => how, where `how` is
  *                  a status such as 503, 'unreachable', or 'hang' (no answer until the caller gives up).
@@ -30,6 +32,8 @@ const only = (what, object, allowed) => {
 const isText = (v) => typeof v === 'string' && v.trim() !== ''
 const hash = (v) => createHash('sha256').update(JSON.stringify(v)).digest('base64')
 const tokens = (v) => Math.ceil(JSON.stringify(v ?? '').length / 4)
+/** A text in pieces of a few letters. */
+const bits = (text) => text.match(/[^]{1,7}/gu) ?? []
 const newId = (prefix) => `${prefix}${randomUUID().replaceAll('-', '').slice(0, 24)}`
 
 function limits(maker, id, max, least = 1) {
@@ -88,7 +92,7 @@ function anthropic() {
       need(url.pathname === '/v1/messages', `no such address ${url.pathname}`)
       need(isText(headers.get('x-api-key')) && !headers.has('authorization'), 'x-api-key header is required')
       need(/^\d{4}-\d\d-\d\d$/.test(headers.get('anthropic-version') ?? ''), 'anthropic-version header is required')
-      only('body', body, ['model', 'max_tokens', 'system', 'messages', 'tools', 'tool_choice', 'output_config', 'cache_control'])
+      only('body', body, ['model', 'max_tokens', 'system', 'messages', 'tools', 'tool_choice', 'output_config', 'cache_control', 'stream'])
       cacheable('body', body)
       const system = parts('system', body.system)
       for (const b of system.blocks) cacheable('system', b)
@@ -160,6 +164,21 @@ function anthropic() {
         usage: { input_tokens: tokens(body.messages), output_tokens: tokens(content), cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
       }
     },
+    pieces: (whole) => [
+      { type: 'message_start', message: { ...whole, content: [], stop_reason: null, usage: { ...whole.usage, output_tokens: 1 } } },
+      { type: 'ping' },
+      ...whole.content.flatMap((b, index) => {
+        const more = (delta) => ({ type: 'content_block_delta', index, delta })
+        const [empty, deltas] = {
+          thinking: () => [{ ...b, signature: '' }, [more({ type: 'thinking_delta', thinking: '' }), more({ type: 'signature_delta', signature: b.signature })]],
+          text: () => [{ ...b, text: '' }, bits(b.text).map((text) => more({ type: 'text_delta', text }))],
+          tool_use: () => [{ ...b, input: {} }, bits(JSON.stringify(b.input)).map((j) => more({ type: 'input_json_delta', partial_json: j }))],
+        }[b.type]()
+        return [{ type: 'content_block_start', index, content_block: empty }, ...deltas, { type: 'content_block_stop', index }]
+      }),
+      { type: 'message_delta', delta: { stop_reason: whole.stop_reason, stop_sequence: null }, usage: { output_tokens: whole.usage.output_tokens } },
+      { type: 'message_stop' },
+    ],
     error: (status, message) => ({ type: 'error', error: { type: status === 400 ? 'invalid_request_error' : 'api_error', message } }),
   }
 }
@@ -171,13 +190,13 @@ function google() {
   /** Signature → the part it came on. Call id → the model that made it. */
   const issued = new Map()
   const madeBy = new Map()
-  const modelOf = (url) => decodeURIComponent(url.pathname.match(/^\/v1beta\/models\/([^/]+):generateContent$/)?.[1] ?? '')
+  const modelOf = (url) => decodeURIComponent(`${url.pathname}${url.search}`.match(/^\/v1beta\/models\/([^/]+):(?:generateContent|streamGenerateContent\?alt=sse)$/)?.[1] ?? '')
   return {
     modelOf,
     read(url, headers, body) {
       const model = modelOf(url)
       need(model, `no such address ${url.pathname}`)
-      need(isText(headers.get('x-goog-api-key')) && !url.search && !headers.has('authorization'), 'x-goog-api-key header is required')
+      need(isText(headers.get('x-goog-api-key')) && !headers.has('authorization'), 'x-goog-api-key header is required')
       only('body', body, ['systemInstruction', 'contents', 'tools', 'toolConfig', 'generationConfig'])
       only('generationConfig', body.generationConfig, ['maxOutputTokens', 'thinkingConfig'])
       if (body.generationConfig.thinkingConfig) {
@@ -251,6 +270,24 @@ function google() {
         modelVersion: model,
       }
     },
+    pieces(whole) {
+      const [candidate] = whole.candidates ?? []
+      if (!candidate) return [whole]
+      const parts = candidate.content.parts.flatMap((p) => {
+        if (p.text === undefined) return [p]
+        // A signed text ends in an empty part that holds the signature.
+        const said = bits(p.text).map((text) => ({ text }))
+        if (!p.thoughtSignature) return said
+        const last = { text: '', thoughtSignature: p.thoughtSignature }
+        issued.get(p.thoughtSignature).part = JSON.stringify(last)
+        return [...said, last]
+      })
+      const { usageMetadata, modelVersion } = whole
+      return [
+        ...parts.map((p) => ({ candidates: [{ content: { role: 'model', parts: [p] }, index: 0 }], usageMetadata: { promptTokenCount: usageMetadata.promptTokenCount }, modelVersion })),
+        { candidates: [{ content: { role: 'model', parts: [] }, finishReason: candidate.finishReason, index: 0 }], usageMetadata, modelVersion },
+      ]
+    },
     error: (status, message) => ({ error: { code: status, message, status: status === 400 ? 'INVALID_ARGUMENT' : 'UNAVAILABLE' } }),
   }
 }
@@ -283,7 +320,7 @@ function openai() {
     read(url, headers, body) {
       need(url.pathname === '/v1/responses', `no such address ${url.pathname}`)
       need(/^Bearer \S+$/.test(headers.get('authorization') ?? ''), 'You did not provide an API key')
-      only('body', body, ['model', 'instructions', 'input', 'tools', 'tool_choice', 'reasoning', 'store', 'include', 'max_output_tokens'])
+      only('body', body, ['model', 'instructions', 'input', 'tools', 'tool_choice', 'reasoning', 'store', 'include', 'max_output_tokens', 'stream'])
       limits('openai', body.model, body.max_output_tokens, 16)
       if (body.reasoning) only('reasoning', body.reasoning, ['effort'])
       need(body.store === false && body.include?.includes('reasoning.encrypted_content'), 'this stand-in wants store:false with the encrypted reasoning')
@@ -373,8 +410,33 @@ function openai() {
         usage: { input_tokens: tokens(body.input), input_tokens_details: { cached_tokens: 0 }, output_tokens: tokens(output) },
       }
     },
+    pieces: (whole) => [
+      { type: 'response.created', response: { ...whole, status: 'in_progress', output: [], usage: null } },
+      ...whole.output.flatMap((item, output_index) => [
+        { type: 'response.output_item.added', output_index, item: { ...item, status: 'in_progress' } },
+        ...(item.content ?? []).flatMap((c) => bits(c.text ?? '').map((delta) => ({ type: 'response.output_text.delta', output_index, delta }))),
+        ...bits(item.arguments ?? '').map((delta) => ({ type: 'response.function_call_arguments.delta', output_index, delta })),
+        { type: 'response.output_item.done', output_index, item },
+      ]),
+      { type: `response.${whole.status}`, response: whole },
+    ],
     error: (status, message) => ({ error: { message, type: status === 400 ? 'invalid_request_error' : 'server_error', param: null, code: null } }),
   }
+}
+
+/** The events as they travel: cut anywhere, in the middle of a letter too. */
+function inPieces(events, signal) {
+  const bytes = Buffer.from(events.map((e) => `${e.type ? `event: ${e.type}\n` : ''}data: ${JSON.stringify(e)}\n\n`).join(''))
+  let at = 0
+  const body = new ReadableStream({
+    async pull(controller) {
+      await new Promise(setImmediate)
+      if (signal?.aborted) return controller.error(signal.reason)
+      if (at >= bytes.length) return controller.close()
+      controller.enqueue(new Uint8Array(bytes.subarray(at, (at += 61))))
+    },
+  })
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
 }
 
 // ── The fetch ───────────────────────────────────────────────────────────────────────────────────
@@ -425,11 +487,15 @@ export function standInFetch({ mind, log = () => {}, down = {} }) {
     log({ maker, model, status: 200, request, body })
     const does = await mind(request)
     init.signal?.throwIfAborted()
-    const { text = '', calls = [], stop, garbled } = typeof does === 'string' ? { text: does } : (does ?? {})
+    const { text = '', calls = [], stop, garbled, breaks } = typeof does === 'string' ? { text: does } : (does ?? {})
     if (garbled) return reply(200, '{"half": an ans')
     for (const c of calls) {
       if (!request.mayCall) throw new Error(`The mind called ${c.name} when it may not call a tool.`)
     }
-    return reply(200, wire.write(body, { text, calls, stop }, model))
+    const whole = wire.write(body, { text, calls, stop }, model)
+    if (!body.stream && !url.search) return reply(200, whole)
+    const events = wire.pieces(whole)
+    if (breaks) events.splice(Math.ceil(events.length / 2), Infinity, ...(breaks === 'error' ? [{ type: 'error', ...wire.error(529, 'Overloaded') }] : []))
+    return inPieces(events, init.signal)
   }
 }

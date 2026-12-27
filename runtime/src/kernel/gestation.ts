@@ -42,6 +42,11 @@ export const SHELTERED_ALLOWED_EXACT: ReadonlyArray<{ method: string; path: stri
   { method: 'GET', path: '/api/manifest' },
   { method: 'POST', path: '/api/owner/chat' },
   { method: 'POST', path: '/api/studio/chat' },
+  // The page to talk in says nothing by itself; behind it, only a key to a private room opens anything.
+  { method: 'GET', path: '/talk' },
+  { method: 'GET', path: '/talk/room' },
+  { method: 'POST', path: '/talk/enter' },
+  { method: 'POST', path: '/talk/say' },
 ]
 
 /** Path prefixes a sheltered being still answers (none needed beyond the exact routes above). */

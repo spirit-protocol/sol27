@@ -59,7 +59,14 @@ export interface SpeakParams {
   callTimeoutMs?: number
   /** Told what each answered call used, as it comes, so that a turn which fails later is counted too. */
   onUsage?: (usage: Usage) => void
+  /**
+   * Hears the answer while it is being said, in a private room only. `null`: what was said so far was on the way to a tool and is
+   * not the answer. What it was told is provisional: the reply returned is the one that counts.
+   */
+  onText?: OnText
 }
+
+export type OnText = (words: string | null) => void
 
 export interface SpeakResult {
   reply: string
@@ -133,8 +140,9 @@ async function play(opts: {
   breaker?: ProviderCircuitBreaker
   callTimeoutMs?: number
   onUsage?: (usage: Usage) => void
+  onText?: OnText
 }): Promise<Played> {
-  const { first, place, signal, tools } = opts
+  const { first, place, signal, tools, onText } = opts
   const breaker = opts.breaker ?? sharedBreaker
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   // Read once: a turn keeps the table it began with.
@@ -181,6 +189,7 @@ async function play(opts: {
     signal?.throwIfAborted()
     const limit = AbortSignal.timeout(opts.callTimeoutMs ?? CALL_TIMEOUT_MS)
     let answer: Answer
+    let heard = false
     try {
       answer = await by.maker.ask({
         model: by.model,
@@ -191,6 +200,7 @@ async function play(opts: {
         maxTokens: Math.min(opts.maxTokens, by.model.maxOutput),
         signal: signal ? AbortSignal.any([signal, limit]) : limit,
         fetchImpl,
+        ...(onText ? { onText: (words: string) => ((heard = true), onText(words)) } : {}),
       })
       usage.calls++
       for (const k of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) usage[k] += answer.usage[k]
@@ -209,7 +219,8 @@ async function play(opts: {
         if (by.maker.id === first.maker.id) firstMakerDown = true
       }
       if (reason === 'refused') refusedBy = by.maker.id
-      const spare = nextSpare()
+      // Somebody heard this answer begin: it is not begun a second time by another.
+      const spare = heard ? null : nextSpare()
       if (!spare) throw err
       handTo(spare, reason)
       system = opts.systemFor(spare.model.id, { from: first.model.id, reason: swap!.reason })
@@ -220,6 +231,7 @@ async function play(opts: {
     if (answer.stop !== 'tools' || answer.calls.length === 0 || tools.length === 0 || round >= MAX_ROUNDS) {
       return { text: answer.text, by, tools: traces, usage, swap }
     }
+    if (heard) onText?.(null)
     const results = []
     for (const call of answer.calls) {
       signal?.throwIfAborted()
@@ -284,6 +296,8 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     breaker: params.breaker,
     callTimeoutMs: params.callTimeoutMs,
     onUsage: params.onUsage,
+    // What a public room says is checked whole before anybody hears a word of it.
+    onText: isPublic ? undefined : params.onText,
   })
 
   if (isPublic && played.text) {

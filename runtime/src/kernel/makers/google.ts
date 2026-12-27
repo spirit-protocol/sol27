@@ -55,12 +55,35 @@ function toWire(m: Message): Record<string, unknown> {
 
 const REFUSED = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII'])
 
+/** An answer in pieces is many answers with a few parts each. A part goes back as it came, so none are joined. */
+function inPieces(onText: (words: string) => void) {
+  const whole: Record<string, unknown> = {}
+  const parts: Array<Record<string, unknown>> = []
+  let candidate: Record<string, unknown> | null = null
+  return {
+    take(event: Record<string, unknown>) {
+      if (event.error) throw new MakerError(`${LABEL} broke off its answer`, 'provider_unavailable')
+      Object.assign(whole, event)
+      const next: unknown = Array.isArray(event.candidates) ? event.candidates[0] : undefined
+      if (!isRecord(next)) return
+      candidate = { ...candidate, ...next }
+      const more = isRecord(next.content) && Array.isArray(next.content.parts) ? next.content.parts.filter(isRecord) : []
+      parts.push(...more)
+      for (const p of more) if (typeof p.text === 'string' && p.text && p.thought !== true) onText(p.text)
+    },
+    whole() {
+      if (!candidate) return whole
+      return candidate.finishReason ? { ...whole, candidates: [{ ...candidate, content: { role: 'model', parts } }] } : null
+    },
+  }
+}
+
 async function ask(request: AskRequest): Promise<Answer> {
-  const { model, tools } = request
+  const { model, tools, onText } = request
   const data = await post(
     request,
     LABEL,
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.id)}:generateContent`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.id)}:${onText ? 'streamGenerateContent?alt=sse' : 'generateContent'}`,
     { 'x-goog-api-key': keyOf(google) },
     {
       systemInstruction: { parts: [{ text: request.system }] },
@@ -83,7 +106,8 @@ async function ask(request: AskRequest): Promise<Answer> {
         maxOutputTokens: request.maxTokens,
         ...(model.effort ? { thinkingConfig: { thinkingLevel: model.effort } } : {}),
       },
-    }
+    },
+    onText && inPieces(onText)
   )
   const meta = isRecord(data.usageMetadata) ? data.usageMetadata : {}
   const usage = {

@@ -85,6 +85,11 @@ export interface AskRequest {
   signal?: AbortSignal
   /** The only way out to the network. A maker file never reaches for one of its own. */
   fetchImpl: typeof fetch
+  /**
+   * Somebody is listening: the maker is asked to answer in pieces, and the words are told as they come.
+   * The whole answer is returned as ever, and it is the one that counts. What this throws ends the call.
+   */
+  onText?: (words: string) => void
 }
 
 export interface Usage {
@@ -147,8 +152,28 @@ export function unreadable(label: string, status = 200): MakerError {
   return new MakerError(`${label} API error (${status}): unreadable answer`, 'provider_error')
 }
 
+/** Takes one event of an answer in pieces. */
+export type Take = (event: Record<string, unknown>) => void
+
+/** The events of a `text/event-stream`, whatever way the network cut it. Each `data:` holds one JSON object. */
+async function readEvents(body: ReadableStream<Uint8Array>, take: Take): Promise<void> {
+  const text = new TextDecoder()
+  let rest = ''
+  for await (const bytes of body) {
+    const lines = (rest + text.decode(bytes, { stream: true })).split('\n')
+    rest = lines.pop()!
+    for (const line of lines) {
+      const data = line.startsWith('data:') ? line.slice(5).trim() : ''
+      if (!data || data === '[DONE]') continue
+      const event: unknown = JSON.parse(data)
+      if (isRecord(event)) take(event)
+    }
+  }
+}
+
 /**
- * POST JSON and read a JSON object back. An error body can echo the request, an address or a key, so
+ * POST JSON and read a JSON object back. With `pieces`, an answer that comes as events goes to
+ * `pieces.take`, and `pieces.whole` gives the object they make, or null when the end of it never came. An error body can echo the request, an address or a key, so
  * it is dropped unread: the error carries the maker's label and the status code only. An abort by the
  * caller is thrown as it is.
  */
@@ -157,7 +182,8 @@ export async function post(
   label: string,
   url: string,
   headers: Record<string, string>,
-  body: unknown
+  body: unknown,
+  pieces?: { take: Take; whole: () => Record<string, unknown> | null }
 ): Promise<Record<string, unknown>> {
   const { fetchImpl, signal } = request
   const failed = (err: unknown, otherwise: () => MakerError): unknown => {
@@ -186,10 +212,13 @@ export async function post(
     throw new MakerError(`${label} API error (${res.status})`, reason)
   }
   try {
-    const data: unknown = await res.json()
+    // A server that does not know of pieces answers whole.
+    const inPieces = pieces && res.body && res.headers.get('content-type')?.includes('text/event-stream')
+    if (inPieces) await readEvents(res.body!, pieces.take)
+    const data: unknown = inPieces ? pieces.whole() : await res.json()
     if (isRecord(data)) return data
   } catch (err) {
-    throw failed(err, () => unreadable(label, res.status))
+    throw failed(err, () => (err instanceof MakerError ? err : unreadable(label, res.status)))
   }
   throw unreadable(label, res.status)
 }

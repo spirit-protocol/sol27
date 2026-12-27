@@ -62,6 +62,7 @@ import {
   verifyRoomAuth,
 } from './doors/http-helpers.ts'
 import { createFrontDoor, NotNow } from './doors/front-door.ts'
+import { inPieces, openLink, PAGE_PATH, roomForPage, roomOfKey, sendPage } from './doors/talk.ts'
 
 export interface BrainServiceOptions {
   recordDir?: string
@@ -274,6 +275,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         .filter(Boolean),
     ]
     const cors = corsHeadersFor(req, corsOrigins)
+    const answer = inPieces(req, res, pathname, cors)
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204, cors)
@@ -356,6 +358,11 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         return
       }
 
+      if (req.method === 'GET' && pathname === PAGE_PATH) {
+        sendPage(res)
+        return
+      }
+
       // Public opener (manifest + venue frontmatter driven)
       if (req.method === 'GET' && pathname === '/api/public/opener') {
         const activeAgent = agent ?? loadAgentManifest(recordDir)
@@ -401,7 +408,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         const { real, claimed } = heardTalk('stranger', parsed.body.history, parsed.body.talkToken)
         const turn = await strangerTurn(message, real, claimed)
         if ('refused' in turn) {
-          sendJson(res, 429, { error: 'daily_public_budget_exceeded', reason: turn.refused }, cors)
+          answer.send(429, { error: 'daily_public_budget_exceeded', reason: turn.refused })
           return
         }
         const { result, lines } = turn
@@ -415,21 +422,16 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
                 : {}),
             }
           : null
-        sendJson(
-          res,
-          200,
-          {
-            ok: true,
-            room: 'stranger',
-            reply: result.reply,
-            silent: result.silent,
-            talkToken: signTalk('stranger', lines),
-            modelId: named(result.modelId) ? result.modelId : null,
-            swap: publicSwap,
-            durationMs: result.durationMs,
-          },
-          cors
-        )
+        answer.send(200, {
+          ok: true,
+          room: 'stranger',
+          reply: result.reply,
+          silent: result.silent,
+          talkToken: signTalk('stranger', lines),
+          modelId: named(result.modelId) ? result.modelId : null,
+          swap: publicSwap,
+          durationMs: result.durationMs,
+        })
         return
       }
 
@@ -478,17 +480,29 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         return
       }
 
+      // The page's way into one private room: its key says which, whatever the request says.
+      if ((req.method === 'POST' && pathname === '/talk/enter') || (req.method === 'GET' && pathname === '/talk/room')) {
+        const activeAgent = agent ?? loadAgentManifest(recordDir)
+        const enters = pathname === '/talk/enter'
+        const got = enters ? openLink(req, activeAgent) : roomOfKey('page', req, activeAgent)
+        if (!got) sendJson(res, 401, { error: 'unauthorized' }, cors)
+        else sendJson(res, 200, enters ? { ok: true, key: got } : roomForPage(recordDir, got, activeAgent), cors)
+        return
+      }
+
       // Private owner/studio chat (strictly room-key or admin-bearer gated; works during sheltered gestation!)
-      if (req.method === 'POST' && (pathname === '/api/owner/chat' || pathname === '/api/studio/chat')) {
+      const fromPage = pathname === '/talk/say'
+      if (req.method === 'POST' && (fromPage || pathname === '/api/owner/chat' || pathname === '/api/studio/chat')) {
         const activeAgent = agent ?? loadAgentManifest(recordDir)
         const parsed = await readJsonBody(req)
         if (!parsed.ok) {
           sendJson(res, parsed.status, { error: parsed.error }, cors)
           return
         }
+        const keyed = fromPage ? roomOfKey('page', req, activeAgent) : null
         const requestedRoom =
-          (typeof parsed.body.room === 'string' && parsed.body.room.trim()) || defaultStudioRoomForAgent(activeAgent)
-        if (!verifyAdminAuth(req) && !verifyRoomAuth(requestedRoom, req, activeAgent)) {
+          keyed ?? ((typeof parsed.body.room === 'string' && parsed.body.room.trim()) || defaultStudioRoomForAgent(activeAgent))
+        if (fromPage ? !keyed : !verifyAdminAuth(req) && !verifyRoomAuth(requestedRoom, req, activeAgent)) {
           sendJson(res, 401, { error: 'unauthorized' }, cors)
           return
         }
@@ -498,7 +512,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           return
         }
         // With no history sent, the room's own transcript is read instead (see `runTurn`).
-        const prior = Array.isArray(parsed.body.history)
+        const prior = !fromPage && Array.isArray(parsed.body.history)
           ? (parsed.body.history as Array<{ role?: string; text?: string }>)
               .filter((h) => (h.role === 'user' || h.role === 'assistant') && typeof h.text === 'string')
               .slice(-16)
@@ -510,28 +524,24 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             history: prior.length > 0 ? [...prior, { role: 'user', text: message }] : undefined,
             userMessage: message,
             turnId: typeof parsed.body.turnId === 'string' ? parsed.body.turnId : undefined,
-            trial: typeof parsed.body.trial === 'boolean' ? parsed.body.trial : defaultTrial,
+            trial: !fromPage && typeof parsed.body.trial === 'boolean' ? parsed.body.trial : defaultTrial,
             recordDir,
             breaker,
+            onText: answer.onText,
           },
           speakImpl
         )
-        sendJson(
-          res,
-          200,
-          {
-            ok: true,
-            room: requestedRoom,
-            turnId: result.turnId,
-            reply: result.reply,
-            silent: result.silent,
-            modelId: result.modelId,
-            swap: result.swap,
-            persisted: result.persisted,
-            durationMs: result.durationMs,
-          },
-          cors
-        )
+        answer.send(200, {
+          ok: true,
+          room: requestedRoom,
+          turnId: result.turnId,
+          reply: result.reply,
+          silent: result.silent,
+          modelId: result.modelId,
+          swap: result.swap,
+          persisted: result.persisted,
+          durationMs: result.durationMs,
+        })
         return
       }
 
@@ -539,23 +549,21 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
     } catch (err) {
       if (err instanceof TurnRefused) {
         const status = { not_saved: 503, bad_turn_id: 400, turn_id_used: 409 }[err.code]
-        sendJson(res, status, { error: err.code, message: err.message }, cors)
+        answer.send(status, { error: err.code, message: err.message })
         return
       }
       if (err instanceof HouseStopped) {
         // A visitor hears only that it rests; the owner, that the house is stopped and the words are kept.
-        const body = isPublicDoor(url.pathname)
-          ? RESTING
-          : { error: 'stopped', saved: err.saved, turnId: err.turnId, message: err.message }
-        sendJson(res, 503, body, cors)
+        answer.send(503, isPublicDoor(url.pathname) ? RESTING : { error: 'stopped', saved: err.saved, turnId: err.turnId, message: err.message })
         return
       }
       logRequestError(err)
-      if (err instanceof MakerError && err.reason === 'not_configured' && !res.headersSent && !res.destroyed) {
-        sendJson(res, 503, isPublicDoor(url.pathname) ? RESTING : { error: 'no_model', message: err.message }, cors)
+      if (res.destroyed || res.writableEnded) return
+      if (err instanceof MakerError && err.reason === 'not_configured') {
+        answer.send(503, isPublicDoor(url.pathname) ? RESTING : { error: 'no_model', message: err.message })
         return
       }
-      if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal_error' }, cors)
+      answer.send(500, { error: 'internal_error' })
     }
   }
   lifecycles.set(server, life)

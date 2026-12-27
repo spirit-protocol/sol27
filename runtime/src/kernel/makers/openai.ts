@@ -103,7 +103,9 @@ function toWire(m: Message): Array<Record<string, unknown>> {
 }
 
 async function ask(request: AskRequest): Promise<Answer> {
-  const { model, tools } = request
+  const { model, tools, onText } = request
+  // In pieces, the last event holds the whole answer.
+  let whole: Record<string, unknown> | null = null
   const data = await post(
     request,
     LABEL,
@@ -119,6 +121,15 @@ async function ask(request: AskRequest): Promise<Answer> {
       store: false,
       include: ['reasoning.encrypted_content'],
       max_output_tokens: request.maxTokens,
+      ...(onText ? { stream: true } : {}),
+    },
+    onText && {
+      take(event) {
+        if (event.type === 'response.output_text.delta') onText(String(event.delta))
+        if (event.type === 'error') throw new MakerError(`${LABEL} broke off its answer`, 'provider_unavailable')
+        if (isRecord(event.response) && /^response\.(completed|incomplete|failed)$/.test(String(event.type))) whole = event.response
+      },
+      whole: () => whole,
     }
   )
   if (!Array.isArray(data.output)) throw unreadable(LABEL)

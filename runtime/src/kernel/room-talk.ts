@@ -117,11 +117,10 @@ export function alternating(lines: readonly ChatTurnInput[]): ChatTurnInput[] {
 const cut = (text: string) =>
   text.length > RECENT_LINE_CHARS ? `${text.slice(0, RECENT_LINE_CHARS)} [House: cut here; the whole line is in the transcript.]` : text
 
-function turnLines(turn: RoomTurn): ChatTurnInput[] {
+function turnLines(turn: RoomTurn & { fromHouse: boolean }): ChatTurnInput[] {
   const lines: ChatTurnInput[] = []
   if (turn.words) {
-    const fromHouse = turn.speaker !== null && HOUSE_SPEAKERS.has(turn.speaker)
-    lines.push({ role: 'user', text: `${fromHouse ? '[House: the practice invitation.] ' : ''}${cut(turn.words)}` })
+    lines.push({ role: 'user', text: `${turn.fromHouse ? '[House: the practice invitation.] ' : ''}${cut(turn.words)}` })
   }
   if (turn.answer) {
     lines.push({ role: 'assistant', text: cut(turn.answer) })
@@ -137,12 +136,8 @@ function turnLines(turn: RoomTurn): ChatTurnInput[] {
   return lines
 }
 
-/**
- * The room's own recent talk, oldest first, for a turn whose caller sent no history. Bounded by
- * turns and characters. A line nobody answered, a silence and a house fault are each shown as what
- * they are. `exceptTurn` is the turn being answered now, whose words the caller adds itself.
- */
-export function recentTalk(recordDir: string, room: string, exceptTurn?: string): ChatTurnInput[] {
+/** The room's last turns, oldest first. */
+export function recentTurns(recordDir: string, room: string, exceptTurn?: string): Array<RoomTurn & { fromHouse: boolean }> {
   if (scopeForAgentRoom(room, loadAgentManifest(recordDir)).visibility !== 'private') {
     throw new Error('A public room keeps no talk to read')
   }
@@ -153,9 +148,18 @@ export function recentTalk(recordDir: string, room: string, exceptTurn?: string)
     turns = groupTurns(rows).filter((t) => !exceptTurn || t.turnId !== exceptTurn)
     if (turns.length >= RECENT_TURNS) break
   }
+  return turns.slice(-RECENT_TURNS).map((t) => ({ ...t, fromHouse: t.speaker !== null && HOUSE_SPEAKERS.has(t.speaker) }))
+}
+
+/**
+ * The room's own recent talk, oldest first, for a turn whose caller sent no history. Bounded by
+ * turns and characters. A line nobody answered, a silence and a house fault are each shown as what
+ * they are. `exceptTurn` is the turn being answered now, whose words the caller adds itself.
+ */
+export function recentTalk(recordDir: string, room: string, exceptTurn?: string): ChatTurnInput[] {
   const talk: ChatTurnInput[] = []
   let chars = 0
-  for (const turn of turns.slice(-RECENT_TURNS).reverse()) {
+  for (const turn of recentTurns(recordDir, room, exceptTurn).reverse()) {
     const lines = turnLines(turn)
     chars += lines.reduce((n, l) => n + l.text.length, 0)
     if (chars > RECENT_CHARS) break

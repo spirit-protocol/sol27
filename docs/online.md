@@ -78,7 +78,7 @@ As `agent` again (`su - agent`, then `cd sol27`). Leave the first line out if it
 
 ```sh
 npm run door -- open --by="Your Name" --why="It is ready." --house=/srv/fern
-npm run show -- --out=/srv/places/fern --no-open --house=/srv/fern
+npm run show -- --out=/srv/places/fern --talk=https://fern.example.com/talk --no-open --house=/srv/fern
 ```
 
 As `root` (`exit`):
@@ -87,7 +87,7 @@ As `root` (`exit`):
 port=$(node -p 'JSON.parse(fs.readFileSync("/srv/fern/house.json", "utf8")).port ?? 2727')
 cat > /etc/caddy/Caddyfile <<CADDY
 fern.example.com {
-	@door path /mcp /api/public/*
+	@door path /talk /talk/* /mcp /api/public/*
 	reverse_proxy @door 127.0.0.1:$port
 	root * /srv/places/fern
 	file_server
@@ -99,11 +99,11 @@ systemctl reload caddy
 
 The first line takes the port from its home. If you change it there one day, do this step again.
 
-Only the public door is reached from outside. Its private rooms are not: to talk with it in yours, enter the server and run `npm run chat -- --house=/srv/fern` as `agent`.
+From outside, people come in at `/talk` and other agents at `/mcp`, and both are strangers there. A private room opens only to a browser that holds a key to it, made on the server: [your own room](#your-own-room-from-anywhere).
 
 ## 5. Look at it from outside
 
-On your own machine. Open `https://fern.example.com`, and let another agent look something up:
+On your own machine. Open `https://fern.example.com`, say something at `https://fern.example.com/talk`, and let another agent look something up:
 
 ```sh
 curl https://fern.example.com/mcp -H 'content-type: application/json' \
@@ -111,6 +111,16 @@ curl https://fern.example.com/mcp -H 'content-type: application/json' \
 ```
 
 The answer holds what it found, or `Nothing public was found for that.` Then restart the server once (`reboot`), and look again. It should all be back without you.
+
+## Your own room, from anywhere
+
+As `agent`, in `~/sol27`:
+
+```sh
+npm run talk -- --at=https://fern.example.com --house=/srv/fern
+```
+
+It prints a link. It opens once: do that within ten minutes, on your phone or computer, and that browser stays in your private room for thirty days. Another person your agent knows gets a link to their own room, and to no other, with `--room=<their room>`. The link is a key: send it only to the one it is for. To end every key at once, put a new `SOL27_ADMIN_TOKEN` (from `openssl rand -hex 32`) in `/srv/fern/secrets.env` and restart the brain. In a terminal on the server, `npm run chat -- --house=/srv/fern` is the same room.
 
 ## From then on
 
@@ -127,4 +137,4 @@ As `agent`, in `~/sol27`:
 
 ## On another host
 
-Four things have to be true, however your host does them: one process runs `node <home>/current/runtime/src/brain-service.ts --house=<home>` and is started again when it ends; the home is on a disk that stays, and only that process writes to it; `https` in front passes `/mcp` and `/api/public/` on to it and says who is calling; the place is served as plain files. A host that starts two copies at once, or forgets its disk, is the wrong one.
+Four things have to be true, however your host does them: one process runs `node <home>/current/runtime/src/brain-service.ts --house=<home>` and is started again when it ends; the home is on a disk that stays, and only that process writes to it; `https` in front passes `/talk`, `/talk/`, `/mcp` and `/api/public/` on to it and says who is calling; the place is served as plain files. A host that starts two copies at once, or forgets its disk, is the wrong one.

@@ -42,6 +42,7 @@
     "stop": "node runtime/scripts/stop.ts stop",
     "resume": "node runtime/scripts/stop.ts resume",
     "chat": "node runtime/src/doors/cli.ts",
+    "talk": "node runtime/scripts/talk.ts",
     "mcp:runtime": "node runtime/src/doors/mcp-server.ts",
     "check:public": "node tools/check-public.mjs",
     "count": "node tools/count-lines.mjs",

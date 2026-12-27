@@ -114,6 +114,10 @@ test('its place links to the World it was told of, from then on', () => {
   assert.equal(show(`--house=${wren}`, '--world=').code, 0)
   assert.equal(json('places/wren/api/pack-info.json').world, undefined)
   assert.equal(show(`--house=${wren}`, '--world=javascript:alert(1)').code, 1)
+  assert.equal(show(`--house=${wren}`, '--talk=https://wren.example/talk').code, 0)
+  assert.equal(json('places/wren/record/wren.json').agent.encounterUrl, 'https://wren.example/talk')
+  assert.equal(show(`--house=${wren}`, '--talk=').code, 0)
+  assert.equal(json('places/wren/record/wren.json').agent.encounterUrl, undefined)
 })
 
 test('it never writes over what is not its own place, nor into its home', () => {
