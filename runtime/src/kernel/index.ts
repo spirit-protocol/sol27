@@ -11,6 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { keptFor, keptForInFrontMatter } from '../../../record/telling.mjs'
 import { RECORD_DIR, type ScopeToken, utcNow } from './config.ts'
 import { isSafeSlug, loadAgentManifest } from './protocol.ts'
 import { publicFingerprint, publicPage, publicRows, publicSelfNote } from './public-record.ts'
@@ -290,7 +291,7 @@ function readJsonl<T = Record<string, unknown>>(filePath: string): T[] {
   for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
     if (!line.trim()) continue
     try {
-      out.push(JSON.parse(line) as T)
+      out.push(keptFor(JSON.parse(line)) as T)
     } catch {
       // Skip malformed line without silently swallowing during reindex diagnostics
     }
@@ -299,6 +300,8 @@ function readJsonl<T = Record<string, unknown>>(filePath: string): T[] {
 }
 
 function parseFrontmatterTelling(md: string, fallback: string): string {
+  const named = keptForInFrontMatter(md)
+  if (named) return named
   const m = md.slice(0, 400).match(/^telling:\s*([a-zA-Z0-9._:-]+)/m)
   return m ? m[1] : fallback
 }
@@ -608,7 +611,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
     ) {
       continue
     }
-    add(docItem(id, rel, telling, text))
+    add(docItem(id, rel, keptForInFrontMatter(text) ?? telling, text))
   }
 
   // 4b. Exhibitions (`memory/exhibitions.json`) indexed per-entry with fail-closed `public` / `telling` gating
@@ -626,7 +629,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
             ? parsedExh.exhibitions
             : []
       for (let i = 0; i < list.length; i++) {
-        const ex = list[i]
+        const ex = keptFor(list[i])
         if (!ex || typeof ex !== 'object') continue
         add(exhibitionItem({ ...ex, slug: String(ex.slug ?? `ex-${i}`).trim() }))
       }

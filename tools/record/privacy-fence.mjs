@@ -2,6 +2,7 @@
 // Imported by universal compiler, query engine (`getDiff`), static bundle exporter,
 // and cloud snapshot exporter. Contains ZERO hardcoded PII, street addresses, or venue names.
 import { join } from 'node:path'
+import { keptFor } from '../../record/telling.mjs'
 import { readJsonSafe, slugify } from './normalizers.mjs'
 
 export const CURRENCY_RE = /(?:[$€£¥]\s?\d+(?:[.,]\d+)*|\b(?:USD|EUR|GBP|CHF|JPY)\s?\d+(?:[.,]\d+)*|\b\d+(?:[.,]\d+)*\s?(?:[$€£¥]|(?:USD|EUR|GBP|CHF|JPY)\b))/gi
@@ -202,7 +203,8 @@ export function isEmbargoedSlug(slug, heldExhibitionSlugs = null) {
   return Boolean(s && heldExhibitionSlugs && typeof heldExhibitionSlugs.has === 'function' && heldExhibitionSlugs.has(s))
 }
 
-export function isEmbargoedExhibition(ex, _slug, embargoHorizon) {
+export function isEmbargoedExhibition(exhibition, _slug, embargoHorizon) {
+  const ex = keptFor(exhibition)
   if (!ex || typeof ex !== 'object') return false
   if (isFalsyFlag(ex.public)) return true
   if (isTruthyFlag(ex.embargo) || isTruthyFlag(ex.unannounced)) return true
@@ -336,7 +338,8 @@ export function hasValidHybridConsent(row, rawRulings = []) {
   return true
 }
 
-export function isRowPublicRuling(row) {
+export function isRowPublicRuling(ruling) {
+  const row = keptFor(ruling)
   if (!row || typeof row !== 'object') return false
   if (isFalsyFlag(row.public)) return false
   const t = String(row.telling ?? '').trim()
@@ -347,14 +350,15 @@ export function isRowPublicRuling(row) {
 }
 
 export function isClaimAllowedForMode(row, includeStewards = false) {
-  const t = String(row?.telling ?? '').trim()
+  const t = String(keptFor(row)?.telling ?? '').trim()
   if (PRIVATE_SCOPE_RE.test(t)) return false // NEVER expose stays_with:*, confided:*, private_self
   if (t === 'public') return true
   if (includeStewards && t === 'stewards') return true
   return false
 }
 
-export function isRulingAllowedForMode(row, includeStewards = false) {
+export function isRulingAllowedForMode(ruling, includeStewards = false) {
+  const row = keptFor(ruling)
   if (!row || typeof row !== 'object') return false
   const t = String(row.telling ?? '').trim()
   if (PRIVATE_SCOPE_RE.test(t)) return false

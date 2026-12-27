@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { extname } from 'node:path'
+import { keptFor } from '../../record/telling.mjs'
 
 export const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 export const RAW_URL_SUBTITLE_RE = /^(?:https?:\/\/|\/p\/)/i
@@ -145,7 +146,7 @@ export function readJsonlSafe(p) {
       .split('\n')
       .map((l) => l.trim())
       .filter(Boolean)
-      .map((l) => { try { return JSON.parse(l) } catch { return null } })
+      .map((l) => { try { return keptFor(JSON.parse(l)) } catch { return null } })
       .filter(Boolean)
   } catch {
     return []
