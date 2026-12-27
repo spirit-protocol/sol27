@@ -41,41 +41,6 @@ function walkFiles(dir, out = []) {
   return out
 }
 
-/**
- * Split camelCase, PascalCase, snake_case, kebab-case, and whitespace into tokens + adjacent pairs
- * so run-together identifiers (e.g. `fooBarMode`) are caught reliably.
- */
-function extractDenylistTokens(content) {
-  const ciTokens = new Set()
-  const exactTokens = new Set()
-  const splitCamel = (s) =>
-    s
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-
-  // Exact-case tokens (including camel-split segments)
-  for (const w of splitCamel(content).match(/\b[A-Za-z0-9$][A-Za-z0-9$._-]*\b/g) || []) {
-    exactTokens.add(w)
-  }
-
-  // Case-insensitive identifiers (preserving _, -, ., $) AND camel/punctuation-split words
-  const lower = content.toLowerCase()
-  for (const raw of lower.match(/[a-z0-9_$.-]+/g) || []) {
-    const clean = raw.replace(/^[.,:;]+|[.,:;]+$/g, '')
-    if (clean) ciTokens.add(clean)
-  }
-  const camelSplitLower = splitCamel(content).toLowerCase()
-  const words = camelSplitLower.match(/[a-z0-9$]+(?:\.[0-9]+)?/g) || []
-  for (let i = 0; i < words.length; i++) {
-    ciTokens.add(words[i])
-    if (i + 1 < words.length) {
-      ciTokens.add(`${words[i]} ${words[i + 1]}`)
-      ciTokens.add(`${words[i]}-${words[i + 1]}`)
-    }
-  }
-  return { ciTokens, exactTokens, lowerIdentifiers: [...ciTokens] }
-}
-
 function cleanEnv() {
   return offlineEnv(
     {
@@ -104,110 +69,10 @@ async function closeServer(server) {
   await new Promise((resolve) => server.close(() => resolve()))
 }
 
-test('structural open-runtime hygiene: zero local paths, real emails, secret key prefixes, AWS IDs, or sibling-env walks', () => {
-  const runtimeFiles = walkFiles(RUNTIME_DIR)
-  assert.ok(runtimeFiles.length >= 25, `expected >= 25 files under runtime/, found ${runtimeFiles.length}`)
-
-  const scanFiles = [
-    ...runtimeFiles,
-    path.join(REPO_ROOT, 'test/open-runtime.test.mjs'),
-    path.join(REPO_ROOT, 'package.json'),
-    path.join(REPO_ROOT, 'BIRTH.md'),
-  ]
-
-  const structuralPatterns = [
-    { name: 'local home directory path', re: /(?:\/Users\/|\/home\/)[A-Za-z0-9._-]+/ },
-    { name: 'secret API key prefix', re: /\b(?:sk-ant-|sk_live_|sk_test_|AIzaSy|ghp_|gho_|xoxb-|xoxp-)[A-Za-z0-9_-]{8,}/ },
-    { name: 'AWS access key ID', re: /\bAKIA[0-9A-Z]{16}\b/ },
-    { name: 'AWS EC2 instance ID', re: /\bi-[0-9a-f]{17}\b/ },
-  ]
-  const emailRe = /[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g
-  const allowedPlaceholderEmailDomains = new Set(['cultural-agent.local', 'sol27.local', 'example.com', 'example.org'])
-  const ipv4Re = /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g
-  const allowedIpv4 = new Set(['127.0.0.1', '0.0.0.0'])
-
-  const hits = []
-  for (const filePath of scanFiles) {
-    const rel = path.relative(REPO_ROOT, filePath)
-    const content = fs.readFileSync(filePath, 'utf8')
-    for (const pat of structuralPatterns) {
-      if (pat.re.test(content)) {
-        hits.push(`${rel} matched structural guard (${pat.name})`)
-      }
-    }
-    for (const m of content.matchAll(emailRe)) {
-      const domain = m[1].toLowerCase()
-      if (!allowedPlaceholderEmailDomains.has(domain)) {
-        hits.push(`${rel} contains non-placeholder email domain "${domain}"`)
-      }
-    }
-    for (const m of content.matchAll(ipv4Re)) {
-      const ip = m[0]
-      if (!allowedIpv4.has(ip)) {
-        hits.push(`${rel} contains non-loopback literal IPv4 "${ip}"`)
-      }
-    }
-  }
-
-  assert.deepEqual(hits, [], `structural hygiene violations:\n${hits.join('\n')}`)
-
-  // Verify config.ts never walks parent/sibling paths for .env files
+// Keys, addresses, names and home paths anywhere in the repository: test/check-public.test.mjs.
+test('config.ts never walks to a parent or sibling folder for .env files', () => {
   const configSrc = fs.readFileSync(path.join(RUNTIME_DIR, 'src/kernel/config.ts'), 'utf8')
   assert.ok(!/path\.join\([^)]*['"]\.\.['"]/.test(configSrc), 'runtime/src/kernel/config.ts must not join ".." paths to sibling dirs')
-})
-
-test('optional local denylist guard (.hygiene-denylist.local): zero private-term matches when local denylist is present', (t) => {
-  const denylistPath =
-    (process.env.SOL27_HYGIENE_DENYLIST_PATH || '').trim() || path.join(REPO_ROOT, '.hygiene-denylist.local')
-  if (!fs.existsSync(denylistPath)) {
-    t.skip(`local denylist not present at ${denylistPath} (gitignored; create locally to run private-term scan)`)
-    return
-  }
-
-  const rawLines = fs
-    .readFileSync(denylistPath, 'utf8')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'))
-  assert.ok(rawLines.length > 0, 'local denylist file should contain at least one term')
-
-  const exactTerms = []
-  const ciTerms = []
-  for (const line of rawLines) {
-    if (line.startsWith('exact:')) exactTerms.push(line.slice('exact:'.length))
-    else ciTerms.push(line.toLowerCase())
-  }
-
-  const rootDocs = fs
-    .readdirSync(REPO_ROOT)
-    .filter((f) => f.endsWith('.md') && fs.statSync(path.join(REPO_ROOT, f)).isFile())
-    .map((f) => path.join(REPO_ROOT, f))
-  const scanTargets = [
-    ...walkFiles(RUNTIME_DIR),
-    path.join(REPO_ROOT, 'test/open-runtime.test.mjs'),
-    path.join(REPO_ROOT, 'package.json'),
-    ...rootDocs,
-  ]
-
-  const hits = []
-  for (const filePath of scanTargets) {
-    const rel = path.relative(REPO_ROOT, filePath)
-    const content = fs.readFileSync(filePath, 'utf8')
-    const { ciTokens, exactTokens, lowerIdentifiers } = extractDenylistTokens(content)
-
-    for (const term of exactTerms) {
-      if (exactTokens.has(term)) hits.push(`${rel} matched local denylist exact term`)
-    }
-    for (const term of ciTerms) {
-      if (ciTokens.has(term)) {
-        hits.push(`${rel} matched local denylist token`)
-      } else if (term.length >= 6 && !term.includes(' ') && lowerIdentifiers.some((id) => id.includes(term))) {
-        hits.push(`${rel} matched local denylist substring`)
-      }
-    }
-  }
-
-  assert.deepEqual(hits, [], `local denylist hit(s):\n${hits.join('\n')}`)
 })
 
 test('every TypeScript module under runtime/ loads cleanly under Node native TypeScript stripping', async () => {

@@ -43,6 +43,8 @@
     "work": "node runtime/scripts/work.ts",
     "chat": "node runtime/src/doors/cli.ts",
     "mcp:runtime": "node runtime/src/doors/mcp-server.ts",
+    "check:public": "node tools/check-public.mjs",
+    "count": "node tools/count-lines.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
