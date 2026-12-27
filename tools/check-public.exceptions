@@ -8,4 +8,4 @@ private-folder  test/fixtures/                  invented agents, made for the te
 room-words      test/                           the tests prove that private lines stay private
 network         test/agent-walk-sight.test.mjs  an invented proxy name in forwarded headers
 network         test/honest-turns.test.mjs      invented addresses, planted to prove they never reach a person
-network         test/showcase.test.mjs          sample addresses the web probe must refuse to visit
+network         test/safe-fetch.test.mjs        sample addresses the web probe must refuse to visit

@@ -259,7 +259,7 @@ test('one agent in trouble is left out and named; the others are entered', async
     [`${base}/moved/`, /sends visitors on/],
     [`${base}/down/`, /did not answer \(status 503\)/],
     ['http://reed.example/', /must start with https/],
-    ['https://10.0.0.8/', /private network/],
+    ['https://10.0.0.0/', /private network/],
     ['file:///etc/', /must start with https/],
     ['https://reed:hunter2@reed.example/?key=hunter2', /plain address/],
   ]
