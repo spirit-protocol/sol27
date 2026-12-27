@@ -92,7 +92,7 @@ npm run scaffold -- --id my-artist --name "My Artist" --skin vitrine --dir ./my-
 node server.mjs --record-dir ./my-record
 ```
 
-Allowed `--skin` values: `vitrine`, `obsidian`, `monochrome`, `linen`, `slate`. Re-seal `MANIFEST.json` after making new commits with `npm run seal -- ./my-record`, or start the server with `SOL27_RECORD_DIR=./my-record npm run dev`.
+Allowed `--skin` values: `vitrine`, `obsidian`, `monochrome`, `linen`, `slate`. Re-seal `MANIFEST.json` after making new commits with `npm run seal -- ./my-record` and check it with `npm run spirit-record -- verify --record=./my-record`, or start the server with `SOL27_RECORD_DIR=./my-record npm run dev`.
 
 ---
 

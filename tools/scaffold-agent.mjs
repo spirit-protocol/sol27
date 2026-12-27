@@ -12,13 +12,13 @@
 //
 // Usage:
 //   node tools/scaffold-agent.mjs --id <slug> --name "<Display Name>" [--tagline "<Practice Summary>"] [--dir <outputDir>] [--skin vitrine|obsidian|monochrome|linen|slate]
-//   node tools/scaffold-agent.mjs --seal <recordDir>
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { deflateSync } from 'node:zlib'
+import { buildRecordManifest } from '../runtime/src/kernel/spirit-record.ts'
 
 const ALLOWED_SKINS = new Set(['vitrine', 'obsidian', 'monochrome', 'linen', 'slate'])
 const GIT_SHA_RE = /^[a-f0-9]{40}$/i
@@ -135,7 +135,6 @@ function slugifyId(raw) {
 
 export function printUsage() {
   console.log(`Usage: node tools/scaffold-agent.mjs --id <slug> --name "<Display Name>" [options]
-       node tools/scaffold-agent.mjs --seal <recordDir>
 
 Scaffolds a complete, ready-to-boot plain-Git <slug>-record/ directory for sol27.
 
@@ -148,7 +147,6 @@ Options:
   --dir <outputDir>        Target directory (default: ./<slug>-record)
   --skin <skin>            Gallery skin: vitrine | obsidian | monochrome | linen | slate (default: vitrine)
   --with-sample            Include sample template works/exhibitions/rulings (every sample row tagged "sample": true)
-  --seal <recordDir>       Recompute MANIFEST.json checksums and current Git HEAD SHA for an existing record
   -h, --help               Show this help message and exit
 `)
 }
@@ -163,7 +161,6 @@ export function parseArgs(argv) {
     dir: '',
     skin: 'vitrine',
     withSample: false,
-    seal: '',
     help: false,
   }
   const positionals = []
@@ -186,9 +183,6 @@ export function parseArgs(argv) {
     else if (a.startsWith('--out=')) out.dir = a.slice(6)
     else if (a === '--skin' && argv[i + 1]) out.skin = argv[++i].trim().toLowerCase()
     else if (a.startsWith('--skin=')) out.skin = a.slice(7).trim().toLowerCase()
-    else if (a === '--seal' && argv[i + 1]) out.seal = argv[++i]
-    else if (a.startsWith('--seal=')) out.seal = a.slice(7)
-    else if (a === '--seal') out.seal = '.'
     else if (!a.startsWith('-')) positionals.push(a)
   }
   if (!out.id && positionals[0]) out.id = positionals[0]
@@ -524,7 +518,7 @@ export function scaffoldAgentRecord({
   const gitHead = createInitialGitCommit(absDir)
 
   // 8. Seal canonical `spirit-record/1.0` MANIFEST.json with the real 40-char Git commit SHA
-  writeSpiritRecordManifest(absDir, { gitHead })
+  buildRecordManifest({ recordDir: absDir })
 
   return {
     recordDir: absDir,
@@ -539,81 +533,6 @@ export function scaffoldAgentRecord({
   }
 }
 
-const MANIFEST_IGNORED = new Set(['.git', '.cache', '.DS_Store', 'node_modules', 'MANIFEST.json'])
-
-function walkManifestFiles(dir, base = dir) {
-  const out = []
-  if (!existsSync(dir)) return out
-  for (const name of readdirSync(dir).sort()) {
-    if (MANIFEST_IGNORED.has(name)) continue
-    const full = join(dir, name)
-    const st = statSync(full)
-    if (st.isDirectory()) {
-      out.push(...walkManifestFiles(full, base))
-    } else if (st.isFile()) {
-      out.push(relative(base, full).split('\\').join('/'))
-    }
-  }
-  return out
-}
-
-function readJsonlLines(filePath) {
-  if (!existsSync(filePath)) return []
-  return readFileSync(filePath, 'utf8')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => JSON.parse(l))
-}
-
-export function writeSpiritRecordManifest(recordDir, { gitHead = null } = {}) {
-  const absDir = resolve(recordDir)
-  const agentJsonPath = join(absDir, 'agent.json')
-  const agent = existsSync(agentJsonPath) ? JSON.parse(readFileSync(agentJsonPath, 'utf8')) : {}
-  const agentId = String(agent.agentId || agent.id || 'agent')
-  const files = {}
-  for (const rel of walkManifestFiles(absDir)) {
-    files[rel] = createHash('sha256').update(readFileSync(join(absDir, rel))).digest('hex')
-  }
-  const works = readJsonlLines(join(absDir, 'works', 'works.jsonl'))
-  const rulings = readJsonlLines(join(absDir, 'rulings', 'register.jsonl'))
-  const claims = readJsonlLines(join(absDir, 'claims', 'claims.jsonl'))
-  const relations = readJsonlLines(join(absDir, 'relations', 'relations.jsonl'))
-  const resolvedHead = (typeof gitHead === 'string' && GIT_SHA_RE.test(gitHead.trim()))
-    ? gitHead.trim().toLowerCase()
-    : (readGitHeadSha(absDir) ?? 'uninitialized')
-
-  const manifest = {
-    format: 'spirit-record/1.0',
-    agent_id: agentId,
-    display_name: String(agent.displayName || agent.name || agentId),
-    generated_at: new Date().toISOString(),
-    git_head: resolvedHead,
-    instance: {
-      number: 1,
-      description: 'New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test.',
-    },
-    counts: {
-      works: works.length,
-      verbatim_work_files: 0,
-      rulings: rulings.length,
-      standing_rulings: rulings.filter((r) => r.standing !== false && r.status !== 'superseded' && r.status !== 'retired').length,
-      superseded_rulings: rulings.filter((r) => r.status === 'superseded' || (r.standing === false && r.status !== 'retired')).length,
-      retired_rulings: rulings.filter((r) => r.status === 'retired').length,
-      claims: claims.length,
-      active_claims: claims.filter((c) => c.status !== 'superseded' && c.status !== 'retracted').length,
-      external_attestations: 0,
-      sealed_people: 0,
-      human_readings: 0,
-      active_relations: relations.filter((r) => r.status !== 'superseded' && r.status !== 'retired').length,
-    },
-    works: [],
-    files,
-  }
-  writeFileSync(join(absDir, 'MANIFEST.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8')
-  return manifest
-}
-
 export const scaffoldAgent = scaffoldAgentRecord
 
 const isDirectRun = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
@@ -624,15 +543,6 @@ if (isDirectRun) {
     process.exit(0)
   }
   try {
-    if (args.seal) {
-      const targetDir = resolve(args.seal === '.' && args.dir ? args.dir : args.seal)
-      if (!existsSync(targetDir)) {
-        throw new Error(`Record directory not found: ${targetDir}`)
-      }
-      const mf = writeSpiritRecordManifest(targetDir)
-      console.log(`PASS sealed ${join(targetDir, 'MANIFEST.json')} (agent=${mf.agent_id}, git_head=${mf.git_head}, files=${Object.keys(mf.files).length})`)
-      process.exit(0)
-    }
     if (!args.id && !args.name) {
       printUsage()
       process.exit(2)

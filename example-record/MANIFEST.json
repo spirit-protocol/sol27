@@ -1,12 +1,14 @@
 {
   "format": "spirit-record/1.0",
+  "portable_memory_compat": "portable-memory/0.1",
+  "being": "CLARA VOSS",
   "agent_id": "clara-voss",
-  "display_name": "CLARA VOSS",
-  "generated_at": "2026-12-04T05:51:21.591Z",
+  "built_at": "2026-12-27T06:41:14.181Z",
   "synthetic": true,
-  "git_head": null,
+  "git_head": "uninitialized",
   "instance": {
     "number": 1,
+    "date": "2026-12-27",
     "description": "New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test."
   },
   "counts": {
@@ -17,11 +19,11 @@
     "superseded_rulings": 1,
     "retired_rulings": 0,
     "claims": 7,
-    "active_claims": 7,
+    "active_claims": 6,
     "external_attestations": 0,
-    "sealed_people": 0,
     "human_readings": 0,
-    "active_relations": 5
+    "active_relations": 5,
+    "sealed_people": 0
   },
   "works": [],
   "files": {

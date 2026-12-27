@@ -259,11 +259,11 @@ test('clean-env birth creates a verified being (10/10 + strict starter validatio
     const birth = JSON.parse(rawBirth)
     assert.equal(birth.ok, true, 'birth-being must succeed in clean env')
     assert.equal(birth.conception?.verify?.ok, true, 'spirit-record verify must pass')
-    assert.equal(birth.conception?.verify?.checks?.length, 10, 'spirit-record must run all 10 checks')
+    assert.equal(birth.conception?.verify?.checks?.length, 11, 'spirit-record must run all 11 checks')
     assert.equal(
       birth.conception.verify.checks.filter((c) => c.ok).length,
-      10,
-      'all 10/10 spirit-record checks must pass'
+      11,
+      'all spirit-record checks must pass'
     )
     assert.equal(birth.drill?.ok, true, 'restore drill must pass')
     assert.equal(birth.starterValidation?.executed, true, 'record/validate.mjs --strict must execute automatically')
