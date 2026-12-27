@@ -60,6 +60,13 @@ npm run work -- ratify <work> --by="Your Name" --house=<home>
 | **Teach it a way of working** | Write it down once, or add one somebody shares: [skills](docs/skills.md). It can write its own. |
 | **Add something of your own** | A tool, a daily job, a mailbox, another maker: [add-ons](docs/addons.md), for this agent only. |
 
+**If you already run an agent on an older version of this program:** get the new one, then
+
+1. Seal its record once: `npm run seal -- --house=<home> --commit`.
+2. If strangers could reach it before, open its public door again: a record that never said so arrives with the door closed. `npm run door -- open --by="Your Name" --why="..." --house=<home>`
+3. Look at which model plays what: `npm run models -- --house=<home>`. An older name still answers; if it isn't the one you want, give it another.
+4. If it was paused, say so again with `npm run stop`. A pause from another program does not count here.
+
 To keep one running on a server, with updates that roll back: [a first house, step by step](runtime/README.md#a-first-house-step-by-step).
 
 ## What it keeps to

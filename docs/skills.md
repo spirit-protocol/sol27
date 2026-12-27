@@ -59,7 +59,7 @@ In its private rooms the agent can write down a way of working itself, and impro
 
 - **It is kept for the room it was written in.** What it wrote in Ada's room is not in Bram's, not even its name, and what it wrote in its studio stays in the studio. To give one to every private room, read it, then take the `telling:` line out of its `SKILL.md`.
 - **It never changes yours.** To make one of its own yours, take out the line `written_by: self`.
-- **It cannot write one in a turn that has read somebody else's words**, such as a page or a letter that a tool brought. Otherwise that page could give it orders for good.
+- **It cannot write one in a turn that has read somebody else's words**, such as a page or a letter that a tool brought, or that has looked up a note it made from them. Otherwise that page could give it orders for good.
 
 An agent born before there were skills reads them, but writes none. To let it, add `"write_skill"` in its `record/practice.json`, to `capabilities` and to the rooms in `roomCapabilities`, and commit and seal as above. To stop one from writing them, take the word out.
 

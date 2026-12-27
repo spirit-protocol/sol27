@@ -118,7 +118,8 @@ async function wake() {
   brain = { child, ended, port, said: () => out, up: () => child.exitCode === null && child.signalCode === null }
   await until('the brain answering', () => {
     if (!brain.up()) throw new Error(`The brain did not start:\n${out}`)
-    return fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.ok, () => false)
+    // Closed at once: a connection left open would be stale by the time a long step is over.
+    return fetch(`http://127.0.0.1:${port}/healthz`, { headers: { connection: 'close' } }).then((r) => r.ok, () => false)
   })
 }
 async function sleep(signal = 'SIGTERM') {

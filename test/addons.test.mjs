@@ -106,9 +106,9 @@ test('an add-on that is not whole is refused in one plain sentence that names it
     ['often', "agent.every({ name: 'poll', minutes: 0, run() {} })", /at least 1/],
     ['keyless', "agent.maker({ id: 'marsh', key: 'MARSH_API_KEY', models: [] })", /must begin with ADDON_KEYLESS_/],
     ['secretless', "agent.secret('password')", /ADDON_SECRETLESS_PASSWORD is not in secrets\.env/],
-    ['broken', "\n\nthrow new Error('The gate is stuck.\\nmore')", /\(addon\.mjs:5\): The gate is stuck\.$/],
+    ['broken', "\n\nthrow new Error('The gate is stuck.\\nmore')", /\(addon\.mjs:5\): The gate is stuck\. \(To start without add-ons: npm run house -- set addons --unset /],
     ['syntax', 'agent.tool(', /could not be loaded/],
-    ['show', "throw new Error('heron-in-the-reeds')", /it is not shown$/],
+    ['show', "throw new Error('heron-in-the-reeds')", /it is not shown \(To start/],
   ]
   for (const [name, body, says] of bad) {
     put(house, name, body)
@@ -121,7 +121,22 @@ test('an add-on that is not whole is refused in one plain sentence that names it
     })
     HOUSE_TOOLS.delete('look')
   }
+  // A link, wherever it stands: the folder of all add-ons, the add-on's own, its file, or one deeper in.
+  const outside = path.join(house, '..', 'elsewhere')
+  put(outside, 'far', "throw new Error('It was read.')")
+  const far = path.join(outside, 'addons', 'far')
+  const linked = /could not be loaded, so nothing was started: addons\S* is a link\./
+  fs.symlinkSync(far, path.join(house, 'addons', 'whole'))
+  fs.mkdirSync(path.join(house, 'addons', 'file'))
+  fs.symlinkSync(path.join(far, 'addon.mjs'), path.join(house, 'addons', 'file', 'addon.mjs'))
+  put(house, 'deeper', '')
+  fs.mkdirSync(path.join(house, 'addons', 'deeper', 'lib'))
+  fs.symlinkSync(path.join(house, 'secrets.env'), path.join(house, 'addons', 'deeper', 'lib', 'words'))
+  for (const name of ['whole', 'file', 'deeper']) await assert.rejects(load(house, name), linked, name)
   await assert.rejects(load(house, 'gone'), /^HouseError: The add-on "gone" is named in house\.json, but there is no addons\/gone\/addon\.mjs/)
+  fs.rmSync(path.join(house, 'addons'), { recursive: true })
+  fs.symlinkSync(path.join(outside, 'addons'), path.join(house, 'addons'))
+  await assert.rejects(load(house, 'far'), linked)
 })
 
 test('house.json takes plain names, and secrets.env the names of add-on secrets, and nothing looser', (t) => {
@@ -288,7 +303,7 @@ test('every way in loads the same add-ons, and starts nothing when one is broken
     fs.rmSync(mark, { force: true })
     const r = spawnSync(process.execPath, [path.join(ROOT, 'runtime', entry), 'status', `--house=${house}`], { cwd: out, env: cleanEnv, encoding: 'utf8', input: '', timeout: 30_000 })
     assert.equal(r.status, 2, `${entry}: ${r.stdout}${r.stderr}`)
-    assert.match(r.stderr, /^(\[[\w-]+\] )?The add-on "broken" could not be loaded, so nothing was started \(addon\.mjs:4\): The gate is stuck\.$/m, entry)
+    assert.match(r.stderr, /^(\[[\w-]+\] )?The add-on "broken" could not be loaded, so nothing was started \(addon\.mjs:4\): The gate is stuck\. \(To start without add-ons: .*\)$/m, entry)
     assert.equal(fs.readFileSync(mark, 'utf8'), 'broken ')
   }
 })

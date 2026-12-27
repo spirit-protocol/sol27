@@ -257,6 +257,9 @@ test('a night with three notes: rows filed unratified with their note ids; one l
   const being = freshBeing(t)
   const { recordDir, base } = being
   const ids = await writeNotes(recordDir, ROOM, [NOTE_A, NOTE_B, NOTE_C])
+  // The second was written after reading words from outside, and what is filed from it says so too.
+  const pile = path.join(recordDir, 'rooms', ROOM, 'notes.jsonl')
+  fs.writeFileSync(pile, fs.readFileSync(pile, 'utf8').split('\n').map((l) => (l.includes(ids[1]) ? JSON.stringify({ ...JSON.parse(l), heard_outside: true }) : l)).join('\n'))
   await personSays(recordDir, ROOM, PERSON_LINE)
   const on = await turnOn(recordDir)
   assert.match(on.out, /one model call per private room with new notes/)
@@ -282,6 +285,7 @@ test('a night with three notes: rows filed unratified with their note ids; one l
     assert.ok(r.notes.length >= 1)
   }
   assert.deepEqual(mem.map((r) => r.notes), [[ids[0]], [ids[1]]])
+  assert.deepEqual(mem.map((r) => r.heard_outside), [undefined, true])
   assert.deepEqual(rows.filter((r) => r.kind === 'passed').map((r) => r.notes), [[ids[2]]])
 
   const l = ledger(recordDir)

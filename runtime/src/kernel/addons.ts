@@ -10,7 +10,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ADDONS_DIR, HOUSE_FILE, HouseError, holdsASecretValue, SECRETS_FILE, type HouseView } from './house.ts'
+import { ADDONS_DIR, HOUSE_FILE, HouseError, holdsASecretValue, SECRETS_FILE, shellWord, type HouseView } from './house.ts'
 import { registerMaker, type Maker } from './makers/index.ts'
 import { getStudioRoomIds, loadAgentManifest } from './protocol.ts'
 import { isStopped } from './stop.ts'
@@ -223,6 +223,14 @@ export interface Addons {
   clock: AddonClock
 }
 
+/** The first link on the way to an add-on or anywhere in it, from the home, or null. */
+function linkIn(home: string, dir: string): string | null {
+  const isLink = (file: string) => fs.lstatSync(file).isSymbolicLink()
+  const found = [path.dirname(dir), dir].find(isLink) ??
+    fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).map((f) => path.join(dir, f)).find(isLink)
+  return found ? path.relative(home, found) : null
+}
+
 export async function loadAddons(house: HouseView, names: string[]): Promise<Addons> {
   const clock = new AddonClock(house.paths.record)
   for (const name of names) {
@@ -231,6 +239,10 @@ export async function loadAddons(house: HouseView, names: string[]): Promise<Add
     if (!fs.existsSync(file)) {
       throw new HouseError(`The add-on "${name}" is named in ${HOUSE_FILE}, but there is no ${ADDONS_DIR}/${name}/addon.mjs, so nothing was started.`)
     }
+    const link = linkIn(house.dir, dir)
+    if (link) {
+      throw new HouseError(`The add-on "${name}" could not be loaded, so nothing was started: ${link} is a link. An add-on is whole in its own folder, so that a backup or a copy of the home has all of it. Put the file itself there.`)
+    }
     try {
       const { default: load } = await import(pathToFileURL(file).href)
       if (typeof load !== 'function') throw new Error('addon.mjs must export one function: export default function (agent) { ... }')
@@ -238,7 +250,7 @@ export async function loadAddons(house: HouseView, names: string[]): Promise<Add
     } catch (err) {
       const why = holdsASecretValue(house.dir, firstLine(err)) ? `its error holds a value from ${SECRETS_FILE}, so it is not shown` : firstLine(err)
       const line = err instanceof Error ? err.stack?.match(/\baddon\.mjs:\d+/)?.[0] : undefined
-      throw new HouseError(`The add-on "${name}" could not be loaded, so nothing was started${line ? ` (${line})` : ''}: ${why}`)
+      throw new HouseError(`The add-on "${name}" could not be loaded, so nothing was started${line ? ` (${line})` : ''}: ${why} (To start without add-ons: npm run house -- set addons --unset --by="Your Name" --house=${shellWord(house.dir)})`)
     }
   }
   return { names, clock }

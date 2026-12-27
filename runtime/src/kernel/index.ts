@@ -11,7 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { keptFor, keptForInFrontMatter } from '../../../record/telling.mjs'
+import { keptFor, keptForInFrontMatter, keptForInRoom } from '../../../record/telling.mjs'
 import { RECORD_DIR, type ScopeToken, utcNow } from './config.ts'
 import { isSafeSlug, loadAgentManifest } from './protocol.ts'
 import { publicFingerprint, publicPage, publicRows, publicSelfNote } from './public-record.ts'
@@ -347,6 +347,7 @@ export function workItem(w: Row): IndexItem {
     ),
     meta_json: JSON.stringify({
       work_id: id,
+      ...(w.heard_outside === true ? { heard_outside: true } : {}),
       edition_number: w.edition_number ?? null,
       image_cid: w.image_cid ?? null,
       body_id: w.body_id ?? null,
@@ -483,9 +484,10 @@ export function noteItem(room: string, n: Row): IndexItem {
     title: `Note (${date ?? 'no date'})`,
     subtitle: null,
     date,
-    telling: String(n.telling ?? (room === 'studio' ? 'private_self' : `stays_with:${room}`)),
+    telling: keptForInRoom(n, room),
     source: `rooms/${room}/notes.jsonl`,
     body: String(n.text ?? ''),
+    meta_json: n.heard_outside === true ? JSON.stringify({ heard_outside: true }) : null,
   }
 }
 
@@ -499,7 +501,7 @@ export function spokenItem(room: string, day: string, row: Row, nth = 0): IndexI
     title: `${room} · ${String(row.speaker ?? row.role)} (${day})`,
     subtitle: liveTurnSubtitle(row),
     date: day,
-    telling: String(row.telling ?? (room === 'studio' ? 'private_self' : `stays_with:${room}`)),
+    telling: keptForInRoom(row, room),
     source: `rooms/${room}/transcripts/${day}.jsonl`,
     body: ex.text,
     meta_json: ex.clipped ? JSON.stringify({ has_large_file: true, full_chars: ex.fullChars }) : null,
@@ -712,7 +714,6 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
     for (const roomName of [...discoveredRooms].sort()) {
       const rdir = path.join(roomsRoot, roomName)
       if (!fs.existsSync(rdir)) continue
-      const roomTelling = roomName === 'studio' ? 'private_self' : `stays_with:${roomName}`
 
       // Summaries
       for (const s of readJsonl<Record<string, unknown>>(path.join(rdir, 'summaries.jsonl'))) {
@@ -723,7 +724,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
           title: `${roomName} · conversation summary (${String(s.date ?? '')})`,
           subtitle: `${String(s.messages ?? 0)} messages`,
           date: s.date ? String(s.date) : null,
-          telling: String(s.telling ?? roomTelling),
+          telling: keptForInRoom(s, roomName),
           source: `rooms/${roomName}/summaries.jsonl`,
           body: String(s.summary ?? ''),
         })
@@ -747,7 +748,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
           title: `${roomName} · chat ${String(h.date ?? '')} (${turns.length} turns)`,
           subtitle: `session ${String(h.session_id).slice(0, 16)}`,
           date: h.date ? String(h.date) : null,
-          telling: String(h.telling ?? roomTelling),
+          telling: keptForInRoom(h, roomName),
           source: `rooms/${roomName}/history.jsonl`,
           body: transcript,
           meta_json: maxLargeFileChars > 0 ? JSON.stringify({ has_large_file: true, full_chars: maxLargeFileChars }) : null,
@@ -763,7 +764,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
           title: `${roomName} · ${String(f.category ?? 'fact')}`,
           subtitle: String(f.source ?? ''),
           date: f.date ? String(f.date) : null,
-          telling: String(f.telling ?? roomTelling),
+          telling: keptForInRoom(f, roomName),
           source: `rooms/${roomName}/facts.jsonl`,
           body: String(f.text ?? ''),
         })
@@ -795,7 +796,7 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
  * The index's shape. An index built by a runtime with another version (one that did not carry, say,
  * the agent's own notes) is rebuilt before it is used.
  */
-export const INDEX_SCHEMA_VERSION = 4
+export const INDEX_SCHEMA_VERSION = 5
 
 function indexVersionOf(db: DatabaseSync): number {
   try {
