@@ -137,16 +137,16 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
     return ['', 'image', 'video', 'artwork'].includes(String(row.kind ?? '').toLowerCase()) && idOf(row.room) === null ? bare : null
   }
   /**
-   * A work nobody said yes to, with a picture out of a person's room, waits there as one made here does
+   * A work nobody said yes to, or of which nothing says so, with a picture out of a person's room, waits there as one made here does
    * (`make_work`): for that person's yes. Where its trace is lost it waits for any keeper's, and nobody is told it.
    */
   const waiting = (row: Row): Row | null => {
     const meant = keptFor({ telling: row.telling }).telling ?? READ_AS.works
-    if (row.ratified !== false || row.meant_for !== undefined || !Array.isArray(row.assets) || row.assets.length === 0 || !['public', 'mine_to_tell', 'stewards'].includes(meant) || keptFor({ ...row, telling: undefined }).telling) return null
+    if (row.ratified === true || row.meant_for !== undefined || !Array.isArray(row.assets) || row.assets.length === 0 || !['public', 'mine_to_tell', 'stewards'].includes(meant) || keptFor({ ...row, telling: undefined }).telling) return null
     const owners = new Set(row.assets.map((a) => ownerOf({ ...row, sha256: a?.sha256 ?? row.sha256 }, null)).filter((o) => o !== null))
     const owner = owners.size > 1 ? '?' : [...owners][0]
     if (!owner) return null
-    return { telling: owner === '?' ? NOBODY : `stays_with:${owner}`, meant_for: meant, shown_in: owner === '?' ? 'studio' : owner }
+    return { telling: owner === '?' ? NOBODY : `stays_with:${owner}`, ratified: false, meant_for: meant, shown_in: owner === '?' ? 'studio' : owner }
   }
 
   /** The `telling` a row or a text must have here, or null when what it says does. */
