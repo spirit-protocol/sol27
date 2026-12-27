@@ -11,7 +11,7 @@ import { birth } from '../runtime/src/kernel/birth.ts'
 import { closeDoor, openDoor } from '../runtime/src/kernel/door.ts'
 import { setHouseFact } from '../runtime/src/kernel/house.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
-import { closeSharedDb, reindex } from '../runtime/src/kernel/index.ts'
+import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { loadAgentManifest, loadPracticeManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { commitRoomMemory, runTool } from '../runtime/src/kernel/tools.ts'
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
@@ -33,6 +33,22 @@ function run(script, args, cwd, input) {
     cwd, input, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: os.tmpdir() },
   })
   return { ok: res.status === 0, said: `${res.stdout}${res.stderr}` }
+}
+/** Answer the questions of a birth: `pasted` at once, then each of `typed` by itself, once it is asked for a yes. */
+async function answered(cwd, pasted, ...typed) {
+  const child = spawn(process.execPath, [path.join(RUNTIME, 'scripts/birth.ts')], { cwd, env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: os.tmpdir() } })
+  let said = ''
+  let asked = 0
+  child.stderr.on('data', (d) => (said += d))
+  child.stdout.on('data', (d) => {
+    said += d
+    if ((said.match(/Type yes/g) ?? []).length <= asked) return
+    asked++
+    setTimeout(() => (typed.length > 0 ? child.stdin.write(typed.shift()) : child.stdin.end()), 200)
+  })
+  child.stdin.write(pasted)
+  const code = await new Promise((r) => child.once('close', r))
+  return { ok: code === 0, said }
 }
 const makeReed = (cwd, ...more) => run('birth.ts', [...REED, `--co-creator-consent=${CONSENT}`, '--house=./reed', ...more], cwd)
 
@@ -232,19 +248,22 @@ test('a birth that fails halfway takes everything back', (t) => {
   assert.deepEqual(fs.readdirSync(keep), [])
 })
 
-test('without options it asks; only a plain yes makes the being, in the default folder', (t) => {
+test('without options it asks; only a yes typed by itself makes the being, in the default folder', async (t) => {
   const dir = scratch(t)
-  const answers = (last) => ['reed', 'Reed Marsh', 'Tide tables.', 'Jordan Rivera', '', 'openai', last, ''].join('\n')
-  const no = run('birth.ts', [], dir, answers('no'))
+  const answers = ['reed', 'Reed Marsh', 'Tide tables.', 'Jordan Rivera', '', 'openai', ''].join('\n')
+  const no = await answered(dir, answers, 'no\n')
   assert.match(no.said, /Cancelled\. Nothing was created\./)
   assert.ok(!run('birth.ts', [], dir, 'reed\nReed Marsh\n').ok, 'an input that ends early makes nothing')
   assert.deepEqual(fs.readdirSync(dir), [])
-  const yes = run('birth.ts', [], dir, answers('yes'))
+  const pasted = await answered(dir, `${answers}yes\n`, 'yes\nand more\n')
+  assert.match(pasted.said, /That yes came together with other lines\. Type yes, by itself:[\s\S]*Cancelled\. Nothing was created\./)
+  assert.deepEqual(fs.readdirSync(dir), [], 'a yes inside a pasted text makes nothing')
+  const yes = await answered(dir, `${answers}yes\n`, 'yes\n')
   assert.ok(yes.ok, yes.said)
   assert.match(yes.said, /in the line OPENAI_API_KEY=/)
   assertVerifies(path.join(dir, '.sol27', 'beings', 'reed'))
 
-  const own = run('birth.ts', [], scratch(t), ['wren', 'Wren', 'Birds.', 'Jordan Rivera', path.join(dir, 'wren'), 'local:tide', 'http://127.0.0.1:9', 'yes', ''].join('\n'))
+  const own = await answered(scratch(t), ['wren', 'Wren', 'Birds.', 'Jordan Rivera', path.join(dir, 'wren'), 'local:tide', 'http://127.0.0.1:9', ''].join('\n'), 'yes\n')
   assert.match(own.said, /tide \(local\) plays it, and needs no key/)
   assert.equal(readJson(dir, 'wren', 'house.json').localModelUrl, 'http://127.0.0.1:9')
   assert.match(run('../src/doors/cli.ts', [`--house=${path.join(dir, 'wren')}`], dir, 'One.\nTwo.\n').said, /Local model could not be reached at http:\/\/127\.0\.0\.1:9/)
@@ -274,6 +293,12 @@ test('it wakes with the letter once somebody has written it, and can put it away
   assert.equal((await use('stranger', 'put_away_letter')).ok, false)
   assert.match((await use('studio', 'put_away_letter', {}, { heardOutside: true })).summary, /was not used/)
   assert.match(prompt('studio'), /Dear Reed/, 'not at the word of somebody else')
+  const agentFile = path.join(recordDir, 'agent.json')
+  const asBorn = fs.readFileSync(agentFile, 'utf8')
+  fs.writeFileSync(agentFile, JSON.stringify({ ...JSON.parse(asBorn), personRooms: [...JSON.parse(asBorn).personRooms, { id: 'ivo', displayName: 'Ivo Lark', role: 'friend', standing: 'correspondent' }] }))
+  assert.equal((await use('ivo', 'put_away_letter')).ok, false, 'nor in the room of somebody who has no say in its affairs')
+  assert.match(prompt('studio'), /Dear Reed/)
+  fs.writeFileSync(agentFile, asBorn)
   assert.ok((await use('jordan', 'put_away_letter')).ok)
   await commitRoomMemory(recordDir, 'jordan')
   for (const room of ['studio', 'jordan']) assert.doesNotMatch(prompt(room), /Dear Reed/, room)
@@ -283,7 +308,6 @@ test('it wakes with the letter once somebody has written it, and can put it away
   assertVerifies(path.dirname(recordDir))
   assert.equal((await use('studio', 'put_away_letter')).ok, false, 'it is put away once')
   assert.ok(validateRecordDir(recordDir, 'record', { strict: true }).ok)
-  reindex(recordDir)
   assert.match(JSON.stringify((await use('studio', 'recall', { query: 'tide wants' })).data.hits), /Dear Reed/)
   assert.doesNotMatch(JSON.stringify((await use('stranger', 'recall', { query: 'tide wants' })).data ?? {}), /Dear Reed/)
 })

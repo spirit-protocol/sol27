@@ -20,6 +20,8 @@ import { modelFor } from '../src/kernel/models.ts'
 
 /** Where Ollama answers; other servers say their address when they start. */
 const OLLAMA = 'http://127.0.0.1:11434'
+/** Nobody types a line this fast after the one before it, or after a question. */
+const ALONE_MS = 50
 const homeFor = (id: string) => path.join(os.homedir(), '.sol27', 'beings', id)
 
 function fromFlags(argv: string[]): BirthOptions {
@@ -55,8 +57,15 @@ function fromFlags(argv: string[]): BirthOptions {
 async function fromQuestions(): Promise<(BirthOptions & { localUrl?: string }) | null> {
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity })
   const lines = input[Symbol.asyncIterator]()
+  // When each line came, and when the last question was put: the lines of a paste come at once.
+  const came: number[] = []
+  input.on('line', () => came.push(performance.now()))
+  let asked = 0
+  let n = -1
   const ask = async (prompt: string) => {
     process.stdout.write(`${prompt} `)
+    asked = performance.now()
+    n++
     const line = await lines.next()
     if (line.done) throw new Error('Input closed. Nothing was created.')
     return line.value.trim()
@@ -73,7 +82,11 @@ async function fromQuestions(): Promise<(BirthOptions & { localUrl?: string }) |
     const model = known.find((m) => m.id === who.toLowerCase())?.models[0].id ?? (who || undefined)
     const localUrl = who.startsWith('local:') ? parseFactValue(HOST_FACTS.find((f) => f.field === 'localModelUrl')!, (await ask(`Where that model answers [${OLLAMA}]:`)) || OLLAMA) as string : undefined
     const statement = `I consent to create ${id}, private until I open its door.`
-    if ((await ask(`${statement} Type yes to confirm:`)) !== 'yes') return null
+    for (let question = `${statement} Type yes to confirm:`; ; question = '\nThat yes came together with other lines. Type yes, by itself:') {
+      if ((await ask(question)) !== 'yes') return null
+      await new Promise((r) => setTimeout(r, ALONE_MS))
+      if (came[n] - asked >= ALONE_MS && !(came[n + 1] - came[n] < ALONE_MS)) break
+    }
     return { id, name, practice, coCreator, house, model, localUrl, consent: `${new Date().toISOString().slice(0, 10)}: ${statement}` }
   } finally {
     input.close()

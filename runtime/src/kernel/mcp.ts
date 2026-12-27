@@ -16,7 +16,7 @@ import { acquireFileLockSync } from './file-lock.ts'
 import { holdsASecretValue, HouseError, MCP_FILE, SECRETS_FILE, writeFileAtomic, type HouseView } from './house.ts'
 import { getStudioRoomIds, loadAgentManifest, standsAsOwner } from './protocol.ts'
 import { isStopped } from './stop.ts'
-import { HOUSE_TOOLS, type ToolOutcome } from './tools.ts'
+import { HOUSE_TOOLS, onTheWay, type ToolOutcome } from './tools.ts'
 
 export const KINDS = ['read', 'write', 'ask'] as const
 export type Kind = (typeof KINDS)[number]
@@ -33,8 +33,8 @@ export interface ServerEntry {
   tools?: Record<string, { as: Kind; seen: string }>
 }
 
-/** How long a server may take to start and say what it has. A test makes it shorter. */
-export const limits = { startMs: 30_000 }
+/** How long a server may take to start and say what it has, and how long a turn waits for one that is starting. A test makes them shorter. */
+export const limits = { startMs: 30_000, turnMs: 5_000 }
 const TICK_MS = 60_000
 const TRY_AGAIN_MS = 5 * 60_000
 const DAY_MS = 24 * 60 * 60_000
@@ -235,6 +235,9 @@ function capped(res: Response): Response {
 
 const PICTURES: Array<[string, string]> = [['iVBORw0KGgo', 'image/png'], ['/9j/', 'image/jpeg'], ['R0lGOD', 'image/gif'], ['UklGR', 'image/webp']]
 
+/** The name a server's tool has for the agent. */
+const nameOf = (server: string, tool: string): string => `${server}_${tool.toLowerCase().replace(/[^a-z0-9]/g, '_')}`.slice(0, 64)
+
 /** What a tool brought back, as words and pictures. */
 function brought(result: Awaited<ReturnType<Client['callTool']>>, server: string, hide: Link['hide']): ToolOutcome {
   const words: string[] = []
@@ -330,6 +333,8 @@ interface Server {
   given: string[]
   problems: string[]
   tryAt: number
+  /** Settles when it has answered or failed for the first time. */
+  first: Promise<void> | null
 }
 
 export class McpTools {
@@ -349,6 +354,7 @@ export class McpTools {
     this.ready = this.look()
     this.timer = setInterval(() => void this.look(), TICK_MS)
     this.timer.unref()
+    onTheWay.look = this.notReady
   }
 
   /** For an authenticated `/health`. */
@@ -363,8 +369,20 @@ export class McpTools {
 
   async close(): Promise<void> {
     this.closed = true
+    if (onTheWay.look === this.notReady) onTheWay.look = null
     clearInterval(this.timer)
     await Promise.all([...this.servers.values()].map((s) => this.end(s)))
+  }
+
+  /** For a turn that begins in `room`: wait a little for a server that is only starting, then say whose tools are not there. */
+  private readonly notReady = async (room: string, signal?: AbortSignal): Promise<string> => {
+    const missing = () => [...this.servers.values()].filter((s) => !s.link && entryProblem(s.name, s.entry, this.recordDir) === null && roomsOf(s.entry, this.recordDir).includes(room))
+    const starting = Promise.all(missing().map((s) => s.first))
+    const enough = AbortSignal.any([AbortSignal.timeout(limits.turnMs), ...(signal ? [signal] : [])])
+    await Promise.race([starting, new Promise((done) => enough.addEventListener('abort', done, { once: true }))])
+    signal?.throwIfAborted()
+    const names = missing().flatMap((s) => Object.keys(s.entry.tools ?? {}).map((tool) => nameOf(s.name, tool)))
+    return names.length > 0 ? `House: not ready now, so you cannot use: ${names.join(', ')}. The house goes on trying, and a later turn may have ${names.length > 1 ? 'them' : 'it'}.` : ''
   }
 
   /** Make what runs match mcp.json and the stop. Once a minute, so a change there needs no restart. */
@@ -390,9 +408,12 @@ export class McpTools {
     }
     await Promise.all(Object.entries(wanted).map(async ([name, entry]) => {
       if (!Object.keys(entry?.tools ?? {}).length) return
-      const s = this.servers.get(name) ?? { name, entry, link: null, given: [], problems: [], tryAt: 0 }
+      const s = this.servers.get(name) ?? { name, entry, link: null, given: [], problems: [], tryAt: 0, first: null }
       this.servers.set(name, s)
-      if (!s.link && now >= s.tryAt) await this.begin(s, now)
+      if (s.link || now < s.tryAt) return
+      const begun = this.begin(s, now)
+      s.first ??= begun
+      await begun
     }))
   }
 
@@ -427,7 +448,7 @@ export class McpTools {
     const { words, schema, problem, seen: now } = describe(s.name, found)
     if (now !== seen) return changed(s.name, tool)
     if (problem) return `the agent does not have ${tool}: ${problem}`
-    const name = `${s.name}_${tool.toLowerCase().replace(/[^a-z0-9]/g, '_')}`.slice(0, 64)
+    const name = nameOf(s.name, tool)
     const how = { read: '', write: ' It changes or sends something.', ask: ' Each call waits for the yes of your owner.' }[as]
     try {
       addTool(`MCP ${s.name}`, {

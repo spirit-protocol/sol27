@@ -10,6 +10,7 @@ import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
+import { forTheModel } from '../runtime/src/kernel/material.ts'
 import { recentTalk, recentTurns, RECENT_CHARS, RECENT_TURNS, TODAY_CHARS } from '../runtime/src/kernel/room-talk.ts'
 import { MEMORY_JOURNAL_DIR, memoryJournalTestHooks } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
@@ -262,7 +263,7 @@ test('with no history sent, a private room remembers its own talk, and only its 
   await ask('Four.')
   assert.deepEqual(calls[0].history, [{ role: 'user', text: 'One.' }])
   assert.deepEqual(calls[3].history, [{ role: 'user', text: 'Only for Clara.' }], 'another room starts with nothing')
-  assert.deepEqual(calls[4].history, [
+  assert.deepEqual(calls[4].history.map((l) => ({ ...l, text: forTheModel(l.text) })), [
     { role: 'user', text: 'One.' },
     { role: 'assistant', text: 'Answer 1.' },
     { role: 'user', text: 'Two.\n\n[House: you sent nothing back.]\n\nThree.\n\n[House: this was not answered; the house failed (provider_unavailable).]\n\nFour.' },
@@ -281,7 +282,7 @@ test('rows an older house wrote still read; a long history is cut to a fixed siz
     { role: 'user', speaker: 'practice-rhythm', text: 'It is your practice time.' },
     { role: 'assistant', speaker: 'reedmarsh', silent: true, text: null },
   ])
-  assert.deepEqual(recentTalk(recordDir, 'studio').map((l) => `${l.role}: ${l.text}`), [
+  assert.deepEqual(recentTalk(recordDir, 'studio').map((l) => `${l.role}: ${forTheModel(l.text)}`), [
     'user: Old question.',
     'assistant: Old answer.',
     'user: Old fault.',
@@ -310,7 +311,7 @@ test("today's talk is loaded whole, its beginning stays, and what is left out of
   const now = new Date('2026-12-03T12:00:00Z')
   const read = (n, size, at = now) => {
     writeDay(recordDir, 'studio', '2026-12-03', talk(n, size))
-    return recentTalk(recordDir, 'studio', undefined, undefined, at).map((l) => l.text)
+    return recentTalk(recordDir, 'studio', undefined, undefined, at).map((l) => forTheModel(l.text))
   }
   writeDay(recordDir, 'studio', '2026-12-01', talk(20, 10, '2026-12-01'))
   const forty = read(40, 1_000)

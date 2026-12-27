@@ -53,6 +53,7 @@ import readline from 'node:readline'
 const how = () => JSON.parse(fs.readFileSync('how.json', 'utf8'))
 fs.appendFileSync('started', process.pid + '\\n')
 fs.writeFileSync('env.json', JSON.stringify(process.env))
+if (how().slowMs) await new Promise((r) => setTimeout(r, how().slowMs))
 if (how().hang) { process.on('SIGTERM', () => {}); setTimeout(() => {}, 60_000) }
 else readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line)
@@ -267,6 +268,48 @@ test('a server that hangs, dies or is not there takes only its own tools with it
   good.be({ tools, dies: 'server/discover' })
   await start()
   assert.deepEqual(added(), ['good_look'], 'an old server that ends at a question it does not know is asked in the old way')
+})
+
+test('a turn that begins while a server starts waits a little for it, and is told of the tools that are not there', async (t) => {
+  const { house, recordDir } = home(t)
+  const tools = [tool('look')]
+  const words = []
+  const mind = ({ messages, tools: has }) => {
+    words.push(messages.findLast((m) => m.role === 'person').text)
+    return has.filter((x) => x.name.endsWith('_look')).map((x) => x.name).join() || 'none'
+  }
+  const ask = async (room) => (await runTurn({ room, userMessage: 'What do you see?', history: room === 'stranger' ? [{ role: 'user', text: 'What do you see?' }] : undefined, recordDir, fetchImpl: standInFetch({ mind }) })).reply
+  const begin = () => {
+    const mcp = new McpTools(readHouse(house))
+    t.after(() => mcp.close())
+    return mcp
+  }
+  program(house, 'slow', { tools, slowMs: 400 }, { look: 'read' })
+  const first = begin()
+  assert.equal(await ask('studio'), 'slow_look', 'the first message after a start has the tool')
+  assert.doesNotMatch(words.at(-1), /not ready/)
+  await first.close()
+  assert.equal(await ask('studio'), 'none')
+  assert.doesNotMatch(words.at(-1), /not ready/, 'a house without servers says nothing of them')
+
+  log(t)
+  t.mock.property(limits, 'startMs', 2_500)
+  t.mock.property(limits, 'turnMs', 1_000)
+  program(house, 'hangs', { tools, hang: true }, { look: 'read' }, { rooms: ['studio'] })
+  const second = begin()
+  let at = performance.now()
+  assert.equal(await ask('studio'), 'slow_look')
+  assert.ok(performance.now() - at >= 900, 'it waited')
+  assert.match(words.at(-1), /^\[House: Current date[^\]]*\nHouse: not ready now, so you cannot use: hangs_look\. The house goes on trying, and a later turn may have it\.\]\n\nWhat do you see\?$/)
+  for (const elsewhere of ['ada', 'stranger']) {
+    await ask(elsewhere)
+    assert.doesNotMatch(words.at(-1), /hangs_look/, `${elsewhere} never had it`)
+  }
+  await second.ready
+  at = performance.now()
+  await ask('studio')
+  assert.match(words.at(-1), /cannot use: hangs_look/, 'it is still said once the server is given up')
+  assert.ok(performance.now() - at < 900, 'and nobody waits for it any more')
 })
 
 /** A server over http. `route` may answer a request itself. */

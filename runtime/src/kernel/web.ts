@@ -3,13 +3,15 @@
  *
  * What they bring is somebody else's words. Those words may ask the agent to carry something out of the house,
  * and an address can carry it. So it opens only addresses it did not make up: a person gave them in this talk,
- * a search brought them, or they stand on a page it opened. An address in a question is held to the same.
+ * a search brought them, or they are among the links it was shown of a page it opened (60 at most). An address in a
+ * question is held to the same, however it is written; one spelled out in words is not seen.
  * What is left: which of the links it is shown it opens can still tell a page's owner a little, and a page can still
  * try to steer what it asks a search.
  */
 import { fetchBounded, validateOrigin } from '../../../tools/safe-fetch.mjs'
 import { isAbortError } from './failover.ts'
 import { MakerError } from './makers/index.ts'
+import { HOUSE } from './material.ts'
 import { modelFor } from './models.ts'
 import { MOST_FEES, MOST_USED } from './makers/search.ts'
 import { costOf, isSpent } from './money.ts'
@@ -41,9 +43,16 @@ function plain(address: string, base?: string): string | null {
   }
 }
 
-/** The addresses in a text; one written without its beginning (`example.org/page`) is taken as https. */
+/** What a name of a site is made of, in any script, with the signs in it that nobody sees. */
+const IN_A_NAME = String.raw`\p{L}\p{M}\p{N}\p{Cf}_`
+/** The full stop of Chinese and Japanese is one too, but between two sentences it is not. */
+const DOT = String.raw`(?:[.．]|(?<=[a-z\d])[。｡](?=[a-z\d]))`
+const SITE = String.raw`\[[\da-f]*:[\da-f:.]+\]|(?<!\d|\d\.)\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)|(?:[${IN_A_NAME}-]{1,63}${DOT}){1,8}(?:xn--[a-z\d-]{1,59}|[\p{L}\p{M}\p{Cf}]{2,24})(?![${IN_A_NAME}@.-]{0,64}@)`
+const ADDRESS = new RegExp(String.raw`https?://[^\s<>"${'`'}\]]+|(?:${SITE})(?::\d{1,5})?(?:[/\\?#][^\s<>"${'`'}\]]*)?`, 'giu')
+
+/** The addresses in a text; one written without its beginning (`example.org/page`), or with another, is taken as https. */
 function addressesIn(text: string): string[] {
-  return [...text.matchAll(/https?:\/\/[^\s<>"`\]]+|(?<![\w@./-])(?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24}(?![\w@.-]*@)(?:\/[^\s<>"`\]]*)?/gi)].flatMap(([found]) => {
+  return [...text.matchAll(ADDRESS)].flatMap(([found]) => {
     let address = found.replace(/[.,;:!?'*_]+$/, '')
     if (address.endsWith(')') && !address.includes('(')) address = address.replace(/[).,;:!?]+$/, '')
     return plain(/^https?:/i.test(address) ? address : `https://${address}`) ?? []
@@ -51,7 +60,7 @@ function addressesIn(text: string): string[] {
 }
 
 /** The addresses it may open now. The house's own lines in a talk can hold the agent's words, so they give none. */
-const known = (ctx: ToolContext): Set<string> => (ctx.addresses ??= new Set((ctx.said ?? []).flatMap((text) => addressesIn(text.replace(/^\[House: .*$/gm, '')))))
+const known = (ctx: ToolContext): Set<string> => (ctx.addresses ??= new Set((ctx.said ?? []).flatMap((text) => addressesIn(text.split('\n').filter((l) => !l.startsWith(HOUSE)).join('\n')))))
 
 export async function searchWeb(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   const question = String(input.question ?? '').trim()

@@ -10,12 +10,13 @@ import { frontOf, heardInRoom, idOf, keptFor, keptForInRoom, NOBODY } from '../.
 import { layOutHome, RECORD_IGNORES, refuseUnlessEmpty } from './birth.ts'
 import { appendHouseLog, HOUSE_FILE, isInside, realThroughAncestors, recordProblem, UNFINISHED_MOVE, unfinishedMove } from './house.ts'
 import { closeSharedDb, readJsonl, reindex } from './index.ts'
+import { oneLine } from './material.ts'
 import { loadAgentManifest, ORIGIN_LETTER, scopeForAgentRoom, waitsForItsWriters, type AgentManifest } from './protocol.ts'
 import { gitCommitRecord } from './record-io.ts'
 import { runRestoreDrill } from './restore-drill.ts'
 import { folder, openShown, pictureFile } from './shown.ts'
 import { buildRecordManifest, countSealedPeople, hashRecordFiles } from './spirit-record.ts'
-import { draftIdOf, oneLine } from './tools.ts'
+import { draftIdOf } from './tools.ts'
 
 type Row = Record<string, unknown>
 
@@ -136,16 +137,16 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
     return ['', 'image', 'video', 'artwork'].includes(String(row.kind ?? '').toLowerCase()) && idOf(row.room) === null ? bare : null
   }
   /**
-   * A work nobody said yes to, with a picture out of a person's room, waits there as one made here does
+   * A work nobody said yes to, or of which nothing says so, with a picture out of a person's room, waits there as one made here does
    * (`make_work`): for that person's yes. Where its trace is lost it waits for any keeper's, and nobody is told it.
    */
   const waiting = (row: Row): Row | null => {
     const meant = keptFor({ telling: row.telling }).telling ?? READ_AS.works
-    if (row.ratified !== false || row.meant_for !== undefined || !Array.isArray(row.assets) || row.assets.length === 0 || !['public', 'mine_to_tell', 'stewards'].includes(meant) || keptFor({ ...row, telling: undefined }).telling) return null
+    if (row.ratified === true || row.meant_for !== undefined || !Array.isArray(row.assets) || row.assets.length === 0 || !['public', 'mine_to_tell', 'stewards'].includes(meant) || keptFor({ ...row, telling: undefined }).telling) return null
     const owners = new Set(row.assets.map((a) => ownerOf({ ...row, sha256: a?.sha256 ?? row.sha256 }, null)).filter((o) => o !== null))
     const owner = owners.size > 1 ? '?' : [...owners][0]
     if (!owner) return null
-    return { telling: owner === '?' ? NOBODY : `stays_with:${owner}`, meant_for: meant, shown_in: owner === '?' ? 'studio' : owner }
+    return { telling: owner === '?' ? NOBODY : `stays_with:${owner}`, ratified: false, meant_for: meant, shown_in: owner === '?' ? 'studio' : owner }
   }
 
   /** The `telling` a row or a text must have here, or null when what it says does. */
@@ -168,7 +169,9 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
     return room && heldFor(room, said?.trim() ?? 'mine_to_tell')
   }
 
-  let [held, closed, wait] = [0, 0, 0]
+  /** Only `true` is a yes. Anything else that stands there (null, "false", "pending") says that there was none yet. */
+  const notYet = (row: Row): Row | null => (row.ratified === undefined || typeof row.ratified === 'boolean' ? null : { ratified: false })
+  let [held, closed, wait, undecided] = [0, 0, 0, 0]
   const count = (telling: string | null) => {
     if (telling) telling === NOBODY ? closed++ : held++
     return telling
@@ -179,17 +182,20 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
       const file = path.join(f.parentPath, f.name)
       if (!f.isFile()) continue
       if (f.name.endsWith('.jsonl')) {
-        mendRows(file, (row) => {
+        mendRows(file, (was) => {
+          const no = notYet(was)
+          if (no) undecided++
+          const row = { ...was, ...no }
           const waits = file === works ? waiting(row) : null
           if (waits) wait++
           const telling = waits ? null : count(better(row, shelf, file))
-          const now = waits ?? (telling && { telling })
-          if (!now) return null
           // The yes compares the row with the work's own file, so the two say the same.
           const own = file === works && /^[\w.-]+$/.test(String(row.id)) ? path.join(dir, 'new', `${row.id}.json`) : ''
-          const made = own && readJson(own)
-          if (made) fs.writeFileSync(own, `${JSON.stringify({ ...made, ...now }, null, 2)}\n`)
-          return { ...row, ...now }
+          const made = own ? readJson(own) : null
+          const now = { ...no, ...waits, ...(telling ? { telling } : {}) }
+          const there = { ...(made && notYet(made)), ...now }
+          if (made && Object.keys(there).length > 0) fs.writeFileSync(own, `${JSON.stringify({ ...made, ...there }, null, 2)}\n`)
+          return Object.keys(now).length > 0 ? { ...row, ...now } : null
         })
       }
       if (!f.name.endsWith('.md')) continue
@@ -221,6 +227,7 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
   const changed: string[] = []
   if (held > 0) changed.push(`${held} ${held === 1 ? 'thing was' : 'things were'} held for one room by where they were written or what they were made from. They say so themselves now, in "telling".`)
   if (closed > 0) changed.push(`${closed} ${closed === 1 ? 'thing names' : 'things name'} a person or a room, and did not say that it may be told there. Nobody is told ${closed === 1 ? 'it' : 'them'} here until you say who may be ("telling: ${NOBODY}").`)
+  if (undecided > 0) changed.push(`${undecided} ${undecided === 1 ? 'row says' : 'rows say'} neither true nor false under "ratified". That is read as not yet: ${undecided === 1 ? 'it waits' : 'they wait'} for a yes, and strangers are not told ${undecided === 1 ? 'it' : 'them'}.`)
   if (wait > 0) changed.push(`${wait} ${wait === 1 ? 'work' : 'works'} that nobody said yes to ${wait === 1 ? 'has' : 'have'} a picture out of a person's room, or one whose trace is lost. It waits there for that person's yes, and where the trace is lost nobody is told until a keeper says yes: npm run work -- list --unratified.`)
   if (unknown.size > 0) changed.push(`Some name a room that is not here (${[...unknown].slice(0, 9).join(', ')}${unknown.size > 9 ? ', ...' : ''}). What was held for it, nobody is told.`)
   return changed
@@ -256,7 +263,7 @@ function bringDrafts(recordDir: string, agent: AgentManifest): string[] {
       if (sha256) {
         const file = pictureFile(recordDir, String(sha256))
         const opened = file ? openShown([{ name: String(d.title), data: fs.readFileSync(file).toString('base64') }], true) : ''
-        text += typeof opened === 'string' ? '\n\n[House: its picture could not be brought.]' : `\n\n[House: its picture is "${opened[0].file}". look_at brings it back.]`
+        text += typeof opened === 'string' ? '\n\n(Its picture could not be brought.)' : `\n\n(Its picture: "${opened[0].file}". look_at brings it back.)`
         if (typeof opened !== 'string') {
           fs.mkdirSync(folder(recordDir, room), { recursive: true })
           fs.writeFileSync(path.join(folder(recordDir, room), opened[0].file), opened[0].bytes)

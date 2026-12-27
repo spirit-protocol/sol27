@@ -11,6 +11,7 @@ import path from 'node:path'
 import { frontOf, heardInRoom, keptFor, tellingOfText } from '../../../record/telling.mjs'
 import { RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
 import { draftsOf } from './index.ts'
+import { asMaterial, oneLine } from './material.ts'
 import { modelFor } from './models.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
 import {
@@ -242,6 +243,8 @@ export function composeContext(opts: {
   takeover?: { from: string; reason: string }
   /** What a private room is told of its skills (`skillsBlock`). */
   skills?: string
+  /** Which of the room's tools are not there now, in one line. */
+  notReady?: string
   asOf?: Date
   recordDir?: string
 }): ComposedContext {
@@ -328,17 +331,23 @@ export function composeContext(opts: {
     .filter((w) => w.written_by !== 'system')
     .sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
     .slice(0, 3)
-    .map(
-      (w) =>
-        `### ${w.title} (${w.date ?? 'undated'} · ${w.id}${isUnratifiedWork(w) ? ' · not yet ratified' : ''})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
-    )
+    .map((w) => {
+      const begins = String(w.text ?? w.note ?? '').slice(0, 500)
+      const about = `${oneLine(w.date ?? 'undated')} · ${oneLine(w.id)}${isUnratifiedWork(w) ? ' · not yet ratified' : ''}`
+      // Its title may hold those words as well, so it is no heading of the house's.
+      if (w.heard_outside === true) return `### A work (${about})\n${asMaterial(`${oneLine(w.title)}\n${begins}`, 'the title and beginning of a work you made in a turn that had read words from outside', String(w.id))}`
+      return `### ${oneLine(w.title)} (${about})\n${begins}`
+    })
   if (recent.length > 0) roomBlocks.push({ name: 'recent-works', text: `## RECENT WORKS\n\n${recent.join('\n\n')}` })
-  const made = new Set(shelves.works.map((w) => String(w.title).toLowerCase()))
+  const made = new Set(shelves.works.map((w) => oneLine(w.title).toLowerCase()))
   const drafts = (isPublic ? [] : draftsOf(recordDir, opts.room))
-    .filter((d) => heardInRoom(d, opts.room) && !made.has(String(d.title).toLowerCase()))
+    .filter((d) => heardInRoom(d, opts.room) && !made.has(oneLine(d.title).toLowerCase()))
     .sort((a, b) => String(b.at).localeCompare(String(a.at)))
     .slice(0, 20)
-  if (drafts.length > 0) roomBlocks.push({ name: 'drafts', text: `## YOUR DRAFTS IN THIS ROOM\n\n${drafts.map((d) => `- ${d.title} (${d.date} · ${d.id})`).join('\n')}` })
+  const listed = (which: Row[]) => which.map((d) => `- ${oneLine(d.title)} (${oneLine(d.date)} · ${oneLine(d.id)})`).join('\n')
+  const heard = listed(drafts.filter((d) => d.heard_outside === true))
+  const draftList = [listed(drafts.filter((d) => d.heard_outside !== true)), heard && asMaterial(heard, 'a list of drafts you kept in turns that had read words from outside', opts.room)].filter(Boolean)
+  if (draftList.length > 0) roomBlocks.push({ name: 'drafts', text: `## YOUR DRAFTS IN THIS ROOM\n\n${draftList.join('\n\n')}` })
 
   const allStableBlocks = [...selfBlocks, ...roomBlocks]
   const selfStablePrompt = selfBlocks.map((b) => b.text).join('\n\n---\n\n')
@@ -352,6 +361,7 @@ export function composeContext(opts: {
   if (opts.declaredSpeaker) volatileParts.push(`Speaker: ${opts.declaredSpeaker}`)
   if (trial) volatileParts.push('Mode: trial (dry-run — no memory writes)')
   volatileParts.push(...houseModelLines(modelId, opts.takeover, isPublic, recordDir))
+  if (opts.notReady) volatileParts.push(opts.notReady)
   const volatileSystemPrompt = volatileParts.join('\n')
   const systemPrompt = `${stableSystemPrompt}\n\n---\n\n${volatileSystemPrompt}`.trim()
 

@@ -15,9 +15,10 @@ import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, isMakerDown, sharedBreaker, swapReasonFor, type ProviderCircuitBreaker } from './failover.ts'
 import { costOf, isSpent, refuseIfSpent, spend } from './money.ts'
 import { getModel, hasKey, MakerError, type Answer, type FailureReason, type FoundModel, type Message, type Picture, type ToolDef, type Usage } from './makers/index.ts'
+import { forTheModel, HOUSE } from './material.ts'
 import { modelFor, readTable, unsuitable } from './models.ts'
 import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
-import { HOUSE_TOOLS, mayUse, runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
+import { HOUSE_TOOLS, mayUse, onTheWay, runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
 
 export interface ChatTurnInput {
   role: 'user' | 'assistant'
@@ -98,7 +99,7 @@ function toolsForRoom(room: RoomId, isPublic: boolean, recordDir: string, trial:
     (def) => def.name === 'recall' || (!isPublic && (def.name !== 'read_skill' || skills) && mayUse(def.name, room, recordDir))
   ).map((def) => ({ name: def.name, description: def.description, schema: def.input_schema }))
   const added = [...HOUSE_TOOLS].flatMap(([name, { added: tool }]) =>
-    !trial && tool?.rooms.includes(room) ? [{ name, description: tool.description + (tool.more?.(room) ?? ''), schema: tool.input_schema }] : []
+    !trial && tool?.rooms.includes(room) ? [{ name, description: forTheModel(tool.description + (tool.more?.(room) ?? '')), schema: tool.input_schema }] : []
   )
   return [...builtIn, ...added]
 }
@@ -111,8 +112,11 @@ interface SystemText {
 
 const withNow = (messages: Message[], now?: string): Message[] => {
   const last = messages.findLastIndex((m) => m.role === 'person')
-  return messages.map((m, i) => (now && i === last && m.role === 'person' ? { ...m, text: `[House: ${now}]\n\n${m.text}` } : m))
+  return messages.map((m, i) => (now && i === last && m.role === 'person' ? { ...m, text: `${HOUSE}${now}]\n\n${m.text}` } : m))
 }
+
+/** A picture's label can hold the title of a work, or a file's name. */
+const withLabels = (images?: Picture[]) => (images?.length ? { images: images.map((p) => ({ ...p, label: forTheModel(p.label) })) } : {})
 
 /** For a model that does not see: the line that went with each picture, and that there was one. */
 function inWords(m: Message): Message {
@@ -205,8 +209,8 @@ async function play(opts: {
     try {
       answer = await by.maker.ask({
         model: by.model,
-        system: system.system,
-        messages: withNow(by.model.seesImages ? messages : messages.map(inWords), system.now),
+        system: forTheModel(system.system),
+        messages: withNow(by.model.seesImages ? messages : messages.map(inWords), system.now).map((m) => (m.role === 'person' ? { ...m, text: forTheModel(m.text), ...withLabels(m.images) } : m)),
         tools,
         mayCall,
         maxTokens: Math.min(opts.maxTokens, by.model.maxOutput),
@@ -259,7 +263,7 @@ async function play(opts: {
       }
       traces.push({ name: call.name, input: call.input ?? {}, ok: out.ok, summary: out.summary, data: out.data })
       const { images, ...told } = out
-      results.push({ id: call.id, name: call.name, ok: out.ok, content: JSON.stringify(told), ...(images?.length ? { images } : {}) })
+      results.push({ id: call.id, name: call.name, ok: out.ok, content: JSON.stringify(told, (_, v) => (typeof v === 'string' ? forTheModel(v) : v)), ...withLabels(images) })
     }
     messages.push({ role: 'agent', text: answer.text, calls: answer.calls, carry: answer.carry }, { role: 'tools', results })
     round++
@@ -285,9 +289,11 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
   const isPublic = scope.visibility === 'public'
   // Most agents have none, and then nothing of it is loaded.
   const skills = !isPublic && fs.existsSync(path.join(recordDir, 'skills')) ? (await import('./skills.ts')).skillsBlock(recordDir, scope) : ''
+  // Before its tools are listed: one that comes in the meantime is among them.
+  const notReady = isPublic || trial ? '' : ((await onTheWay.look?.(room, params.signal)) ?? '')
   let composed!: ComposedContext
   const systemFor = (modelId: string, takeover?: { from: string; reason: SwapReason }): SystemText => {
-    composed = composeContext({ room, modelId, trial, compound: params.compound, declaredSpeaker: params.declaredSpeaker, takeover, skills, recordDir })
+    composed = composeContext({ room, modelId, trial, compound: params.compound, declaredSpeaker: params.declaredSpeaker, takeover, skills, notReady, recordDir })
     return isPublic ? { system: composed.systemPrompt } : { system: composed.stableSystemPrompt, now: composed.volatileSystemPrompt }
   }
   // One for the whole turn, so that a tool knows what the tools before it brought in from outside.

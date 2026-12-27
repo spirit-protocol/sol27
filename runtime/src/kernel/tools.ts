@@ -21,11 +21,11 @@ import { mayBeShown, RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken 
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
 import { writeFileAtomic } from './house.ts'
-import { draftItem, indexItemIncremental, noteItem, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
+import { draftItem, indexItemIncremental, noteItem, reindex, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
 import type { Picture } from './makers/index.ts'
-import { asMaterial } from './material.ts'
+import { asMaterial, oneLine } from './material.ts'
 import { modelNameFor } from './models.ts'
-import { loadAgentManifest, ORIGIN_LETTER, roomHasCapability, waitsForItsWriters, type PracticeCapability } from './protocol.ts'
+import { loadAgentManifest, ORIGIN_LETTER, roomHasCapability, standsAsOwner, waitsForItsWriters, type PracticeCapability } from './protocol.ts'
 import {
   defaultGitAuthorForAgent,
   getGitCommitDiff as getGitCommitDiffIo,
@@ -801,9 +801,6 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
   return { ok: true, summary: `Saved note ${id} (telling: ${telling}).`, data: { id, telling } }
 }
 
-/** A title stands in its later instructions, so it is one line of words, whatever it was made from. */
-export const oneLine = (title: unknown): string => String(title ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200)
-
 /** It makes pictures where it may make works, once its table names what makes them. */
 const mayDraw = (room: string, recordDir: string): boolean => modelNameFor(recordDir, 'picture') !== undefined && roomHasCapability(room, 'make_work', { recordDir })
 
@@ -819,7 +816,8 @@ export function mayUse(name: string, room: string, recordDir: string): boolean {
   if (name === 'make_picture') return mayDraw(room, recordDir)
   if (name === 'search_web' || name === 'open_page') return modelNameFor(recordDir, 'search') !== undefined
   if (name === 'look_at') return mayBeShown() || mayDraw(room, recordDir)
-  if (name === 'put_away_letter') return wakesWithLetter(recordDir)
+  // Somebody who has a room and no say in its affairs has none in this either.
+  if (name === 'put_away_letter') return wakesWithLetter(recordDir) && loadAgentManifest(recordDir).personRooms.every((p) => p.id !== room || standsAsOwner(p))
   return roomHasCapability(room, name as PracticeCapability, { recordDir })
 }
 
@@ -963,6 +961,7 @@ function executeProposePageEdit(input: Record<string, unknown>, ctx: ToolContext
 /** The letter stays where it is; only the list of what it wakes with changes, and stays there when empty. */
 function executePutAwayLetter(_: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
   if (ctx.trial) return { ok: true, summary: '[trial] put_away_letter dry-run', data: { trial: true } }
+  reindex(ctx.recordDir) // it was written by hand, after the index was built, and is to be found from now on
   const file = path.join(ctx.recordDir, 'agent.json')
   const agent = JSON.parse(fs.readFileSync(file, 'utf8'))
   agent.wakesWith = agent.wakesWith.filter((page: string) => page !== ORIGIN_LETTER)
@@ -971,6 +970,12 @@ function executePutAwayLetter(_: Record<string, unknown>, ctx: ToolContext): Too
   appendReceipt(ctx.recordDir, { tool: 'put_away_letter', room: ctx.room }, ctx.room)
   return { ok: true, summary: 'The letter is put away: from your next turn you no longer wake with it. It can be looked up in your studio.' }
 }
+
+/**
+ * Tools that come from elsewhere may still be on their way when a turn begins. Whoever fetches them sets
+ * this: it waits a little, and says in one line which of a room's tools are not there.
+ */
+export const onTheWay: { look: ((room: string, signal?: AbortSignal) => Promise<string>) | null } = { look: null }
 
 /** The house's tools by name. What each asks of the model is in `tool-schemas.ts`. */
 export const HOUSE_TOOLS = new Map<string, HouseTool>([

@@ -11,7 +11,7 @@ import path from 'node:path'
 import { bare } from './bare.ts'
 import { readJsonl } from './index.ts'
 import type { Picture } from './makers/maker.ts'
-import { asMaterial } from './material.ts'
+import { asMaterial, oneLine } from './material.ts'
 import { flushFolder, noteRoomWrite, type ToolContext, type ToolOutcome } from './tools.ts'
 
 /** As a door gives it. What kind of file it is, is read from the file itself. */
@@ -116,7 +116,7 @@ export function picturesOf(recordDir: string, ids: readonly string[]): Picture[]
       if (!file || fs.statSync(file).size > MOST_BYTES) continue
       const bytes = fs.readFileSync(file)
       const mediaType = KINDS.find(([, , is]) => is(bytes))?.[1]
-      if (mediaType?.startsWith('image/')) out.set(sha256, { label: `"${w.title ?? w.id}"${label ? `, ${label}` : ''}:`, mediaType, data: bytes.toString('base64') })
+      if (mediaType?.startsWith('image/')) out.set(sha256, { label: oneLine(`"${w.title ?? w.id}"${label ? `, ${label}` : ''}:`), mediaType, data: bytes.toString('base64') })
     }
   }
   return [...out.values()]
