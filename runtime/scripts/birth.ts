@@ -86,9 +86,9 @@ async function main(argv: string[]): Promise<void> {
   console.log(`Its record verifies and a restored copy wakes whole. Private rooms: ${res.rooms.join(', ')}. Public doors are closed.`)
   console.log('Next:')
   const { model, maker } = modelFor(path.join(res.house, 'record'), res.rooms[0])
-  console.log(`  1. ${model.label} plays it. Put your key for ${maker.label} in ${res.secretsFile}, in the line ${maker.key}= (take its # away).`)
-  console.log(`  2. Talk with it: npm run chat -- --house=${house}`)
-  console.log(`  3. Write its origin letter by hand: ${res.originLetter}`)
+  console.log(`  1. Say where it lives, once in each terminal: export SOL27_HOUSE=${house}`)
+  console.log(`  2. ${model.label} plays it. Put your key for ${maker.label} in ${res.secretsFile}, in the line ${maker.key}= (take its # away).`)
+  console.log('  3. Talk with it: npm run chat')
   console.log('README.md goes on from there: its days, another model, its public door, a copy, a stop.')
 }
 

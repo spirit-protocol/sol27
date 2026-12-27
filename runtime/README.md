@@ -1,8 +1,6 @@
-# Spirit Protocol — Mind Runtime (`runtime/`)
+# The program (`runtime/`)
 
-TypeScript micro-kernel and CLI forming the mind of **Spirit Protocol**: conceiving, verifying, and running any autonomous or cultural being from a plain-Git `spirit-record/1.0` repository using Node 24+ built-ins only (`node:sqlite`, `node:crypto`, `node:http`, native TypeScript type-stripping). The one package it can load is the official MCP client, and only for an agent with [tools from MCP servers](../docs/tools.md).
-
-> **License:** Everything under `runtime/` is licensed under the repository's existing **MIT License** (`../LICENSE`).
+The mind of an agent: its birth, its rooms and memory, its days, its models, its doors, and its home on a machine that stays on. It keeps everything in a plain `spirit-record/1.0` folder with a Git history, and runs on Node 24 with nothing else installed. The one package it can load is the official MCP client, and only for an agent with [tools from MCP servers](../docs/tools.md).
 
 **Where to run things.** Run every command in this file from the top folder of the checkout (the one that holds `package.json`), not from inside `runtime/`. Run `npm ci` there once first.
 
@@ -414,13 +412,7 @@ npm run house -- set keys   /path/to/keys   --by="keeper" --house=/srv/agent
 
 The record then stays where it was. Wherever a later step says `/srv/agent/record`, use that path instead; `status` prints it.
 
-Before you wake an agent that lived somewhere else:
-
-- **It arrives with its public door closed**, unless its `agent.json` says `publicDoorsEnabled: true`, and with no daily work. A pause it had there is not a pause here: if it should rest, run `npm run stop` before anything else.
-- **Seal it once**, `npm run seal -- --house=/srv/agent --commit`: this program checks counts that older ones did not write. Its door will not open until it verifies.
-- **What it wakes with** is `self/page.md`, `self/voice.md`, `self/refusal.md`, `self/settled.md`, its standing rulings, 30 of its claims (the open ones first, then the newest), its three newest works, its venue's page, and the room's own profile, notes and talk. The rest of `works/`, `claims/` and `rulings/` it can look up. Other files of an older program stay in the record and are not read; `status` names those in `self/`. Move what it needs into one of these.
-- **Its tools are the ones listed here.** A capability in its `practice.json` that this program does not have does nothing.
-- **It keeps its memory in Git.** A record that is not a Git repository is used, and nothing it writes is committed.
+First read [what changes for an agent that lived somewhere else](#an-agent-that-lived-somewhere-else).
 
 **2. Write the secrets.** `status` says which secret names this record needs; it never prints a value.
 
@@ -486,6 +478,17 @@ The restored house has the being's memory (its record and its sealed folder) and
 2. Copy your `keys/` folder into it if the being has sealed people (a backup never holds keys).
 3. **Make sure nothing else answers on its port, before installing.** A restored house keeps the old one's port, and an install (with `--no-restart` too) asks whatever answers on that port, sending this house's admin token. If the old house still runs on this machine, or any other program listens there, give the new house a free port first: `npm run house -- set port 2728 --by="keeper" --house=/srv/agent-new`.
 4. Install the code and start the brain as in steps 3 and 4.
+
+#### An agent that lived somewhere else
+
+In an older version of this program, or in another one. The old system keeps doing a job until the new one has done that job for real, once, while someone watches; but never two brains on one record.
+
+- **It arrives with its public door closed**, unless its `agent.json` says `publicDoorsEnabled: true`, and with no daily work. A pause it had there is not a pause here: if it should rest, run `npm run stop` before anything else.
+- **Seal it once**, `npm run seal -- --house=/srv/agent --commit`: this program checks counts that older ones did not write. Its door will not open until it verifies.
+- **What it wakes with** is `self/page.md`, `self/voice.md`, `self/refusal.md`, `self/settled.md`, its standing rulings, 30 of its claims (the open ones first, then the newest), its three newest works, its venue's page, and the room's own profile, notes and talk. The rest of `works/`, `claims/` and `rulings/` it can look up. Other files of an older program stay in the record and are not read; `status` names those in `self/`. Move what it needs into one of these.
+- **Its tools are the ones listed here.** A capability in its `practice.json` that this program does not have does nothing.
+- **It keeps its memory in Git.** A record that is not a Git repository is used, and nothing it writes is committed.
+- **Look at which model plays what:** `npm run models -- --house=/srv/agent`. An older name still answers; if it isn't the one you want, give it another.
 
 #### Choosing the model
 
