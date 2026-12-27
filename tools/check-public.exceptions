@@ -9,3 +9,4 @@ room-words      test/                           the tests prove that private lin
 network         test/agent-walk-sight.test.mjs  an invented proxy name in forwarded headers
 network         test/honest-turns.test.mjs      invented addresses, planted to prove they never reach a person
 network         test/safe-fetch.test.mjs        sample addresses the web probe must refuse to visit
+network         test/world.test.mjs             made-up private address the walk must refuse to visit
