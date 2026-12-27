@@ -17,13 +17,18 @@ import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
 /** Speakers whose `role: "user"` lines are the house's own, not the person's. */
 export const HOUSE_SPEAKERS: ReadonlySet<string> = new Set(['practice-rhythm'])
 
-/** How much of a room's recent talk a turn loads: turns, characters in all, characters of one line. */
+/** How much a turn loads of the days before: turns, characters in all, characters of one line. */
 export const RECENT_TURNS = 16
 export const RECENT_CHARS = 24_000
-export const RECENT_LINE_CHARS = 4_000
+const RECENT_LINE_CHARS = 4_000
+/** Today's talk is loaded whole. Past this its oldest part is left out, down to two thirds: one big step, so what a maker has cached holds until the next. */
+export const TODAY_CHARS = 150_000
+/** Files are cut at midnight UTC, which is somebody's afternoon. A talk goes on across it until a pause this long. */
+const NIGHT_MS = 6 * 60 * 60 * 1000
 
 export interface RoomTurn {
   turnId: string | null
+  at: string
   words: string | null
   speaker: string | null
   /** The agent's words, or null when it sent none. */
@@ -36,8 +41,10 @@ export interface RoomTurn {
 }
 
 type Row = Record<string, unknown>
+/** An agent that moved in brings lines that say `at`. */
+const when = (r: Row): string => String(r.time ?? r.at ?? '')
 
-/** The room's transcript files, newest day first. */
+/** The room's transcript files, newest first. The day of a move has two: this program's, named by the day alone, and the older one. */
 function transcriptFiles(recordDir: string, room: string): string[] {
   const dir = path.join(recordDir, 'rooms', room, 'transcripts')
   if (!fs.existsSync(dir)) return []
@@ -45,7 +52,7 @@ function transcriptFiles(recordDir: string, room: string): string[] {
   return fs
     .readdirSync(dir)
     .filter((n) => n.endsWith('.jsonl'))
-    .sort((a, b) => day(b).localeCompare(day(a)) || b.localeCompare(a))
+    .sort((a, b) => day(b).localeCompare(day(a)) || a.localeCompare(b))
     .map((n) => path.join(dir, n))
 }
 
@@ -71,7 +78,7 @@ function groupTurns(rows: Row[]): RoomTurn[] {
     const turnId = typeof r.turnId === 'string' ? r.turnId : null
     let turn = turnId ? byId.get(turnId) : r.role === 'user' ? undefined : olderOpen
     if (!turn) {
-      turn = { turnId, words: null, speaker: null, answer: null, silent: false, fault: null, modelId: null, swap: null }
+      turn = { turnId, at: when(r), words: null, speaker: null, answer: null, silent: false, fault: null, modelId: null, swap: null }
       turns.push(turn)
       if (turnId) byId.set(turnId, turn)
     }
@@ -114,10 +121,10 @@ export function alternating(lines: readonly ChatTurnInput[]): ChatTurnInput[] {
   return out
 }
 
-const cut = (text: string) =>
-  text.length > RECENT_LINE_CHARS ? `${text.slice(0, RECENT_LINE_CHARS)} [House: cut here; the whole line is in the transcript.]` : text
+type Said = RoomTurn & { fromHouse: boolean }
 
-function turnLines(turn: RoomTurn & { fromHouse: boolean }): ChatTurnInput[] {
+function turnLines(turn: Said, max: number): ChatTurnInput[] {
+  const cut = (text: string) => (text.length > max ? `${text.slice(0, max)} [House: cut here; the whole line is in the transcript.]` : text)
   const lines: ChatTurnInput[] = []
   if (turn.words) {
     lines.push({ role: 'user', text: `${turn.fromHouse ? '[House: the practice invitation.] ' : ''}${cut(turn.words)}` })
@@ -136,34 +143,54 @@ function turnLines(turn: RoomTurn & { fromHouse: boolean }): ChatTurnInput[] {
   return lines
 }
 
-/** The room's last turns, oldest first. */
-export function recentTurns(recordDir: string, room: string, exceptTurn?: string): Array<RoomTurn & { fromHouse: boolean }> {
+/** The room's turns, oldest first: as many days as a turn may need. `begin` is where today's talk begins. */
+function readTurns(recordDir: string, room: string, exceptTurn?: string, now = new Date()): { turns: Said[]; begin: number } {
   if (scopeForAgentRoom(room, loadAgentManifest(recordDir)).visibility !== 'private') {
     throw new Error('A public room keeps no talk to read')
   }
+  const day = now.toISOString().slice(0, 10)
   let rows: Row[] = []
   let turns: RoomTurn[] = []
+  let begin = 0
   for (const file of transcriptFiles(recordDir, room)) {
     rows = [...parseRows(fs.readFileSync(file, 'utf8'), room), ...rows]
     turns = groupTurns(rows).filter((t) => !exceptTurn || t.turnId !== exceptTurn)
-    if (turns.length >= RECENT_TURNS) break
+    begin = turns.length
+    const pause = () => (begin < turns.length ? Date.parse(turns[begin].at) : now.getTime()) - Date.parse(turns[begin - 1].at)
+    while (begin > 0 && (turns[begin - 1].at.slice(0, 10) === day || pause() < NIGHT_MS)) begin--
+    if (begin >= RECENT_TURNS) break
   }
-  return turns.slice(-RECENT_TURNS).map((t) => ({ ...t, fromHouse: t.speaker !== null && HOUSE_SPEAKERS.has(t.speaker) }))
+  return { turns: turns.map((t) => ({ ...t, fromHouse: t.speaker !== null && HOUSE_SPEAKERS.has(t.speaker) })), begin }
+}
+
+/** The room's turns for its page, oldest first: all of today's, and never fewer than the last few. */
+export function recentTurns(recordDir: string, room: string): Said[] {
+  const { turns, begin } = readTurns(recordDir, room)
+  return turns.slice(Math.max(0, Math.min(begin, turns.length - RECENT_TURNS)))
 }
 
 /**
- * The room's own recent talk, oldest first, for a turn whose caller sent no history. Bounded by
- * turns and characters. A line nobody answered, a silence and a house fault are each shown as what
- * they are. `exceptTurn` is the turn being answered now, whose words the caller adds itself.
+ * The room's own talk, oldest first, for a turn whose caller sent no history: a little of the days
+ * before, then all of today. Its beginning stays where it is through the day, so a maker's cache holds
+ * it. What is left out of today is said. A line nobody answered, a silence and a house fault are each
+ * shown as what they are. `exceptTurn` is the turn being answered now, whose words the caller adds itself.
  */
-export function recentTalk(recordDir: string, room: string, exceptTurn?: string): ChatTurnInput[] {
-  const talk: ChatTurnInput[] = []
-  let chars = 0
-  for (const turn of recentTurns(recordDir, room, exceptTurn).reverse()) {
-    const lines = turnLines(turn)
-    chars += lines.reduce((n, l) => n + l.text.length, 0)
-    if (chars > RECENT_CHARS) break
-    talk.unshift(...lines)
+export function recentTalk(recordDir: string, room: string, exceptTurn?: string, todayChars = TODAY_CHARS, now = new Date()): ChatTurnInput[] {
+  const { turns, begin } = readTurns(recordDir, room, exceptTurn, now)
+  const size = (lines: ChatTurnInput[]) => lines.reduce((n, l) => n + l.text.length, 0)
+  const before: ChatTurnInput[] = []
+  for (const turn of turns.slice(Math.max(0, begin - RECENT_TURNS), begin).reverse()) {
+    const lines = turnLines(turn, RECENT_LINE_CHARS)
+    if (size(before) + size(lines) > RECENT_CHARS) break
+    before.unshift(...lines)
   }
-  return talk
+  const today = turns.slice(begin).map((turn) => turnLines(turn, todayChars / 3))
+  let first = 0
+  let chars = 0
+  today.forEach((lines, i) => {
+    chars += size(lines)
+    if (chars > todayChars) while (first < i && chars > (todayChars * 2) / 3) chars -= size(today[first++])
+  })
+  const missing = `[House: the first ${first} turns of today's talk in this room are left out here. They are in the transcript, and \`recall\` finds them: look before you say that something was not said.]`
+  return [...before, ...(first > 0 ? [{ role: 'user' as const, text: missing }] : []), ...today.slice(first).flat()]
 }

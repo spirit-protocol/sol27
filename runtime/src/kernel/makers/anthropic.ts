@@ -52,16 +52,13 @@ const STOPS: Record<string, Answer['stop']> = {
 /**
  * What is read again costs a tenth or less, what is written to the cache a quarter more. So it is
  * asked for where a second reading is likely: in a turn with tools, up to the last message, and at the
- * end of what stays the same from turn to turn.
+ * end of what the next turn sends again: the system text, and the talk before this message.
  */
 const CACHE = { cache_control: { type: 'ephemeral' } }
 
-function systemToWire({ system, steady, tools }: AskRequest): unknown {
-  if (tools.length === 0 || !steady || !system.slice(0, steady).trim() || !system.slice(steady).trim()) return system
-  return [
-    { type: 'text', text: system.slice(0, steady), ...CACHE },
-    { type: 'text', text: system.slice(steady) },
-  ]
+function talkToWire(messages: Message[], hold: boolean): Array<Record<string, unknown>> {
+  const before = messages.findLastIndex((m) => m.role === 'person') - 1
+  return messages.map((m, i) => (hold && i === before && m.role === 'agent' && m.text ? { role: 'assistant', content: [{ type: 'text', text: m.text, ...CACHE }] } : toWire(m)))
 }
 
 /** An answer in pieces: each block begins, grows and ends, and the message around it grows with them. */
@@ -111,9 +108,9 @@ async function ask(request: AskRequest): Promise<Answer> {
     {
       model: model.id,
       max_tokens: request.maxTokens,
-      system: systemToWire(request),
+      system: tools.length > 0 && request.system.trim() ? [{ type: 'text', text: request.system, ...CACHE }] : request.system,
       ...(tools.length > 0 ? CACHE : {}),
-      messages: request.messages.map(toWire),
+      messages: talkToWire(request.messages, tools.length > 0),
       ...(tools.length > 0
         ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })) }
         : {}),

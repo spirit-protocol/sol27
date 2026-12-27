@@ -13,6 +13,7 @@ import path from 'node:path'
 import { composeContext, scanPublicEgress, type ComposedContext } from './compose.ts'
 import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, isMakerDown, sharedBreaker, swapReasonFor, type ProviderCircuitBreaker } from './failover.ts'
+import { costOf, isSpent, refuseIfSpent, spend } from './money.ts'
 import { getModel, hasKey, MakerError, type Answer, type FailureReason, type FoundModel, type Message, type Picture, type ToolDef, type Usage } from './makers/index.ts'
 import { modelFor, readTable, unsuitable } from './models.ts'
 import { loadAgentManifest, roomHasCapability, scopeForAgentRoom, type PracticeCapability } from './protocol.ts'
@@ -100,10 +101,15 @@ function toolsForRoom(room: RoomId, recordDir: string, trial: boolean, skills: b
   return [...builtIn, ...added]
 }
 
-/** The system text, and how much of its beginning stays the same from turn to turn. */
+/** The system text, and what is only true now (the clock, the model). That goes with the person's message, after all that stays the same from turn to turn: a maker's cache holds a beginning. */
 interface SystemText {
   system: string
-  steady?: number
+  now?: string
+}
+
+const withNow = (messages: Message[], now?: string): Message[] => {
+  const last = messages.findLastIndex((m) => m.role === 'person')
+  return messages.map((m, i) => (now && i === last && m.role === 'person' ? { ...m, text: `[House: ${now}]\n\n${m.text}` } : m))
 }
 
 /** For a model that does not see: the line that went with each picture, and that there was one. */
@@ -147,6 +153,7 @@ async function play(opts: {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   // Read once: a turn keeps the table it began with.
   const table = opts.recordDir === null ? null : readTable(opts.recordDir).table
+  if (opts.recordDir !== null) refuseIfSpent(opts.recordDir)
   const messages = [...opts.history]
   const traces: ToolTrace[] = []
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }
@@ -187,16 +194,17 @@ async function play(opts: {
 
   for (let round = 1; ; ) {
     signal?.throwIfAborted()
+    const mayCall = round < MAX_ROUNDS && (round === 1 || opts.recordDir === null || !isSpent(opts.recordDir))
     const limit = AbortSignal.timeout(opts.callTimeoutMs ?? CALL_TIMEOUT_MS)
     let answer: Answer
     let heard = false
     try {
       answer = await by.maker.ask({
         model: by.model,
-        ...system,
-        messages: by.model.seesImages ? messages : messages.map(inWords),
+        system: system.system,
+        messages: withNow(by.model.seesImages ? messages : messages.map(inWords), system.now),
         tools,
-        mayCall: round < MAX_ROUNDS,
+        mayCall,
         maxTokens: Math.min(opts.maxTokens, by.model.maxOutput),
         signal: signal ? AbortSignal.any([signal, limit]) : limit,
         fetchImpl,
@@ -205,6 +213,7 @@ async function play(opts: {
       usage.calls++
       for (const k of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) usage[k] += answer.usage[k]
       opts.onUsage?.(answer.usage)
+      if (opts.recordDir !== null) spend(opts.recordDir, costOf(by, answer.usage))
       if (answer.stop === 'refused') throw new MakerError(`${by.maker.label} refused this request`, 'refused')
       if (answer.stop === 'length' && !answer.text) {
         throw new MakerError(`${by.maker.label} ran out of room before it said anything`, 'cut_short')
@@ -228,7 +237,7 @@ async function play(opts: {
     }
 
     // Calls are run only from a whole answer that was allowed to make them. A cut one may hold half a call.
-    if (answer.stop !== 'tools' || answer.calls.length === 0 || tools.length === 0 || round >= MAX_ROUNDS) {
+    if (answer.stop !== 'tools' || answer.calls.length === 0 || tools.length === 0 || !mayCall) {
       return { text: answer.text, by, tools: traces, usage, swap }
     }
     if (heard) onText?.(null)
@@ -275,7 +284,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
   let composed!: ComposedContext
   const systemFor = (modelId: string, takeover?: { from: string; reason: SwapReason }): SystemText => {
     composed = composeContext({ room, modelId, trial, compound: params.compound, declaredSpeaker: params.declaredSpeaker, takeover, skills, recordDir })
-    return { system: composed.systemPrompt, steady: composed.stableSystemPrompt.length }
+    return isPublic ? { system: composed.systemPrompt } : { system: composed.stableSystemPrompt, now: composed.volatileSystemPrompt }
   }
   // One for the whole turn, so that a tool knows what the tools before it brought in from outside.
   const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic, signal: params.signal }

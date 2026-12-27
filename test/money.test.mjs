@@ -1,0 +1,108 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createBrainServer } from '../runtime/src/brain-service.ts'
+import { createDreaming } from '../runtime/src/kernel/dreaming.ts'
+import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
+import { closeSharedDb } from '../runtime/src/kernel/index.ts'
+import { getModel } from '../runtime/src/kernel/makers/index.ts'
+import { speak } from '../runtime/src/kernel/mind.ts'
+import { costOf, dayOfMoney, isSpent, spend } from '../runtime/src/kernel/money.ts'
+import { createPracticeRhythm } from '../runtime/src/kernel/practice-rhythm.ts'
+import { HouseStopped } from '../runtime/src/kernel/stop.ts'
+import { runTurn } from '../runtime/src/kernel/turn.ts'
+import { born } from './helpers/being.mjs'
+import { stayOffline } from './helpers/offline.mjs'
+
+stayOffline()
+
+/** A newborn with a ceiling of one dollar, and a stand-in maker that answers and charges what it is told. */
+function home(t, dollars = '1') {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-money-')))
+  const { recordDir } = born(root, 'home', 'Reed Marsh')
+  const before = { ...process.env }
+  process.env.ANTHROPIC_API_KEY = 'a-made-up-key-for-this-test'
+  if (dollars) process.env.SOL27_DAILY_MAX_DOLLARS = dollars
+  t.after(async () => {
+    for (const k of ['ANTHROPIC_API_KEY', 'SOL27_DAILY_MAX_DOLLARS']) if (before[k] === undefined) delete process.env[k]
+    await drainGitQueues(recordDir)
+    closeSharedDb(recordDir)
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+  const asked = []
+  const maker = (...answers) => async (_url, init) => {
+    asked.push(JSON.parse(init.body))
+    const { out, ...a } = answers.shift()
+    return new Response(JSON.stringify({ type: 'message', role: 'assistant', stop_reason: 'end_turn', usage: { input_tokens: 0, output_tokens: out }, ...a }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  return { recordDir, asked, maker }
+}
+const says = (text, out) => ({ content: [{ type: 'text', text }], out })
+const looksUp = (out) => ({ content: [{ type: 'tool_use', id: 'one', name: 'recall', input: { query: 'slipway' } }], stop_reason: 'tool_use', out })
+const talk = (recordDir) =>
+  fs.readdirSync(path.join(recordDir, 'rooms', 'studio', 'transcripts')).flatMap((f) => fs.readFileSync(path.join(recordDir, 'rooms', 'studio', 'transcripts', f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)))
+
+test('without a ceiling nothing is counted and nothing is written', async (t) => {
+  const { recordDir, maker } = home(t, '')
+  await runTurn({ room: 'studio', userMessage: 'Is it open?', recordDir, fetchImpl: maker(says('It is.', 90_000)) })
+  assert.equal(dayOfMoney(recordDir), null)
+  assert.equal(isSpent(recordDir), false)
+  assert.equal(fs.existsSync(path.join(recordDir, '.cache', 'spent')), false)
+})
+
+test('a turn that has begun is finished without more tools; the next is saved and not answered', async (t) => {
+  const { recordDir, asked, maker } = home(t)
+  const price = getModel('claude-opus-5-5').model.price.out
+  const all = (1_000_000 / price) * 1.1 // a little more than a dollar's worth
+  const first = await runTurn({ room: 'studio', userMessage: 'Is it open?', modelId: 'claude-opus-5-5', recordDir, fetchImpl: maker(looksUp(all), says('It is.', 10)) })
+  assert.equal(first.reply, 'It is.')
+  assert.equal(asked.length, 2)
+  assert.notDeepEqual(asked[1].tool_choice, asked[0].tool_choice, 'the last call may use no tool')
+  assert.ok(dayOfMoney(recordDir).spent > 1.1 && dayOfMoney(recordDir).spent < 1.11)
+
+  await assert.rejects(
+    runTurn({ room: 'studio', userMessage: 'And tomorrow?', recordDir, fetchImpl: maker() }),
+    (err) => err instanceof HouseStopped && err.saved && /^The \$1 it may cost in a day is spent, so nobody answered\. Your message is saved\. It answers again after midnight UTC\./.test(err.message)
+  )
+  assert.equal(asked.length, 2, 'no maker was called')
+  assert.deepEqual(talk(recordDir).map((r) => r.text ?? r.houseFault), ['Is it open?', 'It is.', 'And tomorrow?', 'stopped'])
+})
+
+test('the clock waits, and a stranger hears that it rests', async (t) => {
+  const { recordDir } = home(t)
+  const agentFile = path.join(recordDir, 'agent.json')
+  const agent = JSON.parse(fs.readFileSync(agentFile, 'utf8'))
+  fs.writeFileSync(agentFile, JSON.stringify({ ...agent, publicDoorsEnabled: true, operatingState: 'active', lifecycle: { ...agent.lifecycle, stage: 'active', publicDoorsEnabled: true } }))
+  fs.mkdirSync(path.join(recordDir, 'practice'), { recursive: true })
+  const on = { enabled: true, at: '00:00', timezone: 'UTC', enabledBy: 'Clara Voss', enabledAt: '2026-12-26T10:00:00.000Z' }
+  fs.writeFileSync(path.join(recordDir, 'practice', 'rhythm.json'), JSON.stringify({ schema: 'practice-rhythm/1', room: 'studio', ...on }))
+  fs.writeFileSync(path.join(recordDir, 'practice', 'dreaming.json'), JSON.stringify({ schema: 'dreaming/1', ...on }))
+  spend(recordDir, 0.6)
+  spend(recordDir, 0.4)
+  assert.deepEqual(await createPracticeRhythm({ recordDir }).tick(), { action: 'none', reason: 'stopped' })
+  assert.deepEqual(await createDreaming({ recordDir }).tick(), { action: 'none', reason: 'stopped' })
+
+  const server = createBrainServer({ recordDir, speakImpl: (p) => speak({ ...p, fetchImpl: async () => assert.fail('a maker was called') }) })
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  t.after(() => server.close())
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/api/public/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'Hello?' }) })
+  assert.equal(res.status, 503)
+  assert.equal((await res.json()).error, 'resting')
+})
+
+test('what is counted: the cache at its own price, an unknown model as the dearest, a local one as nothing, a torn count as spent', (t) => {
+  const { recordDir } = home(t)
+  const used = { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  const opus = getModel('claude-opus-5-5')
+  assert.equal(costOf(opus, used), opus.model.price.in)
+  assert.equal(costOf(opus, { ...used, inputTokens: 0, cacheReadTokens: 1_000_000 }), opus.model.price.in / 10)
+  assert.ok(costOf(getModel('claude-not-listed-yet'), used) > opus.model.price.in)
+  assert.equal(costOf({ maker: { keyOptional: true }, model: { price: null } }, used), 0)
+  spend(recordDir, 0.01)
+  assert.equal(isSpent(recordDir), false)
+  const [file] = fs.readdirSync(path.join(recordDir, '.cache', 'spent'))
+  fs.appendFileSync(path.join(recordDir, '.cache', 'spent', file), 'x\n')
+  assert.equal(isSpent(recordDir), true)
+})

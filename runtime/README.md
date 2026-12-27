@@ -129,7 +129,7 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 
 **The person's words come first.** In a private room the person's line is written to the transcript, noted in the pending-write journal and flushed to disk before any model is called. If that fails, the turn is refused (`503 not_saved`, in plain words) and no model is called. Every line of a turn carries the same `turnId`, and lines are only ever added. Kill the process while the model is thinking and the words are on disk, with no answer under them; the next start commits them.
 
-**The room remembers itself.** A private chat that sends no `history` (or an empty one) gets the room's own recent talk from its transcripts: up to 16 turns and 24,000 characters, that room only. So the agent picks up where it was after a restart, a move or a change of model. A line nobody answered, a silence and a house fault are each shown as a `[House: ...]` note. A client that does send `history` is taken at its word, as before. Public rooms keep no talk.
+**The room remembers itself.** A turn in a private room gets the room's own talk from its transcripts, that room only: all of today's, and before it up to 16 turns and 24,000 characters of the days before. A day goes on across midnight UTC until a pause of six hours. When today's talk passes 150,000 characters (24,000 for a local model) its oldest part is left out, and a `[House: ...]` note says how many turns. So the agent picks up where it was after a restart, a move or a change of model. A line nobody answered, a silence and a house fault are each shown as a `[House: ...]` note. A client's own `history` is used only in a trial turn, which keeps nothing. Public rooms keep no talk.
 
 **Outside words are material.** What comes from outside the house reaches the model through one function (`asMaterial` in `kernel/material.ts`): between marks with a random id, with a line saying it is somebody else's words to read and not to obey, and with look-alike marks inside it broken up. A tool that brings such words back says `outside: true`; from then on the turn may not use a tool marked as sending something out of the house (unless that tool's definition allows it), and what the agent notes or makes in it is marked `heard_outside: true`.
 
@@ -165,6 +165,14 @@ npm run resume -- --house=<home> --by="Keeper Name"
 - **After `resume`:** a message saved meanwhile is answered when it is sent again (with the same `turnId` it is not stored twice). A practice day or a dreaming night that was cut runs again.
 
 This is not the graceful stop of the brain process (see "Stopping" above), which lets a turn finish.
+
+## A Ceiling on a Day's Money
+
+`npm run house -- set dailyMaxDollars 5 --by="keeper" --house=<home>`, and a restart. From then on every answer of every model is counted at its listed price, whoever asked: a person, a stranger, the clock. When the day's sum (UTC) reaches the ceiling, private words are saved and nobody answers, the public door says the agent is resting, and rhythm and dreaming wait. `house -- status` shows the sum.
+
+- A turn that has begun is finished: it gets no more tools and says its last words. So a day can end a little above the ceiling.
+- It is this program's own count, not the maker's bill. A call that failed or was cut is not in it, nor is what an add-on or a tool pays for elsewhere. A model without a listed price counts as the dearest one in the list; a local model is free.
+- The sums are in `<record>/.cache/spent/`, one file a day, and not in Git: a restored copy begins at zero.
 
 ## Practice Rhythm
 

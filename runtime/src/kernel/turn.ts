@@ -15,7 +15,7 @@ import { isAbortError, ProviderCircuitBreaker, sharedBreaker, swapReasonFor } fr
 import { speak, type ChatTurnInput, type ModelSwap, type OnText, type SpeakParams, type SpeakResult } from './mind.ts'
 import { modelNameFor } from './models.ts'
 import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
-import { alternating, findTurn, recentTalk } from './room-talk.ts'
+import { alternating, findTurn, RECENT_CHARS, recentTalk } from './room-talk.ts'
 import { HouseStopped, refuseIfStopped } from './stop.ts'
 import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
 
@@ -146,7 +146,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
     }
     let result: SpeakResult
     try {
-      const earlier = opts.history || scope.visibility === 'public' ? [] : recentTalk(recordDir, room, turnId)
+      const earlier = opts.history || scope.visibility === 'public' ? [] : recentTalk(recordDir, room, turnId, modelId?.startsWith('local:') ? RECENT_CHARS : undefined)
       result = await watchedSpeak({
         room,
         history: opts.history ?? alternating([...earlier, { role: 'user', text: userText }]),
@@ -178,7 +178,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
           process.stderr.write(`[sol27] could not write the house fault line in room "${room}": ${firstLine(writeErr)}\n`)
         }
       }
-      if (err instanceof HouseStopped) throw new HouseStopped(turnId, keeps && userText !== '')
+      if (err instanceof HouseStopped) throw new HouseStopped(turnId, keeps && userText !== '', err.said)
       throw err
     }
 

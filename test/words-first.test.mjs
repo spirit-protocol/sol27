@@ -10,7 +10,7 @@ import { createBrainServer } from '../runtime/src/brain-service.ts'
 import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
-import { recentTalk, RECENT_CHARS, RECENT_TURNS } from '../runtime/src/kernel/room-talk.ts'
+import { recentTalk, recentTurns, RECENT_CHARS, RECENT_TURNS, TODAY_CHARS } from '../runtime/src/kernel/room-talk.ts'
 import { MEMORY_JOURNAL_DIR, memoryJournalTestHooks } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { born } from './helpers/being.mjs'
@@ -149,7 +149,8 @@ test('a brain killed while the model hangs has the words on disk; the next start
   assert.equal(committed(recordDir).filter((r) => r.text === WORDS).length, 1, 'kept once')
   // The model was shown the lost line, as the line nobody answered.
   const shown = model.seen.at(-1).messages.filter((m) => m.role !== 'system')
-  assert.deepEqual(shown, [{ role: 'user', content: `${WORDS}\n\n[House: no answer to this is on record.]\n\nThis is the second message.` }])
+  assert.equal(shown.length, 1)
+  assert.ok(shown[0].content.endsWith(`]\n\n${WORDS}\n\n[House: no answer to this is on record.]\n\nThis is the second message.`))
 })
 
 test('the words are flushed to disk and in the journal before the model is called; the answer shares their turnId', async (t) => {
@@ -298,4 +299,70 @@ test('rows an older house wrote still read; a long history is cut to a fixed siz
   writeDay(recordDir, 'studio', '2026-12-03', Array.from({ length: 12 }, (_, i) => ({ turnId: `long-${i}-abcd`, role: 'user', text: 'w'.repeat(9_000) })))
   assert.ok(recentTalk(recordDir, 'studio').reduce((n, l) => n + l.text.length, 0) <= RECENT_CHARS)
   assert.throws(() => recentTalk(recordDir, 'stranger'), /public room/)
+})
+
+test("today's talk is loaded whole, its beginning stays, and what is left out of it is said", (t) => {
+  const recordDir = being(t)
+  const talk = (n, size, day = '2026-12-03', hour = 8) => Array.from({ length: n }, (_, i) => {
+    const time = `${day}T${String(hour + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00.000Z`
+    return [{ turnId: `${day}-${i}-abcd`, time, role: 'user', text: `Ask ${day} ${i}.${'w'.repeat(size)}` }, { turnId: `${day}-${i}-abcd`, time, role: 'assistant', text: `Answer ${i}.${'w'.repeat(size)}` }]
+  }).flat()
+  const now = new Date('2026-12-03T12:00:00Z')
+  const read = (n, size, at = now) => {
+    writeDay(recordDir, 'studio', '2026-12-03', talk(n, size))
+    return recentTalk(recordDir, 'studio', undefined, undefined, at).map((l) => l.text)
+  }
+  writeDay(recordDir, 'studio', '2026-12-01', talk(20, 10, '2026-12-01'))
+  const forty = read(40, 1_000)
+  assert.equal(forty.length, (RECENT_TURNS + 40) * 2)
+  assert.deepEqual(read(41, 1_000).slice(0, forty.length), forty, 'one turn later it begins the same')
+  assert.ok(read(1, 20_000)[RECENT_TURNS * 2].endsWith('w'.repeat(20_000)), 'a long message is whole')
+
+  const beginnings = new Set()
+  for (let n = 60; n <= 90; n++) {
+    const lines = read(n, 1_200)
+    const said = lines.filter((l) => l.startsWith('[House: the first '))
+    const shown = lines.filter((l) => l.startsWith('Ask 2026-12-03')).length
+    assert.ok(lines.slice(RECENT_TURNS * 2).join('').length <= TODAY_CHARS + 300)
+    if (shown < n) assert.match(said[0], new RegExp(`^\\[House: the first ${n - shown} turns`))
+    else assert.equal(said.length, 0)
+    beginnings.add(lines[RECENT_TURNS * 2])
+  }
+  assert.equal(beginnings.size, 3, 'the beginning moves twice in 31 turns, not at every turn')
+
+  const old = path.join(recordDir, 'rooms/studio/transcripts/sol27-2026-12-03.jsonl')
+  fs.writeFileSync(old, `${JSON.stringify({ at: '2026-12-03T07:00:00.000Z', role: 'user', text: 'Before the move.' })}\n`)
+  assert.equal(read(2, 0)[RECENT_TURNS * 2], 'Before the move.', 'the day of a move is one day, in order')
+  fs.rmSync(old)
+
+  assert.equal(recentTurns(recordDir, 'studio').length, RECENT_TURNS, 'on another day its page shows the last few')
+  const today = new Date().toISOString().slice(0, 10)
+  writeDay(recordDir, 'studio', today, talk(40, 0, today, 0))
+  assert.equal(recentTurns(recordDir, 'studio').length, 40, 'and all of today')
+  fs.rmSync(path.join(recordDir, 'rooms/studio/transcripts', `${today}.jsonl`))
+  writeDay(recordDir, 'studio', '2026-12-03', talk(3, 0, '2026-12-03', 22))
+  assert.equal(recentTalk(recordDir, 'studio', undefined, undefined, new Date('2026-12-04T00:30:00Z')).length, (RECENT_TURNS + 3) * 2, 'midnight does not end a talk')
+})
+
+test("a client's own copy of the talk counts only in a trial; a kept turn reads the room's", async (t) => {
+  const recordDir = being(t)
+  process.env.SOL27_ROOM_KEY_STUDIO = KEY
+  t.after(() => delete process.env.SOL27_ROOM_KEY_STUDIO)
+  const { speakImpl, calls } = standIn(() => 'Yes.')
+  const server = createBrainServer({ recordDir, speakImpl })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  t.after(() => server.close())
+  const long = 'w'.repeat(9_000)
+  const heard = async (body) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/owner/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${KEY}` },
+      body: JSON.stringify({ room: 'studio', history: [{ role: 'user', text: long }, { role: 'assistant', text: 'Never said.' }], ...body }),
+    })
+    assert.equal(res.status, 200)
+    return calls.at(-1).history.map((h) => h.text)
+  }
+  assert.deepEqual(await heard({ message: 'One.' }), ['One.'])
+  assert.deepEqual(await heard({ message: 'Two.' }), ['One.', 'Yes.', 'Two.'])
+  assert.deepEqual(await heard({ message: 'Three.', trial: true }), [long, 'Never said.', 'Three.'], 'whole, and not cut')
 })
