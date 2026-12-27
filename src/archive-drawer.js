@@ -13,18 +13,18 @@ import {
   wireImageFallbacks,
 } from './record-store.js'
 
-function isEarlyArchiveItem(item) {
-  return item?.era === 'early' || /^early/i.test(String(item?.rawClass ?? ''))
+function isEarlyArchiveItem(item, early) {
+  return item?.era === early.id || /^early/i.test(String(item?.rawClass ?? ''))
 }
 
-function eraLabel(era) {
+function eraLabel(era, early) {
   const map = {
     film: 'Film',
     motion: 'Motion Study',
     manifesto: 'Manifesto',
     studio: 'Studio',
     chat: 'Studio Chat',
-    early: 'Early Archive',
+    [early.id]: early.label,
     x: 'X Dispatch',
     instagram: 'Instagram',
   }
@@ -32,6 +32,7 @@ function eraLabel(era) {
 }
 
 export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClose }) {
+  const early = () => getSummary?.()?.earlyEra ?? {id:'early',label:'Early Archive'}
   let state = {
     modality: 'highlights', // 'highlights' | 'images' | 'motion' | 'x' | 'instagram'
     era: 'all',
@@ -143,8 +144,8 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
       ? formatPromptSource(item.promptSource)
       : (item.videoUrl ? 'Motion Direction' : 'Image Prompt')
 
-    const missingPromptCopy = isEarlyArchiveItem(item)
-      ? 'Early Archive work — prompt not in public archive.'
+    const missingPromptCopy = isEarlyArchiveItem(item, early())
+      ? early().label + ' work — prompt not in public archive.'
       : 'Studio output — prompt not in public archive.'
 
     const promptBlock = item.prompt
@@ -153,7 +154,7 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
           <p class="ar-prompt-text">${esc(item.prompt)}</p>
         </div>`
       : item.text
-        ? `<div class="ar-prompt-box"><div class="ar-k">Published Text · ${esc(eraLabel(item.era))}</div><p class="ar-prompt-text">${esc(item.text)}</p></div>`
+        ? `<div class="ar-prompt-box"><div class="ar-k">Published Text · ${esc(eraLabel(item.era, early()))}</div><p class="ar-prompt-text">${esc(item.text)}</p></div>`
         : `<div class="ar-prompt-box missing">
             <div class="ar-k">Prompt</div>
             <p class="ar-prompt-text">${esc(missingPromptCopy)}</p>
@@ -165,7 +166,7 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
       : null
     const primarySpecs = [
       ['Date', esc(formatDateHuman(item.date))],
-      ['Collection', esc(eraLabel(item.era))],
+      ['Collection', esc(eraLabel(item.era, early()))],
       durStr ? ['Duration', esc(durStr)] : null,
       manifestoHtml ? ['Manifesto', manifestoHtml] : null,
     ].filter(Boolean)
@@ -309,16 +310,16 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
     } else {
       contentHtml = `<div class="ar-grid">${res.items.map((it) => {
         const dur = formatDuration(it.durationSec)
-        const fallbackCaption = isEarlyArchiveItem(it) ? 'Early Archive work' : 'Studio output — prompt not in public archive.'
+        const fallbackCaption = isEarlyArchiveItem(it, early()) ? early().label + ' work' : 'Studio output — prompt not in public archive.'
         return `<button type="button" class="ar-card" data-open="${esc(it.id)}">
           <div class="ar-thumb">
             ${(it.thumbUrl || it.imgUrl)
               ? `<img src="${esc(it.thumbUrl ?? it.imgUrl)}" loading="lazy" decoding="async" alt="${esc(it.title ?? formatDateHuman(it.date))}" />`
-              : `<div class="ar-thumb-ph">${it.videoUrl ? `▶ ${esc(eraLabel(it.era))}${dur ? ` · ${dur}` : ''}` : esc(formatDateHuman(it.date))}</div>`}
+              : `<div class="ar-thumb-ph">${it.videoUrl ? `▶ ${esc(eraLabel(it.era, early()))}${dur ? ` · ${dur}` : ''}` : esc(formatDateHuman(it.date))}</div>`}
             ${it.videoUrl ? `<span class="ar-play-pill">▶ ${esc(dur || 'Film')}</span>` : ''}
           </div>
           <div class="ar-card-meta">
-            <span class="ar-card-head">${esc(formatDateHuman(it.date))} · <em>${esc(eraLabel(it.era))}</em></span>
+            <span class="ar-card-head">${esc(formatDateHuman(it.date))} · <em>${esc(eraLabel(it.era, early()))}</em></span>
             <span class="ar-card-prompt">${esc((it.title || it.prompt || it.text || it.description || fallbackCaption).slice(0, 96))}</span>
           </div>
         </button>`
@@ -378,7 +379,7 @@ export function createArchiveDrawer(el, { getSummary, getStore, onInspect, onClo
         ['studio-chat', `Studio & Chat (${((sum.eraCounts?.studio ?? 0) + (sum.eraCounts?.chat ?? 0)).toLocaleString()})`],
         ['studio', `Studio (${(sum.eraCounts?.studio ?? 0).toLocaleString()})`],
         ['chat', `Chat (${(sum.eraCounts?.chat ?? 0).toLocaleString()})`],
-        ['early', `Early Archive (${(sum.eraCounts?.early ?? 0).toLocaleString()})`],
+        [early().id, `${early().label} (${(sum.eraCounts?.[early().id] ?? 0).toLocaleString()})`],
       ]
       subEl.innerHTML = eras.map(([k, lbl]) => `<button class="${state.era === k ? 'on' : ''}" data-era="${k}">${esc(lbl)}</button>`).join('')
     } else if (state.modality === 'motion') {
