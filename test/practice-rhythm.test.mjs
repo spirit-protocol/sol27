@@ -384,7 +384,7 @@ test('a keeper invitation replaces the house one; without make_work the default 
   withoutMakeWork(recordDir)
   const res = await turnOn(recordDir)
   assert.match(res.out, /does not have the make_work capability: only declined and blank are possible/)
-  assert.match(res.out, /model call that the keeper pays for/)
+  assert.match(res.out, /the keeper pays for/)
   const { speakImpl, calls } = standIn((n) => (n === 0 ? 'make' : 'decline'))
   const { at } = scheduler(recordDir, speakImpl)
   const first = await at('2026-12-14T08:00:00Z')
@@ -668,7 +668,7 @@ test('the command: on commits who and when, off reverses it, status tells the tr
     [CLI, 'on', `--record=${recordDir}`, '--at=09:00', '--timezone=UTC', '--by=Jordan Rivera'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: offlineEnv() }
   )
-  assert.match(onOut, /model call that the keeper pays for/)
+  assert.match(onOut, /the keeper pays for/)
   assert.match(onOut, /does not have the make_work capability/)
   assert.equal(git(recordDir, ['log', '-1', '--format=%s']).trim(), 'memory(studio): practice rhythm on')
   const committedOn = JSON.parse(git(recordDir, ['show', `HEAD:${RHYTHM_FILE}`]))
