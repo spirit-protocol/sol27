@@ -91,10 +91,10 @@ function ctxFor(recordDir, room) {
 }
 
 /** Notes written the way a turn writes them (`remember`), committed; returns their ids. */
-async function writeNotes(recordDir, room, texts) {
+async function writeNotes(recordDir, room, texts, afterOutsideWords = null) {
   const ids = []
   for (const text of texts) {
-    const out = await runTool('remember', { text }, ctxFor(recordDir, room))
+    const out = await runTool('remember', { text }, { ...ctxFor(recordDir, room), heardOutside: text === afterOutsideWords })
     assert.equal(out.ok, true, out.summary)
     ids.push(out.data.id)
   }
@@ -256,10 +256,7 @@ test('off at birth: no switch, no model call, nothing written; on without --by i
 test('a night with three notes: rows filed unratified with their note ids; one ledger line of counts; every commit verifies', async (t) => {
   const being = freshBeing(t)
   const { recordDir, base } = being
-  const ids = await writeNotes(recordDir, ROOM, [NOTE_A, NOTE_B, NOTE_C])
-  // The second was written after reading words from outside, and what is filed from it says so too.
-  const pile = path.join(recordDir, 'rooms', ROOM, 'notes.jsonl')
-  fs.writeFileSync(pile, fs.readFileSync(pile, 'utf8').split('\n').map((l) => (l.includes(ids[1]) ? JSON.stringify({ ...JSON.parse(l), heard_outside: true }) : l)).join('\n'))
+  const ids = await writeNotes(recordDir, ROOM, [NOTE_A, NOTE_B, NOTE_C], NOTE_B) // the second in a turn that had read words from outside
   await personSays(recordDir, ROOM, PERSON_LINE)
   const on = await turnOn(recordDir)
   assert.match(on.out, /one model call per private room with new notes/)
