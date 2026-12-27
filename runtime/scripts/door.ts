@@ -8,7 +8,7 @@
  */
 import { parseArgs } from 'node:util'
 import { closeDoor, doorStatus, openDoor } from '../src/kernel/door.ts'
-import { HOUSE_ENV, readHouse, recordProblem } from '../src/kernel/house.ts'
+import { HOUSE_ENV, readHouse, recordProblem, shellWord } from '../src/kernel/house.ts'
 
 const USAGE = 'Usage: npm run door -- <open|close|status> --house=<home> --by="<name>" --why="<reason>"'
 
@@ -28,6 +28,7 @@ export async function runDoorCli(argv: string[]): Promise<void> {
   if (what === 'open') {
     await openDoor({ recordDir, sealedDir, by: values.by ?? '', why: values.why ?? '' })
     console.log('The public door is open. The ruling is in the record, committed and sealed.')
+    console.log(`To make its public place: npm run show -- --house=${shellWord(dir)}`)
     if (!doorStatus(recordDir).letterWritten) console.log('Its origin letter (self/chapter-1-origin-letter.md) is still unwritten.')
   } else if (what === 'close') {
     const missing = await closeDoor({ recordDir, sealedDir, by: values.by, why: values.why })

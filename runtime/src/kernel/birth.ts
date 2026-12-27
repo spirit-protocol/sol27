@@ -300,7 +300,6 @@ function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
       schemaVersion: 'cultural-agent.spatial/v1',
       roomOrder: ['threshold', 'works', 'spine'],
       roomTitles: { threshold: 'Threshold', works: 'Practice Archive', spine: 'Standing Rulings' },
-      welcomeIntro: `${name} — Sovereign Archive`,
     })],
     ['privacy/markers.json', json({ schema: 'sol27-privacy-markers/1', publicFallbackLine: "I can't speak to that in this room.", markers: [] })],
     ...people.map((p): [string, string] => [`rooms/${p.id}/profile.md`, lines(`# ${p.displayName}`, '', `${p.role} for ${name}.`)]),

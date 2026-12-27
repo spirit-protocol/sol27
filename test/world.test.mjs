@@ -224,7 +224,8 @@ test('an agent who leaves is reported, then dropped, and the others stay', async
   assert.doesNotMatch(worldText(out), /reed/i)
 
   // When the last one leaves, the World that stands lets go of them too.
-  res = await cli(`--out=${out}`, `${base}/reed-leaving/`)
+  writeFileSync(join(out, 'agents.txt'), readFileSync(join(out, 'agents.txt'), 'utf8').replace(/^.*clara.*\n/m, ''))
+  res = await cli(`--out=${out}`)
   assert.equal(res.code, 1)
   assert.doesNotMatch(worldText(out), /clara|reed/i)
   assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /Nobody is open here/)
@@ -298,7 +299,7 @@ test('hostile strings in an export stay words, and its addresses are never follo
   const html = readFileSync(join(out, 'index.html'), 'utf8')
   assert.doesNotMatch(html, /<script|<img|<b>/i)
   assert.match(html, /default-src 'none'/)
-  const own = new RegExp(`^(#|\\./(llms\\.txt|world\\.json)$|data:,$|${world.entrances.map((e) => e.place.replaceAll('.', '\\.')).join('|')})`)
+  const own = new RegExp(`^(#|https://github\\.com/spirit-protocol/sol27$|\\./(llms\\.txt|world\\.json)$|data:,$|${world.entrances.map((e) => e.place.replaceAll('.', '\\.')).join('|')})`)
   for (const [, href] of html.matchAll(/href="([^"]*)"/g)) assert.match(href, own)
 
   const all = worldText(out)

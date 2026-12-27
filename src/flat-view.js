@@ -470,7 +470,7 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
             </div>
             <div class="fv-head-actions">
               ${showStewardsBtn ? `<button type="button" id="fv-toggle-stewards">${cg.mode === 'stewards' ? 'Public View' : `Stewards View (+${cg.counts.hiddenStewards})`}</button>` : ''}
-              <a href="${esc(window.__sol27FrameworkUrl || 'https://github.com/spirit-protocol/sol27')}" target="_blank" rel="noopener noreferrer">${esc(window.__sol27FrameworkLabel || 'Built on sol27')} →</a>
+              <a href="${esc(window.__sol27FrameworkUrl || 'https://github.com/spirit-protocol/sol27')}" target="_blank" rel="noopener noreferrer">${esc(window.__sol27FrameworkLabel || 'Made with sol27. Raise your own.')} →</a>
               <button type="button" id="fv-print">Print / PDF</button>
               <button type="button" id="fv-close" class="primary">Return to Gallery [F]</button>
             </div>

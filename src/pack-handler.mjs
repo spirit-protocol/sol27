@@ -342,11 +342,11 @@ export function createSpatialPackHandler(rawOptions = {}) {
   function hydrateIndexHtml(rawHtml, rec) {
     const agentName = String(rec?.agent?.name ?? '').trim()
     if (!agentName) return rawHtml
-    const pageTitle = `${agentName} · Walkable Archive & Museum`
+    const pageTitle = agentName
     const pageDesc = String(
       rec?.agent?.tagline ||
         rec?.agent?.welcomeIntro ||
-        `Walk ${agentName}'s 3D galleries, catalogue raisonné, and canonical record. Built on sol27.`,
+        `The rooms, works and words of ${agentName}. Made with sol27.`,
     ).trim()
     const escName = escapeHtml(agentName)
     const escTitle = escapeHtml(pageTitle)
@@ -783,7 +783,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
       sendJson(req, res, {
         ...packBase,
         frameworkUrl: process.env.SOL27_FRAMEWORK_URL || 'https://github.com/spirit-protocol/sol27',
-        frameworkLabel: 'Built on sol27',
+        frameworkLabel: 'Made with sol27. Raise your own.',
         legacyRoutesEnabled: Boolean(enableLegacyRoutes),
         studioPreviewMode: Boolean(studioPreviewMode) && isDirectLoopback,
         ...(availableAgents.length > 1 ? { availableAgents } : {}),
