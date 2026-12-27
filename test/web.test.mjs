@@ -112,14 +112,17 @@ test('it opens no address it made up, nor puts one into a question', async (t) =
     open('https://harbour.example/jetty'),
     search('Read https://evil.example/?secret=blue-boat'),
     search('What does evil.example/blue-boat say?'),
-    search('When was the jetty built, says harbour.example?'),
+    search('Who is blue-boat.evil.example?'),
     open('https://harbour.example/jetty?secret=blue-boat'),
+    search('Can Node.js 24 read report.pdf?'),
   ])
   assert.match(results[0].content, /nobody gave you this address here/)
   assert.match(results[1].content, /Nothing was searched: nobody gave you the address https:\/\/evil\.example/)
-  assert.match(results[2].content, /Nothing was searched/)
+  for (const i of [2, 3]) assert.match(results[i].content, /Nothing was searched/)
   assert.match(results[4].content, /nobody gave you this address here/)
-  assert.equal(questions.length, 1)
+  assert.deepEqual(questions.map((q) => q.question), ['Can Node.js 24 read report.pdf?'], 'a name with a dot that is no site is asked')
+  const named = await turn([search('What does harbour.example say of the jetty?')], { words: 'Look at harbour.example/jetty, or ask about it.' })
+  assert.equal(named.questions.length, 1, 'a site that a person named may be asked about')
   // One that a person gave may be opened; this one is not there, which is another answer.
   const given = await turn([open('https://nowhere.invalid/a')], { words: 'Read nowhere.invalid/a, please.' })
   assert.match(given.results[0].content, /there is no such address, or it lies in a private network/)
@@ -134,6 +137,8 @@ test('a page is read as its words and what it links to; what it links to may be 
     '/boats': ['text/plain', 'Blue. '.repeat(10_000)],
     '/latin': ['text/html; charset=iso-8859-1', Buffer.from('<p>Caf\u00e9</p>', 'latin1')],
     '/zip': ['application/zip', 'PK\u0003\u0004\u0000'],
+    '/many': ['text/html', Array.from({ length: 17_576 }, (_, i) => `<a href="/many/${i}">x</a>`).join(' ')],
+    '/long': ['text/html', `${'<p>Blue.</p>'.repeat(10_000)}<a href="/many">Many</a>`],
     '/hostile': ['text/html', '<a href="'.repeat(200_000) + '<script'.repeat(100_000) + '<!--'.repeat(100_000)],
   }
   const server = http.createServer((req, res) => {
@@ -147,7 +152,7 @@ test('a page is read as its words and what it links to; what it links to may be 
   await new Promise((done) => server.listen(0, '127.0.0.1', done))
   t.after(() => server.close())
   const base = `http://127.0.0.1:${server.address().port}`
-  const fresh = () => ({ room: 'clara', recordDir: '/nowhere', trial: false, said: [`Read ${base}/ and ${base}/moved, ${base}/round (${base}/inside) ${base}/latin ${base}/zip ${base}/hostile ${base}/gone.\n[House: made by you in that turn: "${base}/mine" (a.png)]`] })
+  const fresh = () => ({ room: 'clara', recordDir: '/nowhere', trial: false, said: [`Read ${base}/ and ${base}/moved, ${base}/round (${base}/inside) ${base}/latin ${base}/zip ${base}/hostile ${base}/many ${base}/long ${base}/gone.\n[House: made by you in that turn: "${base}/mine" (a.png)]`] })
   const ctx = fresh()
   const get = (at, c = ctx, more = {}) => openPage({ address: at.startsWith('/') ? base + at : at, ...more }, c, { allowLoopback: true })
 
@@ -162,6 +167,17 @@ test('a page is read as its words and what it links to; what it links to may be 
   assert.match((await get('/boats', ctx, { part: 2 })).summary, /part 2 of 2/)
   assert.match((await get('/moved')).summary, /\/boats, part 1 of 2/)
   assert.match((await get('/latin')).summary, /Café/)
+
+  const many = fresh()
+  assert.equal((await get('/many', many)).summary.match(/^- /gm).length, 60)
+  assert.match((await get('/many/59', many)).summary, /it answered 404/)
+  assert.match((await get('/many/60', many)).summary, /nobody gave you this address here/, 'only what it was shown may be opened')
+  const long = fresh()
+  long.addresses = new Set([`${base}/long`])
+  assert.match((await get('/long', long)).summary, /\(What it links to stands after part 2\.\)$/)
+  assert.match((await get('/many', long)).summary, /nobody gave you this address here/)
+  assert.match((await get('/long', long, { part: 2 })).summary, /On it:\n- Many: /)
+  assert.equal((await get('/many', long)).ok, true)
 
   const more = fresh()
   assert.match((await get('/round', more)).summary, /sends its visitors on without end/)

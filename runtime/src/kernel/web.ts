@@ -4,7 +4,8 @@
  * What they bring is somebody else's words. Those words may ask the agent to carry something out of the house,
  * and an address can carry it. So it opens only addresses it did not make up: a person gave them in this talk,
  * a search brought them, or they stand on a page it opened. An address in a question is held to the same.
- * What is left: a page can hold many links, and which of them it opens can still tell its owner a little.
+ * What is left: which of the links it is shown it opens can still tell a page's owner a little, and a page can still
+ * try to steer what it asks a search.
  */
 import { fetchBounded, validateOrigin } from '../../../tools/safe-fetch.mjs'
 import { isAbortError } from './failover.ts'
@@ -24,6 +25,8 @@ const PAGE_BYTES = 3_750_000
 /** One part of a page, in characters. */
 const PART = 40_000
 const MOST_LINKS = 60
+/** Names with a dot that are files or programs and no site: Node.js, report.pdf. */
+const NO_SITE = /\.(?:js|jsx|ts|tsx|json|css|html?|txt|pdf|csv|docx?|xlsx?|png|jpe?g|gif|webp|exe)$/
 
 const no = (summary: string): ToolOutcome => ({ ok: false, summary })
 
@@ -54,7 +57,8 @@ export async function searchWeb(input: Record<string, unknown>, ctx: ToolContext
   const question = String(input.question ?? '').trim()
   if (!question) return no('search_web needs a question.')
   if (ctx.trial) return { ok: true, summary: '[trial] search_web dry-run', data: { trial: true } }
-  const made = addressesIn(question).find((a) => (question.includes('//') || new URL(a).href !== `${new URL(a).origin}/`) && !known(ctx).has(a))
+  const sites = new Set([...known(ctx)].map((a) => new URL(a).host))
+  const made = addressesIn(question).find((a) => !known(ctx).has(a) && !(a === `${new URL(a).origin}/` && (sites.has(new URL(a).host) || NO_SITE.test(new URL(a).host))))
   if (made) return no(`Nothing was searched: nobody gave you the address ${made} here. Ask without it.`)
   if (isSpent(ctx.recordDir)) return no("Today's money is spent, so nothing was searched.")
   if ((ctx.searched ?? 0) >= MOST_SEARCHES) return no(`It searched ${MOST_SEARCHES} times in this turn, and that is the most.`)
@@ -114,14 +118,17 @@ export async function openPage(input: Record<string, unknown>, ctx: ToolContext,
   }
   const raw = decode(page.bytes, page.type)
   const { words, links } = /html/i.test(page.type) ? readHtml(mainOf(raw), at) : { words: raw, links: [] }
-  for (const l of links) known(ctx).add(l.url)
   const parts = Math.max(1, Math.ceil(words.length / PART))
   const part = Math.min(parts, Math.max(1, Math.trunc(Number(input.part)) || 1))
+  // It may open the ones it is shown, and no others: a page can hold thousands, each a letter for whoever reads its log.
+  const listed = part === parts ? links.slice(0, MOST_LINKS) : []
+  for (const l of listed) known(ctx).add(l.url)
   const lines = [
     `${at}${parts > 1 ? `, part ${part} of ${parts}` : ''}`,
     '',
     words.slice((part - 1) * PART, part * PART) || '(There are no words on it.)',
-    ...(links.length > 0 && part === parts ? ['', 'On it:', ...links.slice(0, MOST_LINKS).map((l) => `- ${l.text}: ${l.url}`)] : []),
+    ...(listed.length > 0 ? ['', 'On it:', ...listed.map((l) => `- ${l.text}: ${l.url}`)] : []),
+    ...(links.length > 0 && part < parts ? ['', `(What it links to stands after part ${parts}.)`] : []),
   ]
   return { ok: true, outside: true, summary: lines.join('\n') }
 }
