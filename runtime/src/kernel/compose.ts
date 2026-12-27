@@ -128,7 +128,12 @@ function ownShelves(recordDir: string, scope: ScopeToken, unreadable: string[]):
 function lastHandoffNote(recordDir: string, room: string): string {
   const notes = readJsonlSafe<Record<string, unknown>>(path.join(recordDir, 'rooms', room, 'notes.jsonl'))
   const last = notes.filter((n) => n?.kind === 'handoff' && n.room === room && heardInRoom(n, room) && typeof n.text === 'string' && n.text.trim()).at(-1)
-  return last ? `Left by you, ${last.at ?? last.date}:\n${String(last.text).trim()}` : ''
+  if (!last) return ''
+  // Outside words may be in it, and may be what it asks for: read by `recall`, it closes what sends for that turn.
+  if (last.heard_outside === true) {
+    return `You left yourself a note, ${last.at ?? last.date}, in a turn in which you had read somebody else's words. It is not shown here, because those words may be in it. Read it with recall, on the shelf "journal" without a query. In that turn you then cannot use a tool that sends or changes something outside.`
+  }
+  return `Left by you, ${last.at ?? last.date}:\n${String(last.text).trim()}`
 }
 
 export function scanPublicEgress(
