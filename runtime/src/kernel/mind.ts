@@ -13,6 +13,7 @@ import path from 'node:path'
 import { composeContext, scanPublicEgress, type ComposedContext } from './compose.ts'
 import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, isMakerDown, sharedBreaker, swapReasonFor, type ProviderCircuitBreaker } from './failover.ts'
+import { costOf, isSpent, refuseIfSpent, spend } from './money.ts'
 import { getModel, hasKey, MakerError, type Answer, type FailureReason, type FoundModel, type Message, type Picture, type ToolDef, type Usage } from './makers/index.ts'
 import { modelFor, readTable, unsuitable } from './models.ts'
 import { loadAgentManifest, roomHasCapability, scopeForAgentRoom, type PracticeCapability } from './protocol.ts'
@@ -147,6 +148,7 @@ async function play(opts: {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   // Read once: a turn keeps the table it began with.
   const table = opts.recordDir === null ? null : readTable(opts.recordDir).table
+  if (opts.recordDir !== null) refuseIfSpent(opts.recordDir)
   const messages = [...opts.history]
   const traces: ToolTrace[] = []
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 }
@@ -187,6 +189,7 @@ async function play(opts: {
 
   for (let round = 1; ; ) {
     signal?.throwIfAborted()
+    const mayCall = round < MAX_ROUNDS && (round === 1 || opts.recordDir === null || !isSpent(opts.recordDir))
     const limit = AbortSignal.timeout(opts.callTimeoutMs ?? CALL_TIMEOUT_MS)
     let answer: Answer
     let heard = false
@@ -196,7 +199,7 @@ async function play(opts: {
         ...system,
         messages: by.model.seesImages ? messages : messages.map(inWords),
         tools,
-        mayCall: round < MAX_ROUNDS,
+        mayCall,
         maxTokens: Math.min(opts.maxTokens, by.model.maxOutput),
         signal: signal ? AbortSignal.any([signal, limit]) : limit,
         fetchImpl,
@@ -205,6 +208,7 @@ async function play(opts: {
       usage.calls++
       for (const k of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) usage[k] += answer.usage[k]
       opts.onUsage?.(answer.usage)
+      if (opts.recordDir !== null) spend(opts.recordDir, costOf(by, answer.usage))
       if (answer.stop === 'refused') throw new MakerError(`${by.maker.label} refused this request`, 'refused')
       if (answer.stop === 'length' && !answer.text) {
         throw new MakerError(`${by.maker.label} ran out of room before it said anything`, 'cut_short')
@@ -228,7 +232,7 @@ async function play(opts: {
     }
 
     // Calls are run only from a whole answer that was allowed to make them. A cut one may hold half a call.
-    if (answer.stop !== 'tools' || answer.calls.length === 0 || tools.length === 0 || round >= MAX_ROUNDS) {
+    if (answer.stop !== 'tools' || answer.calls.length === 0 || tools.length === 0 || !mayCall) {
       return { text: answer.text, by, tools: traces, usage, swap }
     }
     if (heard) onText?.(null)

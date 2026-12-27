@@ -178,7 +178,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
           process.stderr.write(`[sol27] could not write the house fault line in room "${room}": ${firstLine(writeErr)}\n`)
         }
       }
-      if (err instanceof HouseStopped) throw new HouseStopped(turnId, keeps && userText !== '')
+      if (err instanceof HouseStopped) throw new HouseStopped(turnId, keeps && userText !== '', err.said)
       throw err
     }
 

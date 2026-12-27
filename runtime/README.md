@@ -166,6 +166,14 @@ npm run resume -- --house=<home> --by="Keeper Name"
 
 This is not the graceful stop of the brain process (see "Stopping" above), which lets a turn finish.
 
+## A Ceiling on a Day's Money
+
+`npm run house -- set dailyMaxDollars 5 --by="keeper" --house=<home>`, and a restart. From then on every answer of every model is counted at its listed price, whoever asked: a person, a stranger, the clock. When the day's sum (UTC) reaches the ceiling, private words are saved and nobody answers, the public door says the agent is resting, and rhythm and dreaming wait. `house -- status` shows the sum.
+
+- A turn that has begun is finished: it gets no more tools and says its last words. So a day can end a little above the ceiling.
+- It is this program's own count, not the maker's bill. A call that failed or was cut is not in it, nor is what an add-on or a tool pays for elsewhere. A model without a listed price counts as the dearest one in the list; a local model is free.
+- The sums are in `<record>/.cache/spent/`, one file a day, and not in Git: a restored copy begins at zero.
+
 ## Practice Rhythm
 
 A clock inside the brain that, for one agent whose keeper turned it on, opens one private turn at a set local time each day and records what came of it. Nothing more: it does not publish, ratify, picture, or report on whether a day's work happened.

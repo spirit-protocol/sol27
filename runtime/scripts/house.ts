@@ -48,6 +48,7 @@ import {
 import { isShelteredGestation } from '../src/kernel/gestation.ts'
 import { loopbackGet } from '../src/kernel/house-loopback.ts'
 import { loadAgentManifest, loadPracticeManifest } from '../src/kernel/protocol.ts'
+import { dayOfMoney } from '../src/kernel/money.ts'
 import { isStopped } from '../src/kernel/stop.ts'
 import { TOOL_DEFINITIONS } from '../src/kernel/tool-schemas.ts'
 import {
@@ -226,6 +227,8 @@ function status(dir: string, io: Out): number {
   else io.out(`Record: ${problem}. Nothing in this house will start until it is there.`)
   if (hasRecord) io.out(`  public door: ${isShelteredGestation(loadAgentManifest(recordDir)) ? 'closed' : 'open; whoever reaches the brain is answered (npm run door -- close)'}`)
   if (hasRecord) io.out(isStopped(recordDir) ? '  stopped: it does nothing until npm run resume' : '  not stopped. A pause it had in another program does not count here: if it should rest, npm run stop')
+  const money = hasRecord ? dayOfMoney(recordDir, Number(house.facts.dailyMaxDollars) || null) : null
+  if (money) io.out(`  money today (UTC): about $${money.spent.toFixed(2)} of $${money.ceiling}${money.spent >= money.ceiling ? '; it rests until tomorrow' : ''}`)
   const unknown = hasRecord ? unknownCapabilities(recordDir) : []
   if (unknown.length > 0) io.out(`  its practice.json asks for ${unknown.join(', ')}, which this program does not have: nothing comes of it`)
   const unread = hasRecord ? unreadOfSelf(recordDir) : []

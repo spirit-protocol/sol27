@@ -37,16 +37,17 @@ export function isStopped(recordDir: string): boolean {
   }
 }
 
+const STOPPED = { why: 'This house is stopped, so nobody answered.', until: 'Its keeper can start it again with npm run resume.' }
+
 /** The house is stopped, so the turn ended without an answer. The message is meant for the person. */
 export class HouseStopped extends Error {
   readonly turnId: string | null
   /** The person's words are in the record. */
   readonly saved: boolean
-  constructor(turnId: string | null = null, saved = false) {
-    super(
-      `This house is stopped, so nobody answered. ${saved ? 'Your message is saved. ' : ''}` +
-        'Its keeper can start it again with npm run resume.'
-    )
+  readonly said: { why: string; until: string }
+  constructor(turnId: string | null = null, saved = false, said = STOPPED) {
+    super(`${said.why} ${saved ? 'Your message is saved. ' : ''}${said.until}`)
+    this.said = said
     // Treated like any other turn cut short: no fallback model is tried, and no provider is blamed.
     this.name = 'AbortError'
     this.turnId = turnId
