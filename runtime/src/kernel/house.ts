@@ -24,7 +24,8 @@
  *     install-log.jsonl    one JSON line per event on this house
  *
  * In a house the process environment carries no settings: `enterHouse` refuses to start if the
- * environment already holds any name the house owns, and never reads a `.env.local`.
+ * environment already holds any name the house owns, and never reads a `.env.local`. A maker's key
+ * that a shell exports for other programs is set aside, never used.
  *
  * `ENV_TABLE` below is the one list of every environment name the runtime reads, with its place.
  * A test reads the runtime sources and fails when a name has no place.
@@ -893,12 +894,14 @@ export interface EnteredHouse {
 /**
  * Run this process inside a house: refuse if the environment already carries any name the house
  * owns (listing names, never values), then set `process.env` from `house.json` and `secrets.env`.
- * No `.env.local` is read.
+ * No `.env.local` is read. Many people export a maker's key in their shell: that one is taken out
+ * of the environment instead, so that only the key in `secrets.env` can be used.
  */
 export function enterHouse(houseDir: string, env: NodeJS.ProcessEnv = process.env): EnteredHouse {
   const dir = path.resolve(houseDir)
+  const aside = [...new Set(makers().map((m) => m.key))].filter((name) => env[name] !== undefined)
   const carried = Object.keys(env)
-    .filter((name) => isHouseOwnedEnv(name))
+    .filter((name) => isHouseOwnedEnv(name) && !aside.includes(name))
     .sort()
   if (carried.length > 0) {
     throw new HouseError(
@@ -913,6 +916,10 @@ export function enterHouse(houseDir: string, env: NodeJS.ProcessEnv = process.en
   }
   const house = readHouse(dir)
   const secrets = readSecrets(dir)
+  for (const name of aside) {
+    delete env[name]
+    if (!secrets.has(name)) console.error(`${name} in your shell is not used: this agent uses only the keys in ${path.join(dir, SECRETS_FILE)}.`)
+  }
   const set: string[] = []
   for (const fact of HOST_FACTS) {
     const value = house.facts[fact.field]

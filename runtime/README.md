@@ -338,7 +338,7 @@ Health reports; it never gates. Nothing in the house reads it to refuse work, an
 An agent that runs for years on one host has its code installed many times. A house keeps its settings apart from that code. Two rules:
 
 - **An install replaces code and nothing else.** No installed release folder is ever a place for a setting; a `.env.local` or `house.json` inside one is never read.
-- **In a house the environment carries no settings.** A process started in a house refuses to run if its environment holds any host fact or secret name, so no service file or shell can become a fourth place.
+- **In a house the environment carries no settings.** A process started in a house refuses to run if its environment holds any host fact or secret name, so no service file or shell can become a fourth place. A maker's key that your shell exports for other programs is set aside and never used: only the one in `secrets.env` is.
 
 ```
 <house>/
