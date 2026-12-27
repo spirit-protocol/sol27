@@ -84,7 +84,7 @@ function toolsForRoom(room: RoomId, recordDir: string, trial: boolean): ToolDef[
     (def) => def.name === 'recall' || roomHasCapability(room, def.name as PracticeCapability, { recordDir })
   ).map((def) => ({ name: def.name, description: def.description, schema: def.input_schema }))
   const added = [...HOUSE_TOOLS].flatMap(([name, { added: tool }]) =>
-    !trial && tool?.rooms.includes(room) ? [{ name, description: tool.description, schema: tool.input_schema }] : []
+    !trial && tool?.rooms.includes(room) ? [{ name, description: tool.description + (tool.more?.(room) ?? ''), schema: tool.input_schema }] : []
   )
   return [...builtIn, ...added]
 }

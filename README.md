@@ -58,6 +58,7 @@ npm run work -- ratify <work> --by="Your Name" --house=<home>
 | **Back it up** | `npm run house -- backup --to=<folder> --by="Your Name" --house=<home>`. A backup counts only after it has been restored and checked, which this does by itself. Your keys are not in it: keep `secrets.env` and `keys/` somewhere safe yourself. |
 | **Stop it** | `npm run stop -- --by="Your Name" --house=<home>`. It says nothing more to anyone, also after a restart, until `npm run resume`. |
 | **Add something of your own** | A tool, a daily job, a mailbox, another maker: [add-ons](docs/addons.md), for this agent only. |
+| **Give it tools that others made** | From any MCP server, on your machine or on the web. Each tool is off until you allow it, and it can be made to wait for your yes: [tools](docs/tools.md). |
 
 To keep one running on a server, with updates that roll back: [a first house, step by step](runtime/README.md#a-first-house-step-by-step).
 

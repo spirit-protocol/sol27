@@ -38,6 +38,7 @@
     "house": "node runtime/scripts/house.ts",
     "models": "node runtime/scripts/models.ts",
     "work": "node runtime/scripts/work.ts",
+    "tools": "node runtime/scripts/tools.ts",
     "stop": "node runtime/scripts/stop.ts stop",
     "resume": "node runtime/scripts/stop.ts resume",
     "chat": "node runtime/src/doors/cli.ts",
@@ -47,6 +48,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
     "@sparkjsdev/spark": "2.4.0",
     "three": "0.187.0"
   },

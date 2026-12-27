@@ -74,7 +74,7 @@ export interface HouseTool {
   /** ...unless its definition says it may be used even then. */
   sendsAfterOutsideWords?: boolean
   /** Only on a tool that is not built in (`addTool` in `addons.ts`): what the model is told of it, and the rooms that have it. */
-  added?: { description: string; input_schema: Record<string, unknown>; rooms: readonly string[] }
+  added?: { description: string; input_schema: Record<string, unknown>; rooms: readonly string[]; more?(room: string): string }
 }
 
 export function appendReceipt(
