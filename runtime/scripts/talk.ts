@@ -37,7 +37,7 @@ export async function runTalk(argv: string[]): Promise<void> {
 
   const link = `${at}${PAGE_PATH}#${key}`
   const { personName, label } = resolveRoomSpecForAgent(room, agent)
-  console.log(`${agent.displayName}'s private room${personName ? ` with ${personName}` : `: ${label}`}. Open it within ten minutes:\n\n${link}\n`)
+  console.log(`${agent.displayName}'s private room${personName ? ` with ${personName}` : `: ${label}`}. It opens once, within ten minutes:\n\n${link}\n`)
   console.log('The browser that opens it can read and write in this room for thirty days. Give it to nobody else.')
   if (at !== here || values['no-open'] || !process.stdout.isTTY) return
   const [command, ...args] = { darwin: ['open'], win32: ['cmd', '/c', 'start', ''] }[process.platform as string] ?? ['xdg-open']

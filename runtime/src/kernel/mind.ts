@@ -60,7 +60,7 @@ export interface SpeakParams {
   /** Told what each answered call used, as it comes, so that a turn which fails later is counted too. */
   onUsage?: (usage: Usage) => void
   /**
-   * Hears the answer while it is being said. `null`: what was said so far was on the way to a tool and is
+   * Hears the answer while it is being said, in a private room only. `null`: what was said so far was on the way to a tool and is
    * not the answer. What it was told is provisional: the reply returned is the one that counts.
    */
   onText?: OnText
@@ -262,37 +262,6 @@ function talk(history: ChatTurnInput[]): Message[] {
   return start < 0 ? said : said.slice(start)
 }
 
-/** How far behind its own words a public room is. Longer than any private thing one would name in a marker. */
-export const PUBLIC_HOLD = 240
-
-/** Something private was in words on their way to a public room. Cut like a stop: no spare is asked. */
-class Withheld extends Error {
-  constructor(hits: string[]) {
-    super(`Public egress blocked by record privacy markers: ${hits.join(', ')}`)
-    this.name = 'AbortError'
-  }
-}
-
-/** For a public room: words go out only once the ones that follow were read as well, so nothing private is cut in two and half shown. */
-function heldBack(recordDir: string, onText: OnText): OnText {
-  let said = ''
-  let out = 0
-  return (words) => {
-    if (words === null) {
-      said = ''
-      out = 0
-      return onText(null)
-    }
-    said += words
-    const upTo = said.length - PUBLIC_HOLD
-    if (upTo - out < 24) return
-    const { clean, hits } = scanPublicEgress(said, recordDir)
-    if (!clean) throw new Withheld(hits)
-    onText(said.slice(out, upTo))
-    out = upTo
-  }
-}
-
 export async function speak(params: SpeakParams): Promise<SpeakResult> {
   const started = Date.now()
   const recordDir = params.recordDir ?? RECORD_DIR
@@ -327,7 +296,8 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     breaker: params.breaker,
     callTimeoutMs: params.callTimeoutMs,
     onUsage: params.onUsage,
-    onText: params.onText && isPublic ? heldBack(recordDir, params.onText) : params.onText,
+    // What a public room says is checked whole before anybody hears a word of it.
+    onText: isPublic ? undefined : params.onText,
   })
 
   if (isPublic && played.text) {

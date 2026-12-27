@@ -32,7 +32,7 @@ import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { MakerError } from './kernel/makers/index.ts'
 import { heardTalk, PUBLIC_LINE_CHARS, signTalk, visitorMessage } from './kernel/material.ts'
-import { speak, type ChatTurnInput, type OnText } from './kernel/mind.ts'
+import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { modelsHealth } from './kernel/models.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
 import { createDreaming } from './kernel/dreaming.ts'
@@ -62,7 +62,7 @@ import {
   verifyRoomAuth,
 } from './doors/http-helpers.ts'
 import { createFrontDoor, NotNow } from './doors/front-door.ts'
-import { inPieces, PAGE_PATH, roomForPage, roomKey, roomOfKey, sendPage } from './doors/talk.ts'
+import { inPieces, openLink, PAGE_PATH, roomForPage, roomOfKey, sendPage } from './doors/talk.ts'
 
 export interface BrainServiceOptions {
   recordDir?: string
@@ -190,7 +190,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   life.work.add(createWorkReaderWork(recordDir))
 
   /** One turn with a stranger, whichever way they came in, on the day's budget. `lines` is the talk after it. */
-  async function strangerTurn(message: string, real: ChatTurnInput[], claimed: ChatTurnInput[] = [], onText?: OnText) {
+  async function strangerTurn(message: string, real: ChatTurnInput[], claimed: ChatTurnInput[] = []) {
     // Reserve one daily call slot atomically BEFORE invoking the provider (counts failures & stops concurrent races)
     const budget = publicDailyBudget.reserve()
     if (!budget.ok) return { refused: budget.reason }
@@ -203,7 +203,6 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         trial: defaultTrial,
         recordDir,
         breaker,
-        onText,
         onUsage: (u) => publicDailyBudget.recordTokens(u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens),
       },
       speakImpl
@@ -407,7 +406,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         }
         // The visitor's client brings the talk back; only lines under the house's own token are real turns.
         const { real, claimed } = heardTalk('stranger', parsed.body.history, parsed.body.talkToken)
-        const turn = await strangerTurn(message, real, claimed, answer.onText)
+        const turn = await strangerTurn(message, real, claimed)
         if ('refused' in turn) {
           answer.send(429, { error: 'daily_public_budget_exceeded', reason: turn.refused })
           return
@@ -485,9 +484,9 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
       if ((req.method === 'POST' && pathname === '/talk/enter') || (req.method === 'GET' && pathname === '/talk/room')) {
         const activeAgent = agent ?? loadAgentManifest(recordDir)
         const enters = pathname === '/talk/enter'
-        const room = roomOfKey(enters ? 'link' : 'page', req, activeAgent)
-        if (!room) sendJson(res, 401, { error: 'unauthorized' }, cors)
-        else sendJson(res, 200, enters ? { ok: true, key: roomKey('page', room) } : roomForPage(recordDir, room, activeAgent), cors)
+        const got = enters ? openLink(req, activeAgent) : roomOfKey('page', req, activeAgent)
+        if (!got) sendJson(res, 401, { error: 'unauthorized' }, cors)
+        else sendJson(res, 200, enters ? { ok: true, key: got } : roomForPage(recordDir, got, activeAgent), cors)
         return
       }
 

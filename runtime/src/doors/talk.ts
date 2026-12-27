@@ -2,8 +2,8 @@
  * The page to talk in, `/talk` at the brain (`runtime/src/doors/talk.ts`, `talk.html`).
  *
  * One page, two ways in. Without a key it is the public door for people: the visitor is a stranger. With
- * a key it is one private room, that one and no other. `npm run talk` makes a link that holds a key for
- * ten minutes; the page swaps it for one that lasts thirty days in that browser. Both are signed with the
+ * a key it is one private room, that one and no other. `npm run talk` makes a link that opens once, within
+ * ten minutes; the page swaps it for a key that lasts thirty days in that browser. Both are signed with the
  * home's SOL27_ADMIN_TOKEN and written down nowhere: a new token ends them all.
  */
 import crypto from 'node:crypto'
@@ -38,6 +38,17 @@ export function roomOfKey(kind: Kind, req: http.IncomingMessage, agent: AgentMan
   const [room, until] = key.split('.')
   const good = Number(until) > seconds() && isStudioRoomForAgent(room, agent) ? signed(kind, room, Number(until)) : null
   return good && timingSafeEq(key, good) ? room : null
+}
+
+const opened = new Set<string>()
+const started = seconds()
+/** The page's key for a link, the first time only. One made before this brain started may have been opened then. */
+export function openLink(req: http.IncomingMessage, agent: AgentManifest): string | null {
+  const room = roomOfKey('link', req, agent)
+  const link = extractBearer(req)
+  if (!room || opened.has(link) || Number(link.split('.')[1]) - LASTS.link < started) return null
+  opened.add(link)
+  return roomKey('page', room)
 }
 
 /**

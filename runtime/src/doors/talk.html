@@ -27,7 +27,8 @@ main { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
 .you { margin-left: auto !important; width: fit-content; max-width: 85%; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); }
 .aside, .way { color: var(--muted); font-size: 15px; }
 .wait::after { content: "…"; color: var(--muted); animation: wait 1.6s ease-in-out infinite; }
-@keyframes wait { 50% { opacity: .25; } }
+.wait:empty::after { content: "thinking…"; }
+@keyframes wait { 50% { opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { .wait::after { animation: none; } }
 a { color: inherit; text-underline-offset: 3px; }
 code { font: 400 .88em/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
@@ -273,7 +274,7 @@ async function enter() {
       key = store.get() ?? lasting
       if (!key) {
         title('Talk', '')
-        add('aside', 'This link has ended: it opens a room for ten minutes. Its keeper can make a new one with: npm run talk')
+        add('aside', 'This link has ended: it opens a room once, within ten minutes. Its keeper can make a new one with: npm run talk')
         return
       }
     }

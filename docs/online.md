@@ -120,7 +120,7 @@ As `agent`, in `~/sol27`:
 npm run talk -- --at=https://fern.example.com --house=/srv/fern
 ```
 
-It prints a link. Open it within ten minutes on your phone or computer, and that browser stays in your private room for thirty days. Another person your agent knows gets a link to their own room, and to no other, with `--room=<their room>`. The link is a key: send it only to the one it is for. To end every key at once, put a new `SOL27_ADMIN_TOKEN` (from `openssl rand -hex 32`) in `/srv/fern/secrets.env` and restart the brain. In a terminal on the server, `npm run chat -- --house=/srv/fern` is the same room.
+It prints a link. It opens once: do that within ten minutes, on your phone or computer, and that browser stays in your private room for thirty days. Another person your agent knows gets a link to their own room, and to no other, with `--room=<their room>`. The link is a key: send it only to the one it is for. To end every key at once, put a new `SOL27_ADMIN_TOKEN` (from `openssl rand -hex 32`) in `/srv/fern/secrets.env` and restart the brain. In a terminal on the server, `npm run chat -- --house=/srv/fern` is the same room.
 
 ## From then on
 

@@ -46,7 +46,7 @@ async function reed(t, mind = () => STORY) {
     const events = (await res.text()).split('\n\n').filter((e) => e.startsWith('data: ')).map((e) => JSON.parse(e.slice(6)))
     return { events, words: events.map((e) => e.words ?? '').join(''), end: events.at(-1) }
   }
-  const page = async (room) => (await call('/talk/enter', { key: roomKey('link', room), method: 'POST' })).key
+  const page = async (room) => roomKey('page', room)
   const open = () => change(({ lifecycle, ...a }) => ({ ...a, publicDoorsEnabled: true }))
   return { out, house, recordDir, base, asked, call, change, page, open }
 }
@@ -65,20 +65,23 @@ test('the page says nothing by itself, takes nothing from anywhere else, and run
 })
 
 test('a key opens one private room, and nothing else opens it', async (t) => {
-  const { call, change, page } = await reed(t)
-  const key = await page('clara')
+  const { call, change } = await reed(t)
+  const enter = (key) => call('/talk/enter', { key, method: 'POST' })
+  const first = roomKey('link', 'clara')
+  const { key } = await enter(first)
+  assert.equal((await enter(first)).status, 401, 'a link opens once')
   const room = await call('/talk/room', { key })
   assert.deepEqual([room.displayName, room.with, room.turns], ['Reed Marsh', 'Clara Voss', []])
-  const link = roomKey('link', 'clara')
+  const link = roomKey('link', 'studio')
   const [name, until, mac] = key.split('.')
   const wrong = { 'no key': undefined, 'a link': link, 'another room': `studio.${until}.${mac}`, 'a longer life': `${name}.${Number(until) + 9}.${mac}`, 'the token itself': TOKEN, 'a public room': roomKey('page', 'stranger'), nonsense: '..' }
   for (const [what, k] of Object.entries(wrong)) {
     assert.equal((await call('/talk/room', { key: k })).status, 401, what)
     assert.equal((await call('/talk/say', { key: k, body: { message: 'Hello' } })).status, 401, what)
   }
-  assert.equal((await call('/talk/enter', { key, method: 'POST' })).status, 401, 'a key makes no other key')
+  assert.equal((await enter(key)).status, 401, 'a key makes no other key')
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 11 * 60_000 })
-  assert.equal((await call('/talk/enter', { key: link, method: 'POST' })).status, 401)
+  assert.equal((await enter(link)).status, 401)
   assert.equal((await call('/talk/room', { key })).status, 200)
   t.mock.timers.setTime(Date.now() + 31 * 24 * 3600_000)
   assert.equal((await call('/talk/room', { key })).status, 401)
@@ -155,8 +158,7 @@ test('without a key the page is the public door: closed, open, and at rest', asy
   open()
   assert.equal((await call('/api/public/opener')).displayName, 'Reed Marsh')
   const said = await call('/api/public/chat', { body: { message: 'Hello' }, pieces: true })
-  assert.ok(said.words && STORY.startsWith(said.words) && said.words.length < STORY.length - 200)
-  assert.deepEqual([said.end.reply, typeof said.end.talkToken], [STORY, 'string'])
+  assert.deepEqual([said.reply, typeof said.talkToken], [STORY, 'string'], 'whole, though it asked for pieces')
   fs.writeFileSync(path.join(recordDir, 'stop.json'), JSON.stringify({ stopped: true, at: 'now', by: null }))
   assert.equal((await call('/api/public/chat', { body: { message: 'Hello' }, pieces: true })).error, 'resting')
   const held = await call('/talk/say', { key: roomKey('page', 'clara'), body: { message: 'Are you there?' }, pieces: true })

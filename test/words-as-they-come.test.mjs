@@ -1,7 +1,6 @@
 /**
  * Words as they come: every maker's answer in pieces is the same answer, a spare never begins an answer
- * a second time, a stop cuts one short, and a public room is told nothing private, not even its first
- * letter. Stand-ins only.
+ * a second time, a stop cuts one short, and a public room hears only what was checked whole. Stand-ins only.
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,7 +12,7 @@ import { ProviderCircuitBreaker } from '../runtime/src/kernel/failover.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { makers } from '../runtime/src/kernel/makers/index.ts'
-import { PUBLIC_HOLD, speak } from '../runtime/src/kernel/mind.ts'
+import { speak } from '../runtime/src/kernel/mind.ts'
 import { recentTalk } from '../runtime/src/kernel/room-talk.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { standInFetch } from '../runtime/stand-ins/makers.mjs'
@@ -124,18 +123,12 @@ test('a stop ends an answer in the middle of it: no answer is kept', async (t) =
   assert.ok(kept.includes('Good morning.') && !kept.includes('heron'))
 })
 
-test('a public room hears words a little late, and nothing private begins', async (t) => {
+test('a public room hears nothing before the whole answer was checked', async (t) => {
   const recordDir = reed(t, { default: GEMINI })
   fs.mkdirSync(path.join(recordDir, 'privacy'), { recursive: true })
-  fs.writeFileSync(path.join(recordDir, 'privacy', 'markers.json'), JSON.stringify({ markers: ['Osier Cottage by the weir'] }))
-  const lead = 'It is a quiet place, and I go there to look at the water. '.repeat(12)
-  const { error, heard, log } = await ask(recordDir, () => `${lead}She lives at Osier Cottage by the weir. ${lead}`, { room: 'stranger' })
+  fs.writeFileSync(path.join(recordDir, 'privacy', 'markers.json'), JSON.stringify({ markers: [{ pattern: '\\bAda\\b' }] }))
+  const { error, heard } = await ask(recordDir, () => `${LONG} Ada lives there. ${LONG}`, { room: 'stranger' })
   assert.match(error.message, /egress blocked/)
-  assert.equal(log.length, 1)
-  assert.ok(heard.length > 1)
-  assert.ok(!/Osier|lives/.test(heard.join('')))
-  const clean = await ask(recordDir, () => lead, { room: 'stranger' })
-  assert.equal(clean.reply, lead.trim())
-  assert.ok(lead.startsWith(clean.heard.join('')))
-  assert.ok(lead.length - clean.heard.join('').length >= PUBLIC_HOLD - 1)
+  const clean = await ask(recordDir, () => `${LONG} Adam plays an adagio.`, { room: 'stranger' })
+  assert.deepEqual([clean.reply, heard, clean.heard], [`${LONG} Adam plays an adagio.`, [], []])
 })
