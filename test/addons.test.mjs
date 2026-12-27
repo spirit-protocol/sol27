@@ -141,13 +141,21 @@ test('a tool that fails or hangs gives the model one plain sentence, and the log
   tool('hangs', () => new Promise(() => {}), 30)
   tool('empty', () => undefined)
   tool('knots', () => { const data = {}; data.data = data; return { ok: true, summary: 'A knot.', data } })
+  tool('smudges', () => ({ ok: true, summary: 'A picture.', images: [{ label: 'the box' }] }))
   const alive = setInterval(() => {}, 1000)
   t.after(() => clearInterval(alive))
   const logged = await quietly(t, async () => {
-    for (const name of ['breaks', 'empty', 'knots']) assert.deepEqual(await runTool(name, {}, context(recordDir, 'studio')), { ok: false, summary: `${name} did not work this time.` })
+    for (const name of ['breaks', 'empty', 'knots', 'smudges']) assert.deepEqual(await runTool(name, {}, context(recordDir, 'studio')), { ok: false, summary: `${name} did not work this time.` })
     assert.deepEqual(await runTool('hangs', {}, context(recordDir, 'studio')), { ok: false, summary: 'hangs took too long and was ended.' })
   })
   assert.match(logged, /\[add-on test\] the tool breaks failed: Error: the box at 10 Reed Lane is locked\n +at /)
+})
+
+test('a picture an added tool brings reaches the model as a picture', async (t) => {
+  const { recordDir } = home(t)
+  const images = [{ label: 'the marsh', mediaType: 'image/png', data: 'iVBORw0KGgo=' }]
+  addTool('test', { name: 'show', description: 'A test.', rooms: ['studio'], run: () => ({ ok: true, summary: 'The marsh.', images }) }, recordDir)
+  assert.deepEqual((await runTool('show', {}, context(recordDir, 'studio'))).images, images)
 })
 
 test("an add-on's own sums are its own; its sending tool is refused once the turn has read outside words", async (t) => {

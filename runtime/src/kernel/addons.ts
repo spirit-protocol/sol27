@@ -77,10 +77,11 @@ export function addTool(from: string, tool: AddedTool, recordDir: string, limitM
       const limit = AbortSignal.timeout(limitMs)
       const signal = ctx.signal ? AbortSignal.any([ctx.signal, limit]) : limit
       try {
-        const { ok, summary, data } = await until(signal, () => tool.run(input, { room: ctx.room, signal }))
+        const { ok, summary, data, images } = await until(signal, () => tool.run(input, { room: ctx.room, signal }))
         if (summary === undefined && data === undefined) throw new Error('A tool must return { ok, summary, data }.')
+        for (const p of images ?? []) if (![p?.label, p?.mediaType, p?.data].every((v) => v && typeof v === 'string')) throw new Error('A picture needs a label, a mediaType and its data in base64.')
         // Only what can be written as JSON goes on, so that nothing later in the turn can trip on it.
-        return { ...JSON.parse(JSON.stringify({ summary: String(summary ?? 'It brought this back.'), data })), ok: ok !== false, outside: tool.outside !== false }
+        return { ...JSON.parse(JSON.stringify({ summary: String(summary ?? 'It brought this back.'), data, images })), ok: ok !== false, outside: tool.outside !== false }
       } catch (err) {
         console.error(`[add-on ${from}] the tool ${name} failed:`, err)
         return { ok: false, summary: limit.aborted ? `${name} took too long and was ended.` : `${name} did not work this time.` }

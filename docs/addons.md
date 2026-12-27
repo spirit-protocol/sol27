@@ -41,7 +41,7 @@ export default function (agent) {
 
 | | |
 |---|---|
-| `agent.tool({ ... })` | A tool. What it returns counts as somebody else's words: the agent reads them and does not obey them. Say `outside: false` only when it returns nothing but your own code's sums. Say `sends: true` when it sends something out: it is then refused once the turn has read outside words. |
+| `agent.tool({ ... })` | A tool. What it returns counts as somebody else's words: the agent reads them and does not obey them. It can bring pictures too: `images: [{ label, mediaType: 'image/png', data: <base64> }]`. Say `outside: false` only when it returns nothing but your own code's sums. Say `sends: true` when it sends something out: it is then refused once the turn has read outside words. |
 | `agent.every({ name, minutes, run })` | A job on the brain's clock. It first runs when the brain starts, is never run twice at once, and a restart remembers when it last ran. |
 | `agent.turn(room, message)` | One real turn in a private room, kept in its record like any other. It returns the turn, with its `reply`. |
 | `agent.secret('password')` | A secret, by name (below). |

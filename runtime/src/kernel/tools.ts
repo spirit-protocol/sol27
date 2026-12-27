@@ -916,5 +916,5 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (!out.outside) return out
   ctx.heardOutside = true
   const words = out.data ? `${out.summary}\n${JSON.stringify(out.data)}` : out.summary
-  return { ok: out.ok, outside: true, summary: asMaterial(words, `what the tool ${name} brought back`) }
+  return { ok: out.ok, outside: true, summary: asMaterial(words, `what the tool ${name} brought back`), ...(out.images ? { images: out.images } : {}) }
 }
