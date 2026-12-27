@@ -377,16 +377,19 @@ export function createLiveEncounter({
         disclosure.textContent = leadText
       }
 
-      const wrap = document.createElement('div')
-      wrap.className = 'enc-frame-wrap'
-      const iframe = document.createElement('iframe')
-      iframe.src = target
-      iframe.title = title ? `${agentName} · ${title}` : `${agentName} · Live Encounter`
-      iframe.setAttribute('allow', 'microphone; autoplay')
-      iframe.setAttribute('allowfullscreen', '')
-      wrap.append(iframe)
-
-      modalEl.replaceChildren(bar, disclosure, wrap)
+      const children = [bar, disclosure]
+      if (record?.agent?.conversation !== 'link') {
+        const wrap = document.createElement('div')
+        wrap.className = 'enc-frame-wrap'
+        const iframe = document.createElement('iframe')
+        iframe.src = target
+        iframe.title = title ? `${agentName} · ${title}` : `${agentName} · Live Encounter`
+        iframe.setAttribute('allow', 'microphone; autoplay')
+        iframe.setAttribute('allowfullscreen', '')
+        wrap.append(iframe)
+        children.push(wrap)
+      }
+      modalEl.replaceChildren(...children)
       modalEl.classList.add('em-seated', 'open')
       if (typeof document !== 'undefined') {
         document.body.classList.add('encounter-seated-active')

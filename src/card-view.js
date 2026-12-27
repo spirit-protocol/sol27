@@ -152,7 +152,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
               return `<article class="cv-card" data-inspect-kind="text" data-inspect-id="${esc(m.id)}" tabindex="0" role="button">
                 ${m.thumbUrl || m.image ? `<div class="cv-single"><img src="${esc(m.thumbUrl ?? m.image)}" loading="lazy" decoding="async" alt="${esc(cleanTitle)}" /></div>` : ''}
                 <div class="cv-card-meta">
-                  <div class="cv-mono">${esc(formatDateHuman(m.publishedDate))}</div>
+                  <div class="cv-mono">${esc(m.dateLabel || formatDateHuman(m.publishedDate))}</div>
                   <h3>${esc(cleanTitle)}</h3>
                   ${cleanExcerpt ? `<p class="cv-excerpt">${esc(cleanExcerpt)}</p>` : ''}
                 </div>
@@ -170,7 +170,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
               const cleanTitle = humanTextTitle(c, labelsFor(store.raw))
               const cleanExcerpt = stripMarkdown(c.excerpt ?? '', cleanTitle)
               return `<button class="cv-list-row" data-inspect-kind="text" data-inspect-id="${esc(c.id)}">
-                <span class="cv-mono">${esc(formatDateHuman(c.publishedDate))} · Correspondence</span>
+                <span class="cv-mono">${esc(c.dateLabel || formatDateHuman(c.publishedDate))} · Correspondence</span>
                 <strong>${esc(cleanTitle)}</strong>
                 ${cleanExcerpt ? `<span class="cv-excerpt">${esc(cleanExcerpt)}</span>` : ''}
               </button>`
@@ -203,7 +203,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
               const cleanTitle = humanTextTitle(e, labelsFor(store.raw))
               const cleanExcerpt = stripMarkdown(e.excerpt ?? '', cleanTitle)
               return `<button class="cv-list-row" data-inspect-kind="text" data-inspect-id="${esc(e.id)}">
-                <span class="cv-mono">${esc(formatDateHuman(e.publishedDate))} · ${esc(textKindLabel(e) ?? fmtRole(e.kind))}</span>
+                <span class="cv-mono">${esc(e.dateLabel || formatDateHuman(e.publishedDate))} · ${esc(textKindLabel(e) ?? fmtRole(e.kind))}</span>
                 <strong>${esc(cleanTitle)}</strong>
                 ${cleanExcerpt ? `<span class="cv-excerpt">${esc(cleanExcerpt)}</span>` : ''}
               </button>`

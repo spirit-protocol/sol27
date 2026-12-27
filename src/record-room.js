@@ -643,14 +643,14 @@ export function buildRecordRoom(store, placeDef, opts = {}) {
       const txt = store.get('text', item.entityId)
       if (!txt) continue
       contributorIds = [txt.authorPersonId]
-      const tex = makeTextPlate(txt.title, `${txt.publishedDate} · ${store.personName(txt.authorPersonId)}`, txt.excerpt, {
+      const tex = makeTextPlate(txt.title, `${txt.dateLabel || txt.publishedDate} · ${store.personName(txt.authorPersonId)}`, txt.excerpt, {
         bg: skin.surface, ink: skin.ink, accent: skin.muted, border: epistemicColor(item.epistemicSource), badge: `${txt.kind.toUpperCase()} · ${item.epistemicSource.toUpperCase()}`,
       }, scope)
       const panel = new THREE.Mesh(new THREE.PlaneGeometry(iw, ih), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }))
       panel.position.z = 0.02
       g.add(panel)
       addEpistemicBorder(g, iw, ih, item.epistemicSource)
-      interactables.push({ mesh: panel, kind: 'text', id: txt.id, item, title: txt.title, sub: `${txt.publishedDate} · ${txt.kind}` })
+      interactables.push({ mesh: panel, kind: 'text', id: txt.id, item, title: txt.title, sub: `${txt.dateLabel || txt.publishedDate} · ${txt.kind}` })
 
       // Physical Correction Seam plates that glide smoothly out 14 cm proud!
       const corrs = store.correctionsFor(txt.id)

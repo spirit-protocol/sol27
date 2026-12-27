@@ -1,3 +1,4 @@
+import { applyLabels, hangRooms, readRelease } from './release.mjs'
 // Universal Plain-Git `<agent>-record/` Spatial Scene Compiler (`sol27`-hardened).
 //
 // Design invariants:
@@ -470,6 +471,7 @@ export function loadDeclarativeSpatialConfig(absRecordDir, exhibitionSlug = '', 
  */
 export function loadGitAgentRecord({
   recordDir,
+  release = readRelease(recordDir),
   casDir = '',
   legacyPackDir = '',
   allowHosts = [],
@@ -512,7 +514,11 @@ export function loadGitAgentRecord({
   // ── 1. Agent Identity (sol27 agent.json schema: agentId / displayName / practiceSummary) ──
   const selfDir = join(absRecordDir, 'self')
   const pageMd = existsSync(join(selfDir, 'page.md')) ? readFileSync(join(selfDir, 'page.md'), 'utf8') : ''
+  const rawWorks = readJsonlSafe(join(absRecordDir, 'works', 'works.jsonl'))
+  const omitted = new Set(release?.rows ? rawWorks.filter(w => w?.id && !release.rows.has(w.id))
+    .flatMap(w => [w.id, slugify(w.id)]) : [])
   const rawClaims = readJsonlSafe(join(absRecordDir, 'claims', 'claims.jsonl'))
+    .filter(c => !omitted.has(c?.subject) && !omitted.has(c?.targetId) && !omitted.has(c?.entityId))
   const rawRulings = readJsonlSafe(join(absRecordDir, 'rulings', 'register.jsonl'))
   const rawAllowedClaims = rawClaims.filter((c) => isClaimAllowedForMode(c, includeStewards))
   const sealedPrivateClaims = rawClaims.filter((c) => PRIVATE_SCOPE_RE.test(String(c?.telling ?? ''))).length
@@ -567,8 +573,10 @@ export function loadGitAgentRecord({
         ? agentCfg.maxImageWidth
         : undefined
 
+  if (release && release.agentId !== inferredId) throw new Error('Wrong public release for agent')
   const agent = {
     id: inferredId,
+    ...(release?.conversation ? {conversation: release.conversation} : {}),
     name: inferredName,
     tagline: inferredTagline,
     ...(creditClaim?.value ? { creditLine: scrub(creditClaim.value) } : {}),
@@ -1033,7 +1041,6 @@ export function loadGitAgentRecord({
   }
 
   // ── 4. Works & Bodies (9 canonical WORK_MODALITIES + universal assets[] + consent gate) ──
-  const rawWorks = readJsonlSafe(join(absRecordDir, 'works', 'works.jsonl'))
   // Public visibility of one row, shared by the public filter and the vocabulary inference below so the
   // stewards view infers the same vocabulary as the public view.
   const isPublicWorkRow = (w) => {
@@ -1044,12 +1051,16 @@ export function loadGitAgentRecord({
     return true
   }
   const publicWorksRows = rawWorks.filter((w) => {
+    if (release?.rows) return release.rows.has(w?.id) && isPublicWorkRow(w)
     if (!w || typeof w !== 'object') return false
     const t = String(w.telling ?? '').trim()
     if (PRIVATE_SCOPE_RE.test(t)) return false
     if (!includeStewards) return isPublicWorkRow(w)
     return t === 'public' || t === 'stewards'
   })
+
+  if (release?.rows && (publicWorksRows.length !== release.rows.size || new Set(publicWorksRows.map(w => w.id)).size !== release.rows.size))
+    throw new Error('Unknown or unavailable public row')
 
   const modalityCounts = Object.fromEntries(WORK_MODALITIES.map((m) => [m, 0]))
   const artworkRows = []
@@ -1358,7 +1369,7 @@ export function loadGitAgentRecord({
     for (const rel of linkedRelations) {
       const rawRole = String(rel.role ?? '').toLowerCase()
       const allRelRoles = [rawRole, ...(rel.roles ?? []).map((x) => String(x).toLowerCase())]
-      const isPressRel = allRelRoles.some((r) => PRESS_ROLES.has(r))
+      const isPressRel = allRelRoles.some((r) => PRESS_ROLES.has(r) || release?.pressRoles?.has(r))
       const isContextRel = !isPressRel && allRelRoles.some((r) => CONTEXT_ROLES.has(r))
       const pKind = rel.entityType === 'institution' ? 'institution' : (rel.entityType === 'agent' ? 'agent' : 'person')
 
@@ -2283,6 +2294,21 @@ export function loadGitAgentRecord({
     }
   }
 
+  if (release?.people) {
+    for (let i = people.length - 1; i >= 0; i--) {
+      if (release.people.has(people[i].id)) continue
+      if (people[i] === agentPerson || people[i].relationId) throw new Error('Cannot omit a credited person')
+      people.splice(i, 1)
+    }
+    if (people.length !== release.people.size) throw new Error('Unknown public person')
+  }
+  if (release) {
+    for (const w of witness) if (w.workIds) w.workIds = w.workIds.filter(id => !omitted.has(id))
+    applyLabels(release.labels, {works, texts, people, rulings, exhibitions, bodies}, scrubPublicValue)
+    if (release.people && [...rulings, ...corrections].some(r => r.byPersonId && !release.people.has(r.byPersonId)))
+      throw new Error('Cannot omit a public attribution')
+  }
+
   const rawManifestoOriginNote = practiceCfg.manifestoOriginNote ?? agentCfg.manifestoOriginNote ?? null
   const manifestoOriginNote = typeof rawManifestoOriginNote === 'string' && rawManifestoOriginNote.trim()
     ? scrub(rawManifestoOriginNote.trim())
@@ -2355,8 +2381,9 @@ export function loadGitAgentRecord({
       noteDate(datedWorks.at(-1).created.date, `Latest catalogued work: ${datedWorks.at(-1).title}`, 6)
     }
   }
-  if (primaryWritingTexts.length > 0) {
-    const sortedW = [...primaryWritingTexts].sort((a, b) => a.publishedDate.localeCompare(b.publishedDate))
+  const datedTexts = primaryWritingTexts.filter(t => t.dateVerified !== false)
+  if (datedTexts.length > 0) {
+    const sortedW = datedTexts.sort((a, b) => a.publishedDate.localeCompare(b.publishedDate))
     noteDate(sortedW[0].publishedDate, `First dated primary writing: ${sortedW[0].title}`, 5)
     noteDate(sortedW.at(-1).publishedDate, `Latest dated primary writing: ${sortedW.at(-1).title}`, 5)
   }
@@ -3091,6 +3118,7 @@ export function loadGitAgentRecord({
   // Compile declarative guided walks from cultural-agent.spatial/v1 (plus universal intro walk)
   const workLookup = new Map(works.map((w) => [w.id, w]))
   const textLookup = new Map(texts.map((t) => [t.id, t]))
+  if (release?.rooms) places = hangRooms(release.rooms, places, works, buildSingleRowGalleryWing, scrubPublicValue)
   const placeLookup = new Map(places.map((p) => [p.id, p]))
   const exLookup = new Map(exhibitions.map((e) => [e.id, e]))
   const workToPlace = new Map()
@@ -3140,7 +3168,7 @@ export function loadGitAgentRecord({
         address: `#/text/${t.id}`,
         permalink: `#/text/${t.id}@${shortCommit}`,
         title: t.title,
-        subtitle: `${t.kind} · ${t.publishedDate}`,
+        subtitle: `${t.kind} · ${t.dateLabel || t.publishedDate}`,
         caption: customCaption ?? t.excerpt ?? null,
         image: t.thumbUrl ?? t.image ?? null,
         inspectImage: t.image ?? null,
@@ -3208,25 +3236,28 @@ export function loadGitAgentRecord({
 
   const walks = []
   const walkSlugs = new Set()
-  if (Array.isArray(customSpatial?.walks)) {
-    for (const rw of customSpatial.walks) {
+  const tours = release?.walks ?? customSpatial?.walks
+  if (Array.isArray(tours)) {
+    for (const rw of tours) {
       if (!rw || typeof rw !== 'object') continue
       const slug = slugify(rw.slug ?? rw.id ?? rw.title, '')
       if (!slug || walkSlugs.has(slug)) continue
       const stops = (Array.isArray(rw.stops) ? rw.stops : []).map(resolveWalkStop).filter(Boolean).slice(0, 12)
+      if (release?.walks && (!stops.length || stops.length !== rw.stops.length)) throw new Error('Unavailable public tour stop')
       if (!stops.length) continue
       walkSlugs.add(slug)
       walks.push({
         slug,
-        title: scrub(String(rw.title ?? slug)),
-        subtitle: typeof rw.subtitle === 'string' ? scrub(rw.subtitle.trim()) : null,
+        title: (release?.walks ? scrubPublic : scrub)(String(rw.title ?? slug)),
+        subtitle: typeof rw.subtitle === 'string' ? (release?.walks ? scrubPublic : scrub)(rw.subtitle.trim()) : null,
         authored: true,
         stops,
       })
     }
   }
 
-  if (!walkSlugs.has('intro')) {
+  if (release?.walks && walks.length !== tours.length) throw new Error('Invalid public tour')
+  if (!release?.walks && !walkSlugs.has('intro')) {
     const autoStops = []
     const firstVisualPlace = places.find((p) => p.kind === 'restaged-room' && (p.items ?? []).length > 0)
     if (firstVisualPlace) {

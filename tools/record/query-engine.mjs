@@ -1,3 +1,4 @@
+import { readRelease } from './release.mjs'
 // Spatial Record Query Engine & Git-HEAD Cache Facade for Layer 3 Spatial Pack.
 // Exposes `createSpatialRecordSource`, JSON-LD `getEntity`, `getLineage`, `search`,
 // `getWalkManifest`, `getDiff`, `validateLayoutProposal`, and reusable monograph helpers.
@@ -1073,6 +1074,7 @@ export function createSpatialRecordSource({
   const hasGitRecord = Boolean(recordDir && existsSync(recordDir))
   const effectiveCasDir = casDir || (hasGitRecord && existsSync(join(recordDir, 'cas', 'sha256')) ? join(recordDir, 'cas', 'sha256') : '')
   const gitCache = new Map()
+  const release = readRelease(recordDir)
 
   async function ensureLegacyLoaded() {
     return null
@@ -1086,6 +1088,7 @@ export function createSpatialRecordSource({
   })
 
   const generations = createGenerationsIndex({
+    release,
     recordDir: hasGitRecord ? recordDir : '',
     legacyPackDir,
     casDir: effectiveCasDir,
@@ -1102,6 +1105,7 @@ export function createSpatialRecordSource({
       if (!k.startsWith(`${head}:`)) gitCache.delete(k)
     }
     const built = loadGitAgentRecord({
+      release,
       recordDir,
       casDir: effectiveCasDir,
       legacyPackDir,
@@ -1236,6 +1240,15 @@ export function createSpatialRecordSource({
       ? generations.getLineage({ id })
       : { id, derivedFrom: [], derivedInto: [], siblingPosts: [] }
     const rec = hasGitRecord ? loadGitCached(false).rec : null
+    if (release?.rows) {
+      const available = new Set(rec.texts.map(t => t.id))
+      // An edition number alone must not act as a back door to a withdrawn text.
+      if (/^manifesto-\d+$/i.test(id) && !available.has(id) && !generations.getEntityById(id))
+        return {id, derivedFrom: [], derivedInto: [], siblingPosts: [], recordLinks: []}
+      const included = ref => ref.kind !== 'text' || available.has(ref.id)
+      base.derivedFrom = base.derivedFrom.filter(included)
+      base.derivedInto = base.derivedInto.filter(included)
+    }
     return buildRecordLineage(rec, id, base, { publicOrigin })
   }
 
@@ -1331,8 +1344,8 @@ export function createSpatialRecordSource({
               id: t.id,
               ...makeUrl('text', t.id),
               title: t.title,
-              subtitle: `${t.kind} · ${t.publishedDate}`,
-              date: t.publishedDate ?? '',
+              subtitle: `${t.kind} · ${t.dateLabel || t.publishedDate}`,
+              date: t.dateVerified === false ? '' : t.publishedDate ?? '',
               snippet: makeSnippet(full || t.imagePrompt || t.excerpt, m.snippetNeedle),
               thumbUrl: t.thumbUrl ?? t.image ?? null,
               imgUrl: t.image ?? null,
@@ -1592,7 +1605,7 @@ export function createSpatialRecordSource({
   const hasGitRepo = Boolean(hasGitRecord && existsSync(join(recordDir, '.git')))
 
   function getDiff({ from = 'HEAD~1', to = 'HEAD' } = {}) {
-    if (!hasGitRecord || !existsSync(join(recordDir, '.git'))) {
+    if (release || !hasGitRecord || !existsSync(join(recordDir, '.git'))) {
       return {
         ok: false,
         supported: false,

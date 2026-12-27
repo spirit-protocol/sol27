@@ -258,7 +258,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
 
       // (b) Calm Museum Wall-Label (above the fold): Date, Selection, Medium, Dimensions, Duration
       const facts = []
-      const rawCreated = entity.created?.value
+      const rawCreated = entity.dateLabel ?? entity.created?.value
       const dateHeading = entity.dateKind === 'closed'
         ? 'Vote Closed'
         : entity.dateKind === 'selected'
@@ -291,15 +291,18 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
         }
       }
       if (entity.medium?.value) facts.push(`<div><span>Medium</span><strong>${esc(entity.medium.value)}</strong></div>`)
-      if (entity.dimensions?.value) facts.push(`<div><span>Dimensions</span><strong>${esc(entity.dimensions.value)}</strong></div>`)
+      if (entity.dateDue || entity.forecastStatus) facts.push(`<div><span>Forecast</span><strong>${esc([entity.dateDue, entity.forecastStatus].filter(Boolean).join(' · '))}</strong></div>`)
+      const size = entity.physical_size_cm || entity.dimensions?.value
+      if (size) facts.push(`<div><span>Dimensions</span><strong>${esc(size)}</strong></div>`)
       const durFact = (entity.videoUrl || entity.audioUrl || entity.durationSec) ? durLabel : ''
       if (durFact) facts.push(`<div><span>Duration</span><strong>${esc(durFact)}</strong></div>`)
       if (facts.length) visitorBody += `<div class="sw-visitor-facts">${facts.join('')}</div>`
 
       // (c) Primary Artist / Curatorial Note (above the fold)
+      if (entity.wallCaption) visitorBody += `<p>${esc(entity.wallCaption)}</p>`
       if (entity.note?.value) {
         visitorBody += `<blockquote class="sw-visitor-note">${esc(entity.note.value)}</blockquote>`
-      } else if (entity.artistSentence === null) {
+      } else if (!entity.wallCaption && entity.artistSentence === null) {
         visitorBody += `<p class="sw-visitor-muted">Presented without wall text, by the artist’s choice.</p>`
       }
 
@@ -451,7 +454,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
 
       const txtImgSrc = inspectSrc(entity.image, entity.thumbUrl)
       if (txtImgSrc) {
-        visitorBody += `<div class="sw-media-pair"><figure><img src="${esc(txtImgSrc)}" decoding="async" alt="${esc(title)}" /><figcaption>${esc(title)}${entity.publishedDate ? ` · ${esc(formatDateHuman(entity.publishedDate))}` : ''}</figcaption></figure></div>`
+        visitorBody += `<div class="sw-media-pair"><figure><img src="${esc(txtImgSrc)}" decoding="async" alt="${esc(title)}" /><figcaption>${esc(title)}${(entity.dateLabel || entity.publishedDate) ? ` · ${esc(entity.dateLabel || formatDateHuman(entity.publishedDate))}` : ''}</figcaption></figure></div>`
       }
       const kindDisplay = entity.subkind === 'correspondence'
         ? 'Correspondence'
@@ -459,7 +462,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
           ? labelsFor(store.raw).statementLabel
           : (textKindLabel(entity) ?? fmtRole(entity.kind))
       visitorBody += `<div class="sw-claim">
-        <div class="sw-claim-head"><span class="sw-k">${esc(kindDisplay)}${entity.publishedDate ? ` · ${esc(formatDateHuman(entity.publishedDate))}` : ''}</span></div>
+        <div class="sw-claim-head"><span class="sw-k">${esc(kindDisplay)}${(entity.dateLabel || entity.publishedDate) ? ` · ${esc(entity.dateLabel || formatDateHuman(entity.publishedDate))}` : ''}</span></div>
         <div id="sw-text-body" class="sw-v" style="font-size:13.5px;">${renderMarkdownSafe(displayBody, entity.title)}</div>
         ${entity.where ? `<div class="sw-note">${esc(entity.where)}</div>` : ''}
       </div>`

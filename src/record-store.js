@@ -331,7 +331,7 @@ export function buildMycelium(rec, maps, packGraph = null) {
   }
 
   for (const t of rec.texts) {
-    const tk = addNode('text', t.id, t.title, `${t.kind} · ${t.publishedDate}`, t.publishedDate)
+    const tk = addNode('text', t.id, t.title, `${t.kind} · ${t.dateLabel || t.publishedDate}`, t.publishedDate)
     addEdge(tk, `person:${t.authorPersonId}`, 'authored by')
     for (const ex of t.relatedExhibitionIds ?? []) addEdge(tk, `exhibition:${ex}`, 'about')
     for (const w of t.relatedWorkIds ?? []) addEdge(tk, `work:${w}`, 'about')
@@ -419,7 +419,7 @@ const MONTHS_LONG = [
 
 export function formatDateHuman(raw) {
   const s = String(raw ?? '').trim()
-  if (!s) return ''
+  if (!s || s === '0000-00-00') return ''
   const full = /^(\d{4})-(\d{2})-(\d{2})/.exec(s)
   if (full) {
     const m = Number(full[2]) - 1

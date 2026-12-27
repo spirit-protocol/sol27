@@ -183,7 +183,7 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
             const isAudio = Boolean(w.audioUrl)
             const isFilm = w.modality === 'film' || isVideo
             const durLabel = formatDuration(w.durationSec)
-            const rawDate = w.created?.value
+            const rawDate = w.dateLabel ?? w.created?.value
             const dateDisplay = rawDate && rawDate !== 'undated'
               ? formatDateHuman(rawDate)
               : (body.dates?.value ?? '')
@@ -301,7 +301,7 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
             : (textKindLabel(t) ?? fmtRole(t.kind))
         return `<article class="fv-row ${highlightId === t.id ? 'is-hi' : ''}" data-inspect-card="text" data-inspect-card-id="${esc(t.id)}" tabindex="0" role="button" style="cursor:pointer;">
           <div class="fv-row-head">
-            <div><span class="mono">${t.order != null ? String(t.order).padStart(2, '0') : '—'}</span> · <strong>${esc(cleanTitle)}</strong> <span class="fv-meta">(${esc(kindLabel)}${t.publishedDate ? ` · ${esc(formatDateHuman(t.publishedDate))}` : ''} · <button type="button" class="sw-link" data-inspect-kind="person" data-inspect-id="${esc(t.authorPersonId)}">${esc(store.personName(t.authorPersonId))}</button>)</span></div>
+            <div><span class="mono">${t.order != null ? String(t.order).padStart(2, '0') : '—'}</span> · <strong>${esc(cleanTitle)}</strong> <span class="fv-meta">(${esc(kindLabel)}${(t.dateLabel || t.publishedDate) ? ` · ${esc(t.dateLabel || formatDateHuman(t.publishedDate))}` : ''} · <button type="button" class="sw-link" data-inspect-kind="person" data-inspect-id="${esc(t.authorPersonId)}">${esc(store.personName(t.authorPersonId))}</button>)</span></div>
             <div>${badge(t.status)}</div>
           </div>
           ${cleanExcerpt ? `<p class="fv-p">${esc(cleanExcerpt)}</p>` : ''}

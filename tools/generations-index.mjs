@@ -16,8 +16,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createThumbCache } from './thumb.mjs'
+import { keptFor } from '../record/telling.mjs'
 import { extractPostCutoffIsoDate, parseCasSha256, sniffMime } from './record/normalizers.mjs'
-import { isCrossingOrExcludedWork, scrubText } from './record/privacy-fence.mjs'
+import { isCrossingOrExcludedWork, PRIVATE_SCOPE_RE, scrubText } from './record/privacy-fence.mjs'
+import { readRelease } from './record/release.mjs'
 
 const DEFAULT_IMG_ALLOW_HOSTS = new Set([
   'gateway.pinata.cloud',
@@ -113,8 +115,10 @@ export function createGenerationsIndex({
   casDir = '',
   allowHosts = [],
   maxImageCache = 120,
+  release = readRelease(recordDir),
   publicOnly = false,
 } = {}) {
+  if (release) publicOnly = true
   const hostSet = new Set([
     ...DEFAULT_IMG_ALLOW_HOSTS,
     ...allowHosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean),
@@ -164,6 +168,7 @@ export function createGenerationsIndex({
   let heldPrivateVoiceCount = 0
 
   const byId = new Map()
+  const omitted = new Set()
   const byCanonicalUrl = new Map()
   const knownCasHashes = new Set()
   const nonBulkCasHashes = new Set()
@@ -189,10 +194,21 @@ export function createGenerationsIndex({
     }
   }
 
+  // A row kept for one person or for the agent is in no index. The public one also needs any word on it to be `public`.
+  function isHeld(row) {
+    const telling = String(row.telling ?? '').trim()
+    return PRIVATE_SCOPE_RE.test(telling) || Boolean(publicOnly && telling && telling !== 'public')
+  }
+
+  function omittedImage(url) {
+    return omitted.size > 0 && (omitted.has(String(url ?? '').trim()) || omitted.has(parseCasSha256(url)))
+  }
+
   function registerAsset({ id, filePath = null, remoteUrl = null, casSha256 = null } = {}) {
     const cleanId = String(id ?? '').trim()
     if (!cleanId) return null
     const casHash = casSha256 ? String(casSha256).trim().toLowerCase() : parseCasSha256(remoteUrl)
+    if (omittedImage(remoteUrl) || omitted.has(casHash)) return null
     if (casHash) {
       knownCasHashes.add(casHash)
       nonBulkCasHashes.add(casHash)
@@ -233,19 +249,27 @@ export function createGenerationsIndex({
       for (const rawLine of lines) {
         if (!rawLine) continue
         let r
-        try { r = JSON.parse(rawLine) } catch { continue }
+        try { r = keptFor(JSON.parse(rawLine)) } catch { continue }
 
+        // Social mirrors belong to the separately published post, never to the image set.
         if (r.kind !== 'image') continue
+        const archiveClass = publicArchiveClass(r.class)
+        const era = normalizeEra(archiveClass)
+        if (era === 'other' || era === 'social') continue
+
+        if (isHeld(r) || (release?.images && (!release.images.has(String(r.id)) || isCrossingOrExcludedWork(r) ||
+            r.room === 'visitor' || r.access !== 'hosted'))) {
+          for (const url of [r.canonical_url, r.stored_url, r.cas_sha256]) {
+            if (typeof url === 'string' && url.trim()) omitted.add(parseCasSha256(url) ?? url.trim())
+          }
+          continue
+        }
         if (r.access !== 'hosted') continue
         if (r.room === 'visitor') continue
         const url = r.canonical_url || r.stored_url || ''
         const casSha256 = (typeof r.cas_sha256 === 'string' && /^[a-f0-9]{64}$/i.test(r.cas_sha256.trim()) ? r.cas_sha256.trim().toLowerCase() : null)
           ?? parseCasSha256(url)
         if (!casSha256 && !isHostAllowed(url)) continue
-
-        const archiveClass = publicArchiveClass(r.class)
-        const era = normalizeEra(archiveClass)
-        if (era === 'other' || era === 'social') continue
 
         const id = String(r.id ?? '')
         if (!id || byId.has(id)) continue
@@ -305,8 +329,9 @@ export function createGenerationsIndex({
       for (const rawLine of readFileSync(videosPath, 'utf8').split('\n')) {
         if (!rawLine) continue
         let v
-        try { v = JSON.parse(rawLine) } catch { continue }
+        try { v = keptFor(JSON.parse(rawLine)) } catch { continue }
         const rawKind = String(v.kind ?? '').toLowerCase()
+        if (isHeld(v)) continue
         if (rawKind.includes('audio') || rawKind.includes('voice')) { heldPrivateVoiceCount++; continue }
         if (v.room === 'visitor') continue
         if (isCrossingOrExcludedWork(v)) continue
@@ -325,7 +350,7 @@ export function createGenerationsIndex({
         let sourceStillGenId = null
 
         const rawStill = v.source_still || v.source_still_url || null
-        if (rawStill && isHostAllowed(rawStill)) {
+        if (rawStill && !omittedImage(rawStill) && isHostAllowed(rawStill)) {
           const matchedImg = byCanonicalUrl.get(rawStill)
           if (matchedImg) {
             sourceStillGenId = matchedImg.id
@@ -340,7 +365,7 @@ export function createGenerationsIndex({
         }
 
         const rawPoster = v.poster_url || v.poster || null
-        if (!stillImgUrl && typeof rawPoster === 'string' && rawPoster.trim()) {
+        if (!stillImgUrl && !omittedImage(rawPoster) && typeof rawPoster === 'string' && rawPoster.trim()) {
           const pStr = rawPoster.trim()
           const posterCas = parseCasSha256(pStr)
           const posterId = `poster-${id}`
@@ -407,7 +432,7 @@ export function createGenerationsIndex({
           const tKey = String(mEntry.title ?? '').trim().toLowerCase()
           if (tKey) filmTitleCounts.set(tKey, (filmTitleCounts.get(tKey) ?? 0) + 1)
         }
-        if (rawStill) {
+        if (rawStill && !omittedImage(rawStill)) {
           const arr = motionBySourceStill.get(rawStill) ?? []
           arr.push(mEntry)
           motionBySourceStill.set(rawStill, arr)
@@ -429,8 +454,8 @@ export function createGenerationsIndex({
       for (const rawLine of readFileSync(xPath, 'utf8').split('\n')) {
         if (!rawLine) continue
         let p
-        try { p = JSON.parse(rawLine) } catch { continue }
-        if (p.status !== 'posted') continue
+        try { p = keptFor(JSON.parse(rawLine)) } catch { continue }
+        if (p.status !== 'posted' || isHeld(p)) continue
         const date = extractPostCutoffIsoDate(p, ['date', 'posted_at', 'created_at'])
         if (!date) continue
         const xEntry = {
@@ -459,15 +484,15 @@ export function createGenerationsIndex({
       for (const rawLine of readFileSync(igPath, 'utf8').split('\n')) {
         if (!rawLine) continue
         let p
-        try { p = JSON.parse(rawLine) } catch { continue }
+        try { p = keptFor(JSON.parse(rawLine)) } catch { continue }
         const date = extractPostCutoffIsoDate(p, ['date', 'timestamp', 'created_at'])
-        if (!date) continue
+        if (!date || isHeld(p)) continue
         const id = String(p.id ?? p.ig_media_id ?? igItems.length + 1)
         const firstBlob = Array.isArray(p.blob_urls)
           ? p.blob_urls.find((u) => isHostAllowed(u))
           : ([p.media_url, p.image_url].find((u) => isHostAllowed(u)) ?? null)
         let imgUrl = null
-        if (firstBlob) {
+        if (firstBlob && !omittedImage(firstBlob)) {
           const igImgId = `ig-${id}`
           byId.set(igImgId, { id: igImgId, canonicalUrl: firstBlob })
           imgUrl = `./api/generations/img/${encodeURIComponent(igImgId)}?w=384`
@@ -566,7 +591,8 @@ export function createGenerationsIndex({
       m.total++
       m[it.era] = (m[it.era] ?? 0) + 1
       if (it.prompt) m.withPrompt++
-      if (m.samples.length < 6 && it.era !== 'manifesto') {
+      const fixed = release?.samples?.[it.month]
+      if (fixed ? fixed.includes(it.id) : m.samples.length < 6 && it.era !== 'manifesto') {
         m.samples.push({ id: it.id, imgUrl: it.thumbUrl, fullImgUrl: it.imgUrl, era: it.era, date: it.date, prompt: it.prompt, engine: it.engine, style: it.style, description: it.description })
       }
       if (it.prompt && m.promptedSamples.length < 6 && (it.era === 'studio' || it.era === 'chat')) {
@@ -589,6 +615,11 @@ export function createGenerationsIndex({
       }
     }
 
+    for (const [month, order] of Object.entries(release?.samples ?? {})) {
+      const samples = monthMap.get(month)?.samples ?? []
+      if (order.length !== samples.length) throw new Error('Unavailable public sample')
+      samples.sort((a,b) => order.indexOf(a.id) - order.indexOf(b.id))
+    }
     const months = [...monthMap.values()]
       .filter((m) => m.month !== 'undated')
       .map((m) => {
@@ -929,6 +960,16 @@ export function createGenerationsIndex({
       }
     } catch {
       return { ok: false, status: 502, error: 'upstream media fetch error' }
+    }
+  }
+
+  // Reject a stale selection before exposing any of the index, even to a direct lookup.
+  if (release?.images || release?.samples) {
+    ensureLoaded()
+    if (release.images && items.length !== release.images.size) throw new Error('Unavailable public image')
+    if (release.samples) {
+      if (!indexPath) throw new Error('Unavailable public sample')
+      getSummary()
     }
   }
 
