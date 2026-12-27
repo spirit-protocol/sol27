@@ -20,6 +20,8 @@ function person(t) {
   fs.mkdirSync(path.join(kit, '.git'), { recursive: true })
   fs.mkdirSync(path.join(kit, 'runtime/src/kernel'), { recursive: true })
   fs.writeFileSync(path.join(kit, 'runtime/src/kernel/house.ts'), '')
+  // A new server: Git knows nobody there, and makes no name up.
+  fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tuseConfigOnly = true\n')
   const run = (script, ...args) => {
     const input = Array.isArray(args.at(-1)) ? args.pop().join('\n') : undefined
     const res = spawnSync(process.execPath, [path.join(RUNTIME, script), ...args], { cwd: kit, input, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, TMPDIR: os.tmpdir() } })
@@ -49,6 +51,8 @@ test('an agent is born, copied, restored and shown where ~ says, and the checkou
   const restored = run('scripts/house.ts', 'restore', `--from=~/Backups/reed/${set}`, '--by=Mara Lind', '--house=~/again')
   assert.ok(restored.ok, restored.said)
   assert.ok(fs.existsSync(path.join(home, 'again/record/agent.json')))
+  const opened = run('scripts/door.ts', 'open', '--by=Mara Lind', '--why=It is ready.', '--house=~/again')
+  assert.ok(opened.ok, opened.said)
   const moved = run('scripts/house.ts', 'move-in', '--from=~/again/record', '--sealed=~/again/sealed', '--keys=~/again/keys', '--by=Mara Lind', '--house=~/third')
   assert.ok(moved.ok, moved.said)
   assert.ok(run('scripts/house.ts', 'set', 'backupDir', '~/Backups', '--by=Mara Lind', '--house=~/third').ok)

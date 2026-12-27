@@ -27,6 +27,7 @@ import {
 } from '../src/kernel/spirit-record.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from '../src/kernel/passport.ts'
 import { verifyRemoteSpiritAgent } from '../src/kernel/remote-verify.ts'
+import { authorEnv } from '../src/kernel/record-io.ts'
 import { runRestoreDrill } from '../src/kernel/restore-drill.ts'
 
 function getOpt(argv: string[], flag: string): string | undefined {
@@ -89,6 +90,7 @@ export async function runSpiritRecordCli(argv: string[]): Promise<number> {
           execFileSync('git', ['commit', '--only', '-m', 'chore(manifest): seal spirit-record/1.0 MANIFEST.json', '--', 'MANIFEST.json'], {
             cwd: recordDir,
             stdio: 'pipe',
+            env: { ...process.env, ...authorEnv(recordDir) },
           })
           committed = true
         }

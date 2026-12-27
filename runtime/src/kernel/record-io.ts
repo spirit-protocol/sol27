@@ -17,6 +17,15 @@ export function defaultGitAuthorForAgent(recordDir = RECORD_DIR): string {
   return `${safeDisplay} <${safeId}@cultural-agent.local>`
 }
 
+/** Who commits, for the environment of a Git command. */
+export function authorEnv(recordDir: string): Record<string, string> {
+  const m = defaultGitAuthorForAgent(recordDir).match(/^(.*?)\s*<([^>]*)>\s*$/)
+  if (!m) return {}
+  const name = m[1] || 'agent'
+  // Committer too: a restored clone has no repository-local identity, and a commit must not depend on the machine's.
+  return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: m[2], GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: m[2] }
+}
+
 export function gitCommitRecord(
   recordDir: string,
   pathsToStage: string[],
@@ -42,6 +51,7 @@ export function gitCommitRecord(
     {
       cwd: recordDir,
       stdio: 'pipe',
+      env: { ...process.env, ...authorEnv(recordDir) },
     }
   )
   return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: recordDir, encoding: 'utf8' }).trim()
