@@ -7,6 +7,7 @@
  *   --set default=<model>           every place that has no line of its own
  *   --set everything=<model>        every place
  *   --set picture=<model>           lets it make pictures with that model; `picture=default` ends it
+ *   --set search=<model>            lets it search the web with that model and open pages; `search=default` ends it
  *   --spares "<model>,<model>@maker-down"   who takes over when a call fails, in this order; "none" for nobody
  *   --back                          the table as it was before the last change
  *   --apply                         do it; without this nothing is written
@@ -121,8 +122,8 @@ function change(recordDir: string, table: ModelTable, args: Args): ModelTable {
       if (line) kept[alone] = line.id
       else throw new Refused(`${alone} is named alone but follows the rooms. Give it a line of its own first: --set ${alone}=<model>`)
     }
-    // What makes pictures cannot write, nor the other way round: these keep their own line too.
-    for (const job of jobs()) if (job.needs?.draws && next.places[job.id]) kept[job.id] = next.places[job.id]
+    // What is off until it is named keeps the line it was given.
+    for (const job of jobs()) if (job.offUntilNamed && next.places[job.id]) kept[job.id] = next.places[job.id]
     next.places = place === 'everything' ? kept : { ...next.places, ...kept }
     next.default = id
   }

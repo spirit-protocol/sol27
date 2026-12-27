@@ -291,7 +291,7 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
     return isPublic ? { system: composed.systemPrompt } : { system: composed.stableSystemPrompt, now: composed.volatileSystemPrompt }
   }
   // One for the whole turn, so that a tool knows what the tools before it brought in from outside.
-  const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic || params.history.at(-1)?.outside === true, signal: params.signal, fetchImpl: params.fetchImpl }
+  const toolContext: ToolContext = { room, scope, modelId: first.model.id, trial, recordDir, heardOutside: isPublic || params.history.at(-1)?.outside === true, said: params.history.filter((m) => m.role === 'user').map((m) => m.text), signal: params.signal, fetchImpl: params.fetchImpl }
   const played = await play({
     place: room,
     forStranger: isPublic,

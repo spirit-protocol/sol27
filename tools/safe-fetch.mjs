@@ -127,17 +127,20 @@ export async function validateOrigin(rawUrl, { allowLoopback = false, lookupImpl
 
 /**
  * GET one path from an address `validateOrigin` approved. The socket is pinned to the address checked there, a
- * redirect is refused, and reading stops at `maxBytes`. Never throws: `error` says what went wrong, or is null.
+ * redirect is refused (`location` says where to, unchecked), and reading stops at `maxBytes`. Never throws:
+ * `error` says what went wrong, or is null.
  */
-export function fetchBoundedText(resolved, pathStr, { timeoutMs = 4000, maxBytes = MAX_RESPONSE_BYTES } = {}) {
+export function fetchBounded(resolved, pathStr, { timeoutMs = 4000, maxBytes = MAX_RESPONSE_BYTES, headers = {} } = {}) {
   return new Promise((resolvePromise) => {
     let settled = false
     let status = 0
-    const done = (error, text = '') => {
+    let type = ''
+    let location = ''
+    const done = (error, bytes = Buffer.alloc(0)) => {
       if (settled) return
       settled = true
       clearTimeout(wallTimer)
-      resolvePromise({ ok: !error && status >= 200 && status < 300, status, text, error })
+      resolvePromise({ ok: !error && status >= 200 && status < 300, status, type, location, bytes, error })
     }
     const stop = (error) => {
       done(error)
@@ -165,10 +168,13 @@ export function fetchBoundedText(resolved, pathStr, { timeoutMs = 4000, maxBytes
           Accept: 'application/json, text/plain;q=0.9, */*;q=0.1',
           'User-Agent': 'sol27-world/1.0',
           Connection: 'close',
+          ...headers,
         },
       },
       (res) => {
         status = res.statusCode ?? 0
+        type = res.headers['content-type'] ?? ''
+        location = res.headers.location ?? ''
         if (status >= 300 && status < 400) return stop('redirect_disallowed')
         if (Number(res.headers['content-length'] ?? 0) > maxBytes) return stop('response_too_large')
         const chunks = []
@@ -178,7 +184,7 @@ export function fetchBoundedText(resolved, pathStr, { timeoutMs = 4000, maxBytes
           if (total > maxBytes) return stop('response_too_large')
           chunks.push(chunk)
         })
-        res.on('end', () => done(null, Buffer.concat(chunks).toString('utf8')))
+        res.on('end', () => done(null, Buffer.concat(chunks)))
         res.on('error', (err) => done(String(err?.message || err)))
       },
     )
@@ -186,4 +192,10 @@ export function fetchBoundedText(resolved, pathStr, { timeoutMs = 4000, maxBytes
     req.on('error', (err) => done(String(err?.message || err)))
     req.end()
   })
+}
+
+/** The same, for a small text. */
+export async function fetchBoundedText(resolved, pathStr, limits) {
+  const { ok, status, bytes, error } = await fetchBounded(resolved, pathStr, limits)
+  return { ok, status, text: bytes.toString('utf8'), error }
 }

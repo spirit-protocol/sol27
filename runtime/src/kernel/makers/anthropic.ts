@@ -143,4 +143,4 @@ async function ask(request: AskRequest): Promise<Answer> {
   }
 }
 
-export const anthropic: Omit<Maker, 'models'> = { id: 'anthropic', label: LABEL, key: 'ANTHROPIC_API_KEY', ask }
+export const anthropic: Omit<Maker, 'models'> = { id: 'anthropic', label: LABEL, key: 'ANTHROPIC_API_KEY', ask, search: async (r) => (await import('./search.ts')).searchWithAnthropic(r) }

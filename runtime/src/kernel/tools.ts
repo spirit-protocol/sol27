@@ -59,8 +59,14 @@ export interface ToolContext {
   /** Ends with the turn. */
   signal?: AbortSignal
   fetchImpl?: typeof fetch
-  /** How many pictures were made in this turn. */
+  /** How many pictures were made in this turn, how many times it searched, and how many pages it opened. */
   drawn?: number
+  searched?: number
+  opened?: number
+  /** What the person said in this talk. */
+  said?: readonly string[]
+  /** The web addresses it may open (`web.ts`). */
+  addresses?: Set<string>
 }
 
 export interface ToolOutcome {
@@ -811,6 +817,7 @@ export function mayUse(name: string, room: string, recordDir: string): boolean {
   // Every private room may read its skills, which are the agent's, like its page, and look at what was shown there.
   if (name === 'recall' || name === 'read_skill') return true
   if (name === 'make_picture') return mayDraw(room, recordDir)
+  if (name === 'search_web' || name === 'open_page') return modelNameFor(recordDir, 'search') !== undefined
   if (name === 'look_at') return mayBeShown() || mayDraw(room, recordDir)
   if (name === 'put_away_letter') return wakesWithLetter(recordDir)
   return roomHasCapability(room, name as PracticeCapability, { recordDir })
@@ -973,6 +980,8 @@ export const HOUSE_TOOLS = new Map<string, HouseTool>([
   ['read_skill', { run: async (input, ctx) => (await import('./skills.ts')).readSkill(input, ctx) }],
   ['make_picture', { run: async (input, ctx) => (await import('./pictures.ts')).makePicture(input, ctx) }],
   ['look_at', { run: async (input, ctx) => (await import('./shown.ts')).lookAt(input, ctx) }],
+  ['search_web', { run: async (input, ctx) => (await import('./web.ts')).searchWeb(input, ctx) }],
+  ['open_page', { run: async (input, ctx) => (await import('./web.ts')).openPage(input, ctx) }],
   ['write_skill', { sends: true, run: async (input, ctx) => (await import('./skills.ts')).writeSkill(input, ctx) }],
 ])
 

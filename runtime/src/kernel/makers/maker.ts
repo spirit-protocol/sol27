@@ -36,6 +36,8 @@ export interface Maker {
   ask(request: AskRequest): Promise<Answer>
   /** One picture, for a model that `draws` (`draw.ts`). Throws like `ask`. */
   draw?(request: import('./draw.ts').DrawRequest): Promise<import('./draw.ts').Drawing>
+  /** One question, answered from the web (`search.ts`). Throws like `ask`. */
+  search?(request: import('./search.ts').SearchRequest): Promise<import('./search.ts').Found>
 }
 
 export interface ToolDef {

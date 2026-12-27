@@ -134,6 +134,28 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'search_web',
+    description:
+      'Ask the web one question. You get an answer in words and the addresses it was found at. When you use it, give the address of what you used. The question goes to a search engine: leave out what was said to you in confidence.',
+    input_schema: {
+      type: 'object',
+      properties: { question: { type: 'string', description: 'One whole question, with the names and dates that matter.' } },
+      required: ['question'],
+    },
+  },
+  {
+    name: 'open_page',
+    description: 'Read a page, a paper or a picture on the web: at an address somebody gave you here, one that search_web brought, or one on a page you opened in this turn.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        address: { type: 'string' },
+        part: { type: 'integer', description: 'For a long page: which part. 1 when left out.' },
+      },
+      required: ['address'],
+    },
+  },
+  {
     name: 'look_at',
     description: 'Look again at a picture or a paper that was shown to you or made in this room.',
     input_schema: {

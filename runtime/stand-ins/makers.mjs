@@ -16,6 +16,7 @@
  *                  gives half of them, and then the maker's error, or nothing more.
  *   draw(request)  makes "the picture": { maker, model, prompt, images, shape } in, base64 out, or 'refused'.
  *                  Left out, it is one point and a mark of the request, so another request gives another.
+ *   web(request)   is "the web": { maker, model, question } in, { text, links: [{ title, url }] } out, or 'refused'.
  *   log(entry)     is given each request: { maker, model, status, problem?, request?, body }.
  *   down           { [maker or model id]: how } or a function ({ maker, model }) => how, where `how` is
  *                  a status such as 503, 'unreachable', or 'hang' (no answer until the caller gives up).
@@ -483,7 +484,52 @@ function painted({ maker, prompt }, data) {
   return { candidates: [candidate], usageMetadata: { promptTokenCount: read, candidatesTokenCount: data === 'refused' ? 0 : wrote } }
 }
 
-export function standInFetch({ mind, draw = aPoint, log = () => {}, down = {} }) {
+/** A question for the web, read, or null when it is none. */
+function searching(maker, model, url, headers, body) {
+  const tool = body.tools?.[0]
+  if (!/^web_search/.test(tool?.type ?? '')) return null
+  if (maker === 'anthropic') {
+    need(url.pathname === '/v1/messages' && isText(headers.get('x-api-key')) && headers.get('anthropic-version') === '2026-10-21', 'x-api-key and anthropic-version headers are required')
+    only('body', body, ['model', 'max_tokens', 'system', 'messages', 'tools', 'output_config'])
+    only('tools.0', tool, ['type', 'name', 'max_uses'])
+    need(tool.type === 'web_search_20250305' && tool.name === 'web_search', 'tools.0: unknown tool')
+    limits(maker, model, body.max_tokens)
+    const [first, ...paused] = body.messages
+    need(isText(first?.content) && paused.every((m) => m.role === 'assistant' && m.content.length > 0), 'messages: a question is required')
+    return { maker, model, question: first.content, paused: paused.length }
+  }
+  need(maker === 'openai' && url.pathname === '/v1/responses' && /^Bearer .+/.test(headers.get('authorization') ?? ''), 'no web search here')
+  only('body', body, ['model', 'instructions', 'input', 'tools', 'max_tool_calls', 'reasoning', 'store', 'max_output_tokens'])
+  only('tools.0', tool, ['type'])
+  need(tool.type === 'web_search' && body.store === false && isText(body.input), 'input: a question is required')
+  limits(maker, model, body.max_output_tokens, 16)
+  return { maker, model, question: body.input, paused: 0 }
+}
+
+function searched({ maker, question }, what) {
+  const { text, links = [] } = what === 'refused' ? { text: '' } : what
+  const usage = { input_tokens: tokens(question) + 2_000, output_tokens: tokens(text) }
+  if (maker === 'openai') {
+    const said = what === 'refused' ? { type: 'refusal', refusal: 'I cannot help with that.' } : { type: 'output_text', text, annotations: links.map((l) => ({ type: 'url_citation', start_index: 0, end_index: 1, title: l.title, url: `${l.url}${l.url.includes('?') ? '&' : '?'}utm_source=openai` })) }
+    return { id: newId('resp_'), status: 'completed', output: [{ id: newId('ws_'), type: 'web_search_call', status: 'completed', action: { type: 'search', queries: [question] } }, { id: newId('msg_'), type: 'message', role: 'assistant', content: [said] }], usage }
+  }
+  if (what === 'refused') return { type: 'message', role: 'assistant', content: [], stop_reason: 'refusal', usage }
+  const id = newId('srvtoolu_')
+  return {
+    type: 'message',
+    role: 'assistant',
+    content: [
+      { type: 'text', text: 'I will look for it.' },
+      { type: 'server_tool_use', id, name: 'web_search', input: { query: question } },
+      { type: 'web_search_tool_result', tool_use_id: id, content: links.map((l) => ({ type: 'web_search_result', ...l, encrypted_content: 'made-up' })) },
+      { type: 'text', text, ...(links.length > 0 ? { citations: links.map((l) => ({ type: 'web_search_result_location', ...l, cited_text: text.slice(0, 150), encrypted_index: 'made-up' })) } : {}) },
+    ],
+    stop_reason: what.paused ? 'pause_turn' : 'end_turn',
+    usage: { ...usage, server_tool_use: { web_search_requests: 1 } },
+  }
+}
+
+export function standInFetch({ mind, draw = aPoint, web = () => ({ text: 'Nothing is known of it.' }), log = () => {}, down = {} }) {
   const realFetch = globalThis.fetch
   const hosts = new Map([
     ['api.anthropic.com', ['anthropic', anthropic()]],
@@ -522,6 +568,11 @@ export function standInFetch({ mind, draw = aPoint, log = () => {}, down = {} })
         const answer = painted(wanted, await draw(wanted))
         log({ maker, model, status: answer ? 200 : 400, request: wanted, body })
         return answer ? reply(200, answer) : reply(400, wire.error(400, 'moderation_blocked'))
+      }
+      const asked = searching(maker, model, url, new Headers(init.headers), body)
+      if (asked) {
+        log({ maker, model, status: 200, request: asked, body })
+        return reply(200, searched(asked, await web(asked)))
       }
       request = { maker, ...wire.read(url, new Headers(init.headers), body) }
       pairs(request.messages)
