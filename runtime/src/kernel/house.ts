@@ -1066,7 +1066,7 @@ export async function startSettings(
     return { mode: 'house', house: entered.house, set: entered.set, addons }
   }
   if (opts.dotenv !== false) loadEnv()
-  const unfinished = unfinishedMove(path.dirname(path.resolve(argv.find((a) => a.startsWith('--record='))?.slice(9) || RECORD_DIR)))
+  const unfinished = unfinishedMove(path.dirname(realThroughAncestors(argv.find((a) => a.startsWith('--record='))?.slice(9) || RECORD_DIR)))
   if (unfinished) throw new HouseError(unfinished)
   // Never begin with nobody: a talk would be written into whatever folder this was started from.
   const named = process.env.SOL27_RECORD_DIR || argv.some((a) => a === '--record' || a.startsWith('--record='))
