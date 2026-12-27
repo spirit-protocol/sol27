@@ -287,7 +287,7 @@ test('hostile strings in an export stay words, and its addresses are never follo
       cardLink: 'javascript:alert(3)',
       href: evil,
     })
-    walk.rooms.push({ ...walk.rooms[0], id: 'second-room', slug: 'second-room', title: '\u200b \u0007' })
+    walk.rooms[1].title = '\u200b \u0007'
   })
   const out = fresh('world')
   const { world } = await buildWorld({ out, title: '<b>World</b>', exports: [hostile, clara] })
