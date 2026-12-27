@@ -657,6 +657,14 @@ export async function exportCloudSnapshot({
     }
   }
 
+  // The owner's own hanging, if there is one, so that a site served from here shows the same rooms and tours.
+  // It was read when the record was compiled above, and names only what is public.
+  const release = join(absRecordDir, 'spatial', 'release.json')
+  if (existsSync(release)) {
+    mkdirSync(join(outRecDir, 'spatial'), { recursive: true })
+    writeFileSync(join(outRecDir, 'spatial', 'release.json'), readFileSync(release, 'utf8'))
+  }
+
   // 4. Optional: Export fenced & compacted public pack/ JSONLs
   const packCounts = {
     images: 0,

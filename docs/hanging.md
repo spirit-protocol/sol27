@@ -41,6 +41,9 @@ artworks and a public essay:
   To withdraw it, omit it from the explicit selection and check other
   separately published material, including captions, sound, films and posts.
   The selection does not edit references inside independent public prose.
+  **It chooses what hangs, not what is secret.** At its public door the agent
+  can still tell strangers of a public work you left out. To stop that, change
+  the work's own `telling` in the record.
 - A supplied tour replaces the default stops. Use 1–12 stops referencing
   a selected work, text, room, ruling or exhibition. `walks: []` removes tours.
   To use recorded guides, include only the released tracks under

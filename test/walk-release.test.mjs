@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -290,4 +291,18 @@ test('nearby archive images wait for the first visible frame and never start aft
   disposed = true
   b.onBeforeRender()
   assert.deepEqual(starts, ['first'])
+})
+
+test('a site served from the cloud snapshot shows the rooms, tours and labels its owner arranged', t => {
+  const at = fixture(t, {archive:false})
+  const {images, samples, ...hung} = edition
+  const arranged = at(hung).getRecord().rec
+  const out = join(at.recordDir, '..', `${at.recordDir.split('/').at(-1)}-cloud`)
+  t.after(() => rmSync(out, {recursive:true,force:true}))
+  execFileSync(process.execPath, ['tools/export-cloud-snapshot.mjs', '--record-dir', at.recordDir, '--out', out, '--clean'], {cwd: join(import.meta.dirname, '..'), stdio:'pipe'})
+  const served = createSpatialRecordSource({recordDir:join(out,'record'),publicOnly:true}).getRecord().rec
+  assert.deepEqual(served.walks, arranged.walks)
+  assert.equal(served.walks[0].stops[0].caption, 'Look up')
+  assert.deepEqual(served.places.map(p=>[p.id,p.title,p.items.map(i=>i.entityId)]), arranged.places.map(p=>[p.id,p.title,p.items.map(i=>i.entityId)]))
+  assert.equal(served.works.find(w=>w.id==='chalk').dateMade, date)
 })
