@@ -253,14 +253,6 @@ test('without options it asks; only a plain yes makes the being, in the default 
   assert.ok(!fs.existsSync(path.join(dir, 'record')), 'nothing is written for nobody')
 })
 
-test('breeding is off: the command says so and writes nothing', (t) => {
-  const dir = scratch(t)
-  const res = run('breed-cohort.ts', ['--parent=./x', '--out=./litter'], dir)
-  assert.ok(!res.ok)
-  assert.match(res.said, /^Breeding is off\./)
-  assert.deepEqual(fs.readdirSync(dir), [])
-})
-
 // ── The door ─────────────────────────────────────────────────────────────────
 
 test('the door opens with a ruling in one sealed commit, closes at the next request, and opens again', async (t) => {
@@ -325,7 +317,7 @@ test('closing works even when the ruling cannot be written', async (t) => {
   assert.equal(readJson(recordDir, 'agent.json').publicDoorsEnabled, false)
 })
 
-test('what the brain loads does not include birth, the door or a cohort', () => {
+test('what the brain loads does not include birth or the door', () => {
   const seen = new Set()
   const walk = (file) => {
     if (seen.has(file)) return
@@ -335,5 +327,5 @@ test('what the brain loads does not include birth, the door or a cohort', () => 
   walk(path.join(RUNTIME, 'src/brain-service.ts'))
   const names = [...seen].map((f) => path.basename(f))
   assert.ok(names.includes('gestation.ts'))
-  assert.deepEqual(names.filter((n) => /^(birth|door|cohort.*)\.ts$/.test(n)), [])
+  assert.deepEqual(names.filter((n) => /^(birth|door)\.ts$/.test(n)), [])
 })

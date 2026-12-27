@@ -178,8 +178,6 @@ export interface NotForAHouse {
 }
 
 export const NOT_FOR_A_HOUSE: readonly NotForAHouse[] = Object.freeze([
-  { env: 'SOL27_AFFILIATED_HASHES_FILE', reason: 'cohort evaluate and serve scripts only' },
-  { env: 'SOL27_ROOM', reason: 'written into generated cohort MCP configs; no runtime code reads it' },
   {
     env: 'SOL27_BUILD',
     reason: "names the code's build; in a house the release says its own build, so the environment may not",
@@ -187,10 +185,6 @@ export const NOT_FOR_A_HOUSE: readonly NotForAHouse[] = Object.freeze([
   },
   { env: 'PATH', reason: "the operating system's own: where git, tar and systemctl are found by the house tools" },
   { env: 'HOME', reason: "the operating system's own: passed to the programs the house tools start" },
-  { env: 'GIT_AUTHOR_NAME', reason: "git's own identity, read by the cohort scripts only" },
-  { env: 'GIT_AUTHOR_EMAIL', reason: "git's own identity, read by the cohort scripts only" },
-  { env: 'GIT_COMMITTER_NAME', reason: "git's own identity, read by the cohort scripts only" },
-  { env: 'GIT_COMMITTER_EMAIL', reason: "git's own identity, read by the cohort scripts only" },
 ])
 
 export type EnvPlace =

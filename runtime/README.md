@@ -103,7 +103,7 @@ npm run mcp:runtime -- --house=./reed
 
 ### Limits of the above
 
-- Relations, the nursery counts and the passport can show that a work exists before it is ratified; never its text. A made work's id carries up to 40 characters of its title, and the id is written in the receipt of its making.
+- Relations and the passport can show that a work exists before it is ratified; never its text. A made work's id carries up to 40 characters of its title, and the id is written in the receipt of its making.
 - At the public door only the first 4,000 characters of a message are read. In a private room a message is kept whole and answered whole; in later turns the model is shown the first 4,000 characters of it, and told where it was cut.
 - A lock (or takeover guard) whose holder's process id was reused, or whose holder is on another host, is respected until it is removed by hand.
 - Everything said in a private room is kept verbatim, a pasted password included. With the sealed keys present, `no-leak` can therefore fail on a record whose hashes and format verify.
@@ -709,7 +709,6 @@ Backup failure reasons (closed list, never error text): `bundle_failed`, `tar_fa
 - **Nobody can be truly forgotten yet.** There is no command for it. What a person said in their room, and the notes about them, are readable in the record's Git history, on the machine, in every backup and in every copy, also after the files are deleted. `npm run spirit-record -- withdraw` destroys the key of a record that was sealed by hand, which talk never is, and deletes the files of that person's room as they stand now. It does not touch the Git history, backups, copies, another copy of the key, or works and rulings kept for that person elsewhere in the record.
 - The identity-proof doors (`/.well-known/spirit-mind.json`, `/api/spirit-index/passport.json`) run the full record check on the request path, so each request hashes the whole record.
 - Only files the runtime itself wrote and noted are committed after an unclean stop (at the next start). A file left in the record by hand, or left uncommitted by a version of this runtime from before the pending-write journal, is not picked up: health shows it in `git.uncommitted`, and a keeper commits it.
-- The nursery export (`tools/export-nursery.mjs`) counts public works by telling alone, so its count can include a made work that is not yet ratified. The count only; the work's content stays out.
 - A lock under `.cache/` is made with a hard link, so a record on a filesystem without hard links cannot take one.
 - After a house fault the HTTP door answers 500 and does not say that the person's words were kept. A client that sends the same message again gets it written again: the first row carries the house-fault mark, the second is the turn that was answered.
 - The commit queue's `failed` count is not reset while the process lives, even after later commits succeed.
