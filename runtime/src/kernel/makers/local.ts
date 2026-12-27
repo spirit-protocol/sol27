@@ -77,6 +77,8 @@ export async function askChat(
 
 const LABEL = 'Local model'
 const PREFIX = 'local:'
+/** Names that meant a local model before `local:` did; records still carry them. */
+const OLDER = /^(?:local|qwen|llama|mistral)/i
 const houseName = () => (process.env.SOL27_LOCAL_MODEL || '').trim()
 
 export const local: Maker = {
@@ -85,10 +87,10 @@ export const local: Maker = {
   key: 'SOL27_LOCAL_API_KEY',
   keyOptional: true,
   models: [],
-  /** `local:<name>`, or the name the house fact `localModel` gives. */
+  /** `local:<name>`, the name the house fact `localModel` gives, or an older name. */
   find(id: string): Model | null {
     const name = id.startsWith(PREFIX) ? id.slice(PREFIX.length) : id
-    if (!name || (name === id && name !== houseName())) return null
+    if (!name || (name === id && name !== houseName() && !OLDER.test(name))) return null
     return { id, label: `${name} (local)`, maxOutput: 16_000, seesImages: false, takesTools: true, price: null, notes: 'Runs on your own machine' }
   },
   ask(request) {
