@@ -17,6 +17,7 @@ import { loadAgentExhibitions } from '../runtime/src/kernel/relations.ts'
 import { recentTalk } from '../runtime/src/kernel/room-talk.ts'
 import { fromRoom, picturesOf } from '../runtime/src/kernel/shown.ts'
 import { hashRecordFiles, sealPersonRecord, verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
+import { ratifyWork, readMadeWork, workDigest } from '../runtime/src/kernel/work-ratification.ts'
 import { writeNewbornRecord } from '../runtime/src/kernel/birth.ts'
 import { homeDirs } from './helpers/being.mjs'
 import { stayOffline } from './helpers/offline.mjs'
@@ -53,7 +54,7 @@ function oldHome(t, more = {}) {
   put('practice.json', { protocolVersion: '1', capabilities: ['recall', 'remember', 'make_work', 'drive_a_boat'], roomCapabilities: { ivo: ['recall', 'remember', 'make_work'] }, stillEngines: [], videoEngines: [], tasteDigestLabel: '', mcpServers: [] })
   put('.gitignore', '.cache/\nrooms/*/transcripts/\nmine.txt\n')
   put('self/critical-facts.md', '## FACTS\n\nmark-facts')
-  put('self/origins.md', '## WHO MADE ME\n\nmark-both\n\n## CLARA\n\n### Her boat\n\nmark-of-clara\n\n## BRAM\n\nmark-of-bram\n')
+  put('self/origins.md', '## WHO MADE ME\n\nmark-both\n\n## CLARA\n\n### Her boat\n\nmark-of-clara\n\n   ## BRAM\n\nmark-of-bram\n\nClara\n-----\n\nmark-of-clara\n')
   put('rulings/gauge.md', '---\ntelling: mine_to_tell\n---\n# The gauge\n\nmark-sheet read aloud')
   const law = { date: '2026-10-01', written_by: 'self', ratified: true, status: 'standing', standing: true }
   rows('rulings/register.jsonl',
@@ -344,6 +345,46 @@ test('what it was working on is in the room where it was begun, and its pictures
   assert.ok(['gate-again', 'plate'].every((m) => met(recordDir, 'clara').all.includes(m)))
   for (const room of ['bram', 'ivo', 'studio', 'stranger']) assert.deepEqual(met(recordDir, room).all.filter((m) => /gate|plate|done|dropped|hers|nowhere/.test(m)), [], room)
   assert.deepEqual(picturesOf(recordDir, ['w-4']).map((p) => p.data), [PIXEL.toString('base64')])
+})
+
+test('a picture out of a person\'s room waits there for that person\'s yes, whatever the work was meant for', async (t) => {
+  const pixel = (n) => Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), Buffer.from([n])])
+  const shaOf = (n) => createHash('sha256').update(pixel(n)).digest('hex')
+  const work = (id, n, more) => ({ id, kind: 'image', title: `Of ${id}`, date: '2026-12-04', telling: 'public', written_by: 'self', ratified: false, text: `mark-${id}`, assets: [{ sha256: shaOf(n), mime: 'image/png' }], ...more })
+  const works = [
+    work('shown', 1, { source_media_id: 'up-1' }), work('seen', 1, { kind: 'text' }), work('there', 2, { room: 'clara' }), work('second', 3, { source_work_id: 'shown', telling: 'mine_to_tell' }),
+    work('ivos', 4, { room: 'ivo' }), work('lost', 5, { source_media_id: 'up-9' }), work('own', 6), work('old', 1, { source_media_id: 'up-1', ratified: true }),
+  ]
+  const { record, home } = oldHome(t, {
+    change: ({ record, put, rows }) => {
+      put('rooms/clara/uploads/up-1.json', { id: 'up-1', sha256: shaOf(1) })
+      for (const w of works) if (w.ratified === false) put(`works/new/${w.id}.json`, w)
+      rows('works/works.jsonl', ...works)
+      for (let n = 1; n <= 6; n++) {
+        fs.mkdirSync(path.join(record, '.cache/media/sha256', shaOf(n).slice(0, 2)), { recursive: true })
+        fs.writeFileSync(path.join(record, '.cache/media/sha256', shaOf(n).slice(0, 2), `${shaOf(n)}.png`), pixel(n))
+      }
+    },
+  })
+  const { code, said } = await moveIn(`--from=${record}`, '--by=Clara Voss', `--house=${home}`)
+  assert.equal(code, 0, said)
+  assert.match(said, /- 6 works that nobody said yes to have a picture out of a person's room/)
+  const { recordDir } = homeDirs(home)
+  const inRoom = (room) => met(recordDir, room).all.filter((m) => works.some((w) => w.id === m))
+  assert.deepEqual(inRoom('clara'), ['old', 'own', 'second', 'seen', 'shown', 'there'])
+  assert.deepEqual(inRoom('ivo'), ['ivos', 'old', 'own'])
+  for (const room of ['bram', 'studio']) assert.deepEqual(inRoom(room), ['old', 'own'], room)
+  assert.deepEqual(inRoom('stranger'), ['old'])
+
+  const yes = (id, by) => ratifyWork(recordDir, id, 'keeper', { event: 'work_ratified', by: 'keeper', keeper: by }, workDigest(readMadeWork(recordDir, id)))
+  for (const id of ['shown', 'seen', 'there', 'second']) assert.equal(yes(id, 'Bram').reason, 'not_who_showed_it', id)
+  for (const [id, by] of [['shown', 'Clara'], ['ivos', 'Ivo'], ['lost', 'Bram']]) {
+    const done = yes(id, by)
+    assert.equal(done.ok, true, `${id}: ${done.reason}`)
+    await done.commit
+  }
+  assert.deepEqual(inRoom('bram'), ['ivos', 'lost', 'old', 'own', 'shown'])
+  assert.deepEqual(verifySpiritRecord({ recordDir }).checks.filter((c) => !c.ok && !['hashes', 'counts'].includes(c.name)), [])
 })
 
 const HOUSE = path.resolve(import.meta.dirname, '../runtime/scripts/house.ts')

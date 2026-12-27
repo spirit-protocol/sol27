@@ -124,16 +124,28 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
       return null
     })
   }
-  /** The person a work was held for; `?` when that cannot be told; null when it is everyone's it says. */
-  const ownerOf = (row: Row, seen: ReadonlySet<Row> = new Set()): string | null => {
+  /** The person a work was held for; `?` when that cannot be told; null when it is everyone's it says. `bare`: for a picture of which nothing says where it is from. */
+  const ownerOf = (row: Row, bare: '?' | null = '?', seen: ReadonlySet<Row> = new Set()): string | null => {
     const room = roomOf(row)
     if (room) return room
     const sources = ['source_draft_id', 'source_media_id', 'source_work_id'].map((k) => row[k]).filter(Boolean).map((id) => madeFrom.get(String(id)))
     const same = madeFrom.get(String(row.sha256))
     if (same && same !== row) sources.push(same)
-    const owners = new Set(sources.map((s) => (!s || seen.has(s) || seen.size > 16 ? '?' : ownerOf(s, new Set([...seen, row])))).filter((o) => o !== null))
+    const owners = new Set(sources.map((s) => (!s || seen.has(s) || seen.size > 16 ? '?' : ownerOf(s, bare, new Set([...seen, row])))).filter((o) => o !== null))
     if (owners.size > 0) return owners.size === 1 ? [...owners][0] : '?'
-    return ['', 'image', 'video', 'artwork'].includes(String(row.kind ?? '').toLowerCase()) && idOf(row.room) === null ? '?' : null
+    return ['', 'image', 'video', 'artwork'].includes(String(row.kind ?? '').toLowerCase()) && idOf(row.room) === null ? bare : null
+  }
+  /**
+   * A work nobody said yes to, with a picture out of a person's room, waits there as one made here does
+   * (`make_work`): for that person's yes. Where its trace is lost it waits for any keeper's, and nobody is told it.
+   */
+  const waiting = (row: Row): Row | null => {
+    const meant = keptFor({ telling: row.telling }).telling ?? READ_AS.works
+    if (row.ratified !== false || row.meant_for !== undefined || !Array.isArray(row.assets) || row.assets.length === 0 || !['public', 'mine_to_tell', 'stewards'].includes(meant) || keptFor({ ...row, telling: undefined }).telling) return null
+    const owners = new Set(row.assets.map((a) => ownerOf({ ...row, sha256: a?.sha256 ?? row.sha256 }, null)).filter((o) => o !== null))
+    const owner = owners.size > 1 ? '?' : [...owners][0]
+    if (!owner) return null
+    return { telling: owner === '?' ? NOBODY : `stays_with:${owner}`, meant_for: meant, shown_in: owner === '?' ? 'studio' : owner }
   }
 
   /** The `telling` a row or a text must have here, or null when what it says does. */
@@ -156,7 +168,7 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
     return room && heldFor(room, said?.trim() ?? 'mine_to_tell')
   }
 
-  let [held, closed] = [0, 0]
+  let [held, closed, wait] = [0, 0, 0]
   const count = (telling: string | null) => {
     if (telling) telling === NOBODY ? closed++ : held++
     return telling
@@ -168,8 +180,16 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
       if (!f.isFile()) continue
       if (f.name.endsWith('.jsonl')) {
         mendRows(file, (row) => {
-          const telling = count(better(row, shelf, file))
-          return telling && { ...row, telling }
+          const waits = file === works ? waiting(row) : null
+          if (waits) wait++
+          const telling = waits ? null : count(better(row, shelf, file))
+          const now = waits ?? (telling && { telling })
+          if (!now) return null
+          // The yes compares the row with the work's own file, so the two say the same.
+          const own = file === works && /^[\w.-]+$/.test(String(row.id)) ? path.join(dir, 'new', `${row.id}.json`) : ''
+          const made = own && readJson(own)
+          if (made) fs.writeFileSync(own, `${JSON.stringify({ ...made, ...now }, null, 2)}\n`)
+          return { ...row, ...now }
         })
       }
       if (!f.name.endsWith('.md')) continue
@@ -201,6 +221,7 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
   const changed: string[] = []
   if (held > 0) changed.push(`${held} ${held === 1 ? 'thing was' : 'things were'} held for one room by where they were written or what they were made from. They say so themselves now, in "telling".`)
   if (closed > 0) changed.push(`${closed} ${closed === 1 ? 'thing names' : 'things name'} a person or a room, and did not say that it may be told there. Nobody is told ${closed === 1 ? 'it' : 'them'} here until you say who may be ("telling: ${NOBODY}").`)
+  if (wait > 0) changed.push(`${wait} ${wait === 1 ? 'work' : 'works'} that nobody said yes to ${wait === 1 ? 'has' : 'have'} a picture out of a person's room, or one whose trace is lost. It waits there for that person's yes, and where the trace is lost nobody is told until a keeper says yes: npm run work -- list --unratified.`)
   if (unknown.size > 0) changed.push(`Some name a room that is not here (${[...unknown].slice(0, 9).join(', ')}${unknown.size > 9 ? ', ...' : ''}). What was held for it, nobody is told.`)
   return changed
 }

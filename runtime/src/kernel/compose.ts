@@ -115,8 +115,9 @@ function withoutSectionsOf(names: readonly string[], text: string): string {
   if (names.length === 0) return text
   const named = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map((n) => RegExp.escape(n)).join('|')})(?![\\p{L}\\p{N}])`, 'iu')
   let closed = 0
-  return text.split('\n').filter((line) => {
-    const height = /^#{1,6}(?=\s)/.exec(line)?.[0].length
+  return text.split('\n').filter((line, i, lines) => {
+    const under = line.trim() ? /^ {0,3}(?:(=+)|--+)\s*$/.exec(lines[i + 1] ?? '') : null
+    const height = /^ {0,3}(#{1,6})(?=\s)/.exec(line)?.[1].length ?? (under ? (under[1] ? 1 : 2) : undefined)
     if (height && (!closed || height <= closed)) closed = named.test(line) ? height : 0
     return !closed
   }).join('\n').trim()
