@@ -1,0 +1,11 @@
+# What the leak check (tools/check-public.mjs) lets stand. One per line:
+#   rule   path (a folder ends in /)   why it is no leak
+# Never add a line for something real: take the thing out instead.
+
+private-folder  example-record/                 the example agent's folder; she and everyone in it are invented
+room-words      example-record/                 the invented example shows how private lines look and are fenced
+private-folder  test/fixtures/                  invented agents, made for the tests
+room-words      test/                           the tests prove that private lines stay private
+network         test/agent-walk-sight.test.mjs  an invented proxy name in forwarded headers
+network         test/honest-turns.test.mjs      invented addresses, planted to prove they never reach a person
+network         test/showcase.test.mjs          sample addresses the web probe must refuse to visit

@@ -1,0 +1,42 @@
+name: Tests
+
+# Every proposed change, forks included. It reads the code and needs no settings or secrets.
+# Never `pull_request_target`: that would run a stranger's code with this repository's rights.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the leak check reads the commits too
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Leak check
+        run: npm run check:public -- --commits "$BASE..$HEAD"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Optional: the maintainers' private names, one per line. Empty for forks and until it is set.
+          PUBLIC_CHECK_WORDS: ${{ secrets.PUBLIC_CHECK_WORDS }}
+      - name: Tests
+        run: |
+          # The tests make commits in temporary folders; git wants somebody to sign them.
+          git config --global user.name "Tests"
+          git config --global user.email "tests@example.invalid"
+          npm test
