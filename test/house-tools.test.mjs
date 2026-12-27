@@ -6,10 +6,11 @@ import path from 'node:path'
 import test from 'node:test'
 import { runWorkCli } from '../runtime/scripts/work.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
-import { closeSharedDb, scopedRecall } from '../runtime/src/kernel/index.ts'
+import { closeSharedDb, reindex, scopedRecall } from '../runtime/src/kernel/index.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { TOOL_DEFINITIONS } from '../runtime/src/kernel/tool-schemas.ts'
 import { HOUSE_TOOLS, runTool } from '../runtime/src/kernel/tools.ts'
+import { runTurn } from '../runtime/src/kernel/turn.ts'
 import { born } from './helpers/being.mjs'
 import { stayOffline } from './helpers/offline.mjs'
 
@@ -54,4 +55,18 @@ test('a work reaches strangers only when the agent meant it for anyone and the k
   assert.ok(finds('stranger', 'cormorant'), 'meant for anyone, and ratified')
   assert.ok(!finds('stranger', 'dunlin'), 'ratified, but never meant for anyone')
   assert.ok(!finds('studio', 'dunlin'), 'nor for another room')
+})
+
+test('its notes and its talk are found in its journal and its room, and still once each when the index is built anew', async (t) => {
+  const { recordDir, use } = house(t)
+  await runTurn({ room: 'clara', userMessage: 'The sluice gate sticks in winter.', recordDir }, async ({ room }) => ({
+    reply: 'Then the sluice is a clock.', modelId: 'stand-in', room, trial: false, tools: [], usage: { inputTokens: 0, outputTokens: 0, calls: 1 }, durationMs: 1,
+  }))
+  await use('clara', 'remember', { kind: 'journal', note: 'The sluice sticks when it freezes.' })
+  const found = async () => (await use('clara', 'recall', { query: 'sluice' })).data.hits.map((h) => h.shelf).sort()
+  assert.deepEqual(await found(), ['journal', 'rooms', 'rooms'])
+  assert.equal((await use('clara', 'recall', { shelves: ['journal'] })).data.hits[0].source, 'rooms/clara/notes.jsonl', 'the newest, when no words are given')
+  reindex(recordDir)
+  assert.deepEqual(await found(), ['journal', 'rooms', 'rooms'], 'as in a copy of the record that came without its index')
+  assert.equal((await use('studio', 'recall', { query: 'sluice' })).data.count, 0, 'another room finds none of it')
 })

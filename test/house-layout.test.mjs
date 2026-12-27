@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { makers } from '../runtime/src/kernel/makers/index.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -469,6 +470,8 @@ test('every setting the runtime reads has a place', () => {
       if (!names.has(n)) names.set(n, path.relative(REPO_ROOT, file))
     }
   }
+  // Each maker's file names its own key.
+  for (const m of makers()) names.set(m.key, `the maker ${m.id}`)
   // The scan must actually see the runtime's settings, or it proves nothing.
   for (const known of ['SOL27_RECORD_DIR', 'SOL27_BRAIN_PORT', 'ANTHROPIC_API_KEY', 'GOOGLE_AI_API_KEY', 'SOL27_INSTANCE', 'SOL27_BUILD', 'PORT']) {
     assert.ok(names.has(known), `the scan missed ${known}`)

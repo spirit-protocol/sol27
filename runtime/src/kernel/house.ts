@@ -33,8 +33,10 @@ import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { ADMIN_TOKEN_MIN_LENGTH, getModelSpec, loadEnv, ROOM_KEY_MIN_LENGTH } from './config.ts'
+import { ADMIN_TOKEN_MIN_LENGTH, loadEnv, ROOM_KEY_MIN_LENGTH } from './config.ts'
 import { acquireFileLockSync } from './file-lock.ts'
+import { findModel, makers } from './makers/index.ts'
+import { placeReports, readTable } from './models.ts'
 import { getStudioRoomIds, loadAgentManifest } from './protocol.ts'
 import { isManifestTrackedPath } from './spirit-record.ts'
 
@@ -112,8 +114,8 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
   { field: 'keys', env: 'SOL27_KEYS_DIR', kind: 'path', default: 'keys', about: 'keys for sealed people' },
   { field: 'turnReceiptsDir', env: 'SOL27_TURN_RECEIPTS_DIR', kind: 'path', about: 'turn receipts (default: <record>/.cache/receipts)' },
   { field: 'corsOrigins', env: 'SOL27_CORS_ORIGINS', kind: 'origins', about: "origins allowed by CORS, added to the record's own" },
-  { field: 'localModelUrl', env: 'SOL27_LOCAL_URL', kind: 'url', about: 'local OpenAI-compatible model server' },
-  { field: 'localModel', env: 'SOL27_LOCAL_MODEL', kind: 'word', about: 'model name sent to the local server' },
+  { field: 'localModelUrl', env: 'SOL27_LOCAL_URL', kind: 'url', about: 'model server on this machine or network' },
+  { field: 'localModel', env: 'SOL27_LOCAL_MODEL', kind: 'word', about: 'the model that server plays (its id: local:<name>)' },
   { field: 'publicRateLimit', env: 'SOL27_PUBLIC_RATE_LIMIT', kind: 'count', about: 'public chat calls per address per 10 minutes' },
   {
     field: 'publicGlobalRateLimit',
@@ -141,15 +143,8 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
   },
 ] satisfies HostFact[])
 
-/** Secret names. `secrets.env` may hold these and nothing else. */
-export const SECRET_NAMES: readonly string[] = Object.freeze([
-  'ANTHROPIC_API_KEY',
-  'GOOGLE_AI_API_KEY',
-  'OPENAI_API_KEY',
-  'SOL27_LOCAL_API_KEY',
-  'SOL27_ADMIN_TOKEN',
-  'SOL27_STUDIO_KEY',
-])
+/** Secret names: `secrets.env` may hold these, room keys, and nothing else. Each maker of models names its own key. */
+export const secretNames = (): string[] => [...makers().map((m) => m.key), 'SOL27_ADMIN_TOKEN', 'SOL27_STUDIO_KEY']
 /** Any name with this prefix is a room key, and a secret. */
 export const ROOM_KEY_PREFIX = 'SOL27_ROOM_KEY_'
 
@@ -196,7 +191,7 @@ export function placeOfEnv(name: string): EnvPlace {
 }
 
 export function isSecretName(name: string): boolean {
-  return SECRET_NAMES.includes(name) || (name.startsWith(ROOM_KEY_PREFIX) && name.length > ROOM_KEY_PREFIX.length)
+  return secretNames().includes(name) || (name.startsWith(ROOM_KEY_PREFIX) && name.length > ROOM_KEY_PREFIX.length)
 }
 
 /** True when a house owns `name`, so the environment of a process in a house may not carry it. */
@@ -795,7 +790,7 @@ export function readSecrets(houseDir: string): Map<string, string> {
     if (fact) throw new HouseError(`${where}: ${name} is a host fact: it belongs in ${HOUSE_FILE} as "${fact.field}"`)
     if (!isSecretName(name)) {
       throw new HouseError(
-        `${where}: ${name} is not a secret this runtime reads (secrets: ${SECRET_NAMES.join(', ')}, ${ROOM_KEY_PREFIX}<ROOM>)`
+        `${where}: ${name} is not a secret this runtime reads (secrets: ${secretNames().join(', ')}, ${ROOM_KEY_PREFIX}<ROOM>)`
       )
     }
     if (out.has(name)) throw new HouseError(`${where}: ${name} is given twice`)
@@ -817,38 +812,19 @@ export interface SecretNeed {
 }
 
 /**
- * The secrets this agent needs, from the record's chosen models and rooms: a provider key for each
- * model a room uses, and a key for each private room (or the admin token, which opens every room).
+ * The secrets this agent needs, from the record's chosen models and rooms: the maker's key for
+ * the model of each active place, and a key for each private room (or the admin token, which opens every room).
  */
 export function requiredSecretNames(recordDir: string): SecretNeed[] {
-  const agent = loadAgentManifest(recordDir)
   const needs: SecretNeed[] = []
   const seen = new Set<string>()
-  const providerKey: Record<string, string | null> = {
-    anthropic: 'ANTHROPIC_API_KEY',
-    google: 'GOOGLE_AI_API_KEY',
-    openai: 'OPENAI_API_KEY',
-    'openai-compat': null,
+  for (const { place, model } of placeReports(recordDir, readTable(recordDir).table)) {
+    const maker = model ? findModel(model)?.maker : undefined
+    if (!maker || maker.keyOptional || seen.has(maker.key)) continue
+    seen.add(maker.key)
+    needs.push({ name: maker.key, anyOf: [maker.key], why: `the model of ${place} (${model})` })
   }
-  const models: Array<[string, string]> = [
-    ['defaultModel', agent.defaultModel],
-    ['chamberModel', agent.chamberModel],
-    ['publicChatModel', agent.publicChatModel],
-  ]
-  for (const [which, id] of models) {
-    if (!id) continue
-    let provider: string
-    try {
-      provider = getModelSpec(id).provider
-    } catch {
-      continue
-    }
-    const key = providerKey[provider]
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    needs.push({ name: key, anyOf: [key], why: `the record's ${which} (${id})` })
-  }
-  for (const room of getStudioRoomIds(agent)) {
+  for (const room of getStudioRoomIds(loadAgentManifest(recordDir))) {
     const key = `${ROOM_KEY_PREFIX}${room.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`
     if (seen.has(key)) continue
     seen.add(key)

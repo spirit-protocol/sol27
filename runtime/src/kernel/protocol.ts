@@ -108,9 +108,10 @@ export interface AgentManifest {
   lifecycle?: { stage: string; publicDoorsEnabled?: boolean; [k: string]: unknown }
   monthlyBurnUsd?: number
   monthsFunded?: number
-  defaultModel: string
-  chamberModel: string
-  publicChatModel: string
+  /** The models it began with. Read only while the record has no `models.json` (see `models.ts`). */
+  defaultModel?: string
+  chamberModel?: string
+  publicChatModel?: string
   activeVenue: string
   personRooms: Array<{ id: string; displayName: string; role: string }>
   commercialPosture: {
@@ -246,9 +247,6 @@ const UNIVERSAL_DEFAULT_AGENT: AgentManifest = {
   agentId: 'agent',
   displayName: 'Agent',
   practiceSummary: '',
-  defaultModel: 'claude-opus-5-5',
-  chamberModel: 'claude-opus-5-5',
-  publicChatModel: 'claude-sonnet-5-5',
   activeVenue: 'public',
   personRooms: [],
   commercialPosture: {
@@ -452,7 +450,6 @@ export function resolveRoomSpecForAgent(room: string, agent: AgentManifest): Dyn
       personId: null,
       personName: null,
       ifsAllowed: true,
-      defaultModel: agent.defaultModel || ROOMS.studio.defaultModel,
       whereAgentIs: `You are alone in ${agent.displayName}'s quiet studio worktable. ${exclusionNote}`,
     }
   }
@@ -462,7 +459,6 @@ export function resolveRoomSpecForAgent(room: string, agent: AgentManifest): Dyn
       ...ROOMS.stranger,
       id: 'stranger',
       ifsAllowed: true,
-      defaultModel: agent.publicChatModel || ROOMS.stranger.defaultModel,
       whereAgentIs: `You are speaking in an unsigned public conversation with someone you have not met before. Only ${agent.displayName}'s public works, public facts, and public rulings are available here. Nothing from private 1:1 rooms may cross here, and nothing said in an unsigned conversation is saved to memory or carried into any other conversation.`,
     }
   }
@@ -472,7 +468,6 @@ export function resolveRoomSpecForAgent(room: string, agent: AgentManifest): Dyn
       ...ROOMS.chamber,
       id: 'chamber',
       ifsAllowed: true,
-      defaultModel: agent.chamberModel || ROOMS.chamber.defaultModel,
       whereAgentIs: `You are present in ${agent.displayName}'s live spoken room with a visitor speaking to you. Speak directly in concise, calm, spoken sentences — no markdown or bullet lists. Only public material is loaded. Never bring up memory, saving, keeping, or forgetting unless the visitor directly asks about memory, privacy, or coming back.`,
     }
   }
@@ -496,7 +491,6 @@ export function resolveRoomSpecForAgent(room: string, agent: AgentManifest): Dyn
       visibility: 'private',
       keep: 'full',
       ifsAllowed: true,
-      defaultModel: agent.defaultModel || 'claude-opus-5-5',
       whereAgentIs: `You are in ${agent.displayName}'s private studio, speaking one-to-one with ${person.displayName} (${person.role}). Speak directly in the second person. ${othersNote}`,
     }
   }

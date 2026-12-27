@@ -20,7 +20,7 @@ import { promisify } from 'node:util'
 import { RECORD_DIR, todayIso, utcNow, type RoomId, type ScopeToken } from './config.ts'
 import { acquireFileLock, acquireFileLockSync, pidAlive, type HeldLock } from './file-lock.ts'
 import { enqueueGitOp } from './git-queue.ts'
-import { clipLargeFileExcerpt, indexItemIncremental, liveTurnSubtitle, scopedRecall, type Shelf, workItem } from './index.ts'
+import { indexItemIncremental, noteItem, scopedRecall, type Shelf, spokenItem, workItem } from './index.ts'
 import { asMaterial } from './material.ts'
 import { loadAgentManifest, roomHasCapability, type PracticeCapability } from './protocol.ts'
 import {
@@ -701,20 +701,7 @@ export function appendTranscriptTurn(opts: {
   // A line with no words has nothing to recall.
   if (!text) return { file }
   try {
-    indexItemIncremental(
-      {
-        id: `room:${opts.room}:turn:${crypto.randomUUID().slice(0, 12)}`,
-        shelf: 'rooms',
-        kind: 'live_turn',
-        title: `${opts.room} (${day})`,
-        subtitle: liveTurnSubtitle(row),
-        date: day,
-        telling: opts.scope.defaultWriteTelling,
-        source: `rooms/${opts.room}/transcripts/${day}.jsonl`,
-        body: clipLargeFileExcerpt(text).text,
-      },
-      opts.recordDir
-    )
+    indexItemIncremental(spokenItem(opts.room, day, row), opts.recordDir)
   } catch {
     // Non-fatal incremental index failure
   }
@@ -725,9 +712,9 @@ function executeRecall(input: Record<string, unknown>, ctx: ToolContext): ToolOu
   const query = String(input.query ?? '').trim()
   const rulingRef = typeof input.ruling_ref === 'string' && input.ruling_ref.trim() ? input.ruling_ref : undefined
   const workIds = Array.isArray(input.work_ids) && input.work_ids.length > 0 ? input.work_ids.map(String) : undefined
-  if (!query && !rulingRef && !workIds) return { ok: false, summary: 'recall needs something to look for: a query, a ruling_ref or work_ids.' }
   const asked = Array.isArray(input.shelves) ? (input.shelves.filter((s) => typeof s === 'string') as Shelf[]) : []
   const shelves = asked.length > 0 ? asked : undefined
+  if (!query && !rulingRef && !workIds && !shelves) return { ok: false, summary: 'recall needs something to look for: a query, shelves, a ruling_ref or work_ids.' }
   const limit = Math.max(1, Math.min(20, Number(input.limit) || 8))
   const result = scopedRecall(
     ctx.scope,
@@ -774,20 +761,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
   noteRoomWrite(ctx.recordDir, ctx.room, noteFile)
   appendJsonlLine(noteFile, JSON.stringify(row))
   try {
-    indexItemIncremental(
-      {
-        id,
-        shelf: 'rooms',
-        kind: 'note',
-        title: `Note (${day})`,
-        subtitle: null,
-        date: day,
-        telling,
-        source: `rooms/${ctx.room}/notes.jsonl`,
-        body: text,
-      },
-      ctx.recordDir
-    )
+    indexItemIncremental(noteItem(ctx.room, row), ctx.recordDir)
   } catch {
     // Non-fatal
   }

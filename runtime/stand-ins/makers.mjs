@@ -1,0 +1,408 @@
+/**
+ * Stand-ins for the makers of models: no key, no cost, no network.
+ *
+ *   const fetchImpl = standInFetch({ mind, log, down })
+ *
+ * answers the addresses of the three makers in their own wire formats, passes loopback on to the real
+ * fetch, and refuses every other address. It is as strict as they are, and in places stricter: a
+ * request that breaks a maker's rules gets that maker's 400.
+ *
+ *   mind(request)  decides what "the model" does, the same for every maker. It is given
+ *                  { maker, model, system, messages, tools, mayCall, maxTokens } with the messages in
+ *                  the program's own neutral shape, and returns a text, or
+ *                  { text?, calls?: [{ name, input }], stop?: 'length' | 'refused', garbled?: true }.
+ *   log(entry)     is given each request: { maker, model, status, problem?, request?, body }.
+ *   down           { [maker or model id]: how } or a function ({ maker, model }) => how, where `how` is
+ *                  a status such as 503, 'unreachable', or 'hang' (no answer until the caller gives up).
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { findModel } from '../src/kernel/makers/index.ts'
+
+class Broken extends Error {}
+const need = (ok, problem) => {
+  if (!ok) throw new Broken(problem)
+}
+const only = (what, object, allowed) => {
+  need(object && typeof object === 'object' && !Array.isArray(object), `${what}: must be an object`)
+  for (const k of Object.keys(object)) need(allowed.includes(k), `${what}: unknown or unsupported field "${k}"`)
+}
+const isText = (v) => typeof v === 'string' && v.trim() !== ''
+const hash = (v) => createHash('sha256').update(JSON.stringify(v)).digest('base64')
+const tokens = (v) => Math.ceil(JSON.stringify(v ?? '').length / 4)
+const newId = (prefix) => `${prefix}${randomUUID().replaceAll('-', '').slice(0, 24)}`
+
+function limits(maker, id, max, least = 1) {
+  const found = findModel(String(id))
+  need(found?.maker.id === maker, `model: there is no model "${id}" here`)
+  need(Number.isInteger(max) && max >= least && max <= found.model.maxOutput, `the output limit must be from ${least} to ${found.model.maxOutput}`)
+}
+
+/** Each step's results must answer exactly its calls, in the very next message. */
+function pairs(messages) {
+  const open = new Map()
+  for (const [i, m] of messages.entries()) {
+    if (m.role === 'tools') {
+      for (const r of m.results) {
+        need(open.has(r.id), `message ${i}: a tool result without its call (${r.id})`)
+        r.name ??= open.get(r.id)
+        need(r.name === open.get(r.id), `message ${i}: a result for ${r.name}, but the call was ${open.get(r.id)}`)
+        open.delete(r.id)
+      }
+    }
+    need(open.size === 0, `message ${i}: a tool call without its result (${[...open.keys()].join(', ')})`)
+    if (m.role === 'agent') for (const c of m.calls) open.set(c.id, c.name)
+  }
+  need(open.size === 0, 'the last message holds a tool call without its result')
+}
+
+// ── Anthropic: Messages API ─────────────────────────────────────────────────────────────────────
+
+function anthropic() {
+  /** Thinking signature → the whole content it came in. Call id → the model that made it. */
+  const issued = new Map()
+  const madeBy = new Map()
+  const signature = (body, before) => hash([body.model, body.system, body.tools ?? [], before])
+  return {
+    read(url, headers, body) {
+      need(url.pathname === '/v1/messages', `no such address ${url.pathname}`)
+      need(isText(headers.get('x-api-key')) && !headers.has('authorization'), 'x-api-key header is required')
+      need(/^\d{4}-\d\d-\d\d$/.test(headers.get('anthropic-version') ?? ''), 'anthropic-version header is required')
+      only('body', body, ['model', 'max_tokens', 'system', 'messages', 'tools', 'tool_choice', 'output_config'])
+      limits('anthropic', body.model, body.max_tokens)
+      if (body.output_config) only('output_config', body.output_config, ['effort'])
+      if (body.output_config) need(['low', 'medium', 'high', 'max'].includes(body.output_config.effort), 'output_config.effort: unknown value')
+      const kind = body.tool_choice?.type
+      need(kind === undefined || kind === 'auto' || kind === 'none', 'tool_choice: a forced tool is not supported with thinking')
+      for (const t of body.tools ?? []) {
+        only('tools', t, ['name', 'description', 'input_schema'])
+        need(/^[a-zA-Z0-9_-]{1,128}$/.test(t.name) && t.input_schema?.type === 'object', `tools: ${t.name} is not valid`)
+      }
+      need(body.messages?.[0]?.role === 'user', 'messages: the first message must be the user\'s')
+      const messages = body.messages.map((m, i) => {
+        only(`messages.${i}`, m, ['role', 'content'])
+        const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content
+        need(Array.isArray(blocks) && blocks.length > 0, `messages.${i}: content must not be empty`)
+        for (const b of blocks) if (b.type === 'text') need(isText(b.text), `messages.${i}: text must not be empty`)
+        const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n')
+        if (m.role === 'user') {
+          const results = blocks.filter((b) => b.type === 'tool_result')
+          if (results.length === 0) return { role: 'person', text }
+          need(results.length === blocks.length, `messages.${i}: tool results and text are mixed`)
+          return { role: 'tools', results: results.map((r) => ({ id: r.tool_use_id, ok: r.is_error !== true, content: r.content })) }
+        }
+        need(m.role === 'assistant', `messages.${i}: unknown role`)
+        const calls = blocks.filter((b) => b.type === 'tool_use')
+        for (const c of calls) need(/^[a-zA-Z0-9_-]+$/.test(c.id), `messages.${i}: tool_use.id is not valid`)
+        const thinking = blocks.filter((b) => b.type === 'thinking')
+        if (thinking.length > 0) {
+          const sig = thinking[0].signature
+          need(
+            sig === signature(body, body.messages.slice(0, i)) && issued.get(sig) === JSON.stringify(m.content),
+            `messages.${i}: thinking blocks cannot be modified, and neither can what came before them`
+          )
+        } else need(!calls.some((c) => madeBy.get(c.id) === body.model), `messages.${i}: expected the thinking block of this answer`)
+        return { role: 'agent', text, calls: calls.map((c) => ({ id: c.id, name: c.name, input: c.input })) }
+      })
+      need(body.tools?.length > 0 || !messages.some((m) => m.role === 'tools'), 'tools: required when messages hold tool blocks')
+      return {
+        model: body.model,
+        system: body.system,
+        messages,
+        tools: (body.tools ?? []).map((t) => ({ name: t.name, description: t.description, schema: t.input_schema })),
+        mayCall: (body.tools ?? []).length > 0 && kind !== 'none',
+        maxTokens: body.max_tokens,
+      }
+    },
+    write(body, { text, calls, stop }) {
+      const sig = signature(body, body.messages)
+      const content =
+        stop === 'refused'
+          ? []
+          : [
+              { type: 'thinking', thinking: '', signature: sig },
+              ...(text ? [{ type: 'text', text }] : []),
+              ...calls.map((c) => ({ type: 'tool_use', id: newId('toolu_'), name: c.name, input: stop === 'length' ? {} : c.input })),
+            ]
+      issued.set(sig, JSON.stringify(content))
+      for (const b of content) if (b.type === 'tool_use') madeBy.set(b.id, body.model)
+      return {
+        id: newId('msg_'),
+        type: 'message',
+        role: 'assistant',
+        model: body.model,
+        content,
+        stop_reason: stop === 'refused' ? 'refusal' : stop === 'length' ? 'max_tokens' : calls.length > 0 ? 'tool_use' : 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: tokens(body.messages), output_tokens: tokens(content), cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      }
+    },
+    error: (status, message) => ({ type: 'error', error: { type: status === 400 ? 'invalid_request_error' : 'api_error', message } }),
+  }
+}
+
+// ── Google: generateContent ─────────────────────────────────────────────────────────────────────
+
+function google() {
+  const UNSIGNED = 'skip_thought_signature_validator'
+  /** Signature → the part it came on. Call id → the model that made it. */
+  const issued = new Map()
+  const madeBy = new Map()
+  const modelOf = (url) => decodeURIComponent(url.pathname.match(/^\/v1beta\/models\/([^/]+):generateContent$/)?.[1] ?? '')
+  return {
+    modelOf,
+    read(url, headers, body) {
+      const model = modelOf(url)
+      need(model, `no such address ${url.pathname}`)
+      need(isText(headers.get('x-goog-api-key')) && !url.search && !headers.has('authorization'), 'x-goog-api-key header is required')
+      only('body', body, ['systemInstruction', 'contents', 'tools', 'toolConfig', 'generationConfig'])
+      only('generationConfig', body.generationConfig, ['maxOutputTokens', 'thinkingConfig'])
+      if (body.generationConfig.thinkingConfig) {
+        only('thinkingConfig', body.generationConfig.thinkingConfig, ['thinkingLevel'])
+        need(['low', 'medium', 'high'].includes(body.generationConfig.thinkingConfig.thinkingLevel), 'thinkingLevel: unknown value')
+      }
+      limits('google', model, body.generationConfig.maxOutputTokens)
+      const declared = (body.tools ?? []).flatMap((t) => t.functionDeclarations)
+      for (const t of declared) only('functionDeclarations', t, ['name', 'description', 'parametersJsonSchema'])
+      need(body.contents?.[0]?.role === 'user', 'contents: must begin with a user turn')
+      const lastSaid = body.contents.findLastIndex((c) => c.role === 'user' && c.parts.some((p) => p.text !== undefined))
+      const messages = body.contents.map((c, i) => {
+        only(`contents.${i}`, c, ['role', 'parts'])
+        need(Array.isArray(c.parts) && c.parts.length > 0, `contents.${i}: parts must not be empty`)
+        const text = c.parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('')
+        if (c.role === 'user') {
+          const results = c.parts.filter((p) => p.functionResponse)
+          if (results.length === 0) {
+            need(isText(text), `contents.${i}: text must not be empty`)
+            return { role: 'person', text }
+          }
+          return {
+            role: 'tools',
+            results: results.map(({ functionResponse: r }) => {
+              only(`contents.${i}.functionResponse`, r, ['id', 'name', 'response'])
+              need(r.response && typeof r.response === 'object', `contents.${i}: functionResponse.response must be an object`)
+              return { id: r.id, name: r.name, ok: !('error' in r.response), content: r.response.result ?? r.response.error }
+            }),
+          }
+        }
+        need(c.role === 'model', `contents.${i}: unknown role`)
+        const calls = c.parts.filter((p) => p.functionCall)
+        for (const [n, p] of calls.entries()) {
+          if (n === 0 && i > lastSaid) need(p.thoughtSignature, `contents.${i}: function call is missing a thought_signature`)
+          const lost = madeBy.get(p.functionCall.id) === model && n === 0 && p.thoughtSignature === UNSIGNED
+          need(!lost, `contents.${i}: the thought_signature of this call was not returned`)
+        }
+        for (const p of c.parts) {
+          if (p.thoughtSignature === undefined || p.thoughtSignature === UNSIGNED) continue
+          const from = issued.get(p.thoughtSignature)
+          need(from?.model === model && from.part === JSON.stringify(p), `contents.${i}: thought_signature is not valid`)
+        }
+        return { role: 'agent', text, calls: calls.map(({ functionCall: f }) => ({ id: f.id, name: f.name, input: f.args ?? {} })) }
+      })
+      return {
+        model,
+        system: body.systemInstruction?.parts.map((p) => p.text).join('') ?? '',
+        messages,
+        tools: declared.map((t) => ({ name: t.name, description: t.description, schema: t.parametersJsonSchema })),
+        mayCall: declared.length > 0 && body.toolConfig?.functionCallingConfig.mode !== 'NONE',
+        maxTokens: body.generationConfig.maxOutputTokens,
+      }
+    },
+    write(body, { text, calls, stop }, model) {
+      const usageMetadata = { promptTokenCount: tokens(body.contents), candidatesTokenCount: tokens([text, calls]), thoughtsTokenCount: 8 }
+      if (stop === 'refused') return { promptFeedback: { blockReason: 'PROHIBITED_CONTENT' }, usageMetadata }
+      const parts = [
+        ...(text ? [{ text }] : []),
+        ...calls.map((c) => ({ functionCall: { id: newId('call_'), name: c.name, args: c.input } })),
+      ]
+      // Only the first call of a step is signed; an answer without calls is signed on its last part.
+      const signed = parts.find((p) => p.functionCall) ?? parts.at(-1)
+      if (signed) {
+        signed.thoughtSignature = hash([newId('sig')])
+        issued.set(signed.thoughtSignature, { model, part: JSON.stringify(signed) })
+      }
+      for (const p of parts) if (p.functionCall) madeBy.set(p.functionCall.id, model)
+      return {
+        candidates: [{ content: { role: 'model', parts }, finishReason: stop === 'length' ? 'MAX_TOKENS' : 'STOP', index: 0 }],
+        usageMetadata,
+        modelVersion: model,
+      }
+    },
+    error: (status, message) => ({ error: { code: status, message, status: status === 400 ? 'INVALID_ARGUMENT' : 'UNAVAILABLE' } }),
+  }
+}
+
+// ── OpenAI: Responses API ───────────────────────────────────────────────────────────────────────
+
+/** Why `schema` may not be sent as strict, or nothing. */
+function strictProblem(schema, at) {
+  const types = [schema.type].flat()
+  if (types.includes('object')) {
+    const names = Object.keys(schema.properties ?? {})
+    if (schema.additionalProperties !== false) return `${at}: additionalProperties must be false`
+    const missing = names.find((n) => !schema.required?.includes(n))
+    if (missing) return `${at}: required must hold every property; missing ${missing}`
+    for (const n of names) {
+      const p = strictProblem(schema.properties[n], `${at}.${n}`)
+      if (p) return p
+    }
+  }
+  if (types.includes('array')) return schema.items ? strictProblem(schema.items, `${at}[]`) : `${at}: an array needs items`
+  for (const word of ['oneOf', 'allOf', 'not', 'if', 'default', 'uniqueItems', 'patternProperties']) if (word in schema) return `${at}: ${word} is not permitted`
+  return undefined
+}
+
+function openai() {
+  /** Reasoning item id → { model, text of the item, ids of the items that need it }. */
+  const issued = new Map()
+  const neededBy = new Map()
+  return {
+    read(url, headers, body) {
+      need(url.pathname === '/v1/responses', `no such address ${url.pathname}`)
+      need(/^Bearer \S+$/.test(headers.get('authorization') ?? ''), 'You did not provide an API key')
+      only('body', body, ['model', 'instructions', 'input', 'tools', 'tool_choice', 'reasoning', 'store', 'include', 'max_output_tokens'])
+      limits('openai', body.model, body.max_output_tokens, 16)
+      if (body.reasoning) only('reasoning', body.reasoning, ['effort'])
+      need(body.store === false && body.include?.includes('reasoning.encrypted_content'), 'this stand-in wants store:false with the encrypted reasoning')
+      need(body.tool_choice === undefined || ['auto', 'none'].includes(body.tool_choice), 'tool_choice: unknown value')
+      for (const t of body.tools ?? []) {
+        only('tools', t, ['type', 'name', 'description', 'parameters', 'strict'])
+        const problem = t.strict ? strictProblem(t.parameters, t.name) : undefined
+        need(!problem, `Invalid schema for function '${t.name}': ${problem}`)
+      }
+      const messages = []
+      const agent = () => {
+        if (messages.at(-1)?.role !== 'agent') messages.push({ role: 'agent', text: '', calls: [] })
+        return messages.at(-1)
+      }
+      const seen = new Set()
+      for (const [i, item] of body.input.entries()) {
+        const reasoning = neededBy.get(item.id)
+        need(!reasoning || seen.has(reasoning), `Item '${item.id}' was provided without its required 'reasoning' item`)
+        if (item.type === 'reasoning') {
+          const from = issued.get(item.id)
+          need(from?.model === body.model && from.text === JSON.stringify(item), `input.${i}: the encrypted reasoning could not be verified`)
+          need(neededBy.get(body.input[i + 1]?.id) === item.id, `Item '${item.id}' was provided without its required following item`)
+          seen.add(item.id)
+        } else if (item.type === 'function_call') {
+          need(typeof item.arguments === 'string' && item.call_id?.length <= 64, `input.${i}: not a valid function call`)
+          agent().calls.push({ id: item.call_id, name: item.name, input: JSON.parse(item.arguments) })
+        } else if (item.type === 'function_call_output') {
+          only(`input.${i}`, item, ['type', 'call_id', 'output'])
+          if (messages.at(-1)?.role !== 'tools') messages.push({ role: 'tools', results: [] })
+          let ok = true
+          try {
+            ok = JSON.parse(item.output).ok !== false
+          } catch {}
+          messages.at(-1).results.push({ id: item.call_id, ok, content: item.output })
+        } else if (item.role === 'user') {
+          need(isText(item.content), `input.${i}: text must not be empty`)
+          messages.push({ role: 'person', text: item.content })
+        } else {
+          need(item.role === 'assistant', `input.${i}: unknown item`)
+          const said = typeof item.content === 'string' ? item.content : item.content.map((c) => c.text).join('\n')
+          // Consecutive answers of earlier turns stay apart; the words before a call belong to it.
+          messages.push({ role: 'agent', text: said, calls: [] })
+        }
+      }
+      return {
+        model: body.model,
+        system: body.instructions,
+        messages,
+        tools: (body.tools ?? []).map((t) => ({ name: t.name, description: t.description, schema: t.parameters })),
+        mayCall: (body.tools ?? []).length > 0 && body.tool_choice !== 'none',
+        maxTokens: body.max_output_tokens,
+      }
+    },
+    write(body, { text, calls, stop }) {
+      const cut = stop === 'length'
+      const reasoning = { id: newId('rs_'), type: 'reasoning', summary: [], encrypted_content: hash([newId('enc')]) }
+      const strict = (name) => (body.tools ?? []).find((t) => t.name === name && t.strict)
+      const item = (id, rest) => {
+        neededBy.set(id, reasoning.id)
+        return { id, status: cut ? 'incomplete' : 'completed', ...rest }
+      }
+      const say = (part) => item(newId('msg_'), { type: 'message', role: 'assistant', content: [part] })
+      const output = [
+        reasoning,
+        ...(stop === 'refused' ? [say({ type: 'refusal', refusal: 'I cannot help with that.' })] : []),
+        ...(text && stop !== 'refused' ? [say({ type: 'output_text', text, annotations: [] })] : []),
+        ...calls.map((c) => {
+          // A strict call holds every property: null for what was left out, where null is allowed.
+          const props = Object.entries(strict(c.name)?.parameters.properties ?? {})
+          const all = Object.fromEntries(props.map(([k, p]) => [k, p.anyOf || [p.type].flat().includes('null') ? null : '']))
+          const args = JSON.stringify({ ...all, ...c.input })
+          return item(newId('fc_'), { type: 'function_call', call_id: newId('call_'), name: c.name, arguments: cut ? args.slice(0, -4) : args })
+        }),
+      ]
+      issued.set(reasoning.id, { model: body.model, text: JSON.stringify(reasoning) })
+      return {
+        id: newId('resp_'),
+        object: 'response',
+        status: cut ? 'incomplete' : 'completed',
+        incomplete_details: cut ? { reason: 'max_output_tokens' } : null,
+        error: null,
+        model: body.model,
+        output,
+        usage: { input_tokens: tokens(body.input), input_tokens_details: { cached_tokens: 0 }, output_tokens: tokens(output) },
+      }
+    },
+    error: (status, message) => ({ error: { message, type: status === 400 ? 'invalid_request_error' : 'server_error', param: null, code: null } }),
+  }
+}
+
+// ── The fetch ───────────────────────────────────────────────────────────────────────────────────
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+export function standInFetch({ mind, log = () => {}, down = {} }) {
+  const realFetch = globalThis.fetch
+  const hosts = new Map([
+    ['api.anthropic.com', ['anthropic', anthropic()]],
+    ['generativelanguage.googleapis.com', ['google', google()]],
+    ['api.openai.com', ['openai', openai()]],
+  ])
+  return async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
+    if (LOOPBACK.has(url.hostname)) return realFetch(input, init)
+    const [maker, wire] = hosts.get(url.hostname) ?? []
+    if (!wire || url.protocol !== 'https:') {
+      log({ maker: null, model: null, status: 0, problem: `no way out to ${url.hostname}`, body: null })
+      throw new TypeError(`The stand-ins let nothing out: ${url.hostname}`)
+    }
+    init.signal?.throwIfAborted()
+    const body = JSON.parse(String(init.body ?? '{}'))
+    const model = body.model ?? wire.modelOf?.(url) ?? null
+    const reply = (status, answer) =>
+      new Response(typeof answer === 'string' ? answer : JSON.stringify(answer), { status, headers: { 'content-type': 'application/json' } })
+
+    const how = typeof down === 'function' ? down({ maker, model }) : (down[model] ?? down[maker])
+    if (how) {
+      log({ maker, model, status: typeof how === 'number' ? how : 0, problem: `down: ${how}`, body })
+      if (how === 'hang') {
+        await new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true }))
+      }
+      if (typeof how !== 'number') throw new TypeError('fetch failed')
+      return reply(how, wire.error(how, 'The service is not available'))
+    }
+
+    let request
+    try {
+      need(init.method === 'POST', 'only POST is answered')
+      request = { maker, ...wire.read(url, new Headers(init.headers), body) }
+      pairs(request.messages)
+    } catch (err) {
+      if (!(err instanceof Broken)) throw err
+      log({ maker, model, status: 400, problem: err.message, body })
+      return reply(400, wire.error(400, err.message))
+    }
+    log({ maker, model, status: 200, request, body })
+    const does = await mind(request)
+    init.signal?.throwIfAborted()
+    const { text = '', calls = [], stop, garbled } = typeof does === 'string' ? { text: does } : (does ?? {})
+    if (garbled) return reply(200, '{"half": an ans')
+    for (const c of calls) {
+      if (!request.mayCall) throw new Error(`The mind called ${c.name} when it may not call a tool.`)
+    }
+    return reply(200, wire.write(body, { text, calls, stop }, model))
+  }
+}

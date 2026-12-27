@@ -99,16 +99,13 @@ export function runRestoreDrill(opts: {
     })
 
     const stats = reindex(cloneDir)
-    const agent = loadAgentManifest(cloneDir)
     const studioCtx = composeContext({
       room: 'studio',
-      modelId: agent.defaultModel,
       trial: true,
       recordDir: cloneDir,
     })
     const strangerCtx = composeContext({
       room: 'stranger',
-      modelId: agent.publicChatModel,
       trial: true,
       recordDir: cloneDir,
     })

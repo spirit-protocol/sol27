@@ -22,8 +22,9 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { validateRecordDir } from '../../../record/validate.mjs'
-import { initHouse, ROOM_KEY_PREFIX, SECRET_NAMES, SECRETS_FILE } from './house.ts'
+import { initHouse, ROOM_KEY_PREFIX, secretNames, SECRETS_FILE } from './house.ts'
 import { closeSharedDb, reindex } from './index.ts'
+import { findModel, FIRST_MODELS, unknownModel } from './makers/index.ts'
 import { runRestoreDrill } from './passport.ts'
 import { isSafeSlug, type PracticeCapability } from './protocol.ts'
 import { appendGateReceipt, buildRecordManifest, formatVerbatimWorkFile, sha256Hex, verifySpiritRecord } from './spirit-record.ts'
@@ -58,7 +59,7 @@ export interface NewbornSpec {
   people: RoomPerson[]
   /** Day of birth; the day of the consent when not given. */
   date?: string
-  /** The model it uses, kept in `record/models.json`. Without it no model is named anywhere. */
+  /** The model it uses everywhere, kept in `record/models.json`. Without it, the two a newborn starts with. */
   model?: string
   roleLabel?: string
   category?: string
@@ -228,7 +229,7 @@ function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
         outwardPublishingRequiresRatification: true,
       },
     })],
-    ...(spec.model ? [['models.json', json({ default: spec.model })] as [string, string]] : []),
+    ['models.json', json(spec.model ? { default: spec.model } : { default: FIRST_MODELS.ownWork, places: { stranger: FIRST_MODELS.publicDoor } })],
     // Every private room can remember, make and propose from the first day; strangers get recall only.
     ['practice.json', json({
       protocolVersion: '1',
@@ -326,9 +327,7 @@ export function writeNewbornRecord(recordDir: string, spec: NewbornSpec, opts: {
     if (!isSafeSlug(id) || BUILT_IN_ROOMS.has(id) || rooms.has(id)) throw new Error(`"${id}" cannot be the id of a private room.`)
     rooms.add(id)
   }
-  if (spec.model !== undefined && !/^[A-Za-z0-9][\w.:/@-]{0,119}$/.test(spec.model)) {
-    throw new Error('The model must be the id of one model, without spaces. Nothing was created.')
-  }
+  if (spec.model !== undefined && !findModel(spec.model)) throw new Error(`${unknownModel(spec.model)} Nothing was created.`)
 
   for (const [rel, text] of recordFiles(checked, date)) {
     const file = path.join(recordDir, rel)
@@ -373,7 +372,7 @@ function secretsText(rooms: string[]): string {
     `SOL27_ADMIN_TOKEN=${randomBytes(32).toString('hex')}`,
     '# Fill in what this agent uses and take the # away: a key for the maker of its model,',
     '# or a key of its own (16 characters or more) for one private room.',
-    ...SECRET_NAMES.filter((n) => n !== 'SOL27_ADMIN_TOKEN').map((n) => `# ${n}=`),
+    ...secretNames().filter((n) => n !== 'SOL27_ADMIN_TOKEN').map((n) => `# ${n}=`),
     ...rooms.map((r) => `# ${ROOM_KEY_PREFIX}${r.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}=`),
     '',
   ].join('\n')

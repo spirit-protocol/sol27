@@ -1,8 +1,8 @@
 /**
- * Open Runtime Configuration, Rooms, ScopeToken, and Model Registry (`runtime/src/kernel/config.ts`).
+ * Open Runtime Configuration, Rooms, and ScopeToken (`runtime/src/kernel/config.ts`).
  *
  * Zero external dependencies, zero hardcoded person rooms, zero sibling `.env.local` auto-loading.
- * Every record directory, model endpoint, and timezone is driven by explicit environment settings
+ * Every record directory and timezone is driven by explicit environment settings
  * or `<recordDir>/agent.json`.
  */
 import fs from 'node:fs'
@@ -72,7 +72,6 @@ export interface RoomSpec {
   personName: string | null
   keep: 'full' | 'agent-side' | 'her-side'
   ifsAllowed: boolean
-  defaultModel: string
   whereAgentIs: string
 }
 
@@ -87,7 +86,6 @@ export const ROOMS: Record<BuiltinRoomId, RoomSpec> = {
     personName: null,
     keep: 'full',
     ifsAllowed: true,
-    defaultModel: 'claude-opus-5-5',
     whereAgentIs:
       'You are alone at your quiet studio worktable. No private 1:1 collaborator transcripts are loaded here. This space is for thinking, drafting works, inspecting your archive, and keeping your private notebook.',
   },
@@ -101,7 +99,6 @@ export const ROOMS: Record<BuiltinRoomId, RoomSpec> = {
     personName: null,
     keep: 'agent-side',
     ifsAllowed: true,
-    defaultModel: 'claude-sonnet-5-5',
     whereAgentIs:
       'You are speaking in an unsigned public conversation with someone you have not met before. Only your public works, public facts, and public rulings are available here. Nothing from private 1:1 rooms crosses here, and nothing said in an unsigned conversation is saved to memory.',
   },
@@ -115,7 +112,6 @@ export const ROOMS: Record<BuiltinRoomId, RoomSpec> = {
     personName: null,
     keep: 'agent-side',
     ifsAllowed: true,
-    defaultModel: 'claude-opus-5-5',
     whereAgentIs:
       'You are present in a live spoken room with a visitor. Speak directly in concise, calm, spoken sentences — no markdown or bullet lists. Only your public archive and public rulings are loaded; no private room details ever enter this room.',
   },
@@ -183,103 +179,6 @@ export function scopeForRoom(room: RoomId, opts: { compound?: boolean } = {}): S
     })
   }
   throw new Error(`Unsupported room cardinality for ${roomId}`)
-}
-
-export interface ModelSpec {
-  id: string
-  label: string
-  provider: 'anthropic' | 'google' | 'openai' | 'openai-compat'
-  effort?: 'low' | 'medium' | 'high'
-  maxTokens: number
-  supportsVision: boolean
-  notes: string
-}
-
-export const MODELS: ModelSpec[] = [
-  {
-    id: 'claude-opus-5-5',
-    label: 'Claude Opus 5.5',
-    provider: 'anthropic',
-    effort: 'medium',
-    maxTokens: 12288,
-    supportsVision: true,
-    notes: 'Default private studio & chamber model',
-  },
-  {
-    id: 'claude-sonnet-5-5',
-    label: 'Claude Sonnet 5.5',
-    provider: 'anthropic',
-    effort: 'medium',
-    maxTokens: 8192,
-    supportsVision: true,
-    notes: 'Fast public-door model',
-  },
-  {
-    id: 'gemini-4-neon',
-    label: 'Gemini 4 Neon',
-    provider: 'google',
-    maxTokens: 12288,
-    supportsVision: true,
-    notes: 'Cross-family Google Gemini multimodal model',
-  },
-]
-
-export const LOCAL_MLX_URL = (process.env.SOL27_LOCAL_URL || 'http://127.0.0.1:8089').replace(/\/+$/, '')
-export const LOCAL_MLX_MODEL = (process.env.SOL27_LOCAL_MODEL || '').trim()
-
-export function getModelSpec(modelId: string): ModelSpec {
-  const found = MODELS.find((m) => m.id === modelId)
-  if (found) return found
-  if (modelId.startsWith('claude-')) {
-    return {
-      id: modelId,
-      label: modelId,
-      provider: 'anthropic',
-      effort: 'medium',
-      maxTokens: 8192,
-      supportsVision: true,
-      notes: 'Custom Anthropic model',
-    }
-  }
-  if (modelId.startsWith('gemini-')) {
-    return {
-      id: modelId,
-      label: modelId,
-      provider: 'google',
-      maxTokens: 8192,
-      supportsVision: true,
-      notes: 'Custom Google Gemini model',
-    }
-  }
-  if (modelId.startsWith('gpt-')) {
-    return {
-      id: modelId,
-      label: modelId,
-      provider: 'openai',
-      maxTokens: 8192,
-      supportsVision: true,
-      notes: 'Custom OpenAI model',
-    }
-  }
-  if (modelId.startsWith('qwen') || modelId.startsWith('local') || modelId.startsWith('llama') || modelId.startsWith('mistral')) {
-    return {
-      id: modelId,
-      label: `${modelId} (Local OpenAI-Compat)`,
-      provider: 'openai-compat',
-      maxTokens: 2048,
-      supportsVision: false,
-      notes: 'Local OpenAI-compatible checkpoint',
-    }
-  }
-  throw new Error(`Unknown model_id: ${modelId}`)
-}
-
-export function isModelAvailable(spec: ModelSpec, localOnline = false): boolean {
-  if (spec.provider === 'anthropic') return Boolean(process.env.ANTHROPIC_API_KEY)
-  if (spec.provider === 'google') return Boolean(process.env.GOOGLE_AI_API_KEY)
-  if (spec.provider === 'openai') return Boolean(process.env.OPENAI_API_KEY)
-  if (spec.provider === 'openai-compat') return localOnline || Boolean(process.env.SOL27_LOCAL_URL)
-  return false
 }
 
 export function utcNow(): string {

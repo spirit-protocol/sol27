@@ -11,9 +11,10 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
 import { RECORD_DIR, type RoomId } from './config.ts'
-import { isAbortError, ProviderCircuitBreaker, sharedBreaker, speakWithFailover, swapReasonFor } from './failover.ts'
+import { isAbortError, ProviderCircuitBreaker, sharedBreaker, swapReasonFor } from './failover.ts'
 import { speak, type ChatTurnInput, type ModelSwap, type SpeakResult } from './mind.ts'
-import { loadAgentManifest, resolveRoomSpecForAgent, scopeForAgentRoom } from './protocol.ts'
+import { modelNameFor } from './models.ts'
+import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
 import { alternating, findTurn, recentTalk } from './room-talk.ts'
 import { HouseStopped, refuseIfStopped } from './stop.ts'
 import { appendReceipt, appendTranscriptTurn, commitLeftoverRoomMemory, commitRoomMemory } from './tools.ts'
@@ -83,9 +84,8 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
   // writes to another room.
   const room = opts.room
   const agent = loadAgentManifest(recordDir)
-  const spec = resolveRoomSpecForAgent(room, agent)
   const scope = scopeForAgentRoom(room, agent, { compound: opts.compound })
-  const modelId = opts.modelId || spec.defaultModel || agent.defaultModel || 'claude-opus-5-5'
+  const modelId = opts.modelId ?? modelNameFor(recordDir, room)
   const keeps = !opts.trial && scope.visibility === 'private'
   // The person's words: the explicit message, else the last history entry only when it is theirs
   // (an agent's line is never written back as if the person had said it).
@@ -112,7 +112,7 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
       refuseIfStopped(recordDir)
       return {
         ...{ turnId, room, reply: before.answer ?? '', silent: before.silent, persisted: true, trial: false, tools: [], durationMs: 0 },
-        modelId: before.modelId ?? modelId,
+        modelId: before.modelId ?? modelId ?? '',
         swap: before.swap as ModelSwap | null,
         usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 },
       }
@@ -144,26 +144,23 @@ export async function runTurn(opts: RunTurnOptions, speakImpl: typeof speak = sp
     let result: SpeakResult
     try {
       const earlier = opts.history || scope.visibility === 'public' ? [] : recentTalk(recordDir, room, turnId)
-      result = await speakWithFailover(
-        {
-          room,
-          history: opts.history ?? alternating([...earlier, { role: 'user', text: userText }]),
-          modelId,
-          trial: opts.trial,
-          maxTokens: opts.maxTokens,
-          compound: opts.compound,
-          declaredSpeaker: opts.speakerName,
-          recordDir,
-          signal: opts.signal,
-          // Every request to a model goes through here, so a stop also ends a turn between tool rounds.
-          fetchImpl: (...request) => {
-            refuseIfStopped(recordDir)
-            return (opts.fetchImpl ?? globalThis.fetch)(...request)
-          },
+      result = await watchedSpeak({
+        room,
+        history: opts.history ?? alternating([...earlier, { role: 'user', text: userText }]),
+        modelId,
+        trial: opts.trial,
+        maxTokens: opts.maxTokens,
+        compound: opts.compound,
+        declaredSpeaker: opts.speakerName,
+        recordDir,
+        signal: opts.signal,
+        // Every request to a model goes through here, so a stop also ends a turn between tool rounds.
+        fetchImpl: (...request) => {
+          refuseIfStopped(recordDir)
+          return (opts.fetchImpl ?? globalThis.fetch)(...request)
         },
-        opts.breaker ?? sharedBreaker,
-        watchedSpeak
-      )
+        breaker: opts.breaker ?? sharedBreaker,
+      })
       refuseIfStopped(recordDir)
     } catch (err) {
       // The house failed the turn: its own line says so, under the person's words, and there is no line

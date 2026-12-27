@@ -27,6 +27,8 @@ const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'u
 function being(t, id = 'reedmarsh') {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sol27-words-first-'))
   const { recordDir } = born(out, id, 'Reed Marsh', 'Clara Voss')
+  fs.writeFileSync(path.join(recordDir, 'models.json'), JSON.stringify({ default: 'local:stand-in' }))
+  git(recordDir, 'commit', '-qam', 'Its model is the stand-in of these tests')
   t.after(async () => {
     await drainGitQueues(recordDir)
     closeSharedDb(recordDir)
@@ -87,7 +89,7 @@ async function startBrain(t, recordDir, modelUrl) {
     fetch(`${url}/api/owner/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${KEY}` },
-      body: JSON.stringify({ room: 'studio', modelId: 'local-stand-in', ...body }),
+      body: JSON.stringify({ room: 'studio', ...body }),
     })
   return { child, exited, send }
 }

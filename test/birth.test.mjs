@@ -146,13 +146,13 @@ test('it can recall, remember, make and propose in every private room, and only 
   assert.deepEqual(readJson(record, 'agent.json').personRooms.map((p) => p.id), ['mara', 'jordan'])
 })
 
-test('a model is named only when the owner names one, and only in models.json', (t) => {
+test('the models of a newborn stand in models.json alone: the first ones, or the one the owner names', (t) => {
   const dir = scratch(t)
   assert.ok(makeReed(dir).ok)
-  assert.ok(!fs.existsSync(path.join(dir, 'reed', 'record', 'models.json')))
+  assert.deepEqual(readJson(dir, 'reed', 'record', 'models.json'), { default: 'claude-opus-5-5', places: { stranger: 'claude-sonnet-5-5' } })
   fs.rmSync(path.join(dir, 'reed'), { recursive: true })
-  assert.ok(makeReed(dir, '--model=maker/invented-1').ok)
-  assert.deepEqual(readJson(dir, 'reed', 'record', 'models.json'), { default: 'maker/invented-1' })
+  assert.ok(makeReed(dir, '--model=local:invented-1').ok)
+  assert.deepEqual(readJson(dir, 'reed', 'record', 'models.json'), { default: 'local:invented-1' })
   assert.ok(!fs.readFileSync(path.join(dir, 'reed', 'record', 'agent.json'), 'utf8').includes('invented-1'))
   assertVerifies(path.join(dir, 'reed'))
 })
@@ -178,7 +178,7 @@ test('a birth that is refused makes nothing', (t) => {
     [[...withConsent(CONSENT).slice(1), '--id=studio'], /Invalid id/],
     [[...withConsent(CONSENT), '--id=wren'], /given twice/],
     [[...withConsent(CONSENT), '--parent=./wren'], /parent/],
-    [[...withConsent(CONSENT), '--model=two words'], /one model/],
+    [[...withConsent(CONSENT), '--model=two words'], /not a model this program knows/],
   ]
   for (const [args, why] of refusals) {
     const res = run('birth.ts', args, dir)

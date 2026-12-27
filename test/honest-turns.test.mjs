@@ -16,6 +16,7 @@ import { loadAgentManifest, matchRecordPrivacyMarkers, scopeForAgentRoom } from 
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
 import { MEMORY_JOURNAL_DIR, runTool } from '../runtime/src/kernel/tools.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
+import { standInFetch } from '../runtime/stand-ins/makers.mjs'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 import { born } from './helpers/being.mjs'
 
@@ -55,7 +56,7 @@ function withEnv(t, vars) {
   })
 }
 
-/** No provider keys: a failed primary has no fallback to call. */
+/** No provider keys. */
 const NO_KEYS = { ANTHROPIC_API_KEY: undefined, GOOGLE_AI_API_KEY: undefined, OPENAI_API_KEY: undefined, SOL27_LOCAL_URL: undefined }
 
 function freshBeing(t, id) {
@@ -393,17 +394,19 @@ test('a turn cut by a stop keeps the person\'s words with class "stopped"', asyn
 })
 
 test('a turn cut by a stop does not fail over and counts nothing against the provider', async (t) => {
-  withEnv(t, { ...NO_KEYS, GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' })
+  withEnv(t, FALLBACK_KEYS)
   const { recordDir } = freshBeing(t, 'faultf')
+  nameSpare(recordDir)
   const breaker = new ProviderCircuitBreaker(1) // one counted failure would open the provider
   for (const when of ['during', 'before']) {
-    const { speakImpl, calls } = hangingStandIn()
+    const asked = []
+    const fetchImpl = standInFetch({ mind: () => REPLY_WORDS, down: { anthropic: 'hang' }, log: (e) => asked.push(e.model) })
     const controller = new AbortController()
     if (when === 'before') controller.abort()
-    const running = turn(recordDir, 'studio', speakImpl, { modelId: 'claude-opus-5-5', signal: controller.signal, breaker })
+    const running = turn(recordDir, 'studio', speak, { fetchImpl, signal: controller.signal, breaker })
     if (when === 'during') setTimeout(() => controller.abort(), 20)
     await assert.rejects(running, (err) => err.name === 'AbortError')
-    assert.deepEqual(calls.map((c) => c.modelId), ['claude-opus-5-5'], `${when}: the fallback was never called`)
+    assert.deepEqual(asked, when === 'during' ? [PRIMARY] : [], `${when}: the spare was never called`)
     assert.equal(breaker.isOpen('anthropic'), false, `${when}: no failure counted against the provider`)
   }
   await drainGitQueues(recordDir)
@@ -413,16 +416,30 @@ test('a turn cut by a stop does not fail over and counts nothing against the pro
 // ── Change 2: the house tells the truth about who played the turn ───────────────────────────────
 
 const PRIMARY = 'claude-opus-5-5'
-const FALLBACK = 'gemini-4-neon' // the house's fallback for an anthropic primary (failover.ts)
+const FALLBACK = 'gemini-4-neon' // the spare the agent names in these tests (nameSpare)
 // Provider error text with things that must never be copied anywhere.
 const PROVIDER_ERROR_TEXT = 'Anthropic API error (503): upstream 10.20.30.40 said token=private-abc123 is invalid'
 const LEAK_PROBES = ['10.20.30.40', 'private-abc123', 'upstream', 'invalid']
-/** A key for the fallback provider so the house may fail over; never used for a real call. */
-const FALLBACK_KEYS = { ...NO_KEYS, GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }
+/** Made-up keys for both; never used for a real call. */
+const FALLBACK_KEYS = { ...NO_KEYS, ANTHROPIC_API_KEY: 'test-placeholder-not-a-key', GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }
 
-/** The first call (the turn's own model) throws the provider error; the fallback answers with `reply`. */
+/** The agent's own table: its models as born, and one spare. */
+function nameSpare(recordDir) {
+  const table = { default: PRIMARY, places: { stranger: 'claude-sonnet-5-5' }, spares: [FALLBACK] }
+  fs.writeFileSync(path.join(recordDir, 'models.json'), JSON.stringify(table))
+}
+
+/** The real `speak`, whose first maker answers 503 with the provider error; the spare says `reply`. */
 function swappingStandIn(reply = REPLY_WORDS) {
-  return standIn((n) => (n === 0 ? { throw: PROVIDER_ERROR_TEXT } : { reply }))
+  const calls = []
+  const spare = standInFetch({ mind: () => reply, log: (e) => calls.push({ modelId: e.model, system: e.request?.system }) })
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body)
+    if (!String(body.model).startsWith('claude-')) return spare(url, init)
+    calls.push({ modelId: body.model, system: body.system })
+    return new Response(PROVIDER_ERROR_TEXT, { status: 503 })
+  }
+  return { speakImpl: (params) => speak({ ...params, fetchImpl }), calls }
 }
 
 function captureStderr(t) {
@@ -454,6 +471,7 @@ test('a swap in a private room: transcript row, receipt and response carry asked
   withEnv(t, { ...FALLBACK_KEYS, SOL27_ROOM_KEY_STUDIO: STUDIO_KEY })
   const being = freshBeing(t, 'swapp')
   const { recordDir } = being
+  nameSpare(recordDir)
   const stderr = captureStderr(t)
   const { speakImpl, calls } = swappingStandIn()
   const server = createBrainServer({ recordDir, speakImpl })
@@ -473,7 +491,7 @@ test('a swap in a private room: transcript row, receipt and response carry asked
   }
   t.after(() => (fs.appendFileSync = originalAppend))
 
-  const res = await postJson(`${url}/api/owner/chat`, { room: 'studio', message: USER_WORDS, modelId: PRIMARY }, {
+  const res = await postJson(`${url}/api/owner/chat`, { room: 'studio', message: USER_WORDS }, {
     authorization: `Bearer ${STUDIO_KEY}`,
   })
   fs.appendFileSync = originalAppend
@@ -516,6 +534,7 @@ test('a swap in a private room: transcript row, receipt and response carry asked
 test('a swap in a public room: nothing written to the record, the response carries the fact', async (t) => {
   withEnv(t, FALLBACK_KEYS)
   const { recordDir } = freshBeing(t, 'swapq')
+  nameSpare(recordDir)
   graduate(recordDir)
   const status = () => git(recordDir, ['status', '--porcelain', '--untracked-files=all']).split('\n').filter((l) => l && !l.slice(3).startsWith('.cache/'))
   const before = status()
@@ -527,7 +546,7 @@ test('a swap in a public room: nothing written to the record, the response carri
 
   const res = await postJson(`${url}/api/public/chat`, { message: USER_WORDS })
   assert.equal(res.status, 200)
-  // The public room's own model was asked; the house's fallback for it spoke.
+  // The public room's own model was asked; the agent's spare spoke.
   assert.equal(calls.length, 2)
   assert.notEqual(calls[0].modelId, calls[1].modelId)
   assert.deepEqual(res.json.swap, { asked: calls[0].modelId, spoke: calls[1].modelId, reason: 'provider_unavailable' })
@@ -543,11 +562,12 @@ test('a swap in a public room: nothing written to the record, the response carri
 test('the public door does not name a model the record marks private; the private door still does', async (t) => {
   withEnv(t, { ...FALLBACK_KEYS, SOL27_ROOM_KEY_STUDIO: STUDIO_KEY })
   const { recordDir } = freshBeing(t, 'swapn')
+  nameSpare(recordDir)
   graduate(recordDir)
   const server = createBrainServer({
     recordDir,
-    // The public room's model fails; the fallback answers and reports a marker-named model.
-    speakImpl: standIn((n) => (n % 2 === 0 ? { throw: 'Anthropic API error (503)' } : { reply: REPLY_WORDS })).speakImpl,
+    // The public room's model fails; the spare answers, and its name is a marker.
+    speakImpl: swappingStandIn().speakImpl,
   })
   const url = await listen(server)
   // Without a marker the public door names both models, as before.
@@ -568,55 +588,31 @@ test('the public door does not name a model the record marks private; the privat
   // The private door is unchanged: it names both.
   res = await postJson(
     `${url}/api/owner/chat`,
-    { room: 'studio', message: USER_WORDS, modelId: asked },
+    { room: 'studio', message: USER_WORDS },
     { authorization: `Bearer ${STUDIO_KEY}` }
   )
   assert.equal(res.status, 200)
   assert.equal(res.json.modelId, spoke)
-  assert.deepEqual(res.json.swap, { asked, spoke, reason: 'provider_unavailable' })
+  assert.deepEqual(res.json.swap, { asked: PRIMARY, spoke, reason: 'provider_unavailable' })
   await drainGitQueues(recordDir)
 })
 
 test('the context names the model playing the turn; the fallback is told it took over and from which model', async (t) => {
   withEnv(t, FALLBACK_KEYS)
   const { recordDir } = freshBeing(t, 'swapc')
-
-  // What the stand-in receives: the primary is asked plainly, the fallback gets the takeover.
+  nameSpare(recordDir)
   const { speakImpl, calls } = swappingStandIn()
-  await turn(recordDir, 'studio', speakImpl, { modelId: PRIMARY })
-  assert.equal(calls[0].takeover, null)
-  assert.deepEqual(calls[1].takeover, { from: PRIMARY, reason: 'provider_unavailable' })
-  // The context `speak` builds from exactly those parameters.
-  const primaryCtx = composeContext({ room: 'studio', modelId: calls[0].modelId, takeover: calls[0].takeover ?? undefined, recordDir })
-  const fallbackCtx = composeContext({ room: 'studio', modelId: calls[1].modelId, takeover: calls[1].takeover, recordDir })
-  assert.match(primaryCtx.systemPrompt, /House: this turn is played by model claude-opus-5-5\./)
-  assert.doesNotMatch(primaryCtx.systemPrompt, /took over/)
-  assert.match(fallbackCtx.systemPrompt, /House: this turn is played by model gemini-4-neon\./)
-  assert.match(fallbackCtx.systemPrompt, /House: model gemini-4-neon took over this turn from model claude-opus-5-5 \(provider_unavailable\)\./)
-  assert.deepEqual(fallbackCtx.manifestMeta.volatileBlockIds, ['clock', 'model'])
-
-  // End to end through the real `speak`, with a stand-in fetch (no network): the system prompts the
-  // providers would have received.
-  withEnv(t, { ANTHROPIC_API_KEY: 'test-placeholder-not-a-key' })
-  const sent = []
-  const fetchImpl = async (url, init) => {
-    const body = JSON.parse(init.body)
-    if (String(url).includes('anthropic')) {
-      sent.push({ provider: 'anthropic', system: body.system })
-      return new Response(PROVIDER_ERROR_TEXT, { status: 503 })
-    }
-    sent.push({ provider: 'google', system: body.systemInstruction.parts[0].text })
-    return Response.json({ candidates: [{ content: { parts: [{ text: REPLY_WORDS }] } }] })
-  }
-  const res = await turn(recordDir, 'studio', speak, { modelId: PRIMARY, fetchImpl })
+  const res = await turn(recordDir, 'studio', speakImpl)
   assert.equal(res.reply, REPLY_WORDS)
   assert.deepEqual(res.swap, { asked: PRIMARY, spoke: FALLBACK, reason: 'provider_unavailable' })
-  assert.deepEqual(sent.map((s) => s.provider), ['anthropic', 'google'])
-  assert.match(sent[0].system, /House: this turn is played by model claude-opus-5-5\./)
-  assert.doesNotMatch(sent[0].system, /took over/)
-  assert.match(sent[1].system, /House: this turn is played by model gemini-4-neon\./)
-  assert.match(sent[1].system, /House: model gemini-4-neon took over this turn from model claude-opus-5-5 \(provider_unavailable\)\./)
-  for (const probe of LEAK_PROBES) assert.equal(sent[1].system.includes(probe), false, 'no error text in the fallback\'s context')
+  assert.deepEqual(res.composed.manifestMeta.volatileBlockIds, ['clock', 'model'])
+  // The system texts the makers received.
+  assert.deepEqual(calls.map((c) => c.modelId), [PRIMARY, FALLBACK])
+  assert.match(calls[0].system, /House: this turn is played by model claude-opus-5-5\./)
+  assert.doesNotMatch(calls[0].system, /took over/)
+  assert.match(calls[1].system, /House: this turn is played by model gemini-4-neon\./)
+  assert.match(calls[1].system, /House: model gemini-4-neon took over this turn from model claude-opus-5-5 \(provider_unavailable\)\./)
+  for (const probe of LEAK_PROBES) assert.equal(calls[1].system.includes(probe), false, 'no error text in the fallback\'s context')
   await drainGitQueues(recordDir)
 })
 
@@ -638,6 +634,7 @@ test('the house lines trip neither the egress scan nor the restore drill\'s mark
 test('recall in a private room shows which model spoke a past turn, and when the house swapped', async (t) => {
   withEnv(t, FALLBACK_KEYS)
   const { recordDir } = freshBeing(t, 'swapr')
+  nameSpare(recordDir)
   await turn(recordDir, 'studio', swappingStandIn('Lichen grows a millimetre a year on the north wall.').speakImpl, { modelId: PRIMARY })
   await turn(recordDir, 'studio', standIn(() => ({ reply: 'Moths gather at the porch lamp after rain.' })).speakImpl, { modelId: PRIMARY })
   await drainGitQueues(recordDir)
@@ -681,6 +678,14 @@ test('a privacy or egress refusal still does not fail over; in a private room th
     ['house', null, 'turn_error'],
   ])
   for (const probe of ['marker_1', 'fence', 'egress']) assert.equal(JSON.stringify(rows).includes(probe), false)
+
+  // The real thing: words a public door may not say are stopped, and no spare is asked to say them.
+  nameSpare(recordDir)
+  fs.writeFileSync(path.join(recordDir, 'privacy', 'markers.json'), `${JSON.stringify({ markers: ['quiet harbour'] })}\n`)
+  const asked = []
+  const fetchImpl = standInFetch({ mind: () => 'We met at the quiet harbour.', log: (e) => asked.push(e.model) })
+  await assert.rejects(turn(recordDir, 'stranger', speak, { fetchImpl }), /Public egress blocked/)
+  assert.deepEqual(asked, ['claude-sonnet-5-5'])
 })
 
 // ── Provider error bodies never reach a message, a log or the record ────────────────────────────
@@ -697,9 +702,9 @@ test('a provider error body is in no thrown message and nothing in the record, f
   const fetchImpl = async () => new Response(PROVIDER_ERROR_BODY, { status: 500 })
   const cases = [
     { modelId: 'claude-opus-5-5', env: { ANTHROPIC_API_KEY: 'test-placeholder-not-a-key' }, label: 'Anthropic' },
-    { modelId: 'gemini-4-neon', env: { GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }, label: 'Gemini' },
+    { modelId: 'gemini-4-neon', env: { GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }, label: 'Google' },
     { modelId: 'gpt-6.3-astra', env: { OPENAI_API_KEY: 'test-placeholder-not-a-key' }, label: 'OpenAI' },
-    { modelId: 'local-stand-in', env: { SOL27_LOCAL_URL: 'http://127.0.0.1:9' }, label: 'OpenAI-compat' },
+    { modelId: 'local:stand-in', env: { SOL27_LOCAL_URL: 'http://127.0.0.1:9' }, label: 'Local model' },
   ]
   for (const c of cases) {
     withEnv(t, { ...NO_KEYS, ...c.env })
@@ -722,9 +727,9 @@ test('a 200 answer that is not JSON is an error naming the provider and status, 
   const fetchImpl = async () => new Response(`not json: ${PROVIDER_ERROR_BODY}`, { status: 200, headers: { 'content-type': 'application/json' } })
   const cases = [
     { modelId: 'claude-opus-5-5', env: { ANTHROPIC_API_KEY: 'test-placeholder-not-a-key' }, label: 'Anthropic' },
-    { modelId: 'gemini-4-neon', env: { GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }, label: 'Gemini' },
+    { modelId: 'gemini-4-neon', env: { GOOGLE_AI_API_KEY: 'test-placeholder-not-a-key' }, label: 'Google' },
     { modelId: 'gpt-6.3-astra', env: { OPENAI_API_KEY: 'test-placeholder-not-a-key' }, label: 'OpenAI' },
-    { modelId: 'local-stand-in', env: { SOL27_LOCAL_URL: 'http://127.0.0.1:9' }, label: 'OpenAI-compat' },
+    { modelId: 'local:stand-in', env: { SOL27_LOCAL_URL: 'http://127.0.0.1:9' }, label: 'Local model' },
   ]
   for (const c of cases) {
     withEnv(t, { ...NO_KEYS, ...c.env })
@@ -743,6 +748,7 @@ test('a 200 answer that is not JSON is an error naming the provider and status, 
 
 test('the brain logs a provider failure by name and status only: the error body is not on its stderr', async (t) => {
   const { recordDir } = freshBeing(t, 'errlog')
+  fs.writeFileSync(path.join(recordDir, 'models.json'), JSON.stringify({ default: 'local:stand-in' }))
   // A loopback stand-in for a local model server that refuses with a body holding a secret.
   const model = http.createServer((req, res) => {
     req.resume()
@@ -787,14 +793,14 @@ test('the brain logs a provider failure by name and status only: the error body 
   const port = Number(stdout.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/)[1])
   const res = await postJson(
     `http://127.0.0.1:${port}/api/owner/chat`,
-    { room: 'studio', message: USER_WORDS, modelId: 'local-stand-in' },
+    { room: 'studio', message: USER_WORDS },
     { authorization: `Bearer ${STUDIO_KEY}` }
   )
   assert.equal(res.status, 500)
   assert.equal(JSON.stringify(res.json).includes(PLANTED_SECRET), false)
   child.kill('SIGTERM')
   assert.equal(await exited, 0, stderr)
-  assert.match(stderr, /request error: Error: OpenAI-compat API error \(500\)/)
+  assert.match(stderr, /request error: MakerError: Local model API error \(500\)/)
   assert.equal(stderr.includes(PLANTED_SECRET), false, stderr)
   assert.equal(stdout.includes(PLANTED_SECRET), false)
   assert.equal(recordText(recordDir).includes(PLANTED_SECRET), false)
