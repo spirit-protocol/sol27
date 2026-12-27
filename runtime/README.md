@@ -102,7 +102,6 @@ npm run mcp:runtime -- --house=./reed
 
 ### Limits of the above
 
-- `tools/sync-live-feed.mjs` rewrites `works/works.jsonl` without the works index lock: run it only while no brain or `work` command is writing to the record.
 - Relations, the nursery counts and the passport can show that a work exists before it is ratified; never its text. A made work's id carries up to 40 characters of its title, and the id is written in the receipt of its making.
 - At the public door only the first 4,000 characters of a message are read. In a private room a message is kept whole and answered whole; in later turns the model is shown the first 4,000 characters of it, and told where it was cut.
 - A lock (or takeover guard) whose holder's process id was reused, or whose holder is on another host, is respected until it is removed by hand.

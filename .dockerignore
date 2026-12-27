@@ -29,4 +29,3 @@ SPEC.md
 record/*.json
 tools/export-cloud-snapshot.mjs
 tools/export-static-bundle.mjs
-tools/deploy-aws-static.sh

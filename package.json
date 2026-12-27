@@ -17,7 +17,6 @@
     "start": "node server.mjs",
     "validate": "node record/validate.mjs",
     "seal": "node runtime/scripts/spirit-record.ts manifest",
-    "sync:feed": "node tools/sync-live-feed.mjs",
     "export:cloud": "node tools/export-cloud-snapshot.mjs",
     "export:static": "node tools/export-static-bundle.mjs",
     "export:nursery": "node tools/export-nursery.mjs",
