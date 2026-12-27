@@ -172,7 +172,7 @@ function roomsFor(names: string[], role: string): RoomPerson[] {
 
 // ── The record ───────────────────────────────────────────────────────────────
 
-const PRIVATE_ROOM_TOOLS: PracticeCapability[] = ['recall', 'remember', 'make_work', 'propose_page_edit', 'read_url', 'read_x']
+const PRIVATE_ROOM_TOOLS: PracticeCapability[] = ['recall', 'remember', 'make_work', 'propose_page_edit']
 
 function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
   const { id, name, practice, consent, people } = spec

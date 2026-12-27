@@ -76,11 +76,7 @@ export type DynamicRoomSpec = Omit<RoomSpec, 'id'> & { id: string }
 
 export type PracticeCapability =
   | 'recall'
-  | 'web_search'
-  | 'read_url'
-  | 'read_x'
   | 'make_work'
-  | 'generate_video'
   | 'remember'
   | 'propose_page_edit'
 
@@ -257,7 +253,7 @@ const UNIVERSAL_DEFAULT_AGENT: AgentManifest = {
 }
 
 function buildUniversalDefaultPractice(agent: AgentManifest): PracticeManifest {
-  const baseCaps: PracticeCapability[] = ['recall', 'read_url', 'read_x', 'remember', 'propose_page_edit']
+  const baseCaps: PracticeCapability[] = ['recall', 'remember', 'propose_page_edit']
   const roomCapabilities: Record<string, PracticeCapability[]> = Object.assign(Object.create(null), {
     studio: [...baseCaps],
     // Public unauthenticated rooms NEVER expose open-web search (prevents billed search amplification & prompt injection)

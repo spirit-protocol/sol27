@@ -818,8 +818,17 @@ test('in a house, nothing starts unless the record is there with a readable agen
   })
   assert.equal(ok.status, 0, ok.stderr)
   assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present[^]*public door: open/)
-  fs.writeFileSync(path.join(recordDir, 'agent.json'), JSON.stringify({ agentId: 'reed', publicDoorsEnabled: false }))
-  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /public door: closed/)
+  for (const shut of [{ publicDoorsEnabled: false }, { operatingState: 'resting' }]) {
+    fs.writeFileSync(path.join(recordDir, 'agent.json'), JSON.stringify({ agentId: 'reed', ...shut }))
+    assert.match(runCli(['status', `--house=${dir}`], home).stdout, /public door: closed/)
+  }
+  assert.doesNotMatch(runCli(['status', `--house=${dir}`], home).stdout, /does not have/)
+  fs.writeFileSync(path.join(recordDir, 'practice.json'), JSON.stringify({ capabilities: ['recall', 'web_search'] }))
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /asks for web_search, which this program does not have/)
+
+  // A command that acts on works takes the house too.
+  const works = spawnSync(process.execPath, [path.join(RUNTIME, 'scripts/work.ts'), 'list', `--house=${dir}`], { encoding: 'utf8', env: cleanEnv(home), cwd: home })
+  assert.equal(works.status, 0, works.stderr)
 })
 
 // ── H7 ──

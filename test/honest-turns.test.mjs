@@ -436,7 +436,7 @@ function swappingStandIn(reply = REPLY_WORDS) {
   const fetchImpl = async (url, init) => {
     const body = JSON.parse(init.body)
     if (!String(body.model).startsWith('claude-')) return spare(url, init)
-    calls.push({ modelId: body.model, system: body.system })
+    calls.push({ modelId: body.model, system: [body.system].flat().map((b) => b.text ?? b).join('') })
     return new Response(PROVIDER_ERROR_TEXT, { status: 503 })
   }
   return { speakImpl: (params) => speak({ ...params, fetchImpl }), calls }

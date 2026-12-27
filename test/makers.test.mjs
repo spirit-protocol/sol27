@@ -131,6 +131,46 @@ test('the stand-ins hold each maker to its rules, so the day above proves someth
   }
 })
 
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+test('a picture from a person or a tool reaches every maker, and is told in words to a model that does not see', async () => {
+  const image = { label: 'The jetty at noon', mediaType: 'image/png', data: PIXEL }
+  const messages = [
+    { role: 'person', text: 'What is this?', images: [image] },
+    { role: 'agent', text: '', calls: [{ id: 'c1', name: 'recall', input: {} }] },
+    { role: 'tools', results: [{ id: 'c1', name: 'recall', ok: true, content: '{"ok":true}', images: [image] }] },
+  ]
+  process.env.ANTHROPIC_API_KEY = process.env.OPENAI_API_KEY = process.env.GOOGLE_AI_API_KEY = 'made-up'
+  try {
+    for (const id of THREE) {
+      const { maker, model } = findModel(id)
+      const log = []
+      const fetchImpl = standInFetch({ mind: () => 'A jetty.', log: (e) => log.push(e) })
+      const tools = [{ name: 'recall', description: 'd', schema: { type: 'object', properties: {} } }]
+      assert.equal((await maker.ask({ model, system: 's', messages, tools, mayCall: true, maxTokens: 1000, fetchImpl })).text, 'A jetty.', JSON.stringify(log[0].problem))
+      const [asked, , brought] = log[0].request.messages
+      for (const [text, images] of [[asked.text, asked.images], [brought.results[0].content, brought.results[0].images]]) {
+        assert.ok(text.includes('The jetty at noon'), id)
+        assert.deepEqual(images, [{ mediaType: 'image/png', data: PIXEL }], id)
+      }
+    }
+  } finally {
+    for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_AI_API_KEY']) delete process.env[k]
+  }
+})
+
+test('Claude is told what to cache: what stays from turn to turn, and in a turn with tools all of it', async (t) => {
+  const recordDir = reed(t)
+  const { log } = await turn(recordDir, { mind: DAY })
+  const steady = log.map((e) => e.body.system.filter((b) => b.cache_control).map((b) => b.text))
+  assert.ok(log.every((e) => e.body.cache_control?.type === 'ephemeral'))
+  assert.equal(steady[0].length, 1)
+  assert.ok(steady[0][0].includes('Reed Marsh') && !steady[0][0].includes('Current date'), 'the clock is outside what is cached')
+  const later = await turn(recordDir, { mind: () => 'Yes.', room: 'studio' })
+  assert.equal(typeof later.log[0].body.system[1].text, 'string')
+  assert.ok(later.log[0].body.system[1].text.includes('Current date'))
+})
+
 test('the talk goes on from one maker to the next, turn after turn', async (t) => {
   const recordDir = reed(t)
   const history = []
@@ -319,8 +359,10 @@ test('a maker this program never heard of works with tools once it is registered
   assert.throws(() => registerMaker({ id: 'other', label: 'Other', key: 'MARSHLIGHT_API_KEY', models: [] }), /already a maker/)
   assert.ok(secretNames().includes('MARSHLIGHT_API_KEY'), 'its key may be in secrets.env')
   const recordDir = reed(t, { default: 'reedmace-1' })
-  const { result } = await turn(recordDir, { mind: () => assert.fail('not a stand-in') })
+  const history = [{ role: 'user', text: 'Look.', images: [{ label: 'The jetty', mediaType: 'image/png', data: PIXEL }] }]
+  const { result } = await turn(recordDir, { mind: () => assert.fail('not a stand-in'), history })
   assert.equal(result.reply, 'Kept.')
+  assert.deepEqual(asked[0].messages, [{ role: 'person', text: 'Look.\n[A picture you cannot see: The jetty]' }], 'it does not see, so it is told')
   assert.equal(result.provider, 'marshlight')
   assert.deepEqual(notesIn(recordDir), ['The heron came back.'])
   assert.equal(asked[0].maxTokens, 9_000, "never more than the model's own limit")

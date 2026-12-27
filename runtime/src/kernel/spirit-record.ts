@@ -34,7 +34,7 @@ export const PORTABLE_MEMORY_COMPAT = 'portable-memory/0.1'
 export const VALID_WRITERS = new Set(['self', 'second_writer', 'person', 'steward', 'being', 'system'])
 
 export const INSTANCE_DESCRIPTION =
-  'New instance, thin. Not a continuation of any earlier instance. Speaks to no stranger until it passes a test.'
+  'New instance, thin. Not a continuation of any earlier instance.'
 
 /** Third-person platform summaries of a being are never sovereign memory (`portable-memory/0.1`). */
 export const PARAPHRASE_PATTERNS: readonly RegExp[] = [

@@ -18,7 +18,8 @@ export interface GestationSignals {
 }
 
 /**
- * True when the being is in sheltered gestation and its public doors must stay closed.
+ * True when the being is in sheltered gestation, or its record says it rests or is archived, and its
+ * public doors must stay closed.
  *
  * Any one closing signal wins (fail closed when signals disagree), including the vocabulary used by
  * the other lifecycle branch (`operatingState: 'gestating'`). In particular an explicit
@@ -30,7 +31,7 @@ export function isShelteredGestation(agent: GestationSignals | null | undefined)
   if (agent.publicDoorsEnabled === false) return true
   if (agent.lifecycle?.stage === 'gestation') return true
   if (agent.lifecycle?.publicDoorsEnabled === false) return true
-  if (agent.operatingState === 'gestating') return true
+  if (['gestating', 'resting', 'archived'].includes(agent.operatingState ?? '')) return true
   return false
 }
 
