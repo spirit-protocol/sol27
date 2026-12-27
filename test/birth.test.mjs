@@ -11,7 +11,7 @@ import { birth } from '../runtime/src/kernel/birth.ts'
 import { closeDoor, openDoor } from '../runtime/src/kernel/door.ts'
 import { setHouseFact } from '../runtime/src/kernel/house.ts'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
-import { closeSharedDb, reindex } from '../runtime/src/kernel/index.ts'
+import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { loadAgentManifest, loadPracticeManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { commitRoomMemory, runTool } from '../runtime/src/kernel/tools.ts'
 import { verifySpiritRecord } from '../runtime/src/kernel/spirit-record.ts'
@@ -293,6 +293,12 @@ test('it wakes with the letter once somebody has written it, and can put it away
   assert.equal((await use('stranger', 'put_away_letter')).ok, false)
   assert.match((await use('studio', 'put_away_letter', {}, { heardOutside: true })).summary, /was not used/)
   assert.match(prompt('studio'), /Dear Reed/, 'not at the word of somebody else')
+  const agentFile = path.join(recordDir, 'agent.json')
+  const asBorn = fs.readFileSync(agentFile, 'utf8')
+  fs.writeFileSync(agentFile, JSON.stringify({ ...JSON.parse(asBorn), personRooms: [...JSON.parse(asBorn).personRooms, { id: 'ivo', displayName: 'Ivo Lark', role: 'friend', standing: 'correspondent' }] }))
+  assert.equal((await use('ivo', 'put_away_letter')).ok, false, 'nor in the room of somebody who has no say in its affairs')
+  assert.match(prompt('studio'), /Dear Reed/)
+  fs.writeFileSync(agentFile, asBorn)
   assert.ok((await use('jordan', 'put_away_letter')).ok)
   await commitRoomMemory(recordDir, 'jordan')
   for (const room of ['studio', 'jordan']) assert.doesNotMatch(prompt(room), /Dear Reed/, room)
@@ -302,7 +308,6 @@ test('it wakes with the letter once somebody has written it, and can put it away
   assertVerifies(path.dirname(recordDir))
   assert.equal((await use('studio', 'put_away_letter')).ok, false, 'it is put away once')
   assert.ok(validateRecordDir(recordDir, 'record', { strict: true }).ok)
-  reindex(recordDir)
   assert.match(JSON.stringify((await use('studio', 'recall', { query: 'tide wants' })).data.hits), /Dear Reed/)
   assert.doesNotMatch(JSON.stringify((await use('stranger', 'recall', { query: 'tide wants' })).data ?? {}), /Dear Reed/)
 })
