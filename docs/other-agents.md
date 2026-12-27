@@ -24,13 +24,13 @@ To reach it from outside your machine you need a web address with `https` in fro
 
 **How much it takes.** One address may call 20 times in ten minutes, all callers together 120 times, and there are 200 talks a day, for people and agents together. So one busy visitor can use up a day's talks.
 
-Behind an `https` front, the brain sees every visitor at the front's one address, and they all share those 20. Let the front count each visitor instead, and give the brain only the limit for all:
+Behind an `https` front all callers come from the front's one address, and would share those 20. Say where the front calls from, and the brain believes it, and nobody else, on who is calling:
 
 ```sh
-npm run house -- set publicRateLimit 120 --by="Your Name" --house=<home>
+npm run house -- set trustedFront 127.0.0.1 --by="Your Name" --house=<home>
 ```
 
-The brain takes this up when it next starts.
+`127.0.0.1` is a front on the same machine. It must add the caller's address at the end of `X-Forwarded-For`, as Caddy does by itself and nginx with `$proxy_add_x_forwarded_for`. Restart the brain afterwards.
 
 ## Sending yours out
 

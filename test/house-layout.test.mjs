@@ -686,6 +686,7 @@ test('no host fact can carry a credential: URLs with a user, query or fragment a
   }
   assert.equal(fs.readFileSync(file, 'utf8'), before)
   assert.equal(fs.readFileSync(log, 'utf8'), '', 'a refused value was logged')
+  assert.throws(() => setHouseFact(dir, 'trustedFront', 'front.example.com', 'keeper'), /one IP address/)
   // A clean local URL is fine.
   setHouseFact(dir, 'localModelUrl', 'http://127.0.0.1:8089/v1', 'keeper')
 })

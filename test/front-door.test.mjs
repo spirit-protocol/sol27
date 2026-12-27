@@ -137,6 +137,22 @@ test('it is the same door: closed, stopped, too often and too many in a day', as
   assert.equal(asked.length, 1)
 })
 
+test('behind an https front each caller is counted alone, and only the named front is believed', async (t) => {
+  const lookFrom = (door) => async (said) => {
+    const res = await door.post(ask('look_up', { query: 'water' }), said ? { 'X-Forwarded-For': said } : {})
+    return !(await res.json()).result.isError
+  }
+  const behind = lookFrom(await fern(t, { publicRateLimit: 1, trustedFront: '127.0.0.1' }))
+  assert.deepEqual([await behind('203.0.113.7'), await behind('203.0.113.7'), await behind('2001:db8::7')], [true, false, true])
+  assert.equal(await behind('198.51.100.9, 203.0.113.7'), false, 'what a caller writes in front of the front\'s own word does not count')
+  assert.deepEqual([await behind('not an address'), await behind()], [true, false], 'without a word from the front they are the front')
+
+  for (const more of [{}, { trustedFront: '192.0.2.1' }]) {
+    const open = lookFrom(await fern(t, { publicRateLimit: 1, ...more }))
+    assert.deepEqual([await open('203.0.113.7'), await open('203.0.113.8')], [true, false], 'nobody else is believed')
+  }
+})
+
 test('one agent talks with another: its owner names the other\'s door in mcp.json, and allows it', async (t) => {
   const { out, asked, url } = await fern(t)
   const { house, recordDir } = born(out, 'reed', 'Reed Marsh', 'Ada Quill')

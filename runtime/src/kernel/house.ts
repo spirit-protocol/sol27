@@ -71,6 +71,7 @@ export class HouseError extends Error {
 
 export type FactKind =
   | 'host'
+  | 'address'
   | 'port'
   | 'seconds'
   | 'path'
@@ -122,6 +123,7 @@ export const HOST_FACTS: readonly HostFact[] = Object.freeze([
   { field: 'corsOrigins', env: 'SOL27_CORS_ORIGINS', kind: 'origins', about: "origins allowed by CORS, added to the record's own" },
   { field: 'localModelUrl', env: 'SOL27_LOCAL_URL', kind: 'url', about: 'model server on this machine or network' },
   { field: 'localModel', env: 'SOL27_LOCAL_MODEL', kind: 'word', about: 'the model that server plays (its id: local:<name>)' },
+  { field: 'trustedFront', env: 'SOL27_TRUSTED_FRONT', kind: 'address', about: 'address the https front calls from; only its word on who is calling is believed (none when not set)' },
   { field: 'publicRateLimit', env: 'SOL27_PUBLIC_RATE_LIMIT', kind: 'count', about: 'public chat calls per address per 10 minutes' },
   {
     field: 'publicGlobalRateLimit',
@@ -267,6 +269,8 @@ export function factProblem(fact: HostFact, value: unknown): string | null {
       return typeof value === 'string' && /^[A-Za-z0-9.:\-\[\]]{1,253}$/.test(value)
         ? null
         : `${name} must be a host name or address`
+    case 'address':
+      return typeof value === 'string' && /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:.]*)$/i.test(value) ? null : `${name} must be one IP address, such as 127.0.0.1`
     case 'port':
       return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65535
         ? null

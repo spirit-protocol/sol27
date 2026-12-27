@@ -50,10 +50,10 @@ import { commitLeftoverRoomMemory, getGitHead } from './kernel/tools.ts'
 import { runTurn, TurnRefused } from './kernel/turn.ts'
 import { createWorkReaderWork } from './kernel/work-ratification.ts'
 import {
+  callerAddress,
   corsHeadersFor,
   DailyPublicBudget,
   defaultStudioRoomForAgent,
-  extractPublicClientIp,
   PublicRateLimiter,
   readJsonBody,
   sendJson,
@@ -66,6 +66,7 @@ import { createFrontDoor, NotNow } from './doors/front-door.ts'
 export interface BrainServiceOptions {
   recordDir?: string
   defaultTrial?: boolean
+  trustedFront?: string
   publicRateLimit?: number
   publicGlobalRateLimit?: number
   publicDailyMaxCalls?: number
@@ -160,6 +161,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   const addons = opts.addons ?? []
   const mcp = () => opts.mcp?.report() ?? null
 
+  const trustedFront = opts.trustedFront ?? process.env.SOL27_TRUSTED_FRONT
   const perIpLimit = Math.max(1, opts.publicRateLimit ?? (Number(process.env.SOL27_PUBLIC_RATE_LIMIT) || 20))
   const globalLimit = Math.max(
     perIpLimit,
@@ -375,7 +377,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
 
       // Public chat door (rate-limited + persisted atomic pre-call daily budget, unsigned, zero disk writes to record)
       if (req.method === 'POST' && pathname === '/api/public/chat') {
-        const gate = publicLimiter.allow(extractPublicClientIp(req))
+        const gate = publicLimiter.allow(callerAddress(req, trustedFront))
         if (!gate.ok) {
           sendJson(
             res,
@@ -446,7 +448,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           sendJson(res, parsed.status, { jsonrpc: '2.0', id: null, error: { code: -32700, message: parsed.error } }, cors)
           return
         }
-        const { status, body } = await frontDoor(parsed.body, extractPublicClientIp(req))
+        const { status, body } = await frontDoor(parsed.body, callerAddress(req, trustedFront))
         if (body) sendJson(res, status, body, cors)
         else res.writeHead(status, cors).end()
         return
