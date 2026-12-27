@@ -18,7 +18,7 @@ import { getModel, hasKey, MakerError, type Answer, type FailureReason, type Fou
 import { forTheModel, HOUSE } from './material.ts'
 import { modelFor, readTable, unsuitable } from './models.ts'
 import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
-import { HOUSE_TOOLS, mayUse, runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
+import { HOUSE_TOOLS, mayUse, onTheWay, runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
 
 export interface ChatTurnInput {
   role: 'user' | 'assistant'
@@ -286,9 +286,11 @@ export async function speak(params: SpeakParams): Promise<SpeakResult> {
   const isPublic = scope.visibility === 'public'
   // Most agents have none, and then nothing of it is loaded.
   const skills = !isPublic && fs.existsSync(path.join(recordDir, 'skills')) ? (await import('./skills.ts')).skillsBlock(recordDir, scope) : ''
+  // Before its tools are listed: one that comes in the meantime is among them.
+  const notReady = isPublic || trial ? '' : ((await onTheWay.look?.(room, params.signal)) ?? '')
   let composed!: ComposedContext
   const systemFor = (modelId: string, takeover?: { from: string; reason: SwapReason }): SystemText => {
-    composed = composeContext({ room, modelId, trial, compound: params.compound, declaredSpeaker: params.declaredSpeaker, takeover, skills, recordDir })
+    composed = composeContext({ room, modelId, trial, compound: params.compound, declaredSpeaker: params.declaredSpeaker, takeover, skills, notReady, recordDir })
     return isPublic ? { system: composed.systemPrompt } : { system: composed.stableSystemPrompt, now: composed.volatileSystemPrompt }
   }
   // One for the whole turn, so that a tool knows what the tools before it brought in from outside.

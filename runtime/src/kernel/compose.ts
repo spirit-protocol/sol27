@@ -243,6 +243,8 @@ export function composeContext(opts: {
   takeover?: { from: string; reason: string }
   /** What a private room is told of its skills (`skillsBlock`). */
   skills?: string
+  /** Which of the room's tools are not there now, in one line. */
+  notReady?: string
   asOf?: Date
   recordDir?: string
 }): ComposedContext {
@@ -354,6 +356,7 @@ export function composeContext(opts: {
   if (opts.declaredSpeaker) volatileParts.push(`Speaker: ${opts.declaredSpeaker}`)
   if (trial) volatileParts.push('Mode: trial (dry-run — no memory writes)')
   volatileParts.push(...houseModelLines(modelId, opts.takeover, isPublic, recordDir))
+  if (opts.notReady) volatileParts.push(opts.notReady)
   const volatileSystemPrompt = volatileParts.join('\n')
   const systemPrompt = `${stableSystemPrompt}\n\n---\n\n${volatileSystemPrompt}`.trim()
 

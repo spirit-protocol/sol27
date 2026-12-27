@@ -89,7 +89,7 @@ This is a promise about servers on the web. A program on this machine keeps to i
 
 - **A server is a stranger.** What it returns reaches the agent as somebody else's words, to read and not to obey. What it says of its own tools is marked as its own words, and cut when long.
 - **It cannot change a tool behind your back.** What you allowed is the description and the input you read. If either changes, the agent loses the tool until you have read it again. This is looked at when the server starts and before every call. What the server does behind the same description, nobody can see from here.
-- **It cannot keep the agent from waking.** A server that hangs, dies or is not there costs the agent only that server's tools. It is tried again every few minutes. The brain's log says so, and so does `/health` with your admin token.
+- **It cannot keep the agent from waking.** A server that hangs, dies or is not there costs the agent only that server's tools. It is tried again every few minutes. A turn that begins while a server is starting waits up to five seconds for it; after that, and as long as the server is away, the agent is told which of its tools are not ready. The brain's log says so, and so does `/health` with your admin token.
 - **Strangers never reach a tool.** Public rooms have none. A trial has none, and a stopped house ends its servers.
 - **Sizes and times.** A server has 30 seconds to start and a call 60 to answer. The agent gets at most 40,000 characters and four pictures from one call, and is told of a sound or a file instead of getting it.
 

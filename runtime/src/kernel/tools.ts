@@ -972,6 +972,12 @@ function executePutAwayLetter(_: Record<string, unknown>, ctx: ToolContext): Too
   return { ok: true, summary: 'The letter is put away: from your next turn you no longer wake with it. It can be looked up in your studio.' }
 }
 
+/**
+ * Tools that come from elsewhere may still be on their way when a turn begins. Whoever fetches them sets
+ * this: it waits a little, and says in one line which of a room's tools are not there.
+ */
+export const onTheWay: { look: ((room: string, signal?: AbortSignal) => Promise<string>) | null } = { look: null }
+
 /** The house's tools by name. What each asks of the model is in `tool-schemas.ts`. */
 export const HOUSE_TOOLS = new Map<string, HouseTool>([
   ['recall', { run: executeRecall }],
