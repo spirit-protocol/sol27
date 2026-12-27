@@ -205,6 +205,25 @@ test('with --commits, a leak in a message or in a version already removed is ref
   assert.equal(check(dir, ['--commits', `${base}..nowhere`]).code, 2)
 })
 
+test('with --commits, a personal address as author or committer is refused, and only told of on a pull request', (t) => {
+  const dir = newRepo(t)
+  const base = git(dir, 'rev-parse', 'HEAD')
+  const address = ['ada.nobody', 'mailbox.org'].join('@')
+  for (const who of ['author', 'committer']) {
+    git(dir, 'checkout', '-q', '-B', who, base)
+    const made = run(dir, 'git', ['commit', '-q', '--allow-empty', '-m', 'x'], { [`GIT_${who.toUpperCase()}_EMAIL`]: address })
+    assert.equal(made.code, 0, made.out)
+    assertRefused(check(dir, ['--commits', `${base}..HEAD`]), 'author', address, `The ${who} of commit`)
+    const onCi = check(dir, ['--commits', `${base}..HEAD`], { CI: 'true' })
+    assert.equal(onCi.code, 0, onCi.out)
+    assert.ok(onCi.out.includes('address is public') && !onCi.out.includes(address))
+  }
+  git(dir, 'checkout', '-q', '-B', 'fine', base)
+  const env = { GIT_AUTHOR_EMAIL: '1234+ada@users.noreply.github.com', GIT_COMMITTER_EMAIL: 'noreply@github.com' }
+  assert.equal(run(dir, 'git', ['commit', '-q', '--allow-empty', '-m', 'x'], env).code, 0)
+  assert.equal(check(dir, ['--commits', `${base}..HEAD`]).code, 0)
+})
+
 test('private words, from the file or the environment, are found but never printed', async (t) => {
   const dir = newRepo(t)
   write(dir, '.gitignore', '.hygiene-denylist.local\n')
