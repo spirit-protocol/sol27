@@ -59,6 +59,7 @@ npm run work -- ratify <work> --by="Your Name" --house=<home>
 | **Stop it** | `npm run stop -- --by="Your Name" --house=<home>`. It says nothing more to anyone, also after a restart, until `npm run resume`. |
 | **Teach it a way of working** | Write it down once, or add one somebody shares: [skills](docs/skills.md). It can write its own. |
 | **Add something of your own** | A tool, a daily job, a mailbox, another maker: [add-ons](docs/addons.md), for this agent only. |
+| **Give it tools that others made** | From any MCP server, on your machine or on the web. Each tool is off until you allow it, and it can be made to wait for your yes: [tools](docs/tools.md). |
 
 **If you already run an agent on an older version of this program:** get the new one, then
 

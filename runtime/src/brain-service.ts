@@ -2,7 +2,7 @@
 /**
  * Open Runtime Brain HTTP Server (`runtime/src/brain-service.ts`, `npm run brain`).
  *
- * Zero external dependencies, manifest-driven, fail-closed:
+ * No packages (but for the tools of MCP servers, `kernel/mcp.ts`, when its house has any), manifest-driven, fail-closed:
  *   - Sticky sheltered-gestation gate (`403 sheltered_gestation` on public doors while gestating)
  *   - Liveness: `GET /health`, `GET /healthz`; with the admin bearer, `/health` adds the record's state
  *     (`kernel/record-health.ts`: counts, times, true/false; it reports and never gates) and, in a
@@ -26,7 +26,7 @@ import {
   isShelteredGestation,
   SHELTERED_GESTATION_ERROR,
 } from './kernel/gestation.ts'
-import { HouseError, missingSecrets, releaseOfCode, startSettings, type StartSettings } from './kernel/house.ts'
+import { HouseError, missingSecrets, releaseOfCode, startMcp, startSettings, type StartSettings } from './kernel/house.ts'
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
 import { MakerError } from './kernel/makers/index.ts'
@@ -79,6 +79,8 @@ export interface BrainServiceOptions {
   release?: string | null
   /** The names of its add-ons, for an authenticated `/health`. */
   addons?: string[]
+  /** How its MCP servers do, for an authenticated `/health`. */
+  mcp?: { report(): unknown } | null
 }
 
 /** Default grace period for a stop: long enough for a chat turn with several tool rounds. */
@@ -152,6 +154,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
   const startedAt = Date.now()
   const release = opts.release ?? null
   const addons = opts.addons ?? []
+  const mcp = () => opts.mcp?.report() ?? null
 
   const perIpLimit = Math.max(1, opts.publicRateLimit ?? (Number(process.env.SOL27_PUBLIC_RATE_LIMIT) || 20))
   const globalLimit = Math.max(
@@ -254,6 +257,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           if (verifyAdminAuth(req)) {
             body.release = release
             body.addons = addons
+            body.mcp = mcp()
             body.record = recordHealth.report()
             body.models = modelsHealth(recordDir)
           }
@@ -280,6 +284,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         if (verifyAdminAuth(req)) {
           body.release = release
           body.addons = addons
+          body.mcp = mcp()
           body.record = recordHealth.report()
           body.models = modelsHealth(recordDir)
         }
@@ -604,7 +609,8 @@ if (isMainModule(import.meta)) {
   // In a house, which `releases/<commit>/` this code runs from (this file is runtime/src/brain-service.ts).
   const release = settings.mode === 'house' ? releaseOfCode(path.resolve(import.meta.dirname, '..', '..'), settings.house.dir) : null
   const addons = settings.mode === 'house' ? settings.addons : null
-  const server = createBrainServer({ recordDir, defaultTrial: trial, release, addons: addons?.names })
+  const mcp = trial ? null : await startMcp(settings)
+  const server = createBrainServer({ recordDir, defaultTrial: trial, release, addons: addons?.names, mcp })
   // Commit what an earlier process wrote and noted but never committed (a trial brain writes nothing).
   if (!trial) void commitLeftoverRoomMemory(recordDir)
   // The practice rhythm: a once-a-minute clock that does nothing unless the record turns it on.
@@ -625,9 +631,11 @@ if (isMainModule(import.meta)) {
     if (settings.mode === 'house') {
       for (const need of missingSecrets(settings.house.dir)) console.error(`[sol27-open-runtime] ${need.name} is not in ${settings.house.dir}/secrets.env: ${need.why} cannot be used until it is, and this is started again`)
     }
-    rhythm?.start()
     dreaming?.start()
-    added?.start()
+    // A turn it begins by itself waits until the MCP servers have answered; a server that hangs is given up.
+    const begin = () => (rhythm?.start(), added?.start())
+    if (mcp) void mcp.ready.then(begin)
+    else begin()
   })
 
   // Let stdout/stderr flush; a turn cut at the deadline may still hold the event loop, so force exit shortly after.
@@ -649,7 +657,8 @@ if (isMainModule(import.meta)) {
     stopSignal = signal
     console.log(`[sol27-open-runtime] ${signal}: stopping; letting requests in flight finish (grace ${graceSec}s)`)
     stopBrainServer(server, { graceMs: graceSec * 1000 }).then(
-      (result) => {
+      async (result) => {
+        await mcp?.close()
         if (result.clean) {
           console.log('[sol27-open-runtime] stopped cleanly')
           exitSoon(0)
