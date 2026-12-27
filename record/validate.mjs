@@ -646,7 +646,7 @@ export function validateRecordDir(dirPath, label = dirPath, { strict = false } =
       // Warn on missing or odd-case `telling` before/alongside schema checks
       const kept = keptFor(row).telling
       if (kept !== row.telling) {
-        warnings.push(`${label}/${relJsonl}:${idx + 1} (${rowId}): names a person beside its 'telling', so it reads as '${kept}'. Say it once: telling: "stays_with:<person>"`)
+        warnings.push(`${label}/${relJsonl}:${idx + 1} (${rowId}): is kept for one person, and reads as telling: '${kept}'. Write it so, and nowhere else in the row.`)
       }
       const hasTelling = typeof row.telling === 'string' && row.telling.trim().length > 0
       if (!hasTelling) {
@@ -654,8 +654,8 @@ export function validateRecordDir(dirPath, label = dirPath, { strict = false } =
           warnings.push(`${label}/${relJsonl}:${idx + 1} (${rowId}): missing 'telling' scope — row will be silently dropped from public compilation`)
         }
       } else if (
-        row.telling !== row.telling.trim() ||
-        (row.telling !== row.telling.toLowerCase() && /^(?:public|stewards|private_self|stays_with:|confided:)/i.test(row.telling.trim()))
+        kept === row.telling && (row.telling !== row.telling.trim() ||
+        (row.telling !== row.telling.toLowerCase() && /^(?:public|stewards|private_self|stays_with:|confided:)/i.test(row.telling.trim())))
       ) {
         warnings.push(`${label}/${relJsonl}:${idx + 1} (${rowId}): odd-case telling '${row.telling}' — exact lowercase is required or row will be silently dropped`)
       }

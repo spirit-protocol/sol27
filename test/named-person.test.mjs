@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { keptFor, keptForInFrontMatter, NOBODY } from '../record/telling.mjs'
+import { keptFor, NOBODY, tellingOfText } from '../record/telling.mjs'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
 import { readRoomNotes } from '../runtime/src/kernel/dreaming.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
@@ -124,12 +124,19 @@ test('two people, or a name that is no room, and it is nobody\'s; an empty name 
     { telling: 'public', 'stays_with ': 'nobody here' },
   ]) assert.equal(telling(row), NOBODY, JSON.stringify(row))
   for (const row of [{ telling: 'public' }, { telling: 'public', stays_with: null }, { telling: 'public', confided: [] }, { telling: 'public', confided: false }]) assert.equal(keptFor(row), row)
-  assert.equal(keptForInFrontMatter('---\ntelling: public\n---\nstays_with: clara'), null)
-  assert.equal(keptForInFrontMatter('---\ntelling: public\nconfided_to: ["clara"]\n---\n'), 'stays_with:clara')
-  assert.equal(keptForInFrontMatter('---\ntelling: public\nsource:\n  stays_with : clara\n---\n'), 'stays_with:clara')
-  assert.equal(keptForInFrontMatter('---\nstays_with: clara\nstays_with: bram\n---\n'), NOBODY)
-  assert.equal(keptForInFrontMatter('---\ntelling: stays_with:clara\n---\n'), 'stays_with:clara')
-  assert.equal(keptForInFrontMatter('---\nstays_with:\n  - clara\n---\n'), NOBODY)
+  assert.equal(tellingOfText('---\ntelling: public\n---\nstays_with: clara'), 'public')
+  assert.equal(tellingOfText('---\ntelling: public\nconfided_to: ["clara"]\n---\n'), 'stays_with:clara')
+  assert.equal(tellingOfText('---\ntelling: public\nsource:\n  stays_with : clara\n---\n'), 'stays_with:clara')
+  assert.equal(tellingOfText('---\nstays_with: clara\nstays_with: bram\n---\n'), NOBODY)
+  assert.equal(tellingOfText('---\ntelling: stays_with:clara\n---\n'), 'stays_with:clara')
+  assert.equal(tellingOfText('---\nstays_with:\n  - clara\n---\n'), NOBODY)
+  // Case and spaces never decide who somebody is, and what cannot be read closes.
+  for (const said of ['Stays_With:Clara', ' stays-with : clara ', 'STAYS WITH: CLARA']) assert.equal(telling({ telling: said }), 'stays_with:clara', said)
+  assert.equal(telling({ telling: 'mine_to_tell', 'Stays-With': ' Clara ' }), 'stays_with:clara')
+  for (const said of ['stays_with:', 'confided: Clara Voss', 'room:?', 7, ['public']]) assert.equal(telling({ telling: said }), NOBODY, String(said))
+  assert.equal(telling({ telling: 'Public' }), 'Public', 'a slip never opens')
+  assert.equal(tellingOfText('\uFEFF--- \r\nTelling: public\r\nStays-With: "Clara"\r\n---\r\n', 'public'), 'stays_with:clara')
+  assert.equal(tellingOfText('No front matter.', 'mine_to_tell'), 'mine_to_tell')
 })
 
 test("what lies in one person's folder reaches no other room, whatever a row in it says", async (t) => {

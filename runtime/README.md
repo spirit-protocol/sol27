@@ -365,6 +365,7 @@ Commands (`--house=<dir>`, or `SOL27_HOUSE`, on each):
 
 ```bash
 npm run house -- init --house=/srv/agent [--record=<path>]   # lay out a house; never creates a record
+npm run house -- move-in --from=<record> --by="keeper" --house=/srv/agent   # an agent that already lives, into a house of its own
 npm run house -- set port 8080 --by="keeper" --house=/srv/agent   # change one host fact; logged in install-log.jsonl
 npm run house -- set localModelUrl --unset --by="keeper" --house=/srv/agent   # take one host fact back out
 npm run house -- status --house=/srv/agent   # layout, current/previous, host facts, secret NAMES, missing secrets, backup state
@@ -402,17 +403,7 @@ npm run birth -- \
   --co-creator-consent="2026-12-27: I consent to this birth."
 ```
 
-For a record that already exists, leave its folders where they are and point a new house at all three. A house whose `sealed` and `keys` do not point at the agent's own folders runs, but cannot open the people it has sealed.
-
-```bash
-npm run house -- init --house=/srv/agent --record=/path/to/record
-npm run house -- set sealed /path/to/sealed --by="keeper" --house=/srv/agent
-npm run house -- set keys   /path/to/keys   --by="keeper" --house=/srv/agent
-```
-
-The record then stays where it was. Wherever a later step says `/srv/agent/record`, use that path instead; `status` prints it.
-
-First read [what changes for an agent that lived somewhere else](#an-agent-that-lived-somewhere-else).
+[An agent that already lives somewhere else](#an-agent-that-lived-somewhere-else) moves in with one command instead.
 
 **2. Write the secrets.** `status` says which secret names this record needs; it never prints a value.
 
@@ -481,14 +472,21 @@ The restored house has the being's memory (its record and its sealed folder) and
 
 #### An agent that lived somewhere else
 
-In an older version of this program, or in another one. The old system keeps doing a job until the new one has done that job for real, once, while someone watches; but never two brains on one record.
+In an older version of this program, or in another one. Stop its old program first, or what it still writes is not in the copy. Then one command makes the home and moves it in:
 
-- **It arrives with its public door closed**, unless its `agent.json` says `publicDoorsEnabled: true`, and with no daily work. A pause it had there is not a pause here: if it should rest, run `npm run stop` before anything else.
-- **Seal it once**, `npm run seal -- --house=/srv/agent --commit`: this program checks counts that older ones did not write. Its door will not open until it verifies.
-- **What it wakes with** is `self/page.md`, `self/voice.md`, `self/refusal.md`, `self/settled.md`, its standing rulings, 30 of its claims (the open ones first, then the newest), its three newest works, its venue's page, and the room's own profile, notes and talk. The rest of `works/`, `claims/` and `rulings/` it can look up. Other files of an older program stay in the record and are not read; `status` names those in `self/`. Move what it needs into one of these.
+```bash
+npm run house -- move-in --from=/path/to/its/record --by="keeper" --house=/srv/agent
+```
+
+Its old home is only read, and stays as it was: keep it until the agent has done its work here. The people it has sealed are found beside the record (`<record>-sealed`, `<record>-keys`), or name the folders with `--sealed` and `--keys`. The command says what it changed in the copy, what it did not bring, whose key is missing, and whether the record verifies. If anything goes wrong, nothing is kept. If it is cut off (the machine stops, somebody closes the window), nothing runs from what it left: `MOVE-NOT-FINISHED.txt` stands in the folder until the last step is done. Delete that folder and move it in again.
+
+- **Moving never tells anybody more.** Here `telling` alone says who may know a thing. Where the old record said it another way (a row for the owners with a `room` on it, a work made from one person's draft), the copy says it in `telling`. A row with a `room` and no `telling` is held to that room; one marked `mine_to_tell` is not, because there the `room` only says where it was written. Where two marks disagree, or one cannot be read, nobody is told until you decide (`telling: stays_with:?`).
+- **It arrives with its public door closed**, and with no daily work. A pause it had there is not a pause here: if it should rest, run `npm run stop` before anything else.
+- **What it wakes with** is `self/page.md`, `self/voice.md`, `self/refusal.md`, `self/settled.md`, its standing rulings, 30 of its claims (the open ones first, then the newest), its three newest works, its venue's page, and the room's own profile, notes and talk. `wakesWith` in `agent.json` names more pages of `self/` for its private rooms. The rest it can look up in its studio.
+- **Who is an owner.** An entry of `personRooms` in `agent.json` may say `"standing": "correspondent"`: that person has a room, and no say in the agent's affairs. Without one, what they are told goes by their `role`. `where` says in a sentence where the agent is when it is with them.
 - **Its tools are the ones listed here.** A capability in its `practice.json` that this program does not have does nothing.
-- **It keeps its memory in Git.** A record that is not a Git repository is used, and nothing it writes is committed.
 - **Look at which model plays what:** `npm run models -- --house=/srv/agent`. An older name still answers; if it isn't the one you want, give it another.
+- **Never two of it at once.** If its old program also publishes or answers mail, let it keep each such job until the new one has done that job for real, once, while someone watches.
 
 #### Choosing the model
 

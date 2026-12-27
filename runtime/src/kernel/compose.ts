@@ -8,11 +8,12 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { heardInRoom, keptFor, keptForInFrontMatter } from '../../../record/telling.mjs'
+import { frontOf, heardInRoom, keptFor, tellingOfText } from '../../../record/telling.mjs'
 import { RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
 import { modelFor } from './models.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
 import {
+  type AgentManifest,
   loadAgentManifest,
   loadVenueConfig,
   resolveRoomSpecForAgent,
@@ -105,19 +106,34 @@ function publicShelves(recordDir: string): Shelves {
   }
 }
 
-function ownShelves(recordDir: string, scope: ScopeToken, unreadable: string[]): Shelves {
+/** A text without the sections whose heading names one of `names`, each up to the next heading of its own height. */
+function withoutSectionsOf(names: readonly string[], text: string): string {
+  if (names.length === 0) return text
+  const named = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map((n) => RegExp.escape(n)).join('|')})(?![\\p{L}\\p{N}])`, 'iu')
+  let closed = 0
+  return text.split('\n').filter((line) => {
+    const height = /^#{1,6}(?=\s)/.exec(line)?.[0].length
+    if (height && (!closed || height <= closed)) closed = named.test(line) ? height : 0
+    return !closed
+  }).join('\n').trim()
+}
+
+function ownShelves(recordDir: string, agent: AgentManifest, scope: ScopeToken, unreadable: string[]): Shelves {
   const mayRead = (r: Row) => scope.allowedTellings.includes(String(r?.telling ?? 'private_self'))
   const rows = (rel: string) => readJsonlSafe<Row>(path.join(recordDir, rel)).filter((r) => r && typeof r === 'object')
   const page = readBlock(recordDir, 'self/page.md', unreadable)
-  /** A note of its own is for every private room, unless it names the person it is kept for. */
+  /** A note of its own is for every private room, unless it says who it is for. */
   const note = (file: string) => {
     const text = readBlock(recordDir, file, unreadable)
-    return mayRead({ telling: keptForInFrontMatter(text) ?? 'public' }) ? text : ''
+    return mayRead({ telling: tellingOfText(text, 'public') }) ? text : ''
   }
+  /** What another person's name stands over (`## Ada`) is not told in this room. The studio is told all of it. */
+  const others = scope.room === 'studio' ? [] : agent.personRooms.filter((p) => p.id !== scope.room).flatMap((p) => [p.id, p.displayName])
+  const wakesWith = [agent.wakesWith ?? []].flat().filter((file) => /^(?:self|rulings)\/[\w.-]+\.md$/.test(file))
   return {
     page,
     pageRaw: page,
-    notes: SELF_NOTES.map(note),
+    notes: [...SELF_NOTES.map(note), ...wakesWith.map((file) => withoutSectionsOf(others, note(file)))],
     settled: note('self/settled.md'),
     rulings: rows('rulings/register.jsonl').filter((r) => isStandingLaw(r) && mayRead(r)),
     claims: activeClaims(rows('claims/claims.jsonl')).filter(mayRead),
@@ -215,7 +231,7 @@ export function composeContext(opts: {
   const selfBlocks: Array<{ name: string; text: string }> = []
   const roomBlocks: Array<{ name: string; text: string }> = []
 
-  const shelves = isPublic ? publicShelves(recordDir) : ownShelves(recordDir, scope, unreadable)
+  const shelves = isPublic ? publicShelves(recordDir) : ownShelves(recordDir, agent, scope, unreadable)
 
   // 1. Where it is and who is there, in one sentence and before anything else: a model that has to
   // work it out from further down can take a private room for a public one.
@@ -258,7 +274,7 @@ export function composeContext(opts: {
   if (!isPublic) {
     const ofRoom = (file: string) => {
       const text = readBlock(recordDir, `rooms/${opts.room}/${file}`, unreadable)
-      return heardInRoom({ telling: keptForInFrontMatter(text) }, opts.room) ? text : ''
+      return heardInRoom(frontOf(text), opts.room) ? text : ''
     }
     const profile = ofRoom('profile.md')
     if (profile) roomBlocks.push({ name: 'room-profile', text: `## ROOM PROFILE (${opts.room})\n${profile}` })

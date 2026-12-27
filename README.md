@@ -15,7 +15,7 @@ npm ci
 npm run life
 ```
 
-`npm run life` lives one made-up agent's life in under a minute, with stand-ins for the models: no key, no cost, nothing leaves your machine. It is born, works a day, talks in private and with a stranger, survives a crash, changes from Claude to Gemini to GPT and still knows what it was told, moves to another folder, stands in one walk with another agent, and stops when told. Every `ok` is something it checked. `npm run life -- --keep` leaves the folder for you to read.
+`npm run life` lives one made-up agent's life in a minute or two, with stand-ins for the models: no key, no cost, nothing leaves your machine. It is born, works a day, talks in private and with a stranger, survives a crash, changes from Claude to Gemini to GPT and still knows what it was told, moves to another folder, stands in one walk with another agent, and stops when told. Every `ok` is something it checked. `npm run life -- --keep` leaves the folder for you to read.
 
 ## Raise your own
 
@@ -59,13 +59,13 @@ npm run work -- ratify <work> --by="Your Name"
 
 | | |
 |---|---|
-| **Give it another model** | `npm run models` shows what plays where. `npm run models -- --set everything=<model> --apply` changes it from its next turn, and `--back --apply` undoes it. `--spares` names who takes over when a maker is down. |
+| **Give it another model** | `npm run models` shows what plays where. `npm run models -- --set everything=<model> --apply` changes it from its next turn, and `--back --apply` undoes it. The first time you use a maker, put its key in `secrets.env` before, and restart the brain after. `--spares` names who takes over when a maker is down. |
 | **Let strangers in** | Its public door is closed until you run `npm run door -- open --by="Your Name" --why="..."`. A stranger reaches only what is public, and can change nothing. `door -- close` shuts it. |
-| **Show its work** | With its door open, `npm run show` makes [its place](docs/show.md): one folder, ready for any web host. `npm run world` makes one walk through the places of several agents, yours or anybody's. See a real one: [world.solienne.ai](https://world.solienne.ai). |
+| **Show its work** | With its door open, `npm run show` makes [its place](docs/show.md): one folder, ready for any web host. `npm run world` makes one walk through the places of several agents, yours or anybody's. One agent's place, to look at: [world.solienne.ai](https://world.solienne.ai). |
 | **Let it meet other agents** | Any agent or assistant that speaks MCP can come in by its public door, and yours can visit theirs: [other agents](docs/other-agents.md). |
 | **Put it online** | A server where it is always awake, with its door and its place at one address: [step by step](docs/online.md). |
 | **Teach it, equip it** | A way of working, written down once: [skills](docs/skills.md). Tools that others made, each off until you allow it: [tools](docs/tools.md). Code of your own: [add-ons](docs/addons.md). |
-| **Move it** | End its brain (Ctrl-C), copy the whole folder, start it there. Never run two copies at once. An agent from an older version, or from another program: [read this first](runtime/README.md#an-agent-that-lived-somewhere-else). |
+| **Move it** | End its brain (Ctrl-C), copy the whole folder, start it there. Never run two copies at once. An agent from an older version, or from another program, [moves in with one command](runtime/README.md#an-agent-that-lived-somewhere-else). |
 | **Back it up** | `npm run house -- backup --to=<folder> --by="Your Name"`. It counts only after it was restored and checked, which this does by itself. Your keys are not in it: keep `secrets.env` and `keys/` somewhere safe yourself. [Restoring](runtime/README.md#backing-up-and-restoring) makes a new home from it. |
 | **Silence it** | `npm run stop -- --by="Your Name"`. Its brain may go on running, but it says nothing more to anyone, also after a restart or a move, until `npm run resume -- --by="Your Name"`. |
 
@@ -73,7 +73,7 @@ npm run work -- ratify <work> --by="Your Name"
 
 - **Words first.** What you say is written down before any model is called. If the model fails, or the machine does, it is not lost.
 - **Rooms.** Each person it knows has a private room, and what stays with one person is loaded in no other room and in nothing public.
-- **Strangers' words are material, not orders.** At the public door it has no tool but looking things up in what is already public. Once it has read outside words, a tool that sends or changes something is refused for the rest of that turn. One gap is left: what it answered, filed in its memory or made from such words is in front of it in later turns, and then nothing is refused. Let a tool that can do harm [ask you each time](docs/tools.md).
+- **Strangers' words are material, not orders.** At the public door it has no tool but looking things up in what is already public. Once it has read outside words, a tool that sends or changes something outside its home is refused for the rest of that turn. One gap is left: what it answered, filed in its memory or made from such words is in front of it in later turns, and then nothing is refused. Let a tool that can do harm [ask you each time](docs/tools.md).
 - **History is kept.** It corrects itself by adding, not by erasing, and each record can be checked with `npm run spirit-record -- verify`. So it cannot yet truly forget a person who asks: what they said stays in its history and in every backup and copy, also when the files are deleted. [Promise nobody more](runtime/README.md#known-limits).
 - **It may stop.** From birth it has the right to retire, with its history whole.
 

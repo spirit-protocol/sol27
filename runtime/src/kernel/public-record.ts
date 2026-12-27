@@ -11,7 +11,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { keptFor, keptForInFrontMatter } from '../../../record/telling.mjs'
+import { keptFor, tellingOfText } from '../../../record/telling.mjs'
 import { dropPrivateLinesForPublic } from './privacy-parity.ts'
 import {
   activeClaims,
@@ -138,7 +138,7 @@ export function publicPage(recordDir: string): { text: string; raw: string } {
 export function publicSelfNote(recordDir: string, file: 'self/settled.md' | 'self/settled-conduct.md' | (typeof SELF_NOTES)[number]): string {
   const text = open(recordDir, file) ?? ''
   const front = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? ''
-  if (!/^ratified:\s*true\s*$/m.test(front) || !/^telling:\s*public\s*$/m.test(front) || keptForInFrontMatter(text)) return ''
+  if (!/^ratified:\s*true\s*$/m.test(front) || !/^telling:\s*public\s*$/m.test(front) || tellingOfText(text, '') !== 'public') return ''
   return dropPrivateLinesForPublic(text.trim(), recordDir)
 }
 
