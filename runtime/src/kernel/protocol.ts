@@ -23,7 +23,7 @@ import {
   type ScopeToken,
 } from './config.ts'
 
-export const RESERVED_PROTO_IDS = new Set([
+const RESERVED_PROTO_IDS = new Set([
   '__proto__',
   'constructor',
   'prototype',

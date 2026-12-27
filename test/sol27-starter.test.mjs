@@ -11,6 +11,7 @@ import { loadGitAgentRecord } from '../tools/record-adapter.mjs'
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
 import { createMcpDispatcher } from '../mcp-server.mjs'
 import { exportCloudSnapshot } from '../tools/export-cloud-snapshot.mjs'
+import { validateRecordDir } from '../record/validate.mjs'
 import { openRecord } from './helpers/being.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -1184,6 +1185,30 @@ test('sol27 v1.5: room splitting for 52-work bodies, selection provenance, no Un
     const relCited = relSource.getEntity('work', 'round-000')
     assert.equal(relCited['@id'], '#/work/round-000')
     assert.equal(relCited.url, undefined)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test("a record's list of offers holds no key, no offer twice, and says how money comes back", () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'sol27-offers-'))
+  const recDir = join(tmp, 'record')
+  try {
+    openRecord(recDir, 'fern', 'Fern Hollis')
+    const offer = {
+      offerId: 'morning-brief', title: 'A morning brief', oneLinePromise: 'One plain page each morning.', priceCents: 900, currency: 'usd',
+      fulfilmentType: 'digital-digest', deliveryPromise: 'The first page within a day.', refundTerms: 'All of it back within 7 days.',
+    }
+    const { refundTerms, ...noRefund } = offer
+    const errors = (...offers) => {
+      mkdirSync(join(recDir, 'commerce'), { recursive: true })
+      writeFileSync(join(recDir, 'commerce/offers.json'), JSON.stringify({ schemaVersion: 'sol27.commerce-offers/v1', updatedAt: '2026-12-11', offers }))
+      return validateRecordDir(recDir).errors.join('\n')
+    }
+    assert.equal(errors(offer), '')
+    assert.match(errors({ ...offer, deliveryPromise: `Uses ${['sk', 'live', '1234567890abcdef'].join('_')}` }), /secret|credential/i)
+    assert.match(errors(offer, offer), /duplicate offerId/)
+    assert.match(errors(noRefund), /refundTerms/)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

@@ -8,4 +8,3 @@ places/
 .cache/
 /tmp/
 .hygiene-denylist.local
-cohorts/*.local.json

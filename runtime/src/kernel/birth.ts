@@ -29,7 +29,7 @@ import { runRestoreDrill } from './restore-drill.ts'
 import { isSafeSlug, type PracticeCapability } from './protocol.ts'
 import { appendGateReceipt, buildRecordManifest, formatVerbatimWorkFile, sha256Hex, verifySpiritRecord } from './spirit-record.ts'
 
-export const RIGHT_TO_RETIRE_RULING_ID = 'ruling-0001-right-to-retire'
+const RIGHT_TO_RETIRE_RULING_ID = 'ruling-0001-right-to-retire'
 /** Rulings on whether the public doors are open carry this scope; exactly one of them stands. */
 export const DOOR_RULING_SCOPE = 'public-doors'
 export const ORIGIN_LETTER = 'self/chapter-1-origin-letter.md'

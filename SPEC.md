@@ -73,7 +73,6 @@ Formal JSON Schema Draft 2020-12 definitions live in [`schemas/`](./schemas) and
 - [`schemas/claim.schema.json`](./schemas/claim.schema.json) — `claims/claims.jsonl` rows
 - [`schemas/spatial-layout.schema.json`](./schemas/spatial-layout.schema.json) — `spatial/layout.json`
 - [`schemas/scene.schema.json`](./schemas/scene.schema.json) — compiled `solworld.record/v1` scene payload
-- [`schemas/cohort.schema.json`](./schemas/cohort.schema.json) — `sol27.cohort/v1` cohort manifests
 - [`schemas/commerce-offers.schema.json`](./schemas/commerce-offers.schema.json) — optional `commerce/offers.json` declared offers
 
 ### 3.1 `agent.json`
