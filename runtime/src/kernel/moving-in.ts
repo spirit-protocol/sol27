@@ -6,19 +6,25 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { frontOf, idOf, keptFor, NOBODY } from '../../../record/telling.mjs'
+import { frontOf, heardInRoom, idOf, keptFor, keptForInRoom, NOBODY } from '../../../record/telling.mjs'
 import { layOutHome, RECORD_IGNORES, refuseUnlessEmpty } from './birth.ts'
 import { appendHouseLog, HOUSE_FILE, isInside, realThroughAncestors, recordProblem, UNFINISHED_MOVE, unfinishedMove } from './house.ts'
-import { closeSharedDb, reindex } from './index.ts'
+import { closeSharedDb, readJsonl, reindex } from './index.ts'
 import { loadAgentManifest, ORIGIN_LETTER, scopeForAgentRoom, waitsForItsWriters, type AgentManifest } from './protocol.ts'
 import { gitCommitRecord } from './record-io.ts'
 import { runRestoreDrill } from './restore-drill.ts'
+import { folder, openShown, pictureFile } from './shown.ts'
 import { buildRecordManifest, countSealedPeople, hashRecordFiles } from './spirit-record.ts'
+import { draftIdOf, oneLine } from './tools.ts'
 
 type Row = Record<string, unknown>
 
 /** What an older program woke it with that has no place of its own here. */
 const OLDER_WAKING = [ORIGIN_LETTER, 'self/critical-facts.md', 'self/house.md', 'self/origins.md', 'self/self-memory.md', 'rulings/core.md']
+/** The same, once they were ratified: what it learned of how it behaves, and what it was following. */
+const WAKING_ONCE_RATIFIED = ['self/settled-conduct.md', 'memory/threads.md']
+/** The room shows this many. */
+const DRAFTS_A_ROOM = 20
 
 const WRITTEN_MEANWHILE = 'Something wrote into its old home while it was being copied. Stop the old program first, then move it again.'
 
@@ -199,6 +205,61 @@ function sayWhoItIsFor(recordDir: string, agent: AgentManifest): string[] {
   return changed
 }
 
+/**
+ * What it was still working on. There a draft was a file in `works/drafts/`, here it is a line in its room, and its
+ * picture lies with that room's pictures. Two of one title are two versions of one draft.
+ */
+function bringDrafts(recordDir: string, agent: AgentManifest): string[] {
+  const at = (rel: string) => path.join(recordDir, rel)
+  const rooms = new Map<string, Row[]>(['studio', ...agent.personRooms.map((p) => p.id)].map((id) => [id, []]))
+  const kept = new Set(readJsonl<Row>(at('works/works.jsonl')).map((w) => String(w?.source_draft_id)))
+  let left = 0
+  for (const f of list(at('works/drafts'))) {
+    const d = f.name.endsWith('.json') ? readJson(path.join(f.parentPath, f.name)) : null
+    if (!d || !['draft', 'undefined'].includes(String(d.status)) || kept.has(String(d.draft_id ?? d.id ?? f.name.slice(0, -5)))) continue
+    const room = idOf(d.room) ?? '?'
+    const text = String(d.body ?? d.text ?? d.prompt ?? '').trim()
+    const title = oneLine(d.title) || oneLine(text).slice(0, 60)
+    const written = Date.parse(String(d.created_at ?? d.at))
+    if (!text || !rooms.has(room) || !heardInRoom(d, room)) left++
+    else rooms.get(room)?.push({ id: draftIdOf(room, title), title, at: new Date(written || Date.now()).toISOString(), room, telling: keptForInRoom(d, room), written_by: 'self', text, from: `works/drafts/${f.name}`, sha256: d.sha256 })
+  }
+  let brought = 0
+  for (const [room, all] of rooms) {
+    all.sort((a, b) => String(a.at).localeCompare(String(b.at)))
+    const newest = new Set([...new Set(all.map((d) => d.id).reverse())].slice(0, DRAFTS_A_ROOM))
+    left += new Set(all.map((d) => d.id)).size - newest.size
+    brought += newest.size
+    const lines = all.filter((d) => newest.has(d.id)).map(({ sha256, ...d }) => {
+      let text = d.text
+      if (sha256) {
+        const file = pictureFile(recordDir, String(sha256))
+        const opened = file ? openShown([{ name: String(d.title), data: fs.readFileSync(file).toString('base64') }], true) : ''
+        text += typeof opened === 'string' ? '\n\n[House: its picture could not be brought.]' : `\n\n[House: its picture is "${opened[0].file}". look_at brings it back.]`
+        if (typeof opened !== 'string') {
+          fs.mkdirSync(folder(recordDir, room), { recursive: true })
+          fs.writeFileSync(path.join(folder(recordDir, room), opened[0].file), opened[0].bytes)
+        }
+      }
+      return `${JSON.stringify({ ...d, date: String(d.at).slice(0, 10), text })}\n`
+    })
+    if (lines.length === 0) continue
+    fs.mkdirSync(at(`rooms/${room}`), { recursive: true })
+    fs.appendFileSync(at(`rooms/${room}/drafts.jsonl`), lines.join(''))
+  }
+  return [
+    ...(brought > 0 ? [`${brought} open ${brought === 1 ? 'draft is' : 'drafts are'} in the room where ${brought === 1 ? 'it was' : 'they were'} begun. To go on with one it needs the tool "keep_draft" (practice.json), and "pictures" on to see its picture.`] : []),
+    ...(left > 0 ? [`${left} more stayed in record/works/drafts/, and it is not shown them: they are older than the newest ${DRAFTS_A_ROOM} of their room, or have no words, or no room here that may see them.`] : []),
+  ]
+}
+
+/** Pages locked in a way nothing here knows. The people in `sealed/` are not among them. */
+function lockedPages(recordDir: string): string[] {
+  const files = fs.readdirSync(recordDir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(recordDir, path.join(f.parentPath, f.name)))
+  return files.filter((rel) => !/^\.(?:git|cache)\//.test(rel) && (/\.sealed\.|\.(?:enc|age|gpg|pgp)$/i.test(rel)
+    || (rel.endsWith('.json') && /"alg(?:orithm)?"\s*:\s*"[^"]*(?:aes|chacha)/i.test(fs.readFileSync(path.join(recordDir, rel), 'utf8'))))).sort()
+}
+
 /** Visitors who withdrew: every digest in the list of withdrawals is one, also on a line that cannot be read. */
 function visitorsWhoWithdrew(house: string): Set<string> {
   const file = path.join(house, 'sealed', 'visitors', 'withdrawn.jsonl')
@@ -330,12 +391,15 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
       fs.cpSync(path.join(source, pictures), path.join(recordDir, pictures), { recursive: true })
       changed.push('Its pictures came along in record/.cache/media/. They are not in Git, so a backup does not hold them.')
     }
-    changed.push(...sayWhoItIsFor(recordDir, agent))
+    const locked = lockedPages(recordDir)
+    if (locked.length > 0) changed.push(`${locked.join(', ')}: sealed, and nothing here can open ${locked.length === 1 ? 'it' : 'them'}. ${locked.length === 1 ? 'It' : 'They'} came along unopened, and the agent does not wake with what is inside.`)
+    changed.push(...sayWhoItIsFor(recordDir, agent), ...bringDrafts(recordDir, agent))
 
     const raw = JSON.parse(agentText) as Row & Partial<AgentManifest>
     if (raw.publicDoorsEnabled === true) changed.push('Its public door is closed until you open it here (npm run door).')
     raw.publicDoorsEnabled = false
-    const wakesWith = OLDER_WAKING.filter((rel) => fs.existsSync(path.join(recordDir, rel)) && !waitsForItsWriters(fs.readFileSync(path.join(recordDir, rel), 'utf8')))
+    const ratified = (rel: string) => /^\uFEFF?---[ \t]*\r?\n(?:(?!---).*\r?\n)*?\s*ratified:\s*true\s*\r?\n/.test(fs.readFileSync(path.join(recordDir, rel), 'utf8'))
+    const wakesWith = [...OLDER_WAKING, ...WAKING_ONCE_RATIFIED].filter((rel) => fs.existsSync(path.join(recordDir, rel)) && !waitsForItsWriters(fs.readFileSync(path.join(recordDir, rel), 'utf8')) && (OLDER_WAKING.includes(rel) || ratified(rel)))
     if (!raw.wakesWith && wakesWith.length > 0) {
       raw.wakesWith = wakesWith
       changed.push(`In its private rooms it wakes with ${wakesWith.join(', ')} too ("wakesWith" in agent.json). A part under a heading (#) with one person's name in it is not told in another's room; a name in the text itself closes nothing.`)

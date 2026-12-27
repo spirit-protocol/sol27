@@ -15,7 +15,7 @@ import { keptFor, keptForInRoom, tellingOfText } from '../../../record/telling.m
 import { RECORD_DIR, type ScopeToken, utcNow } from './config.ts'
 import { isSafeSlug, loadAgentManifest } from './protocol.ts'
 import { publicFingerprint, publicPage, publicRows, publicSelfNote } from './public-record.ts'
-import { activeClaims, isUnratifiedWork, loadSymbientRelations, rulingWords, type SymbientRelation } from './relations.ts'
+import { activeClaims, dissentIn, isUnratifiedWork, loadSymbientRelations, rulingWords, type SymbientRelation } from './relations.ts'
 import { dreamedItemBelongsTo, isDreamedMemoryItem, liveMemoryRows, memoryIndexItem, readRoomMemory } from './room-memory.ts'
 
 export type Shelf = 'works' | 'rulings' | 'claims' | 'memory' | 'journal' | 'rooms'
@@ -315,7 +315,6 @@ export interface ReindexStats {
 
 type Row = Record<string, unknown>
 const text = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : String(v))
-const said = (v: unknown, before: string) => (typeof v === 'string' && v.trim() ? `${before}${v.trim()}` : null)
 const joined = (parts: unknown[], by: string) => parts.filter(Boolean).map(String).join(by)
 const edition = (w: Row) => (text(w.edition_number) === null ? null : `Edition ${String(w.edition_number)}`)
 
@@ -384,7 +383,7 @@ function rulingItem(r: Row): IndexItem {
     date: text(r.date),
     telling: text(typeof r.telling === 'string' ? r.telling.trim() : null) ?? (r.public === true ? 'public' : 'mine_to_tell'),
     source: 'rulings/register.jsonl',
-    body: joined([`${words}${history}`, said(r.agent_dissent ?? r.agentDissent, 'I disagreed: ')], '\n'),
+    body: joined([`${words}${history}`, dissentIn(r)], '\n'),
     meta_json: JSON.stringify({
       ref,
       standing,

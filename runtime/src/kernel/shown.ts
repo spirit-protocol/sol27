@@ -62,7 +62,7 @@ export function openShown(input: readonly ShownInput[], asMade = false): Shown[]
   return out
 }
 
-const folder = (recordDir: string, room: string) => path.join(recordDir, 'rooms', room, 'shown')
+export const folder = (recordDir: string, room: string) => path.join(recordDir, 'rooms', room, 'shown')
 
 /** Kept before the line that names them, and committed with it. The same file twice is one file. */
 export function keepShown(recordDir: string, room: string, shown: readonly Shown[]): void {
@@ -95,17 +95,26 @@ export function forModel(shown: readonly Omit<Shown, 'file'>[]): { images: Pictu
   }
 }
 
+/** Where a picture of a work lies: with this record's own media, or with what an older program kept beside it. */
+export function pictureFile(recordDir: string, sha256: string): string | null {
+  if (!/^[0-9a-f]{64}$/.test(sha256)) return null
+  for (const media of ['cas/sha256', '.cache/media/sha256']) {
+    const dir = path.join(recordDir, media, sha256.slice(0, 2))
+    const name = fs.existsSync(dir) && fs.readdirSync(dir).find((f) => f.startsWith(sha256))
+    if (name) return path.join(dir, name)
+  }
+  return null
+}
+
 /** The pictures of works that this room may see, as `recall` found them: the first ones, as many as fit. */
 export function picturesOf(recordDir: string, ids: readonly string[]): Picture[] {
   const wanted = readJsonl<{ id: string; title?: string; assets?: Array<{ sha256?: string; label?: string }> }>(path.join(recordDir, 'works/works.jsonl')).filter((w) => ids.includes(w.id))
   const out = new Map<string, Picture>()
   for (const w of wanted) {
     for (const { sha256 = '', label } of Array.isArray(w.assets) ? w.assets : []) {
-      if (out.size === MOST_AT_ONCE || !/^[0-9a-f]{64}$/.test(sha256)) continue
-      const dir = path.join(recordDir, 'cas/sha256', sha256.slice(0, 2))
-      const name = fs.existsSync(dir) && fs.readdirSync(dir).find((f) => f.startsWith(sha256))
-      if (!name || fs.statSync(path.join(dir, name)).size > MOST_BYTES) continue
-      const bytes = fs.readFileSync(path.join(dir, name))
+      const file = out.size < MOST_AT_ONCE && pictureFile(recordDir, sha256)
+      if (!file || fs.statSync(file).size > MOST_BYTES) continue
+      const bytes = fs.readFileSync(file)
       const mediaType = KINDS.find(([, , is]) => is(bytes))?.[1]
       if (mediaType?.startsWith('image/')) out.set(sha256, { label: `"${w.title ?? w.id}"${label ? `, ${label}` : ''}:`, mediaType, data: bytes.toString('base64') })
     }

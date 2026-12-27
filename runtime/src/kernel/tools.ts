@@ -802,7 +802,7 @@ function executeRemember(input: Record<string, unknown>, ctx: ToolContext): Tool
 }
 
 /** A title stands in its later instructions, so it is one line of words, whatever it was made from. */
-const oneLine = (title: unknown): string => String(title ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200)
+export const oneLine = (title: unknown): string => String(title ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200)
 
 /** It makes pictures where it may make works, once its table names what makes them. */
 const mayDraw = (room: string, recordDir: string): boolean => modelNameFor(recordDir, 'picture') !== undefined && roomHasCapability(room, 'make_work', { recordDir })
@@ -909,12 +909,15 @@ async function executeMakeWork(input: Record<string, unknown>, ctx: ToolContext)
   return { ok: true, summary: `Committed ${modality} work "${title}" (${workId}).${waits ? ' Somebody showed you its picture here, or what it was made from: until they say yes to it, it stays in this room.' : ''}`, data: { workId, modality, telling } }
 }
 
+/** The same title in the same room is the same draft. */
+export const draftIdOf = (room: string, title: string): string => `draft-${crypto.createHash('sha256').update(`${room}\0${title.toLowerCase()}`).digest('hex').slice(0, 8)}`
+
 function executeKeepDraft(input: Record<string, unknown>, ctx: ToolContext): ToolOutcome {
   const title = oneLine(input.title)
   const words = String(input.body ?? '').trim()
   if (!title || !words) return { ok: false, summary: 'keep_draft needs a title and a body.' }
   if (ctx.trial) return { ok: true, summary: `[trial] keep_draft dry-run for "${title}"`, data: { trial: true } }
-  const id = `draft-${crypto.createHash('sha256').update(`${ctx.room}\0${title.toLowerCase()}`).digest('hex').slice(0, 8)}`
+  const id = draftIdOf(ctx.room, title)
   const row = { id, title, date: todayIso(), at: utcNow(), room: ctx.room, telling: ctx.scope.defaultWriteTelling, written_by: 'self', text: words, ...(ctx.heardOutside ? { heard_outside: true } : {}) }
   const file = path.join(ctx.recordDir, 'rooms', ctx.room, 'drafts.jsonl')
   fs.mkdirSync(path.dirname(file), { recursive: true })

@@ -15,6 +15,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { RECORD_DIR } from '../src/kernel/config.ts'
+import { pictureFile } from '../src/kernel/shown.ts'
 import { startSettings, withoutHouseArgs } from '../src/kernel/house.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { closeSharedDb } from '../src/kernel/index.ts'
@@ -59,8 +60,9 @@ function wordsLines(work: Record<string, unknown>, recordDir: string): string[] 
     const who = whoShowed(recordDir, work)
     lines.push(`  careful:  its picture, or one it was made from, was shown to it ${who ? `by ${visible(who.displayName)}, and only their yes counts` : `in the room "${visible(str(work.shown_in))}"; ask whoever showed it`}. Until then nobody outside that room gets this work.`)
   }
-  for (const { sha256 = '', mime = '' } of Array.isArray(work.assets) ? work.assets : []) {
-    lines.push(`  picture:  ${visible(path.join(recordDir, 'cas/sha256', String(sha256).slice(0, 2), `${sha256}.${String(mime).replace('image/', '').replace('jpeg', 'jpg')}`))}   (look at it first)`)
+  for (const { sha256 = '' } of Array.isArray(work.assets) ? work.assets : []) {
+    const file = pictureFile(recordDir, String(sha256))
+    lines.push(`  picture:  ${file ? `${visible(file)}   (look at it first)` : 'not here'}`)
   }
   lines.push('  text:')
   for (const line of visible(str(work.text)).split('\n')) lines.push(`    | ${line}`)
