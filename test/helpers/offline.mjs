@@ -1,18 +1,13 @@
 /**
  * Keeps tests off every real model provider.
  *
- * Every provider key and local-model setting the runtime reads (`config.ts` `isModelAvailable` and the
- * callers in `mind.ts`). A child process gets each one set to the empty string, not just left out:
- * the brain's `loadEnv()` fills a variable from a `.env.local` only when it is absent.
+ * Every maker's key and local-model setting the runtime reads. A child process gets each one set to
+ * the empty string, not just left out: the brain's `loadEnv()` fills a variable from a `.env.local`
+ * only when it is absent.
  */
-export const PROVIDER_ENV_KEYS = [
-  'ANTHROPIC_API_KEY',
-  'GOOGLE_AI_API_KEY',
-  'OPENAI_API_KEY',
-  'SOL27_LOCAL_URL',
-  'SOL27_LOCAL_MODEL',
-  'SOL27_LOCAL_API_KEY',
-]
+import { makers } from '../../runtime/src/kernel/makers/index.ts'
+
+export const PROVIDER_ENV_KEYS = [...makers().map((m) => m.key), 'SOL27_LOCAL_URL', 'SOL27_LOCAL_MODEL']
 
 /**
  * Environment for a child process a test starts: the inherited environment (or `base`) with every

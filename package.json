@@ -35,6 +35,7 @@
     "rhythm": "node runtime/scripts/practice-rhythm.ts",
     "dream": "node runtime/scripts/dream.ts",
     "house": "node runtime/scripts/house.ts",
+    "models": "node runtime/scripts/models.ts",
     "work": "node runtime/scripts/work.ts",
     "stop": "node runtime/scripts/stop.ts stop",
     "resume": "node runtime/scripts/stop.ts resume",

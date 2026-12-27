@@ -28,8 +28,10 @@ import {
 import { HouseError, releaseOfCode, startSettings, type StartSettings } from './kernel/house.ts'
 import { mayNameModel } from './kernel/compose.ts'
 import { closeSharedDb } from './kernel/index.ts'
+import { MakerError } from './kernel/makers/index.ts'
 import { heardTalk, PUBLIC_LINE_CHARS, signTalk, visitorMessage } from './kernel/material.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
+import { modelsHealth } from './kernel/models.ts'
 import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
 import { createDreaming } from './kernel/dreaming.ts'
 import { createPracticeRhythm } from './kernel/practice-rhythm.ts'
@@ -248,6 +250,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
           if (verifyAdminAuth(req)) {
             body.release = release
             body.record = recordHealth.report()
+            body.models = modelsHealth(recordDir)
           }
           sendJson(res, 503, body, stoppingHeaders)
           return
@@ -272,6 +275,7 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         if (verifyAdminAuth(req)) {
           body.release = release
           body.record = recordHealth.report()
+          body.models = modelsHealth(recordDir)
         }
         sendJson(res, 200, body, cors)
         return
@@ -445,7 +449,6 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
             history: prior.length > 0 ? [...prior, { role: 'user', text: message }] : undefined,
             userMessage: message,
             turnId: typeof parsed.body.turnId === 'string' ? parsed.body.turnId : undefined,
-            modelId: typeof parsed.body.modelId === 'string' ? parsed.body.modelId : undefined,
             trial: typeof parsed.body.trial === 'boolean' ? parsed.body.trial : defaultTrial,
             recordDir,
             breaker,
@@ -487,6 +490,10 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
         return
       }
       logRequestError(err)
+      if (err instanceof MakerError && err.reason === 'not_configured' && !res.headersSent && !res.destroyed) {
+        sendJson(res, 503, url.pathname.startsWith('/api/public/') ? RESTING : { error: 'no_model', message: err.message }, cors)
+        return
+      }
       if (!res.headersSent && !res.destroyed) sendJson(res, 500, { error: 'internal_error' }, cors)
     }
   }

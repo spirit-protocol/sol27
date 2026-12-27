@@ -143,17 +143,16 @@ test('contract: a work row with written_by "system" is accepted', () => {
   assert.deepEqual(validateAgainstSchema(systemRow, workRowSchema), [])
 })
 
-// Birth names no model unless it is told one: which model an agent uses is not part of who it is.
-test('contract: a newborn names no model (no model keys, no model identifiers) and passes record/validate.mjs', () => {
+// Which model an agent uses is not part of who it is: it stands in models.json and nowhere else.
+test('contract: a newborn names its models in models.json alone, and passes record/validate.mjs', () => {
   const { recordDir } = born(makeTemp(), 'harbor-noise-survey', 'Harbor Noise Survey')
   const agent = JSON.parse(readFileSync(join(recordDir, 'agent.json'), 'utf8'))
   const modelKeys = ['defaultModel', 'chamberModel', 'publicChatModel', 'ttsModel'].filter((k) => k in agent)
   assert.deepEqual(modelKeys, [], `newborn agent.json carries model keys: ${modelKeys.join(', ')}`)
-  assert.equal(existsSync(join(recordDir, 'models.json')), false)
   // Vendor model ids look like <family>-<...digit...> (e.g. a claude-, gpt-, gemini- or llama- id with a version).
   const modelId = /\b(?:claude|gpt|gemini|llama|mistral|mixtral|codestral|grok|deepseek|qwen|command-r|sonnet|opus|haiku)-[a-z0-9.-]*\d/i
   const hits = listFiles(recordDir).filter((f) => modelId.test(readFileSync(f, 'utf8')))
-  assert.deepEqual(hits, [], `model identifiers found in newborn files: ${hits.join(', ')}`)
+  assert.deepEqual(hits, [join(recordDir, 'models.json')])
   const { code, out } = runNode([join(ROOT, 'record/validate.mjs'), '--strict', recordDir])
   assert.equal(code, 0, out)
   assert.match(out, /PASS/)

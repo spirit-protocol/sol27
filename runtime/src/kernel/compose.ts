@@ -9,7 +9,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { keptFor, keptForInFrontMatter } from '../../../record/telling.mjs'
-import { getModelSpec, RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
+import { RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
+import { modelFor } from './models.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
 import {
   loadAgentManifest,
@@ -17,7 +18,7 @@ import {
   resolveRoomSpecForAgent,
   scopeForAgentRoom,
 } from './protocol.ts'
-import { publicPage, publicRows, publicSelfNote } from './public-record.ts'
+import { publicPage, publicRows, publicSelfNote, SELF_NOTES } from './public-record.ts'
 import { activeClaims, isStandingLaw, isUnratifiedWork, rulingWords } from './relations.ts'
 import { readRoomMemory, roomMemoryBlock, RoomMemoryUnreadable } from './room-memory.ts'
 
@@ -84,6 +85,7 @@ interface Shelves {
   page: string
   /** The page as it is in the file (its digest goes into the manifest). */
   pageRaw: string
+  notes: string[]
   settled: string
   rulings: Row[]
   claims: Row[]
@@ -95,6 +97,7 @@ function publicShelves(recordDir: string): Shelves {
   return {
     page: page.text,
     pageRaw: page.raw,
+    notes: SELF_NOTES.map((file) => publicSelfNote(recordDir, file)),
     settled: publicSelfNote(recordDir, 'self/settled.md'),
     rulings: publicRows(recordDir, 'rulings'),
     claims: publicRows(recordDir, 'claims'),
@@ -106,11 +109,16 @@ function ownShelves(recordDir: string, scope: ScopeToken, unreadable: string[]):
   const mayRead = (r: Row) => scope.allowedTellings.includes(String(r?.telling ?? 'private_self'))
   const rows = (rel: string) => readJsonlSafe<Row>(path.join(recordDir, rel)).filter((r) => r && typeof r === 'object')
   const page = readBlock(recordDir, 'self/page.md', unreadable)
-  const settled = readBlock(recordDir, 'self/settled.md', unreadable)
+  /** A note of its own is for every private room, unless it names the person it is kept for. */
+  const note = (file: string) => {
+    const text = readBlock(recordDir, file, unreadable)
+    return mayRead({ telling: keptForInFrontMatter(text) ?? 'public' }) ? text : ''
+  }
   return {
     page,
     pageRaw: page,
-    settled: mayRead({ telling: keptForInFrontMatter(settled) ?? 'public' }) ? settled : '',
+    notes: SELF_NOTES.map(note),
+    settled: note('self/settled.md'),
     rulings: rows('rulings/register.jsonl').filter((r) => isStandingLaw(r) && mayRead(r)),
     claims: activeClaims(rows('claims/claims.jsonl')).filter(mayRead),
     works: rows('works/works.jsonl').filter(mayRead),
@@ -192,8 +200,7 @@ export function composeContext(opts: {
   const agent = loadAgentManifest(recordDir)
   const scope = scopeForAgentRoom(opts.room, agent, { compound: opts.compound })
   const roomSpec = resolveRoomSpecForAgent(opts.room, agent)
-  const resolvedModelId = opts.modelId || roomSpec.defaultModel || agent.defaultModel || 'claude-opus-5-5'
-  const modelSpec = getModelSpec(resolvedModelId)
+  const modelId = opts.modelId ?? modelFor(recordDir, opts.room).model.id
   const trial = Boolean(opts.trial)
   const isPublic = scope.visibility === 'public'
   const clock = opts.asOf ?? new Date()
@@ -203,8 +210,10 @@ export function composeContext(opts: {
 
   const shelves = isPublic ? publicShelves(recordDir) : ownShelves(recordDir, scope, unreadable)
 
-  // 1. Page goes first.
+  // 1. Page goes first, then the agent's own notes on its voice and its refusals.
   if (shelves.page) selfBlocks.push({ name: 'page', text: shelves.page })
+  const notes = shelves.notes.filter(Boolean)
+  if (notes.length > 0) selfBlocks.push({ name: 'self-notes', text: notes.join('\n\n') })
 
   // 2. Identity & room fence
   const venue = loadVenueConfig(recordDir, agent.activeVenue)
@@ -225,12 +234,13 @@ export function composeContext(opts: {
     selfBlocks.push({ name: 'rulings', text: `## STANDING RULINGS\n${rulings.map((r) => `- [${r.ref ?? r.id}] ${rulingWords(r)}`).join('\n')}` })
   }
 
-  // 4. Claims as they stand
-  const claims = shelves.claims
-    .map((c) => `- ${c.subject} · ${c.attribute}: ${c.value}`)
-    .sort()
-    .slice(0, 30)
-  if (claims.length > 0) selfBlocks.push({ name: 'claims', text: `## ACTIVE CLAIMS\n${claims.join('\n')}` })
+  // 4. Claims as they stand: what is still open, then the newest. Says so when there are more.
+  const newestFirst = (c: Row) => `${c.status === 'open' ? 1 : 0} ${c.ts_recorded ?? c.date ?? ''} ${c.claim_id}`
+  const claims = [...shelves.claims].sort((a, b) => (newestFirst(a) < newestFirst(b) ? 1 : -1)).slice(0, 30)
+  if (claims.length > 0) {
+    const more = shelves.claims.length > claims.length ? ` (${claims.length} of ${shelves.claims.length}: the open ones first, then the newest)` : ''
+    selfBlocks.push({ name: 'claims', text: `## ACTIVE CLAIMS${more}\n${claims.map((c) => `- ${c.subject} · ${c.attribute}: ${c.value}`).join('\n')}` })
+  }
 
   // 5. Settled self notes
   if (shelves.settled) selfBlocks.push({ name: 'settled', text: `## SETTLED\n${shelves.settled}` })
@@ -276,7 +286,7 @@ export function composeContext(opts: {
   const volatileParts = [`Current date${isPublic ? '' : '/time'}: ${nowStr}`]
   if (opts.declaredSpeaker) volatileParts.push(`Speaker: ${opts.declaredSpeaker}`)
   if (trial) volatileParts.push('Mode: trial (dry-run — no memory writes)')
-  volatileParts.push(...houseModelLines(modelSpec.id, opts.takeover, isPublic, recordDir))
+  volatileParts.push(...houseModelLines(modelId, opts.takeover, isPublic, recordDir))
   const volatileSystemPrompt = volatileParts.join('\n')
   const systemPrompt = `${stableSystemPrompt}\n\n---\n\n${volatileSystemPrompt}`.trim()
 
@@ -287,7 +297,7 @@ export function composeContext(opts: {
   return {
     room: opts.room,
     scope,
-    modelId: modelSpec.id,
+    modelId,
     trial,
     selfStablePrompt,
     roomStablePrompt,

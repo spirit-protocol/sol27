@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { makers } from '../runtime/src/kernel/makers/index.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -470,6 +471,8 @@ test('every setting the runtime reads has a place', () => {
       if (!names.has(n)) names.set(n, path.relative(REPO_ROOT, file))
     }
   }
+  // Each maker's file names its own key.
+  for (const m of makers()) names.set(m.key, `the maker ${m.id}`)
   // The scan must actually see the runtime's settings, or it proves nothing.
   for (const known of ['SOL27_RECORD_DIR', 'SOL27_BRAIN_PORT', 'ANTHROPIC_API_KEY', 'GOOGLE_AI_API_KEY', 'SOL27_INSTANCE', 'SOL27_BUILD', 'PORT']) {
     assert.ok(names.has(known), `the scan missed ${known}`)
@@ -814,7 +817,18 @@ test('in a house, nothing starts unless the record is there with a readable agen
     cwd: home,
   })
   assert.equal(ok.status, 0, ok.stderr)
-  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present/)
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /Record: .*\(present[^]*public door: open/)
+  for (const shut of [{ publicDoorsEnabled: false }, { operatingState: 'resting' }]) {
+    fs.writeFileSync(path.join(recordDir, 'agent.json'), JSON.stringify({ agentId: 'reed', ...shut }))
+    assert.match(runCli(['status', `--house=${dir}`], home).stdout, /public door: closed/)
+  }
+  assert.doesNotMatch(runCli(['status', `--house=${dir}`], home).stdout, /does not have/)
+  fs.writeFileSync(path.join(recordDir, 'practice.json'), JSON.stringify({ capabilities: ['recall', 'web_search'] }))
+  assert.match(runCli(['status', `--house=${dir}`], home).stdout, /asks for web_search, which this program does not have/)
+
+  // A command that acts on works takes the house too.
+  const works = spawnSync(process.execPath, [path.join(RUNTIME, 'scripts/work.ts'), 'list', `--house=${dir}`], { encoding: 'utf8', env: cleanEnv(home), cwd: home })
+  assert.equal(works.status, 0, works.stderr)
 })
 
 // ── H7 ──

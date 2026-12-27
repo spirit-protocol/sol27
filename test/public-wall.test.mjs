@@ -147,9 +147,10 @@ test('a public turn opens only the public files, and no private line reaches the
   t.after(() => server.close())
   await drainGitQueues(recordDir)
   const base = `http://127.0.0.1:${server.address().port}`
-  // The daily budget file is the door's own count of calls and tokens: numbers, no words.
+  // The daily budget file is the door's own count of calls and tokens: numbers, no words. The table
+  // of models says whom to ask, and nothing of it is shown.
   const allowed = (rel) =>
-    PUBLIC_FILES.includes(rel) || PUBLIC_SETTINGS.test(rel) || rel.startsWith('.cache/public.db') || rel === '.cache/public-daily-budget.json'
+    rel === 'models.json' || PUBLIC_FILES.includes(rel) || PUBLIC_SETTINGS.test(rel) || rel.startsWith('.cache/public.db') || rel === '.cache/public-daily-budget.json'
 
   const heard = []
   const opened = await openedDuring(recordDir, async () => {

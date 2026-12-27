@@ -4,12 +4,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { composeContext } from '../runtime/src/kernel/compose.ts'
-import { getModelSpec, isModelAvailable } from '../runtime/src/kernel/config.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb, reindex } from '../runtime/src/kernel/index.ts'
 import { askAlone } from '../runtime/src/kernel/mind.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../runtime/src/kernel/protocol.ts'
 import { runTool } from '../runtime/src/kernel/tools.ts'
+import { standInFetch } from '../runtime/stand-ins/makers.mjs'
 import { stayOffline } from './helpers/offline.mjs'
 import { born } from './helpers/being.mjs'
 
@@ -106,26 +106,39 @@ test('a claim made private since the last indexing, or holding an OpenAI key, ne
   assert.equal(wake(recordDir, 'stranger').includes('faces the harbour'), false)
 })
 
+test('a being that wakes with a long record has its open claims and its newest, and is told there are more', (t) => {
+  const recordDir = being(t, 'wakelong')
+  const row = (id, day, status = 'settled') => ({ claim_id: id, subject: 'tide', attribute: id, value: 'seen', status, telling: 'public', ts_recorded: `2027-01-${day}T09:00:00Z` })
+  const days = Array.from({ length: 28 }, (_, i) => String(i + 1).padStart(2, '0'))
+  const claims = [row('zz-open', '01', 'open'), row('aa-oldest', '01'), ...days.map((d) => row(`m-${d}`, d)), row('zz-newest', '31')]
+  fs.appendFileSync(path.join(recordDir, 'claims', 'claims.jsonl'), claims.map((c) => `${JSON.stringify(c)}\n`).join(''))
+  for (const room of ['studio', 'stranger']) {
+    const prompt = wake(recordDir, room)
+    assert.ok(prompt.includes('30 of 32'), room)
+    assert.ok(prompt.indexOf('zz-open: seen') < prompt.indexOf('zz-newest: seen') && prompt.includes('zz-open: seen'), room)
+    assert.equal(prompt.includes('aa-oldest'), false, room)
+  }
+})
+
+test('a being wakes with its own notes on its voice and its refusals; a stranger has them only when they are ratified as public', (t) => {
+  const recordDir = being(t, 'wakenotes')
+  const write = (name, text) => fs.writeFileSync(path.join(recordDir, 'self', name), text)
+  write('voice.md', 'Short sentences, and no weather.\n')
+  write('refusal.md', 'I sign nothing I did not make.\n')
+  for (const room of ['studio', 'jordan']) for (const words of ['no weather', 'I sign nothing']) assert.ok(wake(recordDir, room).includes(words), room)
+  for (const words of ['no weather', 'I sign nothing']) assert.equal(wake(recordDir, 'stranger').includes(words), false)
+  write('refusal.md', '---\nratified: true\ntelling: public\n---\nI sign nothing I did not make.\n')
+  assert.ok(wake(recordDir, 'stranger').includes('I sign nothing'))
+})
+
 test('a being can think with a GPT model', async (t) => {
   t.after(() => delete process.env.OPENAI_API_KEY)
-  const spec = getModelSpec('gpt-6.3-astra')
-  assert.equal(spec.provider, 'openai')
-  assert.equal(isModelAvailable(spec), false)
-  let called = 0
-  const fetchImpl = async (url, init) => {
-    called++
-    assert.equal(String(url), 'https://api.openai.com/v1/chat/completions')
-    assert.equal(init.headers.authorization, 'Bearer test-placeholder-not-a-key')
-    const body = JSON.parse(init.body)
-    assert.equal(body.model, 'gpt-6.3-astra')
-    assert.equal(body.max_completion_tokens, 4096)
-    assert.equal('max_tokens' in body, false)
-    return Response.json({ choices: [{ message: { content: 'Good morning.' } }] })
-  }
+  const asked = []
+  const fetchImpl = standInFetch({ mind: () => 'Good morning.', log: (e) => asked.push(e) })
   const ask = () => askAlone({ modelId: 'gpt-6.3-astra', system: 's', prompt: 'p', fetchImpl })
   await assert.rejects(ask, /OPENAI_API_KEY is not set/)
-  assert.equal(called, 0)
+  assert.equal(asked.length, 0)
   process.env.OPENAI_API_KEY = 'test-placeholder-not-a-key'
-  assert.equal(isModelAvailable(spec), true)
   assert.equal((await ask()).text, 'Good morning.')
+  assert.deepEqual(asked.map((e) => [e.model, e.status, e.request.system]), [['gpt-6.3-astra', 200, 's']])
 })

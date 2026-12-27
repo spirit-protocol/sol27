@@ -473,6 +473,39 @@ function exhibitionItem(ex: Row): IndexItem {
   }
 }
 
+/** A note the agent wrote with `remember` (`rooms/<room>/notes.jsonl`). */
+export function noteItem(room: string, n: Row): IndexItem {
+  const date = text(n.date)
+  return {
+    id: String(n.id),
+    shelf: 'journal',
+    kind: String(n.kind ?? 'journal'),
+    title: `Note (${date ?? 'no date'})`,
+    subtitle: null,
+    date,
+    telling: String(n.telling ?? (room === 'studio' ? 'private_self' : `stays_with:${room}`)),
+    source: `rooms/${room}/notes.jsonl`,
+    body: String(n.text ?? ''),
+  }
+}
+
+/** A line somebody said, in a room's transcript. `nth` tells apart lines of one day that carry no turn id. */
+export function spokenItem(room: string, day: string, row: Row, nth = 0): IndexItem {
+  const ex = clipLargeFileExcerpt(String(row.text))
+  return {
+    id: `room:${room}:turn:${row.turnId ? `${String(row.turnId)}:${String(row.role)}` : String(row.id ?? `${day}:${nth}`)}`,
+    shelf: 'rooms',
+    kind: 'live_turn',
+    title: `${room} · ${String(row.speaker ?? row.role)} (${day})`,
+    subtitle: liveTurnSubtitle(row),
+    date: day,
+    telling: String(row.telling ?? (room === 'studio' ? 'private_self' : `stays_with:${room}`)),
+    source: `rooms/${room}/transcripts/${day}.jsonl`,
+    body: ex.text,
+    meta_json: ex.clipped ? JSON.stringify({ has_large_file: true, full_chars: ex.fullChars }) : null,
+  }
+}
+
 function docItem(id: string, rel: string, telling: string, body: string): IndexItem {
   return { id: `mem:${id}`, shelf: 'memory', kind: id, title: id, subtitle: rel, date: null, telling, source: rel, body }
 }
@@ -741,29 +774,16 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
         add(memoryIndexItem(roomName, m))
       }
 
+      for (const n of readJsonl<Row>(path.join(rdir, 'notes.jsonl'))) if (n.id && n.text) add(noteItem(roomName, n))
+
       // Live sol27 transcripts for this room
       const tdir = path.join(rdir, 'transcripts')
       if (fs.existsSync(tdir)) {
         for (const fname of fs.readdirSync(tdir).sort()) {
           if (!fname.endsWith('.jsonl')) continue
-          const rows = readJsonl<Record<string, unknown>>(path.join(tdir, fname))
-          for (const row of rows) {
+          for (const [nth, row] of readJsonl<Row>(path.join(tdir, fname)).entries()) {
             // A silence, and the house's line on a turn it failed, hold no words to recall.
-            if (typeof row.text !== 'string' || !row.text) continue
-            const tid = String(row.id ?? `${fname}:${Math.random()}`)
-            const ex = clipLargeFileExcerpt(row.text)
-            add({
-              id: `room:${roomName}:turn:${tid}`,
-              shelf: 'rooms',
-              kind: 'live_turn',
-              title: `${roomName} · ${String(row.speaker ?? row.role)} (${String(row.at ?? '').slice(0, 16)})`,
-              subtitle: liveTurnSubtitle(row),
-              date: String(row.at ?? fname).slice(0, 10),
-              telling: String(row.telling ?? roomTelling),
-              source: `rooms/${roomName}/transcripts/${fname}`,
-              body: ex.text,
-              meta_json: ex.clipped ? JSON.stringify({ has_large_file: true, full_chars: ex.fullChars }) : null,
-            })
+            if (typeof row.text === 'string' && row.text) add(spokenItem(roomName, fname.replace(/\.jsonl$/, ''), row, nth))
           }
         }
       }
@@ -773,9 +793,9 @@ function fillOwnIndex(recordDir: string, add: (item: IndexItem) => void): void {
 
 /**
  * The index's shape. An index built by a runtime with another version (one that did not carry, say,
- * only the claims that stand) is rebuilt before it is used.
+ * the agent's own notes) is rebuilt before it is used.
  */
-export const INDEX_SCHEMA_VERSION = 3
+export const INDEX_SCHEMA_VERSION = 4
 
 function indexVersionOf(db: DatabaseSync): number {
   try {

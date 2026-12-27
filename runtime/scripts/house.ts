@@ -24,6 +24,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { isMainModule } from '../src/kernel/config.ts'
+import '../src/kernel/dreaming.ts' // declares its job, whose model may need a key
 import {
   backupHouse,
   backupStatus,
@@ -42,7 +43,10 @@ import {
   unitRestarter,
   type HouseToolDeps,
 } from '../src/kernel/house-install.ts'
+import { isShelteredGestation } from '../src/kernel/gestation.ts'
 import { loopbackGet } from '../src/kernel/house-loopback.ts'
+import { loadAgentManifest, loadPracticeManifest } from '../src/kernel/protocol.ts'
+import { TOOL_DEFINITIONS } from '../src/kernel/tool-schemas.ts'
 import {
   CURRENT_LINK,
   HOST_FACTS,
@@ -127,6 +131,14 @@ function showValue(v: unknown): string {
   return Array.isArray(v) ? v.join(', ') : String(v)
 }
 
+/** What the record's practice asks for by a name no tool here has. */
+function unknownCapabilities(recordDir: string): string[] {
+  const file = path.join(recordDir, 'practice.json')
+  if (!fs.existsSync(file)) return []
+  const own = loadPracticeManifest(recordDir) as { capabilities?: unknown }
+  return Array.isArray(own.capabilities) ? own.capabilities.map(String).filter((c) => !TOOL_DEFINITIONS.some((t) => t.name === c)) : []
+}
+
 function status(dir: string, io: Out): number {
   const house = readHouse(dir)
   io.out(`House: ${house.dir}`)
@@ -201,6 +213,9 @@ function status(dir: string, io: Out): number {
   const isRepo = fs.existsSync(path.join(recordDir, '.git'))
   if (hasRecord) io.out(`Record: ${recordDir} (present${isRepo ? ', a Git repository' : ', not a Git repository'})`)
   else io.out(`Record: ${problem}. Nothing in this house will start until it is there.`)
+  if (hasRecord) io.out(`  public door: ${isShelteredGestation(loadAgentManifest(recordDir)) ? 'closed' : 'open; whoever reaches the brain is answered (npm run door -- close)'}`)
+  const unknown = hasRecord ? unknownCapabilities(recordDir) : []
+  if (unknown.length > 0) io.out(`  its practice.json asks for ${unknown.join(', ')}, which this program does not have: nothing comes of it`)
   if (hasRecord && secretsOk) {
     try {
       const missing = missingSecrets(house.dir)

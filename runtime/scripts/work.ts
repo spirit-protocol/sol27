@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Made works CLI (`npm run work -- <ratify|show|list> --record=<dir>`).
+ * Made works CLI (`npm run work -- <ratify|show|list> --house=<home>`, or `--record=<dir>`).
  *
  *   ratify <workId> --by="<keeper>" [--digest=<hex>]
  *                                     show the words, then ratify exactly those words so the work may
@@ -15,6 +15,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { RECORD_DIR } from '../src/kernel/config.ts'
+import { startSettings, withoutHouseArgs } from '../src/kernel/house.ts'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { closeSharedDb } from '../src/kernel/index.ts'
 import {
@@ -36,7 +37,7 @@ function getOpt(argv: string[], flag: string): string | undefined {
 }
 
 const USAGE =
-  'Usage: work.ts <ratify|show|list> --record=<dir>\n' +
+  'Usage: npm run work -- <ratify|show|list> --house=<home>   (or --record=<dir>)\n' +
   '  ratify <workId> --by="<keeper>" [--digest=<hex>]\n' +
   '  show   <workId>\n' +
   '  list   [--unratified]'
@@ -188,7 +189,11 @@ export async function runWorkCli(argv: string[], io: Out = defaultIo): Promise<n
 }
 
 if (import.meta.main) {
-  runWorkCli(process.argv.slice(2))
+  Promise.resolve()
+    .then(() => {
+      startSettings(process.argv.slice(2), { dotenv: false })
+      return runWorkCli(withoutHouseArgs(process.argv.slice(2)))
+    })
     .then((code) => {
       process.exitCode = code
     })

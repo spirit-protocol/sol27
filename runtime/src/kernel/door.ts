@@ -43,7 +43,7 @@ export function doorStatus(recordDir: string): DoorStatus {
   const ruling = readJsonlStrict<Row>(path.join(recordDir, REGISTER)).findLast(isStandingDoorRuling)
   const letter = path.join(recordDir, ORIGIN_LETTER)
   return {
-    open: !isShelteredGestation(agent) && agent.operatingState !== 'archived',
+    open: !isShelteredGestation(agent),
     retired: agent.operatingState === 'archived' || agent.lifecycle?.stage === 'retired',
     ruling: ruling ? String(ruling.fact ?? ruling.text ?? '') : null,
     letterWritten: !fs.existsSync(letter) || !fs.readFileSync(letter, 'utf8').includes('status: awaiting_human_hands'),
@@ -101,7 +101,7 @@ export async function openDoor(opts: { recordDir: string; sealedDir?: string; by
   const agent = readAgent(recordDir)
   const registerBefore = writeDoorRuling(recordDir, 'opened', by, why)
   agent.publicDoorsEnabled = true
-  if (agent.operatingState === 'gestating') agent.operatingState = 'live'
+  if (agent.operatingState === 'gestating' || agent.operatingState === 'resting') agent.operatingState = 'live'
   agent.lifecycle = { openedAt: new Date().toISOString(), ...agent.lifecycle, stage: 'born', publicDoorsEnabled: true }
   writeRecordFile(recordDir, 'agent.json', `${JSON.stringify(agent, null, 2)}\n`)
   if (!(await commitDoor(recordDir, sealedDir, 'the public door is open'))) {
