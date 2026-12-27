@@ -115,6 +115,9 @@ const withNow = (messages: Message[], now?: string): Message[] => {
   return messages.map((m, i) => (now && i === last && m.role === 'person' ? { ...m, text: `${HOUSE}${now}]\n\n${m.text}` } : m))
 }
 
+/** A picture's label can hold the title of a work, or a file's name. */
+const withLabels = (images?: Picture[]) => (images?.length ? { images: images.map((p) => ({ ...p, label: forTheModel(p.label) })) } : {})
+
 /** For a model that does not see: the line that went with each picture, and that there was one. */
 function inWords(m: Message): Message {
   const told = (text: string, images: Picture[] = []) =>
@@ -207,7 +210,7 @@ async function play(opts: {
       answer = await by.maker.ask({
         model: by.model,
         system: forTheModel(system.system),
-        messages: withNow(by.model.seesImages ? messages : messages.map(inWords), system.now).map((m) => (m.role === 'person' ? { ...m, text: forTheModel(m.text) } : m)),
+        messages: withNow(by.model.seesImages ? messages : messages.map(inWords), system.now).map((m) => (m.role === 'person' ? { ...m, text: forTheModel(m.text), ...withLabels(m.images) } : m)),
         tools,
         mayCall,
         maxTokens: Math.min(opts.maxTokens, by.model.maxOutput),
@@ -260,7 +263,7 @@ async function play(opts: {
       }
       traces.push({ name: call.name, input: call.input ?? {}, ok: out.ok, summary: out.summary, data: out.data })
       const { images, ...told } = out
-      results.push({ id: call.id, name: call.name, ok: out.ok, content: JSON.stringify(told, (_, v) => (typeof v === 'string' ? forTheModel(v) : v)), ...(images?.length ? { images } : {}) })
+      results.push({ id: call.id, name: call.name, ok: out.ok, content: JSON.stringify(told, (_, v) => (typeof v === 'string' ? forTheModel(v) : v)), ...withLabels(images) })
     }
     messages.push({ role: 'agent', text: answer.text, calls: answer.calls, carry: answer.carry }, { role: 'tools', results })
     round++
