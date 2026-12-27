@@ -145,6 +145,7 @@ A turn that ends with nothing sent (the model returned no words) is a valid outc
 - In a private room the swap is on the agent's transcript row (next to `modelId`, which is always the model that spoke) and in a `model_swap` line in `receipts/<day>.jsonl`, both committed with the turn. Public rooms write nothing. Every room reports a swap as one stderr line: `[sol27] model swap in room "<room>": asked <asked>, spoke <spoke> (<reason>)`.
 - The chat doors return `swap` (`null` when the turn's own model spoke). The public door does not name a model the record's privacy markers match: its `modelId` is then `null`, and its `swap` carries `reason` alone unless both models may be named.
 - In a private room the agent can find out which model spoke a past turn with `recall`: a hit on one of its own transcript lines has the subtitle `model <id>`, or `model <spoke>, took over from <asked> (<reason>)`.
+- **Words as they come.** `npm run chat` and the talk page show the answer while it is being said. The whole answer at the end is the one that counts and is kept. In a public room the words come at least 240 characters late: what follows is checked first, so a private thing named in the record's markers is caught before its first letter is out.
 - Privacy and egress refusals never fail over, and neither does a turn cut by a stop (no spare is called, no failure counted against the provider).
 
 ## Stopping the Agent
@@ -511,7 +512,7 @@ The table is `models.json` in the record. `--apply` writes it, adds a line to `s
 ```
 
 - **A place** is one of the being's rooms, or a job that is switched on (`dreaming`, for one). A place with no line uses the default; dreaming uses each room's own model. `--set studio=default` takes a line away.
-- **Spares** take over when a call fails, in your order, even in the middle of a turn; no tool runs twice. With none named, the turn fails and says so. `@maker-down` means only when the first model's maker is itself down (a 5xx answer, no connection, no answer in time), not for a missing key or a refusal. What one maker refuses is never passed to another.
+- **Spares** take over when a call fails, in your order, even in the middle of a turn; no tool runs twice. With none named, the turn fails and says so. `@maker-down` means only when the first model's maker is itself down (a 5xx answer, no connection, no answer in time), not for a missing key or a refusal. What one maker refuses is never passed to another. An answer whose first words somebody has already read is not begun a second time by a spare: it breaks off, and says so.
 - **`namedAlone`** (written by hand) lists places that `default` and `everything` do not move.
 - A model that cannot do what a place needs, or whose maker's key is missing, is refused with the reason. `install` also refuses while a key is missing.
 - If the file is broken, the last good table stands and the admin `/health` says `ok: false` under `models`. With no good copy, no model is called.

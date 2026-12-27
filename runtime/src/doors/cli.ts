@@ -71,6 +71,12 @@ async function main() {
     if (text === '/exit' || text === '/quit') break
     if (!text) continue
     history.push({ role: 'user', text })
+    // The words as they come. What was said on the way to a tool stays on the screen, on lines of its own.
+    let shown = ''
+    const onText = (words: string | null) => {
+      process.stdout.write(words === null ? (shown ? '\n' : '') : `${shown ? '' : '\n'}${words}`)
+      shown = words === null ? '' : shown + words
+    }
     try {
       const res = await runTurn({
         room,
@@ -79,9 +85,12 @@ async function main() {
         modelId,
         trial,
         recordDir,
+        onText,
       })
       history.push({ role: 'assistant', text: res.reply })
-      console.log(`\n${res.reply}\n`)
+      // In a public room its last words come only now; a model that knows no pieces says all of it now.
+      const said = shown.trimStart()
+      console.log(said && res.reply.startsWith(said.trimEnd()) ? `${res.reply.slice(said.length)}\n` : `\n${res.reply}\n`)
     } catch (err) {
       if (err instanceof HouseStopped) console.log(`\n${err.message}\n`)
       else console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}${err instanceof Error && err.message.endsWith(' is not set.') ? toMend : ''}\n`)

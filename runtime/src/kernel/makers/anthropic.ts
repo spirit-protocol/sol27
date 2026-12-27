@@ -6,7 +6,7 @@
  * carried. Sampling settings, a fixed thinking budget and a forced tool choice are refused by the API
  * and never sent.
  */
-import { count, isRecord, keyOf, post, unreadable, type Answer, type AskRequest, type Maker, type Message, type Picture } from './maker.ts'
+import { count, isRecord, keyOf, MakerError, post, readInput, unreadable, type Answer, type AskRequest, type Maker, type Message, type Picture } from './maker.ts'
 
 const LABEL = 'Anthropic'
 
@@ -64,8 +64,45 @@ function systemToWire({ system, steady, tools }: AskRequest): unknown {
   ]
 }
 
+/** An answer in pieces: each block begins, grows and ends, and the message around it grows with them. */
+function inPieces(onText: (words: string) => void) {
+  const blocks: Array<Record<string, unknown>> = []
+  const inputs = new Map<Record<string, unknown>, string>()
+  let message: Record<string, unknown> | null = null
+  let ended = false
+  return {
+    take(event: Record<string, unknown>) {
+      if (event.type === 'error') throw new MakerError(`${LABEL} broke off its answer`, 'provider_unavailable')
+      if (event.type === 'message_start' && isRecord(event.message)) message = { ...event.message }
+      if (event.type === 'message_stop') ended = true
+      if (event.type === 'message_delta' && message) {
+        Object.assign(message, event.delta, { usage: { ...(message.usage as object), ...(event.usage as object) } })
+      }
+      if (event.type === 'content_block_start' && isRecord(event.content_block)) {
+        blocks[Number(event.index)] = { ...event.content_block }
+        // The whole answer puts its texts on lines of their own.
+        if (event.content_block.type === 'text' && blocks.some((b, i) => b.type === 'text' && i < Number(event.index))) onText('\n')
+      }
+      const block = blocks[Number(event.index)]
+      const more = event.type === 'content_block_delta' && isRecord(event.delta) ? event.delta : {}
+      if (!block) return
+      if (more.type === 'text_delta') {
+        block.text = `${block.text ?? ''}${more.text}`
+        onText(String(more.text))
+      }
+      if (more.type === 'input_json_delta') inputs.set(block, (inputs.get(block) ?? '') + more.partial_json)
+      if (more.type === 'thinking_delta') block.thinking = `${block.thinking ?? ''}${more.thinking}`
+      if (more.type === 'signature_delta') block.signature = more.signature
+    },
+    whole() {
+      for (const [block, json] of inputs) block.input = readInput(json)
+      return ended && message ? { ...message, content: blocks } : null
+    },
+  }
+}
+
 async function ask(request: AskRequest): Promise<Answer> {
-  const { model, tools } = request
+  const { model, tools, onText } = request
   const data = await post(
     request,
     LABEL,
@@ -82,7 +119,9 @@ async function ask(request: AskRequest): Promise<Answer> {
         : {}),
       ...(tools.length > 0 && !request.mayCall ? { tool_choice: { type: 'none' } } : {}),
       ...(model.effort ? { output_config: { effort: model.effort } } : {}),
-    }
+      ...(onText ? { stream: true } : {}),
+    },
+    onText && inPieces(onText)
   )
   if (!Array.isArray(data.content)) throw unreadable(LABEL)
   const blocks = data.content.filter(isRecord)
