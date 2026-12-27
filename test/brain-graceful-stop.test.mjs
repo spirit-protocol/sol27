@@ -14,7 +14,8 @@ import {
   stopGraceSecFromEnv,
 } from '../runtime/src/brain-service.ts'
 import { SHELTERED_ALLOWED_EXACT } from '../runtime/src/kernel/gestation.ts'
-import { enqueueGitOp, gitCommitRecordAsync, gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
+import { enqueueGitOp, gitQueueStats } from '../runtime/src/kernel/git-queue.ts'
+import { gitCommitRecord } from '../runtime/src/kernel/record-io.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
 import { offlineEnv, stayOffline } from './helpers/offline.mjs'
 import { born } from './helpers/being.mjs'
@@ -137,7 +138,7 @@ test('a turn in flight finishes with its full answer, new requests get 503, and 
     fs.mkdirSync(path.join(recordDir, 'notes'), { recursive: true })
     fs.writeFileSync(path.join(recordDir, 'notes', 'stop-test.md'), 'written during the turn\n', 'utf8')
     void enqueueGitOp(recordDir, () => sleep(400))
-    void gitCommitRecordAsync(recordDir, ['notes/stop-test.md'], 'test: commit queued during the turn', {})
+    void enqueueGitOp(recordDir, async () => gitCommitRecord(recordDir, ['notes/stop-test.md'], 'test: commit queued during the turn', {}))
     return {
       reply: `Full answer to "${params.history.at(-1).text}"`,
       modelId: 'stand-in',
@@ -299,7 +300,7 @@ test('a turn ending a hair before the deadline still gets its queued commit into
       fs.mkdirSync(path.join(recordDir, 'notes'), { recursive: true })
       fs.writeFileSync(path.join(recordDir, 'notes', 'late.md'), 'written at the end of the grace period\n', 'utf8')
       void enqueueGitOp(recordDir, () => sleep(400))
-      void gitCommitRecordAsync(recordDir, ['notes/late.md'], 'test: commit queued at the deadline', {})
+      void enqueueGitOp(recordDir, async () => gitCommitRecord(recordDir, ['notes/late.md'], 'test: commit queued at the deadline', {}))
       return { reply: 'just in time', modelId: 'stand-in', toolCalls: [], usage: { inputTokens: 1, outputTokens: 1 } }
     },
   })

@@ -13,7 +13,6 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 export const VIEWING_ROOM_PUBLIC_RELEASE_APPROVED = false
 export const VALID_AUTHORSHIP_TIERS = new Set(['primary-agent', 'hybrid-derivative', 'witness-external'])
-export const VALID_VISIBILITY_SCOPES = new Set(['local-only', 'local-preview-only', 'stewards-review', 'public'])
 export const DEFAULT_LOCAL_VIEWING_ROOM_CONFIG = ''
 
 /**

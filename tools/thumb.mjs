@@ -88,10 +88,6 @@ function probeAvailableBackends() {
 // Detect available resizers once per process.
 const PROBED_BACKENDS = probeAvailableBackends()
 
-export function detectThumbBackend() {
-  return PROBED_BACKENDS[0]?.name ?? 'none'
-}
-
 export function clampThumbWidth(raw) {
   const n = Number(raw)
   if (!Number.isFinite(n) || n <= 0) return null
