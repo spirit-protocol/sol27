@@ -1,18 +1,14 @@
 /**
- * Universal Context Composer (`runtime/src/kernel/compose.ts`).
+ * What a turn begins with (`runtime/src/kernel/compose.ts`): the system prompt for any room.
  *
- * Builds the deterministic, scope-fenced system prompt for any room (`studio`, `stranger`,
- * `chamber`, or any collaborator room declared in `agent.json`):
- *   - Public rooms fail closed if `self/page.md` is missing/unreadable.
- *   - Every shelf (`claims`, `rulings`, `works`, `rooms/<room>/`) is strictly filtered by `ScopeToken`.
- *   - Public works also pass `evaluateWorkConsentGate`.
- *   - Public egress scanner (`scanPublicEgress`) checks against the record's own `privacy/markers.json`.
+ * A private room reads the agent's own shelves, each row filtered by the room's `ScopeToken`. A
+ * public room reads `public-record.ts` and nothing else of the record, and does not open without a
+ * page. `scanPublicEgress` is the last check on what leaves a public room.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getModelSpec, RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
-import { getActiveClaims } from './index.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
 import {
   loadAgentManifest,
@@ -20,7 +16,8 @@ import {
   resolveRoomSpecForAgent,
   scopeForAgentRoom,
 } from './protocol.ts'
-import { collectActiveRatifiedRulingRefs, evaluateWorkConsentGate, isActiveRatifiedRuling, isUnratifiedWork } from './relations.ts'
+import { publicPage, publicRows, publicSelfNote } from './public-record.ts'
+import { activeClaims, isStandingLaw, isUnratifiedWork, rulingWords } from './relations.ts'
 import { readRoomMemory, roomMemoryBlock, RoomMemoryUnreadable } from './room-memory.ts'
 
 export interface ComposedManifestMeta {
@@ -79,17 +76,43 @@ function readJsonlSafe<T>(filePath: string): T[] {
   return out
 }
 
-/** A ruling's own words, under any of the names the ruling schema allows (`birth` writes `fact`). */
-function rulingWords(r: Record<string, unknown>): string {
-  const words = [r.text, r.statement, r.fact, r.decision, r.ruling, r.summary].find((v) => typeof v === 'string' && v.trim())
-  return String(words ?? '').trim()
+type Row = Record<string, unknown>
+
+/** What of the record a room's prompt is made from. */
+interface Shelves {
+  page: string
+  /** The page as it is in the file (its digest goes into the manifest). */
+  pageRaw: string
+  settled: string
+  rulings: Row[]
+  claims: Row[]
+  works: Row[]
 }
 
-/** Law as it stands now: no drafts, notes or superseded rows. A public room also needs it ratified and not marked private. */
-function isStandingLaw(r: Record<string, unknown>, isPublic: boolean): boolean {
-  if (!r || typeof r !== 'object' || !['active', 'standing'].includes(String(r.status ?? 'active'))) return false
-  if (r.standing === false || r.superseded_by || String(r.category ?? '').trim().toLowerCase() === 'note') return false
-  return !isPublic || (isActiveRatifiedRuling(r) && r.public !== false)
+function publicShelves(recordDir: string): Shelves {
+  const page = publicPage(recordDir)
+  return {
+    page: page.text,
+    pageRaw: page.raw,
+    settled: publicSelfNote(recordDir, 'self/settled.md'),
+    rulings: publicRows(recordDir, 'rulings'),
+    claims: publicRows(recordDir, 'claims'),
+    works: publicRows(recordDir, 'works'),
+  }
+}
+
+function ownShelves(recordDir: string, scope: ScopeToken, unreadable: string[]): Shelves {
+  const mayRead = (r: Row) => scope.allowedTellings.includes(String(r?.telling ?? 'private_self'))
+  const rows = (rel: string) => readJsonlSafe<Row>(path.join(recordDir, rel)).filter((r) => r && typeof r === 'object')
+  const page = readBlock(recordDir, 'self/page.md', unreadable)
+  return {
+    page,
+    pageRaw: page,
+    settled: readBlock(recordDir, 'self/settled.md', unreadable),
+    rulings: rows('rulings/register.jsonl').filter((r) => isStandingLaw(r) && mayRead(r)),
+    claims: activeClaims(rows('claims/claims.jsonl')).filter(mayRead),
+    works: rows('works/works.jsonl').filter(mayRead),
+  }
 }
 
 function lastHandoffNote(recordDir: string, room: string): string {
@@ -176,20 +199,10 @@ export function composeContext(opts: {
   const selfBlocks: Array<{ name: string; text: string }> = []
   const roomBlocks: Array<{ name: string; text: string }> = []
 
-  // 1. Page goes first. Public rooms fail closed if self/page.md is missing/unreadable.
-  const pagePath = path.join(recordDir, 'self', 'page.md')
-  if (isPublic && !fs.existsSync(pagePath)) {
-    throw new Error('Public room cannot open: self/page.md is unreadable')
-  }
-  const rawPage = readBlock(recordDir, 'self/page.md', unreadable)
-  const pageOk = !rawPage.startsWith('[UNREADABLE:')
-  if (isPublic && !pageOk) {
-    throw new Error('Public room cannot open: self/page.md is unreadable')
-  }
-  const page = isPublic && pageOk ? dropPrivateLinesForPublic(rawPage, recordDir) : rawPage
-  if (page) {
-    selfBlocks.push({ name: 'page', text: page })
-  }
+  const shelves = isPublic ? publicShelves(recordDir) : ownShelves(recordDir, scope, unreadable)
+
+  // 1. Page goes first.
+  if (shelves.page) selfBlocks.push({ name: 'page', text: shelves.page })
 
   // 2. Identity & room fence
   const venue = loadVenueConfig(recordDir, agent.activeVenue)
@@ -204,44 +217,21 @@ export function composeContext(opts: {
   selfBlocks.push({ name: 'room-context', text: whereLines.join('\n') })
   if (isPublic) selfBlocks.push({ name: 'visitor-limits', text: VISITOR_LIMITS })
 
-  // 3. Standing rulings (strictly scoped)
-  const rawRulings = readJsonlSafe<Record<string, unknown>>(path.join(recordDir, 'rulings', 'register.jsonl'))
-  const allowedSet = new Set(scope.allowedTellings)
-  const activeRulings = rawRulings.filter(
-    (r) => isStandingLaw(r, isPublic) && allowedSet.has(String(r.telling ?? 'private_self'))
-  )
-  const lawRefs = activeRulings.map((r) => String(r.ref ?? r.id ?? '')).filter(Boolean)
-  if (activeRulings.length > 0) {
-    const rLines = activeRulings.map((r) => `- [${r.ref ?? r.id}] ${rulingWords(r)}`)
-    const rText = isPublic ? dropPrivateLinesForPublic(rLines.join('\n'), recordDir) : rLines.join('\n')
-    if (rText.trim()) selfBlocks.push({ name: 'rulings', text: `## STANDING RULINGS\n${rText}` })
+  // 3. Standing rulings
+  const { rulings } = shelves
+  if (rulings.length > 0) {
+    selfBlocks.push({ name: 'rulings', text: `## STANDING RULINGS\n${rulings.map((r) => `- [${r.ref ?? r.id}] ${rulingWords(r)}`).join('\n')}` })
   }
 
-  // 4. Scoped active claims
-  try {
-    // The index can be older than the file: a claim made private or taken out since then stays out.
-    const inFile = new Map(readJsonlSafe<Record<string, unknown>>(path.join(recordDir, 'claims', 'claims.jsonl')).map((c) => [String(c?.claim_id), c]))
-    const claims = getActiveClaims(scope, recordDir)
-      .filter((c) => {
-        const now = inFile.get(String(c.claim_id))
-        return now && allowedSet.has(String(now.telling ?? 'private_self'))
-      })
-      .slice(0, 30)
-    if (claims.length > 0) {
-      const cLines = claims.map((c) => `- ${c.subject} · ${c.attribute}: ${c.value}`)
-      const cText = isPublic ? dropPrivateLinesForPublic(cLines.join('\n'), recordDir) : cLines.join('\n')
-      if (cText.trim()) selfBlocks.push({ name: 'claims', text: `## ACTIVE CLAIMS\n${cText}` })
-    }
-  } catch {
-    // Unindexed fresh record is fine
-  }
+  // 4. Claims as they stand
+  const claims = shelves.claims
+    .map((c) => `- ${c.subject} · ${c.attribute}: ${c.value}`)
+    .sort()
+    .slice(0, 30)
+  if (claims.length > 0) selfBlocks.push({ name: 'claims', text: `## ACTIVE CLAIMS\n${claims.join('\n')}` })
 
   // 5. Settled self notes
-  const settled = readBlock(recordDir, 'self/settled.md', unreadable)
-  if (settled) {
-    const cleanSettled = isPublic ? dropPrivateLinesForPublic(settled, recordDir) : settled
-    if (cleanSettled.trim()) selfBlocks.push({ name: 'settled', text: `## SETTLED\n${cleanSettled}` })
-  }
+  if (shelves.settled) selfBlocks.push({ name: 'settled', text: `## SETTLED\n${shelves.settled}` })
 
   // 6. Private room profile & handoff (NEVER loaded in public rooms)
   if (!isPublic) {
@@ -262,35 +252,16 @@ export function composeContext(opts: {
     }
   }
 
-  // 7. Recent scoped works (consent-gated on public rooms)
-  const allWorks = readJsonlSafe<Record<string, unknown>>(path.join(recordDir, 'works', 'works.jsonl'))
-  if (allWorks.length > 0) {
-    const ratifiedRefs = isPublic ? collectActiveRatifiedRulingRefs(rawRulings) : null
-    const recent = allWorks
-      .filter((w) => {
-        const telling = String(w.telling ?? 'private_self')
-        if (!allowedSet.has(telling)) return false
-        if (isPublic && ratifiedRefs && !evaluateWorkConsentGate(w, ratifiedRefs).ok) return false
-        if (isPublic && (w.public === false || (w.visibility && w.visibility !== 'public'))) return false
-        // A made work is not public until it is ratified, whatever its telling.
-        if (isPublic && isUnratifiedWork(w)) return false
-        return w.written_by !== 'system'
-      })
-      .sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
-      .slice(0, 3)
-    if (recent.length > 0) {
-      let wlines = recent.map(
-        (w) =>
-          `### ${w.title} (${w.date ?? 'undated'} · ${w.id}${isUnratifiedWork(w) ? ' · not yet ratified' : ''})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
-      )
-      if (isPublic) {
-        wlines = wlines.map((l) => dropPrivateLinesForPublic(l, recordDir)).filter((l) => l.trim().length > 0)
-      }
-      if (wlines.length > 0) {
-        roomBlocks.push({ name: 'recent-works', text: `## RECENT WORKS\n\n${wlines.join('\n\n')}` })
-      }
-    }
-  }
+  // 7. Recent works
+  const recent = shelves.works
+    .filter((w) => w.written_by !== 'system')
+    .sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
+    .slice(0, 3)
+    .map(
+      (w) =>
+        `### ${w.title} (${w.date ?? 'undated'} · ${w.id}${isUnratifiedWork(w) ? ' · not yet ratified' : ''})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
+    )
+  if (recent.length > 0) roomBlocks.push({ name: 'recent-works', text: `## RECENT WORKS\n\n${recent.join('\n\n')}` })
 
   const allStableBlocks = [...selfBlocks, ...roomBlocks]
   const selfStablePrompt = selfBlocks.map((b) => b.text).join('\n\n---\n\n')
@@ -324,9 +295,9 @@ export function composeContext(opts: {
     unreadable,
     manifestMeta: {
       pageSource: 'self/page.md',
-      pageSha256: crypto.createHash('sha256').update(rawPage, 'utf8').digest('hex'),
+      pageSha256: crypto.createHash('sha256').update(shelves.pageRaw, 'utf8').digest('hex'),
       publicFence: isPublic,
-      lawRefs,
+      lawRefs: rulings.map((r) => String(r.ref ?? r.id ?? '')).filter(Boolean),
       volatileBlockIds: ['clock', 'model'],
     },
     stats: {
