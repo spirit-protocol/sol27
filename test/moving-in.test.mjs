@@ -337,8 +337,8 @@ test('what it was working on is in the room where it was begun, and its pictures
   const drafts = Object.fromEntries(draftsOf(recordDir, 'clara').map((d) => [d.title, d.text]))
   assert.deepEqual(Object.keys(drafts).sort(), ['Gate', 'Lost', 'Plate'])
   assert.equal(drafts.Gate, 'Second. mark-gate-again')
-  assert.match(drafts.Lost, /its picture could not be brought/)
-  const file = /its picture is "(\w+\.png)"/.exec(drafts.Plate)[1]
+  assert.match(drafts.Lost, /Its picture could not be brought/)
+  const file = /Its picture: "(\w+\.png)"/.exec(drafts.Plate)[1]
   assert.deepEqual(fromRoom(recordDir, 'clara', file).bytes, PIXEL)
   assert.deepEqual(draftsOf(recordDir, 'studio').map((d) => d.title), Array.from({ length: 20 }, (_, i) => `Tide ${i + 2}`))
   assert.match(composeContext({ room: 'clara', modelId: 'local:x', recordDir }).systemPrompt, /- Gate \(2026-12-06/)

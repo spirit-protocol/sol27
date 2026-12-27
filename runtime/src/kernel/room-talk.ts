@@ -11,6 +11,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { heardInRoom } from '../../../record/telling.mjs'
+import { HOUSE } from './material.ts'
 import type { ChatTurnInput } from './mind.ts'
 import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
 
@@ -130,15 +131,15 @@ type Said = RoomTurn & { fromHouse: boolean }
 
 /** Its name was given by whoever made the file, so it stands with the person's words, and not in the house's line. */
 const shownWith = (shown: RoomTurn['shown']): string =>
-  shown.length > 0 ? `\n${shown.map((s) => `"${s.name}"`).join(', ')}\n[House: shown with this, and kept here as ${shown.map((s) => s.file).join(', ')}. look_at brings one back.]` : ''
+  shown.length > 0 ? `\n${shown.map((s) => `"${s.name}"`).join(', ')}\n${HOUSE}shown with this, and kept here as ${shown.map((s) => s.file).join(', ')}. look_at brings one back.]` : ''
 /** The names of these are its own words. */
-const madeThere = (made: RoomTurn['made']): string => `[House: made by you in that turn: ${made.map((s) => `"${s.name}" (${s.file})`).join(', ')}. look_at brings one back.]`
+const madeThere = (made: RoomTurn['made']): string => `${HOUSE}made by you in that turn: ${made.map((s) => `"${s.name}" (${s.file})`).join(', ')}. look_at brings one back.]`
 
 function turnLines(turn: Said, max: number): ChatTurnInput[] {
-  const cut = (text: string) => (text.length > max ? `${text.slice(0, max)} [House: cut here; the whole line is in the transcript.]` : text)
+  const cut = (text: string) => (text.length > max ? `${text.slice(0, max)} ${HOUSE}cut here; the whole line is in the transcript.]` : text)
   const lines: ChatTurnInput[] = []
   if (turn.words) {
-    lines.push({ role: 'user', text: `${turn.fromHouse ? '[House: the practice invitation.] ' : ''}${cut(turn.words)}${shownWith(turn.shown)}` })
+    lines.push({ role: 'user', text: `${turn.fromHouse ? `${HOUSE}the practice invitation.] ` : ''}${cut(turn.words)}${shownWith(turn.shown)}` })
   }
   if (turn.answer) {
     lines.push({ role: 'assistant', text: cut(turn.answer) })
@@ -149,7 +150,7 @@ function turnLines(turn: Said, max: number): ChatTurnInput[] {
       : turn.fault
         ? `this was not answered; the house failed${fault}.`
         : 'no answer to this is on record.'
-    lines.push({ role: 'user', text: `[House: ${note}]` })
+    lines.push({ role: 'user', text: `${HOUSE}${note}]` })
   }
   if (turn.made.length > 0) lines.push({ role: 'user', text: madeThere(turn.made) })
   return lines
@@ -203,6 +204,6 @@ export function recentTalk(recordDir: string, room: string, exceptTurn?: string,
     chars += size(lines)
     if (chars > todayChars) while (first < i && chars > (todayChars * 2) / 3) chars -= size(today[first++])
   })
-  const missing = `[House: the first ${first} turns of today's talk in this room are left out here. They are in the transcript, and \`recall\` finds them: look before you say that something was not said.]`
+  const missing = `${HOUSE}the first ${first} turns of today's talk in this room are left out here. They are in the transcript, and \`recall\` finds them: look before you say that something was not said.]`
   return [...before, ...(first > 0 ? [{ role: 'user' as const, text: missing }] : []), ...today.slice(first).flat()]
 }

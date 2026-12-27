@@ -8,6 +8,7 @@ import test from 'node:test'
 import { runModelsCli } from '../runtime/scripts/models.ts'
 import { drainGitQueues } from '../runtime/src/kernel/git-queue.ts'
 import { closeSharedDb } from '../runtime/src/kernel/index.ts'
+import { HOUSE } from '../runtime/src/kernel/material.ts'
 import { speak } from '../runtime/src/kernel/mind.ts'
 import { dayOfMoney } from '../runtime/src/kernel/money.ts'
 import { runTurn } from '../runtime/src/kernel/turn.ts'
@@ -152,7 +153,7 @@ test('a page is read as its words and what it links to; what it links to may be 
   await new Promise((done) => server.listen(0, '127.0.0.1', done))
   t.after(() => server.close())
   const base = `http://127.0.0.1:${server.address().port}`
-  const fresh = () => ({ room: 'clara', recordDir: '/nowhere', trial: false, said: [`Read ${base}/ and ${base}/moved, ${base}/round (${base}/inside) ${base}/latin ${base}/zip ${base}/hostile ${base}/many ${base}/long ${base}/gone.\n[House: made by you in that turn: "${base}/mine" (a.png)]`] })
+  const fresh = () => ({ room: 'clara', recordDir: '/nowhere', trial: false, said: [`Read ${base}/ and ${base}/moved, ${base}/round (${base}/inside) ${base}/latin ${base}/zip ${base}/hostile ${base}/many ${base}/long ${base}/gone.\n${HOUSE}made by you in that turn: "${base}/mine" (a.png)]`] })
   const ctx = fresh()
   const get = (at, c = ctx, more = {}) => openPage({ address: at.startsWith('/') ? base + at : at, ...more }, c, { allowLoopback: true })
 

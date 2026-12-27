@@ -97,7 +97,7 @@ const FIELDS = {
   claims: ['claim_id', 'subject', 'attribute', 'value', 'status', 'ts_recorded'],
   works: [
     ...['id', 'title', 'subtitle', 'kind', 'date', 'text', 'note', 'artist_note', 'prompt', 'medium', 'dimensions', 'edition_number'],
-    ...['body_id', 'body_title', 'image_path', 'image_url', 'image_cid', 'subject_image_path', 'sha256', 'written_by'],
+    ...['body_id', 'body_title', 'image_path', 'image_url', 'image_cid', 'subject_image_path', 'sha256', 'written_by', 'heard_outside'],
   ],
   memory: ['id', 'category', 'source', 'date', 'text'],
   relations: ['id', 'displayName', 'entityType', 'role', 'roles', 'activeRange', 'works', 'exhibitions', 'publicBio', 'agentNote'],

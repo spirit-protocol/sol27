@@ -256,7 +256,7 @@ function bringDrafts(recordDir: string, agent: AgentManifest): string[] {
       if (sha256) {
         const file = pictureFile(recordDir, String(sha256))
         const opened = file ? openShown([{ name: String(d.title), data: fs.readFileSync(file).toString('base64') }], true) : ''
-        text += typeof opened === 'string' ? '\n\n[House: its picture could not be brought.]' : `\n\n[House: its picture is "${opened[0].file}". look_at brings it back.]`
+        text += typeof opened === 'string' ? '\n\n(Its picture could not be brought.)' : `\n\n(Its picture: "${opened[0].file}". look_at brings it back.)`
         if (typeof opened !== 'string') {
           fs.mkdirSync(folder(recordDir, room), { recursive: true })
           fs.writeFileSync(path.join(folder(recordDir, room), opened[0].file), opened[0].bytes)

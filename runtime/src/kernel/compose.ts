@@ -11,6 +11,7 @@ import path from 'node:path'
 import { frontOf, heardInRoom, keptFor, tellingOfText } from '../../../record/telling.mjs'
 import { RECORD_DIR, type RoomId, type ScopeToken } from './config.ts'
 import { draftsOf } from './index.ts'
+import { asMaterial } from './material.ts'
 import { modelFor } from './models.ts'
 import { dropPrivateLinesForPublic, privateMarkersIn } from './privacy-parity.ts'
 import {
@@ -328,10 +329,11 @@ export function composeContext(opts: {
     .filter((w) => w.written_by !== 'system')
     .sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')))
     .slice(0, 3)
-    .map(
-      (w) =>
-        `### ${w.title} (${w.date ?? 'undated'} · ${w.id}${isUnratifiedWork(w) ? ' · not yet ratified' : ''})\n${String(w.text ?? w.note ?? '').slice(0, 500)}`
-    )
+    .map((w) => {
+      const begins = String(w.text ?? w.note ?? '').slice(0, 500)
+      const words = w.heard_outside === true && begins ? asMaterial(begins, 'the beginning of a work you made in a turn that had read words from outside', String(w.id)) : begins
+      return `### ${w.title} (${w.date ?? 'undated'} · ${w.id}${isUnratifiedWork(w) ? ' · not yet ratified' : ''})\n${words}`
+    })
   if (recent.length > 0) roomBlocks.push({ name: 'recent-works', text: `## RECENT WORKS\n\n${recent.join('\n\n')}` })
   const made = new Set(shelves.works.map((w) => String(w.title).toLowerCase()))
   const drafts = (isPublic ? [] : draftsOf(recordDir, opts.room))

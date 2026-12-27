@@ -15,6 +15,7 @@ import { RECORD_DIR, type RoomId } from './config.ts'
 import { isAbortError, isMakerDown, sharedBreaker, swapReasonFor, type ProviderCircuitBreaker } from './failover.ts'
 import { costOf, isSpent, refuseIfSpent, spend } from './money.ts'
 import { getModel, hasKey, MakerError, type Answer, type FailureReason, type FoundModel, type Message, type Picture, type ToolDef, type Usage } from './makers/index.ts'
+import { forTheModel, HOUSE } from './material.ts'
 import { modelFor, readTable, unsuitable } from './models.ts'
 import { loadAgentManifest, scopeForAgentRoom } from './protocol.ts'
 import { HOUSE_TOOLS, mayUse, runTool, TOOL_DEFINITIONS, type ToolContext, type ToolOutcome } from './tools.ts'
@@ -98,7 +99,7 @@ function toolsForRoom(room: RoomId, isPublic: boolean, recordDir: string, trial:
     (def) => def.name === 'recall' || (!isPublic && (def.name !== 'read_skill' || skills) && mayUse(def.name, room, recordDir))
   ).map((def) => ({ name: def.name, description: def.description, schema: def.input_schema }))
   const added = [...HOUSE_TOOLS].flatMap(([name, { added: tool }]) =>
-    !trial && tool?.rooms.includes(room) ? [{ name, description: tool.description + (tool.more?.(room) ?? ''), schema: tool.input_schema }] : []
+    !trial && tool?.rooms.includes(room) ? [{ name, description: forTheModel(tool.description + (tool.more?.(room) ?? '')), schema: tool.input_schema }] : []
   )
   return [...builtIn, ...added]
 }
@@ -111,7 +112,7 @@ interface SystemText {
 
 const withNow = (messages: Message[], now?: string): Message[] => {
   const last = messages.findLastIndex((m) => m.role === 'person')
-  return messages.map((m, i) => (now && i === last && m.role === 'person' ? { ...m, text: `[House: ${now}]\n\n${m.text}` } : m))
+  return messages.map((m, i) => (now && i === last && m.role === 'person' ? { ...m, text: `${HOUSE}${now}]\n\n${m.text}` } : m))
 }
 
 /** For a model that does not see: the line that went with each picture, and that there was one. */
@@ -205,8 +206,8 @@ async function play(opts: {
     try {
       answer = await by.maker.ask({
         model: by.model,
-        system: system.system,
-        messages: withNow(by.model.seesImages ? messages : messages.map(inWords), system.now),
+        system: forTheModel(system.system),
+        messages: withNow(by.model.seesImages ? messages : messages.map(inWords), system.now).map((m) => (m.role === 'person' ? { ...m, text: forTheModel(m.text) } : m)),
         tools,
         mayCall,
         maxTokens: Math.min(opts.maxTokens, by.model.maxOutput),
@@ -259,7 +260,7 @@ async function play(opts: {
       }
       traces.push({ name: call.name, input: call.input ?? {}, ok: out.ok, summary: out.summary, data: out.data })
       const { images, ...told } = out
-      results.push({ id: call.id, name: call.name, ok: out.ok, content: JSON.stringify(told), ...(images?.length ? { images } : {}) })
+      results.push({ id: call.id, name: call.name, ok: out.ok, content: JSON.stringify(told, (_, v) => (typeof v === 'string' ? forTheModel(v) : v)), ...(images?.length ? { images } : {}) })
     }
     messages.push({ role: 'agent', text: answer.text, calls: answer.calls, carry: answer.carry }, { role: 'tools', results })
     round++

@@ -10,6 +10,7 @@
 import { fetchBounded, validateOrigin } from '../../../tools/safe-fetch.mjs'
 import { isAbortError } from './failover.ts'
 import { MakerError } from './makers/index.ts'
+import { HOUSE } from './material.ts'
 import { modelFor } from './models.ts'
 import { MOST_FEES, MOST_USED } from './makers/search.ts'
 import { costOf, isSpent } from './money.ts'
@@ -51,7 +52,7 @@ function addressesIn(text: string): string[] {
 }
 
 /** The addresses it may open now. The house's own lines in a talk can hold the agent's words, so they give none. */
-const known = (ctx: ToolContext): Set<string> => (ctx.addresses ??= new Set((ctx.said ?? []).flatMap((text) => addressesIn(text.replace(/^\[House: .*$/gm, '')))))
+const known = (ctx: ToolContext): Set<string> => (ctx.addresses ??= new Set((ctx.said ?? []).flatMap((text) => addressesIn(text.split('\n').filter((l) => !l.startsWith(HOUSE)).join('\n')))))
 
 export async function searchWeb(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   const question = String(input.question ?? '').trim()
