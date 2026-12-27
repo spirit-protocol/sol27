@@ -34,7 +34,6 @@ import { MakerError } from './kernel/makers/index.ts'
 import { heardTalk, PUBLIC_LINE_CHARS, signTalk, visitorMessage } from './kernel/material.ts'
 import { speak, type ChatTurnInput } from './kernel/mind.ts'
 import { modelsHealth } from './kernel/models.ts'
-import { buildSpiritIndexPassport, buildWellKnownSpiritMind } from './kernel/passport.ts'
 import { createDreaming } from './kernel/dreaming.ts'
 import { createPracticeRhythm } from './kernel/practice-rhythm.ts'
 import { createRecordHealth, type RecordHealthOptions } from './kernel/record-health.ts'
@@ -345,11 +344,11 @@ export function createBrainServer(opts: BrainServiceOptions = {}): http.Server {
 
       // Identity & passport proofs (public; blocked above during sheltered gestation)
       if (req.method === 'GET' && pathname === '/.well-known/spirit-mind.json') {
-        sendJson(res, 200, buildWellKnownSpiritMind({ recordDir }) as unknown as Record<string, unknown>, cors)
+        sendJson(res, 200, (await import('./kernel/passport.ts')).buildWellKnownSpiritMind({ recordDir }) as unknown as Record<string, unknown>, cors)
         return
       }
       if (req.method === 'GET' && pathname === '/api/spirit-index/passport.json') {
-        sendJson(res, 200, buildSpiritIndexPassport({ recordDir }) as unknown as Record<string, unknown>, cors)
+        sendJson(res, 200, (await import('./kernel/passport.ts')).buildSpiritIndexPassport({ recordDir }) as unknown as Record<string, unknown>, cors)
         return
       }
 
