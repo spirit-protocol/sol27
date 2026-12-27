@@ -14,12 +14,12 @@ The mind of an agent: its birth, its rooms and memory, its days, its models, its
 npm run birth -- \
   --id=reed --name="Reed Marsh" \
   --practice="Tide tables, and the sentences they suggest." \
-  --house=./reed \
+  --house=~/agents/reed \
   --co-creator="Jordan Rivera" \
   --co-creator-consent="2026-12-27: I consent to this birth."
 ```
 
-This makes one private folder, the agent's **home**, and nothing outside it:
+This makes one private folder, the agent's **home**, and nothing outside it. A home, like a backup, is refused inside the checkout of this program: a push from there would publish it.
 
 | In the home | What it is |
 |---|---|
@@ -36,15 +36,15 @@ No path in it is absolute: copy the folder to another place or machine and it ru
 - **One at a time.** Birth refuses while another agent in the same parent folder is still in gestation, and it never writes into a folder that holds something.
 - **Private rooms.** Besides `studio`, each `--owner="<name>"` (give it once per person) has a private one-to-one room from the first day; without `--owner` the co-creator has one. In all of them the agent can `recall`, `remember`, `make_work`, `propose_page_edit` and `write_skill`; with strangers it can only `recall`.
 - **`--model=<id>`** writes `record/models.json` as `{"default": "<id>"}`. Without it the record names no model.
-- **Blank.** It has no parent and no borrowed words. Its page is blank and its origin letter (`record/self/chapter-1-origin-letter.md`) waits for you. It holds the right to retire. When you have written the letter, change its first line to `status: written` and put it in the record with `git -C ./reed/record commit -am "origin letter"` and `npm run seal -- --house=./reed --commit`. From then on it wakes with the letter in its private rooms, as with a page of its own, until it puts it away itself (`put_away_letter`); the letter stays in the record. An agent born before this wakes with it once `wakesWith` in `agent.json` names it.
+- **Blank.** It has no parent and no borrowed words. Its page is blank and its origin letter (`record/self/chapter-1-origin-letter.md`) waits for you. It holds the right to retire. When you have written the letter, change its first line to `status: written` and put it in the record with `git -C ~/agents/reed/record commit -am "origin letter"` and `npm run seal -- --house=~/agents/reed --commit`. From then on it wakes with the letter in its private rooms, as with a page of its own, until it puts it away itself (`put_away_letter`); the letter stays in the record. An agent born before this wakes with it once `wakesWith` in `agent.json` names it.
 - **Proven.** The record is verified, validated strictly and restored from a clone before the command ends. If anything fails, the whole folder is taken back.
 
 #### The public door
 
 ```bash
-npm run door -- status --house=./reed
-npm run door -- open   --house=./reed --by="Jordan Rivera" --why="We read the letter together."
-npm run door -- close  --house=./reed
+npm run door -- status --house=~/agents/reed
+npm run door -- open   --house=~/agents/reed --by="Jordan Rivera" --why="We read the letter together."
+npm run door -- close  --house=~/agents/reed
 ```
 
 `open` is the graduation: it writes a ruling with that name and reason, turns the doors on, and puts both in one sealed commit. It refuses when the record does not verify. `close` always works, with or without `--by` and `--why`. Both take effect at the brain's next request, without a restart. An exported site is a copy: take that down where it is hosted.
@@ -52,7 +52,7 @@ npm run door -- close  --house=./reed
 ### 2. Boot the brain server
 
 ```bash
-npm run brain -- --house=./reed
+npm run brain -- --house=~/agents/reed
 ```
 
 Its keys go in the home's `secrets.env`. A record without a home runs with `SOL27_RECORD_DIR=<record> npm run brain` and its keys in the environment.
@@ -80,11 +80,13 @@ On `SIGTERM` or `SIGINT` the brain stops without cutting a request in flight, so
 ### 3. Interactive CLI & Local Stdio MCP Server
 
 ```bash
-npm run chat -- --house=./reed                  # in your own private room
-npm run chat -- --house=./reed --room=studio
-npm run talk -- --house=./reed                  # the same room on a page, while its brain runs
-npm run mcp:runtime -- --house=./reed
+npm run chat -- --house=~/agents/reed
+npm run chat -- --house=~/agents/reed --room=studio
+npm run talk -- --house=~/agents/reed
+npm run mcp:runtime -- --house=~/agents/reed
 ```
+
+`chat` is in your own private room when no other is named; `talk` is the same room on a page, while its brain runs. In `chat` the lines of a paste are one message.
 
 - `npm run mcp` continues to serve the World MCP server from `mcp-server.mjs`; `npm run mcp:runtime` serves the runtime stdio MCP server from `runtime/src/doors/mcp-server.ts`.
 - **MCP security model:** `mcp:runtime` runs locally over stdio with **no authentication** and lets the caller choose the `room` parameter. Passing a private room such as `room=studio` reads private studio memory and writes notes even during gestation, while public rooms (`stranger`, `chamber`) and `passport` still refuse while in sheltered gestation. Keep `mcp:runtime` strictly local to trusted operator sessions.
@@ -104,7 +106,7 @@ npm run mcp:runtime -- --house=./reed
 ### Limits of the above
 
 - Relations and the passport can show that a work exists before it is ratified; never its text. A made work's id carries up to 40 characters of its title, and the id is written in the receipt of its making.
-- At the public door only the first 4,000 characters of a message are read. In a private room a message is kept whole and answered whole; in later turns the model is shown the first 4,000 characters of it, and told where it was cut.
+- At the public door a message has at most 4,000 characters; a longer one is refused with a sentence that says so. In a private room a message is kept whole and answered whole; in later turns the model is shown the first 4,000 characters of it, and told where it was cut.
 - A lock (or takeover guard) whose holder's process id was reused, or whose holder is on another host, is respected until it is removed by hand.
 - Everything said in a private room is kept verbatim, a pasted password included. With the sealed keys present, `no-leak` can therefore fail on a record whose hashes and format verify.
 - If the journal folder (`.cache/pending-memory-writes/`) cannot be written, the house only warns on stderr; a record file written by a process that then exits stays uncommitted until someone commits it.
@@ -193,10 +195,10 @@ A clock inside the brain that, for one agent whose keeper turned it on, opens on
 **Turning it on and off.** The switch is a file in the agent's own record, committed to its history, naming who turned it on and when. It is not an environment variable or a setting.
 
 ```bash
-npm run rhythm -- on --house=./reed --at=09:00 --timezone=Europe/Paris --by="Jordan Rivera"
-npm run rhythm -- status --house=./reed
-npm run rhythm -- off --house=./reed --by="Jordan Rivera"
-npm run rhythm -- run-now --house=./reed
+npm run rhythm -- on --house=~/agents/reed --at=09:00 --timezone=Europe/Paris --by="Jordan Rivera"
+npm run rhythm -- status --house=~/agents/reed
+npm run rhythm -- off --house=~/agents/reed --by="Jordan Rivera"
+npm run rhythm -- run-now --house=~/agents/reed
 ```
 
 - `on` requires `--at` (24-hour `HH:MM`), `--timezone` (an IANA name, checked) and `--by`. Optional: `--room` (default `studio`; must be one of the agent's private rooms), `--weekdays=mon,wed,fri`, `--invitation="<text>"`. It prints what a run costs and whether the room has the `make_work` capability. It never switches that capability on by itself; `--allow-make-work` does, in `practice.json`, in the same commit.
@@ -249,10 +251,10 @@ Once a night, with nobody watching, the house reads each private room's new note
 **The switch and the command.** The switch is a file in the agent's record, committed to its history, naming who turned it on and when.
 
 ```bash
-npm run dream -- on --house=./reed --by="Keeper Name" [--at=03:00] [--timezone=Europe/Paris]
-npm run dream -- status --house=./reed [--json]
-npm run dream -- off --house=./reed --by="Keeper Name"
-npm run dream -- run-now --house=./reed
+npm run dream -- on --house=~/agents/reed --by="Keeper Name" [--at=03:00] [--timezone=Europe/Paris]
+npm run dream -- status --house=~/agents/reed [--json]
+npm run dream -- off --house=~/agents/reed --by="Keeper Name"
+npm run dream -- run-now --house=~/agents/reed
 ```
 
 - Every form also takes `--house=<dir>` in place of `--record`.
@@ -379,21 +381,21 @@ Settings live in three places:
 | The agent's own switches | rhythm on or off, capabilities, rooms, models | the record, committed | the keeper or the agent, through the record |
 | Host facts | port, record path, stop grace, allowed origins, add-ons to load | `house.json` | `npm run house -- set`, one field at a time |
 
-`runtime/src/kernel/house.ts` holds the table of every environment name the runtime reads and its place (a host fact, a secret, or not for a house); a test fails when a new name has no place. `secrets.env` takes only secret names (`NAME=value` lines); `house.json` takes only its listed fields, and paths in it may be relative to the house.
+`runtime/src/kernel/house.ts` holds the table of every environment name the runtime reads and its place (a host fact, a secret, or not for a house); a test fails when a new name has no place. `secrets.env` takes only secret names (`NAME=value` lines); `house.json` takes only its listed fields, and paths in it may be relative to the house, or begin with `~`.
 
 Commands (`--house=<dir>`, or `SOL27_HOUSE`, on each):
 
-```bash
-npm run house -- init --house=/srv/agent [--record=<path>]   # lay out a house; never creates a record
-npm run house -- move-in --from=<record> --by="keeper" --house=/srv/agent   # an agent that already lives, into a house of its own
-npm run house -- set port 8080 --by="keeper" --house=/srv/agent   # change one host fact; logged in install-log.jsonl
-npm run house -- set localModelUrl --unset --by="keeper" --house=/srv/agent   # take one host fact back out
-npm run house -- status --house=/srv/agent   # layout, current/previous, host facts, secret NAMES, missing secrets, backup state
-npm run house -- unit --house=/srv/agent [--backup]   # print a systemd service (or backup service + timer); installs nothing
-npm run house -- install <checkout> --commit=<ref> --by="keeper" --house=/srv/agent --unit=<name>   # see "Installing a release"
-npm run house -- backup --house=/srv/agent [--to=<dir>] [--keep=14] --by="keeper"   # see "Backing up and restoring"
-npm run house -- restore --from=<set dir> --house=/srv/agent-new --by="keeper"      # see "Backing up and restoring"
-```
+| Command, after `npm run house --` | What it does |
+|---|---|
+| `init --house=/srv/agent [--record=<path>]` | lays out a house; never creates a record |
+| `move-in --from=<record> --by="keeper" --house=/srv/agent` | brings an agent that already lives into a house of its own |
+| `set port 8080 --by="keeper" --house=/srv/agent` | changes one host fact; logged in `install-log.jsonl` |
+| `set localModelUrl --unset --by="keeper" --house=/srv/agent` | takes one host fact back out |
+| `status --house=/srv/agent` | layout, current and previous, host facts, secret names, missing secrets, backup state |
+| `unit --house=/srv/agent [--backup]` | prints a systemd service (or backup service and timer); installs nothing |
+| `install <checkout> --commit=<ref> --by="keeper" --house=/srv/agent --unit=<name>` | [installs a release](#installing-a-release) |
+| `backup --house=/srv/agent [--to=<dir>] [--keep=14] --by="keeper"` | [backs up](#backing-up-and-restoring) |
+| `restore --from=<set dir> --house=/srv/agent-new --by="keeper"` | [restores](#backing-up-and-restoring) |
 
 The brain, the chat and MCP doors, and `npm run rhythm` all take `--house=<dir>` (or `SOL27_HOUSE`): they then read `house.json` and `secrets.env` and no `.env.local`. Without it they behave as before. The service file carries only the house path; its stop timeout is the stop grace plus five seconds, so after `set stopGraceSec` print it again. A running brain reads host facts at start, so restart it after a change.
 
@@ -459,9 +461,11 @@ node /srv/agent/current/runtime/src/brain-service.ts --house=/srv/agent
 Once a release is installed, do not start this brain with `npm run brain` from the checkout: that runs the checkout's code, not the installed release, and `check` will not pass. Then:
 
 ```bash
-npm run house -- check --house=/srv/agent        # ends with "<commit> answers as it should."
-curl http://127.0.0.1:2727/healthz               # the port is the house's `port`
+npm run house -- check --house=/srv/agent
+curl http://127.0.0.1:2727/healthz
 ```
+
+The first ends with `<commit> answers as it should.` The port in the second is the house's `port`.
 
 A `check` run by itself prints `not checked` for `record_check`, `settings_unchanged` and `record_forward`. That is expected: those three compare with what was there before an install, and a `check` alone has no before. The record's own check is step 6's `spirit-record -- verify`.
 
@@ -469,19 +473,21 @@ A `check` run by itself prints `not checked` for `record_check`, `settings_uncha
 
 ```bash
 npm run house -- set backupDir /mnt/backups --by="keeper" --house=/srv/agent
-npm run house -- backup --house=/srv/agent --by="keeper"      # ends with "Backup proved: <set>"
+npm run house -- backup --house=/srv/agent --by="keeper"
 ```
 
-The brain does not need a restart for this: `backup` reads `backupDir` itself, and the brain can stay up while it runs.
+It ends with `Backup proved: <set>`. The brain does not need a restart for this: `backup` reads `backupDir` itself, and the brain can stay up while it runs.
 
 **6. Restore it into a second house and see that it is whole.** A restore never writes over a house; it builds a new one.
 
 ```bash
 npm run house -- restore --from=/mnt/backups/<agentId>/<set> --house=/srv/agent-new --by="keeper"
-npm run spirit-record -- verify --house=/srv/agent-new        # every line PASS
-git -C /srv/agent/record rev-parse HEAD                      # the same commit...
-git -C /srv/agent-new/record rev-parse HEAD                  # ...as this one
+npm run spirit-record -- verify --house=/srv/agent-new
+git -C /srv/agent/record rev-parse HEAD
+git -C /srv/agent-new/record rev-parse HEAD
 ```
+
+Every line of the second says PASS, and the last two print the same commit.
 
 The restored house has the being's memory (its record and its sealed folder) and the old house's host facts, such as `port` and `localModelUrl`, except the backup folder. It has no secrets, no keys and no code. A restore counts files in the sealed folder, not people: a being with no sealed people still has one sealed file, its ledger. To run it:
 
@@ -514,13 +520,15 @@ Its old home is only read, and stays as it was: keep it until the agent has done
 #### Choosing the model
 
 ```bash
-npm run models -- --house=/srv/agent                                  # every place, its model, why, and the spares
-npm run models -- --set studio=<model> --house=/srv/agent             # show what would move; nothing is written
-npm run models -- --set studio=<model> --apply --house=/srv/agent     # do it
-npm run models -- --set everything=<model> --apply --house=/srv/agent # every place at once
+npm run models -- --house=/srv/agent
+npm run models -- --set studio=<model> --house=/srv/agent
+npm run models -- --set studio=<model> --apply --house=/srv/agent
+npm run models -- --set everything=<model> --apply --house=/srv/agent
 npm run models -- --spares "<model>,<model>@maker-down" --apply --house=/srv/agent
-npm run models -- --back --apply --house=/srv/agent                   # the table before the last change
+npm run models -- --back --apply --house=/srv/agent
 ```
+
+The first shows every place, its model, why, and the spares. Without `--apply` a change is only shown and nothing is written. `everything` is every place at once, and `--back` is the table before the last change.
 
 The table is `models.json` in the record. `--apply` writes it, adds a line to `switches/model-switches.jsonl`, commits both, and reads the result back from the disk and from the running being. No restart is needed: the next turn uses the new model, and a turn already begun ends on the one it began with. (A key added to `secrets.env` does need one.) Without the file, the three model lines in `agent.json` are the table.
 
@@ -548,7 +556,7 @@ npm run models -- --set everything=local:<name> --apply --house=/srv/agent
 
 A house with no reachable model still installs, starts and answers its health checks; it cannot hold a conversation.
 
-**Trying it with no key and no cost.** `runtime/stand-ins/` answers for the makers in their own formats, and lets nothing off the machine: `STAND_IN_MIND=<file> node --import ./runtime/stand-ins/preload.mjs runtime/src/brain-service.ts --house=<home>`, where the file says what "the model" answers (see `stand-ins/makers.mjs`).
+**Trying it with no key and no cost.** `runtime/stand-ins/` answers for the makers in their own formats, and lets nothing off the machine (a web page counts as one that cannot be reached; an MCP server you allowed is a program of its own, and runs as it is): `STAND_IN_MIND=<file> node --import ./runtime/stand-ins/preload.mjs runtime/src/brain-service.ts --house=<home>`, where the file says what "the model" answers (see `stand-ins/makers.mjs`). For the chat: `STAND_IN_MIND=<file> NODE_OPTIONS="--import ./runtime/stand-ins/preload.mjs" npm run chat -- --house=<home>`.
 
 ### Installing a release
 
@@ -558,15 +566,22 @@ An install is one command that checks before, checks after, and puts the old cod
 2. **Code goes back, memory never does.** A rollback restores the previous code. Whatever the agent wrote to its record while the failed code ran stays.
 3. **It edits no cloud resource.** The only network call is to the house's own brain on `127.0.0.1` (`runtime/src/kernel/house-loopback.ts`, which refuses any other host). The only programs it starts are `git`, `tar`, `node` and, when asked, `systemctl`.
 
+Install the code at a commit, branch or tag of a local checkout of this kit (nothing is fetched), with the restart or without:
+
 ```bash
-# install the code at a commit, branch or tag of a local checkout of this kit (nothing is fetched)
 npm run house -- install /path/to/kit-checkout --commit=<ref> --by="keeper" --house=/srv/agent --unit=sol27-brain.service
 npm run house -- install /path/to/kit-checkout --commit=<ref> --by="keeper" --house=/srv/agent --no-restart
+```
 
-# swap current and previous, restart, walk
+Swap current and previous, restart, walk:
+
+```bash
 npm run house -- rollback --by="keeper" --house=/srv/agent --unit=sol27-brain.service
+```
 
-# the walk alone, against whatever current is (after --no-restart and a restart by hand)
+The walk alone, against whatever current is (after `--no-restart` and a restart by hand):
+
+```bash
 npm run house -- check --house=/srv/agent
 ```
 
@@ -639,23 +654,33 @@ A backup nobody has restored is a hope, not a backup. Every backup proves itself
 3. **A restore builds a new house and never writes over a living one.** Memory never goes back.
 4. **It edits no cloud resource.** It makes no network call. The only programs it starts are `git` and `tar`, with Git told never to fetch and no hooks. Copying a set to another machine is the keeper's own tool and is not built here.
 
+If you like, set the house's backup folder and freshness window (hours, default 26):
+
 ```bash
-# optional: set the house's backup folder and freshness window (hours, default 26)
 npm run house -- set backupDir /mnt/backups --by="keeper" --house=/srv/agent
 npm run house -- set backupMaxAgeHours 26 --by="keeper" --house=/srv/agent
+```
 
-# make a restore-proven backup (--to overrides backupDir; --keep defaults to 14)
+Make a restore-proven backup (`--to` overrides `backupDir`; `--keep` defaults to 14):
+
+```bash
 npm run house -- backup --house=/srv/agent [--to=/mnt/backups] [--keep=14] --by="keeper"
+```
 
-# restore a proven set into a brand-new house folder (never starts a brain or installs code)
+Restore a proven set into a brand-new house folder (this never starts a brain or installs code):
+
+```bash
 npm run house -- restore --from=/mnt/backups/<agentId>/<set> --house=/srv/agent-new --by="keeper"
+```
 
-# inspect backup state and print a nightly systemd service and timer (prints text only; installs nothing)
+See the state of the backups, and print a nightly systemd service and timer (text only; it installs nothing):
+
+```bash
 npm run house -- status --house=/srv/agent
 npm run house -- unit --backup --house=/srv/agent
 ```
 
-`backupDir` is refused if it points inside (or holds) the house's `record`, `sealed`, `keys`, `addons`, `releases`, `current` or `previous` folders, including through symlinks. With `backupDir` unset, `backup` requires `--to=<dir>` and the install's backup check stays `not checked`. A backup folder that is not there is made with mode `0700`; one that is already there (a disk's mount point, for one) is used as it is and its mode is never changed. The agent's own folder inside it, `<backupDir>/<agentId>/`, is made `0700`; if it is already there and open to group or others, the backup is refused and says which `chmod` to run.
+`backupDir` is refused if it points inside (or holds) the house's `record`, `sealed`, `keys`, `addons`, `releases`, `current` or `previous` folders, or lies in a checkout of this program, including through symlinks. With `backupDir` unset, `backup` requires `--to=<dir>` and the install's backup check stays `not checked`. A backup folder that is not there is made with mode `0700`; one that is already there (a disk's mount point, for one) is used as it is and its mode is never changed. The agent's own folder inside it, `<backupDir>/<agentId>/`, is made `0700`; if it is already there and open to group or others, the backup is refused and says which `chmod` to run.
 
 **What a set holds (and does not hold).** Each proven set lives at `<backupDir>/<agentId>/<UTC time>-<first 7 of record HEAD>/` (set folders mode `0700`, files mode `0600`) and holds exactly these files:
 

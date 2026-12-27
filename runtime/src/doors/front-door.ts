@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { scanPublicEgress } from '../kernel/compose.ts'
 import { scopedRecall } from '../kernel/index.ts'
-import { PUBLIC_LINE_CHARS, PUBLIC_TALK_LINES } from '../kernel/material.ts'
+import { PUBLIC_LINE_CHARS, PUBLIC_TALK_LINES, TOO_LONG } from '../kernel/material.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
 import { loadAgentManifest, scopeForAgentRoom } from '../kernel/protocol.ts'
 
@@ -68,7 +68,7 @@ export function createFrontDoor(door: FrontDoorOptions): (body: Record<string, u
   async function talk(args: Record<string, unknown>): Promise<string[]> {
     const message = typeof args.message === 'string' ? args.message.trim() : ''
     if (!message) throw new NotNow('Nothing was said: give a "message".')
-    if (message.length > PUBLIC_LINE_CHARS) throw new NotNow(`That is too long: at most ${PUBLIC_LINE_CHARS} characters at a time.`)
+    if (message.length > PUBLIC_LINE_CHARS) throw new NotNow(TOO_LONG)
     for (const [id, { at }] of talks) if (Date.now() - at > TALK_MS) talks.delete(id)
     const given = args.talk === undefined || args.talk === '' ? null : String(args.talk)
     const before = given === null ? [] : talks.get(given)?.lines

@@ -17,6 +17,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../record/typed-path.mjs'
 import { isMainModule, RECORD_DIR } from '../src/kernel/config.ts'
 import '../src/kernel/dreaming.ts' // declares its job
 import { acquireFileLockSync } from '../src/kernel/file-lock.ts'
@@ -253,7 +254,7 @@ export async function runModelsCli(argv: string[], io: Out = defaultIo, get: Loo
 }
 
 async function run(args: Args, io: Out, get: LoopbackGet): Promise<number> {
-  const recordDir = path.resolve(args.record ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
+  const recordDir = typedPath(args.record ?? process.env.SOL27_RECORD_DIR ?? RECORD_DIR)
   if (!fs.existsSync(path.join(recordDir, 'agent.json'))) throw new Refused(`There is no agent record at ${recordDir}.`)
   const seen = rawTable(recordDir)
   let before: ModelTable | null = null

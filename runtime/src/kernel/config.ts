@@ -8,11 +8,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { typedPath } from '../../../record/typed-path.mjs'
 
 export const SOL27_ROOT = path.resolve(import.meta.dirname, '..', '..')
 
 /** Default record directory when `SOL27_RECORD_DIR` is unset (neutral local path). */
-export const RECORD_DIR = path.resolve(process.env.SOL27_RECORD_DIR || path.join(process.cwd(), 'record'))
+export const RECORD_DIR = typedPath(process.env.SOL27_RECORD_DIR || 'record')
 
 /**
  * Load optional environment variables from `.env.local` in the current working directory

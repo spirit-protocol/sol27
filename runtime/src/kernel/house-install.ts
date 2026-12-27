@@ -22,6 +22,7 @@
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../../record/typed-path.mjs'
 import { tryAcquireFileLock, inspectFileLock, type HeldLock } from './file-lock.ts'
 import {
   appendHouseLog,
@@ -523,7 +524,7 @@ async function installLocked(
   }
 
   // The source and the commit.
-  const source = path.resolve(opts.source ?? '')
+  const source = typedPath(opts.source ?? '')
   let isDir = false
   try {
     isDir = fs.statSync(source).isDirectory()

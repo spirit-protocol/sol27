@@ -36,6 +36,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../../record/typed-path.mjs'
 import { ADMIN_TOKEN_MIN_LENGTH, loadEnv, RECORD_DIR, ROOM_KEY_MIN_LENGTH } from './config.ts'
 import { acquireFileLockSync } from './file-lock.ts'
 import { findModel, makers } from './makers/index.ts'
@@ -356,7 +357,7 @@ export function parseFactValue(fact: HostFact, raw: string): FactValue {
 function factToEnv(fact: HostFact, value: FactValue, houseDir: string): string {
   switch (fact.kind) {
     case 'path':
-      return path.resolve(houseDir, value as string)
+      return typedPath(value as string, houseDir)
     case 'origins':
     case 'names':
       return (value as string[]).join(',')
@@ -450,7 +451,7 @@ function checkPathsOutsideReleases(houseDir: string, facts: HouseFacts): void {
   const at: Record<string, string[]> = {}
   for (const fact of HOST_FACTS) {
     if (fact.kind !== 'path' || facts[fact.field] === undefined) continue
-    const mine = forms(path.resolve(absHouse, facts[fact.field] as string))
+    const mine = forms(typedPath(facts[fact.field] as string, absHouse))
     at[fact.field] = mine
     for (const code of codeDirs) {
       if (mine.some((p) => code.forms.some((c) => isInside(p, c)))) {
@@ -478,7 +479,7 @@ function checkPathsOutsideReleases(houseDir: string, facts: HouseFacts): void {
 /**
  * Why `candidateDir` may not be used as a backup folder for `house`, or null when it is outside
  * the house's own folders (`record`, `sealed`, `keys`, `releases`, `current`, `previous`, `addons`) and
- * does not hold any of them. Checked on both lexical and real paths (through symlinks).
+ * does not hold any of them, nor lies in a checkout of this program. Checked on both lexical and real paths (through symlinks).
  */
 export function backupDirProblem(house: HouseView, candidateDir: string): string | null {
   const forms = (p: string) => [...new Set([path.resolve(p), realThroughAncestors(p)])]
@@ -502,7 +503,7 @@ export function backupDirProblem(house: HouseView, candidateDir: string): string
       return `backupDir and ${name} must not be the same folder or inside each other`
     }
   }
-  return null
+  return inTheProgram(candidateDir)
 }
 
 /** True when `child` is `parent` or below it. A name such as `..archive` is below, not outside. */
@@ -545,6 +546,16 @@ export function realThroughAncestors(p: string): string {
   return path.join(cur, ...tail)
 }
 
+/** Why nothing private may be kept at `dir`, or null: a push from a checkout of this program publishes what lies in it. */
+export function inTheProgram(dir: string): string | null {
+  for (let up = realThroughAncestors(dir); ; up = path.dirname(up)) {
+    if (fs.existsSync(path.join(up, '.git')) && fs.existsSync(path.join(up, 'runtime/src/kernel/house.ts'))) {
+      return `${dir} lies in the checkout of this program (${up}), and a push from there would publish what is private. Choose a folder outside it.`
+    }
+    if (path.dirname(up) === up) return null
+  }
+}
+
 function readLinkTarget(houseDir: string, name: string): string | null {
   const p = path.join(houseDir, name)
   let st: fs.Stats
@@ -571,7 +582,7 @@ export function readHouse(houseDir: string): HouseView {
     throw new HouseError(`${HOUSE_FILE} is not valid JSON`)
   }
   const facts = validateHouseJson(raw, dir)
-  const at = (field: string) => (facts[field] === undefined ? null : path.resolve(dir, facts[field] as string))
+  const at = (field: string) => (facts[field] === undefined ? null : typedPath(facts[field] as string, dir))
   return {
     dir,
     schema: HOUSE_SCHEMA,
@@ -661,6 +672,8 @@ export function initHouse(houseDir: string, opts: InitHouseOptions = {}): InitHo
   }
   // Check before anything is written.
   validateHouseJson(facts, dir)
+  const open = inTheProgram(dir) ?? inTheProgram(typedPath(facts.record as string, dir))
+  if (open) throw new HouseError(open)
 
   // A house folder this command makes is closed to other users of the host (house.json and the log
   // name the keeper and the paths). A folder that was already there keeps the mode its owner gave it.
@@ -750,6 +763,8 @@ function setHouseFactLocked(dir: string, fact: HostFact, field: string, value: F
   }
   if (!placed && next !== null) out[field] = next
   validateHouseJson(out, current.dir)
+  const open = fact.kind === 'path' && next !== null ? inTheProgram(typedPath(next as string, dir)) : null
+  if (open) throw new HouseError(open)
   if (next !== null && holdsASecretValue(dir, next)) {
     throw new HouseError(`the value for ${field} holds a value from ${SECRETS_FILE}; secrets never go in ${HOUSE_FILE}`)
   }
@@ -954,16 +969,16 @@ export function houseDirFromArgs(argv: readonly string[], env: NodeJS.ProcessEnv
     if (a.startsWith('--house=')) {
       const v = a.slice('--house='.length)
       if (!v.trim()) throw new HouseError('--house needs a folder')
-      return path.resolve(exactHousePath(v, '--house'))
+      return exactHousePath(v, '--house')
     }
     if (a === '--house') {
       const v = argv[i + 1] ?? ''
       if (!v.trim() || v.startsWith('--')) throw new HouseError('--house needs a folder')
-      return path.resolve(exactHousePath(v, '--house'))
+      return exactHousePath(v, '--house')
     }
   }
   const fromEnv = env[HOUSE_ENV] ?? ''
-  return fromEnv.trim() ? path.resolve(exactHousePath(fromEnv, HOUSE_ENV)) : null
+  return fromEnv.trim() ? exactHousePath(fromEnv, HOUSE_ENV) : null
 }
 
 /**
@@ -972,7 +987,7 @@ export function houseDirFromArgs(argv: readonly string[], env: NodeJS.ProcessEnv
  */
 function exactHousePath(v: string, from: string): string {
   if (v !== v.trim()) throw new HouseError(`${from} has a space at its start or end; name the house folder exactly`)
-  return v
+  return typedPath(v)
 }
 
 /** `argv` without `--house=<dir>` / `--house <dir>`, for a command that reads positional words. */
@@ -1061,7 +1076,7 @@ export async function startSettings(
     return { mode: 'house', house: entered.house, set: entered.set, addons }
   }
   if (opts.dotenv !== false) loadEnv()
-  const unfinished = unfinishedMove(path.dirname(realThroughAncestors(argv.find((a) => a.startsWith('--record='))?.slice(9) || RECORD_DIR)))
+  const unfinished = unfinishedMove(path.dirname(realThroughAncestors(typedPath(argv.find((a) => a.startsWith('--record='))?.slice(9) || RECORD_DIR))))
   if (unfinished) throw new HouseError(unfinished)
   // Never begin with nobody: a talk would be written into whatever folder this was started from.
   const named = process.env.SOL27_RECORD_DIR || argv.some((a) => a === '--record' || a.startsWith('--record='))

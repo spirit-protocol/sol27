@@ -14,6 +14,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { validateAgainstSchema } from '../record/validate.mjs'
 import { openForPerson } from './open-folder.mjs'
+import { typedPath } from '../record/typed-path.mjs'
 import { displayRoomKind } from './room-view.mjs'
 import { fetchBoundedText, validateOrigin } from './safe-fetch.mjs'
 
@@ -398,8 +399,8 @@ function readList(out) {
 }
 
 /** A line of the list, as what `buildWorld` reads: folders are named from the World's own folder. */
-const fromLine = (out, line) => (isAddress(line) ? line : resolve(out, line))
-const toLine = (out, given) => (isAddress(given) ? given.replace(/(\/index\.html)?\/*$/, '/') : relative(out, realTarget(resolve(given))).split(sep).join('/') || '.')
+const fromLine = (out, line) => (isAddress(line) ? line : typedPath(line, out))
+const toLine = (out, given) => (isAddress(given) ? given.replace(/(\/index\.html)?\/*$/, '/') : relative(out, realTarget(typedPath(given))).split(sep).join('/') || '.')
 
 /** Every place that stands in the folder itself. */
 const placesIn = (out) => (existsSync(out) ? readdirSync(out).filter((name) => !name.startsWith('.') && existsSync(join(out, name, MANIFEST.path))).sort() : [])
@@ -430,7 +431,7 @@ async function main(argv) {
     console.error(USAGE)
     return 2
   }
-  const out = realTarget(resolve(args.out ?? PLACES))
+  const out = realTarget(typedPath(args.out ?? PLACES))
   if (args.check) {
     const results = await checkWorld({ out })
     const now = readList(out)?.places.map((line) => toLine(out, fromLine(out, line)))

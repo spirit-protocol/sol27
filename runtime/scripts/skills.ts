@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../record/typed-path.mjs'
 import { drainGitQueues } from '../src/kernel/git-queue.ts'
 import { houseDirFromArgs, readHouse, recordProblem, withoutHouseArgs } from '../src/kernel/house.ts'
 import { getStudioRoomIds, loadAgentManifest, scopeForAgentRoom } from '../src/kernel/protocol.ts'
@@ -31,7 +32,7 @@ export async function runSkillsCli(argv: string[], io: Out = defaultIo): Promise
   const [cmd = 'list', what, ...more] = withoutHouseArgs(argv).filter((a) => !a.startsWith('--record='))
   if (!(home || record) || more.length > 0 || !(cmd === 'list' ? !what : ['show', 'add', 'remove'].includes(cmd) && what)) return refuse(USAGE)
   // Named, never guessed.
-  const recordDir = home ? readHouse(home).paths.record : path.resolve(record as string)
+  const recordDir = home ? readHouse(home).paths.record : typedPath(record as string)
   const problem = recordProblem(recordDir)
   if (problem) return refuse(`Nothing was done: ${problem}.`)
   const agent = loadAgentManifest(recordDir)
@@ -85,7 +86,7 @@ export async function runSkillsCli(argv: string[], io: Out = defaultIo): Promise
     return commit('one taken out of use')
   }
 
-  const from = path.resolve(what)
+  const from = typedPath(what)
   if (!fs.statSync(from, { throwIfNoEntry: false })?.isDirectory()) return refuse(`There is no folder at ${from}. A skill is a folder with a SKILL.md in it.`)
   const checked = loadSkill(from, 'checked')
   if (checked.problem) return refuse(`${checked.problem} Nothing was added.`)

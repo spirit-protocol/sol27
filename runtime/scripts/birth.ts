@@ -4,7 +4,7 @@
  *
  *   npm run birth                       asks what it needs
  *   npm run birth -- --id=reed --name="Reed Marsh" --practice="..." --co-creator="..." \
- *     --co-creator-consent="2026-12-27: I consent to this birth." [--house=./reed] [--owner="..."] [--model=<id>]
+ *     --co-creator-consent="2026-12-27: I consent to this birth." [--house=~/agents/reed] [--owner="..."] [--model=<id>]
  *
  * --owner names a person with a private one-to-one room (give it once per person; the co-creator when
  * left out). --house defaults to ~/.sol27/beings/<id>.

@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
+import { typedPath } from '../../../record/typed-path.mjs'
 import { isMainModule, mayBeShown, RECORD_DIR } from '../kernel/config.ts'
 import { HOUSE_FILE, HouseError, isInside, shellWord, startMcp, startSettings } from '../kernel/house.ts'
 import type { ChatTurnInput } from '../kernel/mind.ts'
@@ -44,11 +45,11 @@ export function resolveCliRoom(argv: string[], recordDir = RECORD_DIR): string {
 export async function fileToShow(typed: string, closed: readonly string[]): Promise<{ at: string; words: string; picture: ShownInput } | string> {
   // The file as a terminal writes it when it is dropped there: in quotes, or with a backslash before each space.
   const [, file = '', words = ''] = typed.trim().match(/^("[^"]*"|'[^']*'|(?:\\.|\S)+)\s*([^]*)$/) ?? []
-  const given = /^["']/.test(file) ? file.slice(1, -1) : file.replace(/\\(.)/g, '$1').replace(/^~(?=\/)/, os.homedir())
+  const given = /^["']/.test(file) ? file.slice(1, -1) : file.replace(/\\(.)/g, '$1')
   const { MOST_BYTES, openShown } = await import('../kernel/shown.ts')
   try {
     const real = (p: string) => fs.realpathSync.native(p)
-    const at = real(given)
+    const at = real(typedPath(given))
     const parts = at.split(path.sep)
     const inAHome = parts.some((_, i) => i > 0 && fs.existsSync(path.join(parts.slice(0, i).join(path.sep) || path.sep, HOUSE_FILE)))
     const inside = (dir: string) => fs.existsSync(dir) && isInside(at, real(dir))
@@ -71,7 +72,7 @@ async function main() {
   const argv = process.argv.slice(2)
   // In a house (`--house=<dir>` or `SOL27_HOUSE`): settings come from the house; no `.env.local`.
   const settings = await startSettings(argv)
-  const recordDir = path.resolve(parseArg(argv, '--record', process.env.SOL27_RECORD_DIR || RECORD_DIR))
+  const recordDir = typedPath(parseArg(argv, '--record', process.env.SOL27_RECORD_DIR || RECORD_DIR))
   const room = resolveCliRoom(argv, recordDir)
   const modelId = parseArg(argv, '--model', '').trim() || undefined
   const trial = argv.includes('--trial')
@@ -94,22 +95,41 @@ async function main() {
   const remembers = !trial && scopeForAgentRoom(room, agent).visibility === 'private'
   const history: ChatTurnInput[] = []
 
-  // Lines that come while an answer is on its way (pasted, or from a pipe) wait their turn; none is dropped.
+  // Lines that come at once, as those of a paste or a pipe do, are one message. The last line of a paste may still
+  // wait at the prompt for its Enter. What comes while an answer is on its way waits its turn; none is dropped.
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
   let ended = false
-  rl.on('close', () => (ended = true))
-  // When each line came: the lines of a paste come at once.
-  const came: number[] = []
-  rl.on('line', () => came.push(Date.now()))
+  const heard: string[][] = []
+  let coming: string[] = []
+  let quiet: NodeJS.Timeout | undefined
+  let wake = () => {}
+  const whole = () => {
+    if (coming.length > 0) heard.push(coming)
+    coming = []
+    wake()
+  }
+  rl.on('line', (line) => {
+    coming.push(line)
+    clearTimeout(quiet)
+    quiet = setTimeout(() => (rl.terminal && rl.line.length > 1) || whole(), 50)
+  })
+  rl.on('close', () => {
+    ended = true
+    clearTimeout(quiet)
+    if (rl.terminal) coming = [] // Ctrl-C in the middle of a paste
+    whole()
+  })
   const closed = settings.mode === 'house' ? [settings.house.dir, ...Object.values(settings.house.paths).filter((p) => p !== null)] : [recordDir]
   /** A file it was asked to show, until the person types the number: a paste cannot hold it. */
   let waits: { number: string; words: string; picture: ShownInput } | null = null
-  const lines = rl[Symbol.asyncIterator]()
-  for (let n = 0; ; n++) {
+  for (let leaves = false; !leaves; ) {
     if (!ended) rl.prompt()
-    const next = await lines.next()
-    let text = next.done ? '/exit' : next.value.trim()
-    if (text === '/exit' || text === '/quit') break
+    while (heard.length === 0 && !ended) await new Promise<void>((r) => (wake = r))
+    const lines = heard.shift() ?? ['/exit']
+    const exit = lines.findIndex((l) => /^\/(exit|quit)$/.test(l.trim()))
+    leaves = exit >= 0
+    let text = (leaves ? lines.slice(0, exit) : lines).join('\n').trim()
+    if (leaves && !text) break
     let pictures: ShownInput[] | undefined
     if (waits && text === waits.number) {
       pictures = [waits.picture]
@@ -121,8 +141,8 @@ async function main() {
       if (/^(y|yes|n|no)$/i.test(text)) continue
     }
     if (!text) continue
-    if (!pictures && /^\/show(\s|$)/.test(text)) {
-      if ([came[n - 1], came[n + 1]].some((other) => Math.abs(other - came[n]) < 50)) {
+    if (!pictures && /^\/show(\s|$)/m.test(text)) {
+      if (lines.length > 1) {
         console.log('\n/show counts only on a line typed by itself. This one came with others, so it goes to the agent as words.\n')
       } else {
         const file = mayBeShown() ? await fileToShow(text.slice(5), closed) : 'It cannot be shown anything yet. Its keeper turns that on with: npm run house -- set pictures on, and starts this again.'

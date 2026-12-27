@@ -19,6 +19,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { typedPath } from '../../../record/typed-path.mjs'
 import { tryAcquireFileLock, type HeldLock } from './file-lock.ts'
 import {
   ADDONS_DIR,
@@ -32,6 +33,7 @@ import {
   HOUSE_SCHEMA,
   HouseError,
   initHouse,
+  inTheProgram,
   isInside,
   MCP_FILE,
   ADMIN_TOKEN_NEED,
@@ -728,7 +730,7 @@ async function backupLocked(
     } catch (err) {
       return refuse(err instanceof HouseError ? err.message : 'secrets.env could not be checked')
     }
-    backupDir = path.resolve(rawTo)
+    backupDir = typedPath(rawTo)
   } else if (house.paths.backupDir !== null) {
     backupDir = house.paths.backupDir
   } else {
@@ -1114,7 +1116,7 @@ function buildRestoredHouseObject(rawHouseJson: unknown, newHouseDir: string): R
     if (k === 'backupDir') continue
     if (k === 'turnReceiptsDir') {
       // Kept only when it is a relative path that stays inside the new house.
-      if (typeof v === 'string' && !path.isAbsolute(v) && isInside(path.resolve(newHouseDir, v), newHouseDir)) out[k] = v
+      if (typeof v === 'string' && !path.isAbsolute(v) && isInside(typedPath(v, newHouseDir), newHouseDir)) out[k] = v
       continue
     }
     out[k] = v
@@ -1162,10 +1164,12 @@ async function restoreInner(
     return refuse(err instanceof HouseError ? err.message : '--by is required')
   }
 
-  const newDir = path.resolve(houseDir)
-  const setDir = path.resolve(opts.from ?? '')
+  const newDir = typedPath(houseDir)
+  const setDir = typedPath(opts.from ?? '')
   if (!opts.from || !opts.from.trim()) return refuse('restore needs --from=<set dir>')
 
+  const open = inTheProgram(newDir)
+  if (open) return refuse(open)
   // Target house must not exist with anything in it. Anything that cannot be looked at is a refusal.
   let targetExists = false
   try {

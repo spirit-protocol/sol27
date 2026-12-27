@@ -61,9 +61,10 @@ button.small { min-height: 40px; margin-top: 10px; background: none; color: var(
 <form id="form" hidden>
   <input id="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,text/plain" multiple hidden>
   <button id="show" type="button" aria-label="Show it a photo or a paper" title="Show it a photo or a paper" hidden>+</button>
-  <textarea id="text" rows="1" maxlength="4000" aria-label="Your message" placeholder="Say something" enterkeyhint="send"></textarea>
+  <textarea id="text" rows="1" aria-label="Your message" placeholder="Say something" enterkeyhint="send"></textarea>
   <button id="send" disabled>Send</button>
 </form>
+<div class="note" id="long" role="status" hidden></div>
 <div class="note" id="note"></div>
 <noscript><div class="note">This page needs JavaScript. It loads nothing from anywhere else.</div></noscript>
 <script>
@@ -80,6 +81,8 @@ let lines = []
 let talkToken
 /** Photos and papers picked for the next message. */
 let picked = []
+/** The most characters at a time at the public door. A private room takes a letter of any length. */
+const MOST = 4000
 
 const store = {
   get: () => { try { return localStorage.getItem(SAVED) } catch { return null } },
@@ -182,6 +185,7 @@ function why({ status, error, message, retryAfterSec }) {
   if (error === 'stopping') return `${name} is being started again. Try in half a minute.`
   if (status === 403) return 'This door is closed now.'
   if (status === 401) return 'Your key to this room has ended. Its keeper can make you a new link with: npm run talk'
+  if (status === 413) return 'That was too much to send at once, and nothing of it was kept. Send it in parts.'
   if (message) return message
   return key ? 'The answer did not come. Your words are kept.' : 'The answer did not come.'
 }
@@ -253,7 +257,7 @@ async function say(words, pictures, turnId = crypto.randomUUID?.() ?? `page-${Da
   } else {
     el.className = 'aside'
     el.textContent = why(end)
-    if (![401, 403].includes(end.status) && end.error !== 'cannot_be_shown' && end.error !== 'daily_public_budget_exceeded') {
+    if (![401, 403, 413].includes(end.status) && end.error !== 'cannot_be_shown' && end.error !== 'daily_public_budget_exceeded') {
       const again = Object.assign(document.createElement('button'), { type: 'button', className: 'small', textContent: 'Try again' })
       again.addEventListener('click', () => { if (!busy) void say(words, pictures, turnId, el) })
       el.append(document.createElement('br'), again)
@@ -268,8 +272,12 @@ async function say(words, pictures, turnId = crypto.randomUUID?.() ?? `page-${Da
 function fit() {
   text.style.height = 'auto'
   text.style.height = `${text.scrollHeight + 2}px`
-  send.disabled = busy || !(text.value.trim() || picked.length)
+  const long = tooLong()
+  $('long').hidden = !long
+  $('long').textContent = long ? `That is ${long} characters, and this door takes ${MOST} at a time. Shorten it, or send it in parts.` : ''
+  send.disabled = busy || long > 0 || !(text.value.trim() || picked.length)
 }
+const tooLong = () => (!key && text.value.trim().length > MOST ? text.value.trim().length : 0)
 text.addEventListener('input', fit)
 text.addEventListener('keydown', (e) => {
   // On a keyboard Enter sends and Shift+Enter makes a line. Never in the middle of composing a letter.
@@ -280,7 +288,7 @@ text.addEventListener('keydown', (e) => {
 form.addEventListener('submit', (e) => {
   e.preventDefault()
   const words = text.value.trim() || (picked.length ? 'Look at this.' : '')
-  if (busy || !words) return
+  if (busy || !words || tooLong()) return
   const pictures = picked.length ? picked : undefined
   text.value = ''
   picked = []

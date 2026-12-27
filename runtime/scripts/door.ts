@@ -8,7 +8,7 @@
  */
 import { parseArgs } from 'node:util'
 import { closeDoor, doorStatus, openDoor } from '../src/kernel/door.ts'
-import { HOUSE_ENV, readHouse, recordProblem, shellWord } from '../src/kernel/house.ts'
+import { houseDirFromArgs, readHouse, recordProblem, shellWord } from '../src/kernel/house.ts'
 
 const USAGE = 'Usage: npm run door -- <open|close|status> --house=<home> --by="<name>" --why="<reason>"'
 
@@ -18,7 +18,7 @@ export async function runDoorCli(argv: string[]): Promise<void> {
     allowPositionals: true,
     options: { house: { type: 'string' }, by: { type: 'string' }, why: { type: 'string' } },
   })
-  const dir = values.house ?? process.env[HOUSE_ENV]
+  const dir = houseDirFromArgs(argv)
   const [what] = positionals
   if (!dir || positionals.length !== 1 || !['open', 'close', 'status'].includes(what)) throw new Error(USAGE)
   const { record: recordDir, sealed: sealedDir } = readHouse(dir).paths
