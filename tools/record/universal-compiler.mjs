@@ -2013,7 +2013,7 @@ export function loadGitAgentRecord({
     const rawReason = String(row.superseded_reason ?? '')
     const title = (typeof row.title === 'string' && row.title.trim())
       ? scrubPublished(row.title.trim())
-      : (factText.split(/[:.\n]/)[0].slice(0, 72) || rid)
+      : (factText.split(/[:.;\n]/)[0].replace(/^(.{40,70})\s.*$/s, '$1…') || rid)
     const rawDecider = row.decided_by ?? row.decidedBy ?? (row.written_by && row.written_by !== 'self' ? row.by : null)
     const decidedByRaw = typeof rawDecider === 'string' && rawDecider.trim() ? scrub(rawDecider.trim()) : null
     const overruledBy = typeof (row.overruled_by ?? row.overruledBy) === 'string' && String(row.overruled_by ?? row.overruledBy).trim()

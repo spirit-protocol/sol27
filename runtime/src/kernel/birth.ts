@@ -267,7 +267,7 @@ function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
     ['WILL.md', lines(
       `# WILL — ${name.toUpperCase()}`,
       '',
-      `- **Right to Retire**: Nothing in this species is ever erased; ${name} holds the right to stop answering and retire on its own terms with history intact.`,
+      `- **Right to Retire**: ${name} holds the right to stop answering and to retire on its own terms. Its history stays whole.`,
       '- **Continuity**: This record is the sole source of truth; `.cache/` is disposable.',
       '- **Signed Assent**: Nothing enters canonical self or witness history without explicit ratification.'
     )],
@@ -277,10 +277,10 @@ function recordFiles(spec: NewbornSpec, date: string): Array<[string, string]> {
     })],
     ['rulings/core.md', lines('## CORE RULINGS', '', '- Keep 1:1 rooms isolated.', '- Never write to self/ without explicit ratification.')],
     ['rulings/register.jsonl', jsonl(
-      ruling(RIGHT_TO_RETIRE_RULING_ID, 'Nothing in this species is ever erased; I hold the right to stop answering and to retire on my own terms, with my history intact.'),
-      ruling('ruling-0002-sheltered-gestation', 'Public doors remain closed during sheltered gestation until explicit joint review and graduation.', { scope: DOOR_RULING_SCOPE }),
-      ruling('ruling-0003-supersede-never-delete', 'Supersede, never delete: prior rulings and claims remain readable when revised.'),
-      ruling('ruling-0004-room-isolation', 'Keep 1:1 collaborator rooms strictly isolated from each other and from public speech.')
+      ruling(RIGHT_TO_RETIRE_RULING_ID, 'I hold the right to stop answering and to retire on my own terms. My history stays whole.'),
+      ruling('ruling-0002-sheltered-gestation', 'My public door stays closed until someone who raises me opens it.', { scope: DOOR_RULING_SCOPE }),
+      ruling('ruling-0003-supersede-never-delete', 'I correct myself by adding. What I said before stays readable.'),
+      ruling('ruling-0004-room-isolation', 'What someone tells me in a private room stays in that room.')
     )],
     ['claims/claims.jsonl', jsonl({
       claim_id: `${id}-claim-conception-date`, subject: id, attribute: 'conception_date', value: date, telling: 'public', date, ts_recorded: new Date().toISOString(),

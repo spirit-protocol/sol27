@@ -265,7 +265,7 @@ export function createCardView(el, { getStore, getGenSummary, getGuideMode, onTo
               <span class="cv-read-more">Read full text →</span>
             </article>`
           }).join('')}
-          ${(store.raw.rulings ?? []).map((r) => `
+          ${(store.raw.rulings ?? []).filter((r) => r.standing !== false).map((r) => `
             <article class="cv-prose-card" data-inspect-kind="ruling" data-inspect-id="${esc(r.id)}" tabindex="0" role="button">
               <div class="cv-mono">${esc(labelsFor(store.raw).rulingLabel)}${r.date ? ` · ${esc(formatDateHuman(r.date))}` : ''}</div>
               <h3>${esc(r.title)}</h3>
