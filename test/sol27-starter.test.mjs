@@ -2,7 +2,7 @@
 // Run: npm test
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { loadGitAgentRecord } from '../tools/record-adapter.mjs'
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
 import { createMcpDispatcher } from '../mcp-server.mjs'
-import { exportCloudSnapshot } from '../tools/export-cloud-snapshot.mjs'
+import { exportStaticBundle } from '../tools/export-static-bundle.mjs'
 import { validateRecordDir } from '../record/validate.mjs'
 import { openRecord } from './helpers/being.mjs'
 
@@ -25,7 +25,7 @@ function collectFiles(dir, skip = new Set(['node_modules', '.git', 'test'])) {
     const full = join(dir, entry)
     const st = statSync(full)
     if (st.isDirectory()) out.push(...collectFiles(full, skip))
-    else if (/\.(?:m?js|json|jsonl|html|css|md|yml|yaml|sh|Dockerfile)$/i.test(entry) || entry === 'Dockerfile') {
+    else if (/\.(?:m?js|json|jsonl|html|css|md|yml|yaml|sh)$/i.test(entry)) {
       out.push(full)
     }
   }
@@ -162,11 +162,11 @@ test('HTTP server, dynamic OG meta hydration, SHA-256 CAS media, audio guide MP3
   }
 })
 
-test('a newborn\'s record, once open and holding a work, validates & exports a clean cloud snapshot', async () => {
+test('a newborn\'s record, once open and holding a work, validates & makes its place', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'sol27-first-record-'))
   try {
     const recDir = join(tmp, 'new-artist-record')
-    const snapDir = join(tmp, 'cloud-snap')
+    const placeDir = join(tmp, 'place')
     openRecord(recDir, 'theo-kline', 'Theo Kline')
     const plate = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200, 0x31)])
     const sha256 = createHash('sha256').update(plate).digest('hex')
@@ -185,27 +185,20 @@ test('a newborn\'s record, once open and holding a work, validates & exports a c
     })
     assert.match(valOut, /PASS/i)
 
-    const snap = await exportCloudSnapshot({
-      recordDir: recDir,
-      casDir: join(recDir, 'cas', 'sha256'),
-      outDir: snapDir,
-      clean: true,
-      precacheManifestos: false,
-    })
-    assert.equal(snap.manifest.privacyFence.passed, true)
-    assert.equal(snap.manifest.agentId, 'theo-kline')
-    assert.ok(snap.manifest.counts.artworks >= 1)
+    await exportStaticBundle({ palaceRoot: ROOT, recordDir: recDir, casDir: join(recDir, 'cas', 'sha256'), outDir: placeDir, clean: true })
+    const shown = JSON.parse(readFileSync(join(placeDir, 'record', 'theo-kline.json'), 'utf8'))
+    assert.deepEqual(shown.works.map((w) => w.id), ['theo-study-01'])
+    assert.ok(existsSync(join(placeDir, 'media', 'sha256', `${sha256}.png`)))
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
 })
 
-test('Cold-audit P0/P1 regressions: CAS privacy gate, ratification/embargo/marker fences, cloud & static exports, CAS film/audio, provenance lineage, MCP target & retroactive diff', async () => {
+test('Cold-audit P0/P1 regressions: CAS privacy gate, ratification/embargo/marker fences, static export, CAS film/audio, provenance lineage, MCP target & retroactive diff', async () => {
   const { createHash } = await import('node:crypto')
   const { mkdirSync } = await import('node:fs')
   const http = await import('node:http')
   const { createSpatialRecordSource } = await import('../tools/record-adapter.mjs')
-  const { exportStaticBundle } = await import('../tools/export-static-bundle.mjs')
   const { parseDurationSec } = await import('../tools/record/normalizers.mjs')
 
   assert.equal(parseDurationSec('14m 22s'), 862)
@@ -480,20 +473,6 @@ test('Cold-audit P0/P1 regressions: CAS privacy gate, ratification/embargo/marke
       await new Promise((r) => srv.close(r))
     }
 
-    // Cloud snapshot export: embargo leak in rulings/register.jsonl MUST be scrubbed & pass fence, .mp3 kept as .mp3
-    const cloudOut = join(tmp, 'cloud-out')
-    const cloudRes = await exportCloudSnapshot({
-      recordDir: recDir,
-      casDir,
-      outDir: cloudOut,
-      clean: true,
-      precacheManifestos: false,
-    })
-    assert.equal(cloudRes.manifest.privacyFence.passed, true)
-    const exportedRulings = readFileSync(join(cloudOut, 'record', 'rulings', 'register.jsonl'), 'utf8')
-    assert.doesNotMatch(exportedRulings, /Maison de la Poésie|New Museum|Steward unratified|Stewards-only/)
-    assert.equal(existsSync(join(cloudOut, 'cas', 'sha256', pubMp3.hash.slice(0, 2), `${pubMp3.hash}.mp3`)), true, 'audio CAS must export with .mp3 extension, not .jpg')
-
     // Static bundle export: succeeds (no crash on scrubbed claim markers), preserves media file extensions, writes robots.txt, _headers, api/search.json
     const staticOut = join(tmp, 'static-out')
     const staticRes = await exportStaticBundle({
@@ -503,6 +482,8 @@ test('Cold-audit P0/P1 regressions: CAS privacy gate, ratification/embargo/marke
       outDir: staticOut,
       clean: true,
     })
+    const leaks = spawnSync('grep', ['-rlE', 'Maison de la Poésie|New Museum|Steward unratified|Stewards-only', staticOut], { encoding: 'utf8' })
+    assert.deepEqual([leaks.status, leaks.stdout], [1, ''], 'nothing withheld is in any file of the place')
     assert.equal(existsSync(join(staticOut, 'robots.txt')), true)
     assert.equal(existsSync(join(staticOut, '_headers')), true)
     assert.equal(existsSync(join(staticOut, 'api', 'search.json')), true)
@@ -657,30 +638,6 @@ test('P0 Privacy-Fence Split: published writings & rulings preserve currency fig
     const diffManifesto = diff.worksDiff.added.find((a) => a.id === 'manifesto-wage-15')
     assert.ok(diffManifesto && /\$15 an Hour/.test(diffManifesto.title) && !/\[price omitted\]/.test(diffManifesto.title))
 
-    // 3. Cloud snapshot export check: writings & rulings keep "$15 an hour" & "$100"; artwork prices stay scrubbed
-    const snapOut = join(tmp, 'snap')
-    const snap = await exportCloudSnapshot({
-      recordDir: recDir,
-      casDir: join(recDir, 'cas', 'sha256'),
-      outDir: snapOut,
-      clean: true,
-      precacheManifestos: false,
-    })
-    assert.equal(snap.manifest.privacyFence.passed, true)
-    const snapWorks = readFileSync(join(snapOut, 'record', 'works', 'works.jsonl'), 'utf8')
-      .trim()
-      .split('\n')
-      .map((l) => JSON.parse(l))
-    const snapMan = snapWorks.find((w) => w.id === 'manifesto-wage-15')
-    const snapArt = snapWorks.find((w) => w.id === 'work-priced-plate')
-    assert.match(snapMan.text, /\$15 an hour.*\$100/)
-    assert.doesNotMatch(snapMan.text, /\[price omitted\]|Rue des Martyrs|DOOR_PIN_8821/)
-    assert.doesNotMatch(snapArt.note, /\$18,500|4\.200 €/)
-    assert.match(snapArt.note, /\[price omitted\]/)
-
-    const snapRulings = readFileSync(join(snapOut, 'record', 'rulings', 'register.jsonl'), 'utf8')
-    assert.match(snapRulings, /\$15 an hour.*\$100/)
-    assert.doesNotMatch(snapRulings, /\[price omitted\]|142 Mercer Street/)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
@@ -1035,23 +992,6 @@ test('sol27 v1.4 protocol hardening: searchable/citable claims, natural-language
       await new Promise((r) => server.close(r))
     }
 
-    // 4. Cloud snapshot export preserves agent.site + privacyUrl and non-commercial claim figures ($50 USDC)
-    const snapOut = join(tmp, 'cloud-snap-v14')
-    const snap = await exportCloudSnapshot({
-      recordDir: recDir,
-      casDir,
-      outDir: snapOut,
-      clean: true,
-      precacheManifestos: false,
-    })
-    assert.equal(snap.manifest.privacyFence.passed, true)
-    const exportedAgent = JSON.parse(readFileSync(join(snapOut, 'record', 'agent.json'), 'utf8'))
-    assert.equal(exportedAgent.site, 'https://world.kael-orin.example')
-    assert.equal(exportedAgent.privacyUrl, 'https://kael-orin.example/privacy')
-    const exportedClaims = readFileSync(join(snapOut, 'record', 'claims', 'claims.jsonl'), 'utf8')
-    assert.match(exportedClaims, /\$50 USDC/)
-    assert.match(exportedClaims, /\$0\.42/)
-    assert.doesNotMatch(exportedClaims, /\$25,000|221B Baker Street/)
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

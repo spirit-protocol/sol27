@@ -1065,7 +1065,6 @@ export function createSpatialRecordSource({
   casDir = process.env.SOLWORLD_MEDIA_CAS ?? '',
   spatialLayoutPath = process.env.SOLWORLD_SPATIAL_LAYOUT ?? '',
   legacyPackDir = '',
-  staticRecordDir = '',
   allowHosts = [],
   viewingRoom = null,
   publicOnly = false,
@@ -1137,13 +1136,6 @@ export function createSpatialRecordSource({
     if (hasGitRecord) {
       const gitBuilt = loadGitCached(includeStewards, exhibitionSlug)
       if (!id || id === gitBuilt.sourceInfo.agentId || id === `${gitBuilt.sourceInfo.agentId}-git`) return gitBuilt
-    }
-    if (staticRecordDir && id && /^[a-z0-9-]+$/i.test(id)) {
-      const p = join(staticRecordDir, `${id}.json`)
-      if (existsSync(p)) {
-        const rec = JSON.parse(readFileSync(p, 'utf8'))
-        return { rec, validation: validateRecord(rec, id) }
-      }
     }
     return null
   }

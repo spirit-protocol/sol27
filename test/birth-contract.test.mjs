@@ -489,30 +489,6 @@ test('gestation: example-record static bundle carries no preview marker', () => 
   assert.ok(existsSync(join(out, 'llms.txt')))
 })
 
-test('gestation: cloud snapshot of a gestating record is refused before writing; the override marks a preview', () => {
-  const refusedOut = join(makeTemp(), 'snap')
-  const refused = runNode([join(ROOT, 'tools/export-cloud-snapshot.mjs'), '--record-dir', copyFixture(), '--out', refusedOut, '--clean', '--skip-manifesto-cache'])
-  assert.notEqual(refused.code, 0, refused.out)
-  assert.match(refused.out, /gestation/i)
-  assert.match(refused.out, /--allow-gestation-preview/)
-  assert.equal(existsSync(refusedOut), false, 'refused snapshot must not create its output directory')
-
-  const previewOut = join(makeTemp(), 'snap')
-  const preview = runNode([
-    join(ROOT, 'tools/export-cloud-snapshot.mjs'), '--record-dir', copyFixture(), '--out', previewOut, '--clean', '--skip-manifesto-cache',
-    '--allow-gestation-preview',
-  ])
-  assert.equal(preview.code, 0, preview.out)
-  assert.equal(JSON.parse(readFileSync(join(previewOut, 'CLOUD-SNAPSHOT-MANIFEST.json'), 'utf8')).gestationPreview, true)
-  // The shelter travels with the snapshot, so a server running it still refuses without the override.
-  assert.equal(isShelteredGestation(JSON.parse(readFileSync(join(previewOut, 'record', 'agent.json'), 'utf8'))), true)
-
-  const exampleOut = join(makeTemp(), 'snap')
-  const example = runNode([join(ROOT, 'tools/export-cloud-snapshot.mjs'), '--record-dir', EXAMPLE_RECORD, '--out', exampleOut, '--clean', '--skip-manifesto-cache'])
-  assert.equal(example.code, 0, example.out)
-  assert.equal('gestationPreview' in JSON.parse(readFileSync(join(exampleOut, 'CLOUD-SNAPSHOT-MANIFEST.json'), 'utf8')), false)
-})
-
 async function withPackServer(options, fn) {
   const { server } = createSpatialPackServer({ palaceRoot: ROOT, enableLegacyRoutes: false, publicOnly: true, authorizeStewards: () => false, ...options })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))

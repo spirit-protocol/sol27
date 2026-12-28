@@ -2,7 +2,6 @@
 //
 // Security & performance invariants:
 //   - Fail-closed stewards auth: `authorizeStewards` defaults to `() => false` (403 on unauthorized ?stewards=1).
-//   - Optional local dev routes (/pack/*, /blob-art/*) are DISABLED by default (`enableLegacyRoutes: false`).
 //   - Non-blocking async streaming + HTTP Range support (206 Partial Content) on /media/sha256/:hash,
 //     plus optional `mediaHandler(req, res, { hash, width })` delegation to sharp WebP CAS.
 //   - Dynamically hydrates index.html <title>, OpenGraph/Twitter meta tags, and #hud-agent from the active record.
@@ -122,7 +121,6 @@ export function createSpatialPackHandler(rawOptions = {}) {
     casDir: explicitCasDir = process.env.SOLWORLD_MEDIA_CAS ?? '',
     spatialLayoutPath = process.env.SOLWORLD_SPATIAL_LAYOUT ?? '',
     legacyPackDir = '',
-    blobHost = '',
     mountPrefix = '',
     publicOrigin = '',
     allowHosts = [],
@@ -145,7 +143,6 @@ export function createSpatialPackHandler(rawOptions = {}) {
     ? Boolean(rawOptions.publicOnly)
     : (rawOptions.enableLegacyRoutes === false || process.env.SOLWORLD_DISABLE_LEGACY === '1' || process.env.NODE_ENV === 'production')
 
-  const staticRecordDir = enableLegacyRoutes ? join(palaceRoot, 'record') : ''
   const roots = [
     ['/three/', join(palaceRoot, 'node_modules/three/')],
     ['/src/', join(palaceRoot, 'src/')],
@@ -156,7 +153,6 @@ export function createSpatialPackHandler(rawOptions = {}) {
     casDir,
     spatialLayoutPath,
     legacyPackDir,
-    staticRecordDir,
     allowHosts,
     viewingRoom,
     publicOnly,
@@ -166,7 +162,6 @@ export function createSpatialPackHandler(rawOptions = {}) {
   const primaryShelterProbe = createShelterProbe(recordDir)
 
   const mcpDispatcher = createMcpDispatcher(source)
-  const blobCache = new Map()
   const jsonGzipCache = new Map()
   const staticGzipCache = new Map()
   const rateBuckets = new Map()
@@ -473,43 +468,6 @@ export function createSpatialPackHandler(rawOptions = {}) {
     return null
   }
 
-  async function serveBlob(rawSub, res) {
-    if (!enableLegacyRoutes || !blobHost) { res.writeHead(404).end(); return }
-    const clean = rawSub.replace(/^\/+/, '')
-    if (!clean || clean.includes('..') || !/\.(?:jpe?g|png|webp)$/i.test(clean)) {
-      res.writeHead(404).end()
-      return
-    }
-    const cached = blobCache.get(clean)
-    if (cached) {
-      res.writeHead(200, {
-        'content-type': cached.type,
-        'content-length': cached.buf.length,
-        'cache-control': 'private, max-age=86400',
-        'access-control-allow-origin': '*',
-      })
-      res.end(cached.buf)
-      return
-    }
-    try {
-      const up = await fetch(blobHost + clean)
-      if (!up.ok) { res.writeHead(up.status).end(); return }
-      const type = up.headers.get('content-type') || 'image/jpeg'
-      if (!type.startsWith('image/')) { res.writeHead(415).end(); return }
-      const buf = Buffer.from(await up.arrayBuffer())
-      if (blobCache.size < 80) blobCache.set(clean, { buf, type })
-      res.writeHead(200, {
-        'content-type': type,
-        'content-length': buf.length,
-        'cache-control': 'private, max-age=86400',
-        'access-control-allow-origin': '*',
-      })
-      res.end(buf)
-    } catch {
-      res.writeHead(502).end()
-    }
-  }
-
   async function checkStewardsAuth(req, url, res) {
     const wantsStewards = url.searchParams.get('stewards') === '1'
     if (!wantsStewards) return { ok: true, includeStewards: false }
@@ -700,7 +658,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
       return true
     }
 
-    // ── Cloud Healthcheck (AWS App Runner / ECS / ALB) ───────────────────────
+    // ── Healthcheck ───────────────────────
     if (pathname === '/healthz') {
       const info = source.getPackInfo()
       sendJson(req, res, {
@@ -1211,10 +1169,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
       if (!auth.ok) return true
       const id = recMatch[1]
       const exhibitionSlug = url.searchParams.get('exhibition') ?? ''
-      let built = source.getRecord(id, { includeStewards: auth.includeStewards, source: 'git-record', exhibitionSlug })
-      if (!built?.rec && enableLegacyRoutes) {
-        built = source.getRecord(id, { includeStewards: auth.includeStewards, source: 'auto', exhibitionSlug })
-      }
+      const built = source.getRecord(id, { includeStewards: auth.includeStewards, source: 'git-record', exhibitionSlug })
       if (!built?.rec) { res.writeHead(404).end(); return true }
       const head = built.sourceInfo?.gitHead ?? 'static'
       const etag = `"rec:${id}:git:${head}:${auth.includeStewards ? 's' : 'p'}:${exhibitionSlug || 'std'}"`
@@ -1222,16 +1177,6 @@ export function createSpatialPackHandler(rawOptions = {}) {
         etag,
         cacheControl: auth.includeStewards ? 'private, no-store' : 'public, max-age=60, s-maxage=300',
       })
-      return true
-    }
-
-    // ── Opt-In Local Routes (OFF by default in public deployments) ───────────
-    if (enableLegacyRoutes && pathname.startsWith('/blob-art/')) {
-      await serveBlob(pathname.slice('/blob-art/'.length), res)
-      return true
-    }
-    if (pathname.startsWith('/pack/') || pathname.startsWith('/blob-art/') || pathname === '/places.json') {
-      res.writeHead(404).end()
       return true
     }
 

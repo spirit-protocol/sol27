@@ -447,7 +447,6 @@ export async function exportStaticBundle({
     casDir,
     legacyPackDir,
     spatialLayoutPath,
-    staticRecordDir: '',
     viewingRoom: null,
     publicOnly: true,
   })
