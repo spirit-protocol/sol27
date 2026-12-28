@@ -721,14 +721,13 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
 
     // Lazy-load full text body when slim boot JSON only carried an excerpt
     const curAgentId = store.raw.agent?.id
-    const agentQs = curAgentId ? `?agent=${encodeURIComponent(curAgentId)}` : ''
     if (kind === 'text' && !entity.fullText) {
       const cached = fullTextCache.get(id)
       if (cached) {
         const tb = el.querySelector('#sw-text-body')
         if (tb) tb.innerHTML = renderMarkdownSafe(cached, entity.title)
       } else {
-        fetch(`./api/entity/text/${encodeURIComponent(id)}.json${agentQs}`, { cache: 'no-cache' })
+        fetch(`./api/entity/text/${encodeURIComponent(id)}.json`, { cache: 'no-cache' })
           .then((r) => (r.ok ? r.json() : null))
           .then((doc) => {
             if (!doc?.entity?.fullText) return
@@ -796,7 +795,7 @@ export function createInspector(el, { getStore, getDate, isStaticBundle, onNavig
       if (lineageCache.has(cacheKey)) {
         renderLineage(lineageCache.get(cacheKey))
       } else {
-        fetch(`./api/lineage/${encodeURIComponent(id)}.json${agentQs}`, { cache: 'no-cache' })
+        fetch(`./api/lineage/${encodeURIComponent(id)}.json`, { cache: 'no-cache' })
           .then((r) => (r.ok ? r.json() : null))
           .then((lin) => {
             if (!lin) return

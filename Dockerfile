@@ -44,7 +44,6 @@ COPY --chown=node:node \
   tools/generations-index.mjs \
   tools/thumb.mjs \
   tools/viewing-room.mjs \
-  tools/monograph-adapter.mjs \
   tools/room-view.mjs \
   ./tools/
 COPY --chown=node:node record/validate.mjs record/telling.mjs record/typed-path.mjs ./record/

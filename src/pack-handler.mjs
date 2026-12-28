@@ -127,13 +127,11 @@ export function createSpatialPackHandler(rawOptions = {}) {
     publicOrigin = '',
     allowHosts = [],
     enableLegacyRoutes = false,
-    studioPreviewMode = false,
     authorizeStewards = () => false,
     mediaHandler = null,
     rateLimit = { burst: 60, refillPerMin: 30, bypassLoopback: true },
     maxPublicWidth = null,
     viewingRoom = null,
-    extraAgents = {},
     allowGestationPreview = false,
   } = rawOptions
 
@@ -166,24 +164,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
     publicOrigin: publicOrigin || process.env.SOLWORLD_PUBLIC_ORIGIN || process.env.SOL27_PUBLIC_ORIGIN || '',
   })
 
-  // Every record this handler can serve gets its own shelter probe. extraAgentMap is refilled on each request
-  // with only the extra agents that may be served right now (see the gestation check in handle()).
   const primaryShelterProbe = createShelterProbe(recordDir)
-  const extraAgentEntries = []
-  const extraAgentMap = new Map()
-  if (extraAgents && typeof extraAgents === 'object') {
-    for (const [k, v] of Object.entries(extraAgents)) {
-      if (v && typeof v.getRecord === 'function') {
-        extraAgentEntries.push([k.toLowerCase(), v, createShelterProbe(v.recordDir ?? '')])
-        extraAgentMap.set(k.toLowerCase(), v)
-      }
-    }
-  }
-  const sourceForAgent = (agentParam) => {
-    const k = String(agentParam ?? '').trim().toLowerCase()
-    if (k && extraAgentMap.has(k)) return extraAgentMap.get(k)
-    return source
-  }
 
   const mcpDispatcher = createMcpDispatcher(source)
   const blobCache = new Map()
@@ -211,23 +192,9 @@ export function createSpatialPackHandler(rawOptions = {}) {
 
   function getPublicMediaHashes() {
     const built = source.getRecord('', { includeStewards: false, source: 'git-record' })
-    const head = built?.sourceInfo?.gitHead ?? 'no-git'
-    const extraKeys = []
-    for (const [k, v] of extraAgentMap) {
-      if (!v.isAvailable || v.isAvailable()) {
-        const eb = v.getRecord(k, { includeStewards: false })
-        extraKeys.push(`${k}:${eb?.sourceInfo?.gitHead ?? 'none'}`)
-      }
-    }
-    const cacheKey = `${head}|${extraKeys.join(',')}`
+    const cacheKey = built?.sourceInfo?.gitHead ?? 'no-git'
     if (cacheKey === cachedPublicHashKey) return cachedPublicHashes
     const hashes = collectPublicMediaHashes(built?.rec)
-    for (const [k, v] of extraAgentMap) {
-      if (!v.isAvailable || v.isAvailable()) {
-        const eb = v.getRecord(k, { includeStewards: false })
-        for (const h of collectPublicMediaHashes(eb?.rec)) hashes.add(h)
-      }
-    }
     cachedPublicHashKey = cacheKey
     cachedPublicHashes = hashes
     return hashes
@@ -308,18 +275,8 @@ export function createSpatialPackHandler(rawOptions = {}) {
       }
     }
 
-    const reqAgent = String(url?.searchParams?.get('agent') ?? '').trim().toLowerCase()
     const primaryId = source.getPackInfo()?.drivers?.gitRecord?.agentId ?? ''
-    if (reqAgent && extraAgentMap.has(reqAgent)) {
-      collectFromRecord(extraAgentMap.get(reqAgent).getRecord(reqAgent, { includeStewards: false })?.rec)
-    } else if (primaryId) {
-      collectFromRecord(source.getRecord(primaryId, { includeStewards: false, source: 'git-record' })?.rec)
-      for (const [k, v] of extraAgentMap) {
-        if (!v.isAvailable || v.isAvailable()) {
-          collectFromRecord(v.getRecord(k, { includeStewards: false })?.rec)
-        }
-      }
-    }
+    if (primaryId) collectFromRecord(source.getRecord(primaryId, { includeStewards: false, source: 'git-record' })?.rec)
 
     const frameSrc = [...frameOrigins].join(' ')
     return {
@@ -327,11 +284,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
     }
   }
 
-  function resolveActiveRecordForHtml(url) {
-    const reqAgent = String(url?.searchParams?.get('agent') ?? '').trim().toLowerCase()
-    if (reqAgent && extraAgentMap.has(reqAgent)) {
-      return extraAgentMap.get(reqAgent).getRecord(reqAgent, { includeStewards: false })
-    }
+  function resolveActiveRecordForHtml() {
     const primaryId = source.getPackInfo()?.drivers?.gitRecord?.agentId ?? ''
     if (primaryId) {
       return source.getRecord(primaryId, { includeStewards: false, source: 'git-record' })
@@ -601,7 +554,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
 
     // ── Sheltered gestation (checked per request, so a record that returns to gestation closes at once) ──
     // Everything this handler serves (viewer, API, media, MCP) derives from the primary record, so a sheltered
-    // primary closes all of it. A sheltered extra agent is simply not offered.
+    // record closes all of it.
     const primarySheltered = primaryShelterProbe()
     if (primarySheltered && !allowGestationPreview) {
       const body = Buffer.from(JSON.stringify({ error: gestationRefusalMessage('This record'), gestation: true }))
@@ -615,15 +568,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
       res.end(req.method === 'HEAD' ? undefined : body)
       return true
     }
-    let shelteredServed = primarySheltered
-    extraAgentMap.clear()
-    for (const [k, v, probe] of extraAgentEntries) {
-      const sheltered = probe()
-      if (sheltered && !allowGestationPreview) continue
-      shelteredServed = shelteredServed || sheltered
-      extraAgentMap.set(k, v)
-    }
-    if (shelteredServed) forcePreviewRobots(res)
+    if (primarySheltered) forcePreviewRobots(res)
 
     // ── Read-Only MCP-over-HTTP (Streamable JSON-RPC 2.0) ────────────────────
     if (pathname === '/mcp') {
@@ -770,23 +715,11 @@ export function createSpatialPackHandler(rawOptions = {}) {
 
     // ── Layer 3 Spatial Pack API ─────────────────────────────────────────────
     if (pathname === '/api/pack-info.json') {
-      const socketIp = String(req.socket?.remoteAddress ?? '').toLowerCase()
-      const isDirectLoopback = (socketIp === '127.0.0.1' || socketIp === '::1' || socketIp === '::ffff:127.0.0.1') &&
-        !req.headers['x-forwarded-for'] &&
-        !req.headers['cloudfront-viewer-address']
-      const packBase = source.getPackInfo()
-      const primaryId = packBase?.drivers?.gitRecord?.agentId ?? 'artist'
-      const availableAgents = [primaryId]
-      for (const [k, v] of extraAgentMap) {
-        if (!availableAgents.includes(k) && (!v.isAvailable || v.isAvailable())) availableAgents.push(k)
-      }
       sendJson(req, res, {
-        ...packBase,
+        ...source.getPackInfo(),
         frameworkUrl: process.env.SOL27_FRAMEWORK_URL || 'https://github.com/spirit-protocol/sol27',
         frameworkLabel: 'Made with sol27. Raise your own.',
         legacyRoutesEnabled: Boolean(enableLegacyRoutes),
-        studioPreviewMode: Boolean(studioPreviewMode) && isDirectLoopback,
-        ...(availableAgents.length > 1 ? { availableAgents } : {}),
         ...(primarySheltered ? { gestationPreview: true } : {}),
       })
       return true
@@ -806,14 +739,13 @@ export function createSpatialPackHandler(rawOptions = {}) {
         sendJson(req, res, { error: 'bad entity id' }, { status: 400, headers: robotsHeaders })
         return true
       }
-      const targetSrc = sourceForAgent(url.searchParams.get('agent')) ?? source
-      const rawDoc = targetSrc.getEntity(kind, entityId, { includeStewards: auth.includeStewards })
+      const rawDoc = source.getEntity(kind, entityId, { includeStewards: auth.includeStewards })
       if (!rawDoc) {
         sendJson(req, res, { error: 'entity not found' }, { status: 404, headers: robotsHeaders })
         return true
       }
       const doc = auth.includeStewards ? rawDoc : sanitizeEntityDocForPublic(rawDoc, kind)
-      const etag = `"entity:${url.searchParams.get('agent') || 'primary'}:${kind}:${entityId}:${doc.commit ?? 'local'}:${auth.includeStewards ? 's' : 'p'}"`
+      const etag = `"entity:${kind}:${entityId}:${doc.commit ?? 'local'}:${auth.includeStewards ? 's' : 'p'}"`
       sendJson(req, res, doc, { etag, headers: robotsHeaders })
       return true
     }
@@ -822,10 +754,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
     if (lineageMatch) {
       let lineageId
       try { lineageId = decodeURIComponent(lineageMatch[1]) } catch { sendJson(req, res, { error: 'bad lineage id' }, 400); return true }
-      const targetSrc = sourceForAgent(url.searchParams.get('agent')) ?? source
-      const lin = typeof targetSrc.getLineage === 'function'
-        ? targetSrc.getLineage(lineageId)
-        : source.getLineage(lineageId)
+      const lin = source.getLineage(lineageId)
       sendJson(req, res, lin)
       return true
     }
@@ -837,8 +766,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
       if (!auth.ok) return true
       const rawKinds = url.searchParams.get('kinds') ?? ''
       const kinds = rawKinds ? rawKinds.split(',').map((s) => s.trim()).filter(Boolean) : null
-      const targetSrc = sourceForAgent(url.searchParams.get('agent')) ?? source
-      const out = targetSrc.search({
+      const out = source.search({
         q: url.searchParams.get('q') ?? '',
         kinds,
         month: url.searchParams.get('month') ?? '',
@@ -855,31 +783,23 @@ export function createSpatialPackHandler(rawOptions = {}) {
       const exhibitionSlug = url.searchParams.get('exhibition') ?? ''
       const room = url.searchParams.get('room') ?? ''
       const walk = url.searchParams.get('walk') ?? ''
-      const agentKey = url.searchParams.get('agent') ?? ''
-      const targetSrc = sourceForAgent(agentKey) ?? source
-      const manifest = typeof targetSrc.getWalkManifest === 'function'
-        ? targetSrc.getWalkManifest({ includeStewards: auth.includeStewards, exhibitionSlug, room, walk })
-        : source.getWalkManifest({ includeStewards: auth.includeStewards, exhibitionSlug, room, walk })
+      const manifest = source.getWalkManifest({ includeStewards: auth.includeStewards, exhibitionSlug, room, walk })
       if (!manifest) { sendJson(req, res, { error: 'walk manifest unavailable' }, 404); return true }
-      const etag = `"walk:${agentKey || 'primary'}:${manifest.commit}:${auth.includeStewards ? 's' : 'p'}:${exhibitionSlug || 'std'}:${room || 'all'}:${walk || 'all'}"`
+      const etag = `"walk:${manifest.commit}:${auth.includeStewards ? 's' : 'p'}:${exhibitionSlug || 'std'}:${room || 'all'}:${walk || 'all'}"`
       sendJson(req, res, manifest, { etag })
       return true
     }
 
     if (pathname === '/llms.txt') {
-      const agentKey = url.searchParams.get('agent') ?? ''
       const exhibitionSlug = url.searchParams.get('exhibition') ?? ''
-      const targetSrc = sourceForAgent(agentKey) ?? source
-      const activeBuilt = resolveActiveRecordForHtml(url)
+      const activeBuilt = resolveActiveRecordForHtml()
       const origin = resolvePublicOrigin({
         origin: publicOrigin,
         headers: req.headers,
         mountPrefix,
         record: activeBuilt?.rec ?? null,
       })
-      const text = typeof targetSrc.getLlmsTxt === 'function'
-        ? targetSrc.getLlmsTxt({ origin, exhibitionSlug })
-        : source.getLlmsTxt({ origin, exhibitionSlug })
+      const text = source.getLlmsTxt({ origin, exhibitionSlug })
       if (!text) { res.writeHead(404, SECURITY_HEADERS).end(); return true }
       const body = Buffer.from(text, 'utf8')
       const etag = `"llms:${createHash('sha256').update(body).digest('hex').slice(0, 12)}"`
@@ -910,15 +830,9 @@ export function createSpatialPackHandler(rawOptions = {}) {
         return true
       }
       const exhibitionSlug = url.searchParams.get('exhibition') ?? ''
-      const agentKey = url.searchParams.get('agent') ?? ''
-      const targetSrc = sourceForAgent(agentKey) ?? source
-      const roomView = typeof targetSrc.getRoomView === 'function'
-        ? targetSrc.getRoomView(slugParam, { includeStewards: auth.includeStewards, exhibitionSlug })
-        : source.getRoomView(slugParam, { includeStewards: auth.includeStewards, exhibitionSlug })
+      const roomView = source.getRoomView(slugParam, { includeStewards: auth.includeStewards, exhibitionSlug })
       if (!roomView) {
-        const manifest = typeof targetSrc.getWalkManifest === 'function'
-          ? targetSrc.getWalkManifest({ includeStewards: auth.includeStewards, exhibitionSlug })
-          : null
+        const manifest = source.getWalkManifest({ includeStewards: auth.includeStewards, exhibitionSlug })
         sendJson(req, res, {
           error: `room not found: ${slugParam}`,
           availableRooms: (manifest?.rooms ?? []).map((r) => ({ id: r.id, slug: r.slug, title: r.title })),
@@ -975,7 +889,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
         return true
       }
 
-      const etag = `"rv:${agentKey || 'primary'}:${roomView.room.slug}:${roomView.commit}:${auth.includeStewards ? 's' : 'p'}:${exhibitionSlug || 'std'}"`
+      const etag = `"rv:${roomView.room.slug}:${roomView.commit}:${auth.includeStewards ? 's' : 'p'}:${exhibitionSlug || 'std'}"`
       sendJson(req, res, roomView, { etag })
       return true
     }
@@ -1281,11 +1195,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
 
     // ── Record & Claims Endpoints (fail-closed ?stewards=1 auth gate) ────────
     if (pathname === '/records.json') {
-      const list = [...source.listRecords()]
-      for (const [k, v] of extraAgentMap) {
-        if (!list.includes(k) && (!v.isAvailable || v.isAvailable())) list.push(k)
-      }
-      sendJson(req, res, list)
+      sendJson(req, res, source.listRecords())
       return true
     }
 
@@ -1302,9 +1212,7 @@ export function createSpatialPackHandler(rawOptions = {}) {
       if (!auth.ok) return true
       const id = recMatch[1]
       const exhibitionSlug = url.searchParams.get('exhibition') ?? ''
-      let built = extraAgentMap.has(id.toLowerCase())
-        ? extraAgentMap.get(id.toLowerCase()).getRecord(id.toLowerCase(), { includeStewards: auth.includeStewards })
-        : source.getRecord(id, { includeStewards: auth.includeStewards, source: 'git-record', exhibitionSlug })
+      let built = source.getRecord(id, { includeStewards: auth.includeStewards, source: 'git-record', exhibitionSlug })
       if (!built?.rec && enableLegacyRoutes) {
         built = source.getRecord(id, { includeStewards: auth.includeStewards, source: 'auto', exhibitionSlug })
       }

@@ -1,7 +1,7 @@
 import { readRelease } from './release.mjs'
 // Spatial Record Query Engine & Git-HEAD Cache Facade for Layer 3 Spatial Pack.
 // Exposes `createSpatialRecordSource`, JSON-LD `getEntity`, `getLineage`, `search`,
-// `getWalkManifest`, `getDiff`, `validateLayoutProposal`, and reusable monograph helpers.
+// `getWalkManifest`, `getDiff`, `validateLayoutProposal`, and reusable helpers.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -1885,7 +1885,6 @@ export function createSpatialRecordSource({
       version: SPATIAL_PACK_VERSION,
       frameworkUrl: process.env.SOL27_FRAMEWORK_URL || 'https://github.com/spirit-protocol/sol27',
       frameworkLabel: 'Made with sol27. Raise your own.',
-      studioPreviewMode: false,
       schemas: {
         spatialLayout: 'cultural-agent.spatial/v1',
         spatialScene: 'cultural-agent.spatial-scene/v1',

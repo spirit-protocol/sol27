@@ -614,7 +614,6 @@ export async function exportStaticBundle({
     ...(world ? { world } : {}),
     ...(gestationPreview ? { gestationPreview: true } : {}),
     legacyRoutesEnabled: false,
-    studioPreviewMode: false,
     drivers: {
       gitRecord: rawPackInfo.drivers.gitRecord,
       legacyPack: { available: false },

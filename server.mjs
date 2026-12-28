@@ -10,14 +10,13 @@
 //       * Stewards auth is FORCE-LOCKED to () => false (fail-closed 403 on ?stewards=1).
 //
 // Usage:
-//   node server.mjs [--host 127.0.0.1] [--port 4838] [--record-dir ./example-record] [--cas-dir /path] [--mount-prefix /spatial] [--no-legacy] [--studio-preview]
+//   node server.mjs [--host 127.0.0.1] [--port 4838] [--record-dir ./example-record] [--cas-dir /path] [--mount-prefix /spatial] [--no-legacy]
 //     [--allow-gestation-preview]   (or SOL27_ALLOW_GESTATION_PREVIEW=1) serve a record in sheltered gestation as a
 //                                   noindex steward preview; without it such a record is refused at start and per request
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { createSpatialPackServer } from './src/pack-handler.mjs'
 import { createViewingRoomRegistry, VIEWING_ROOM_PUBLIC_RELEASE_APPROVED } from './tools/viewing-room.mjs'
-import { createExtraAgentSource } from './tools/monograph-adapter.mjs'
 import {
   envAllowsGestationPreview,
   GESTATION_PREVIEW_FLAG,
@@ -28,10 +27,8 @@ import {
 function parseArgs(argv) {
   const out = {
     legacy: process.env.SOLWORLD_DISABLE_LEGACY !== '1',
-    studioPreview: process.env.SOL27_STUDIO_PREVIEW === '1' || process.env.SOLWORLD_STUDIO_PREVIEW === '1',
     viewingRoom: process.env.SOLWORLD_VIEWING_ROOM === '1',
     viewingRoomConfig: process.env.SOLWORLD_VIEWING_ROOM_CONFIG ?? '',
-    extraAgentSpecs: [],
     allowGestationPreview: envAllowsGestationPreview(),
   }
   for (let i = 0; i < argv.length; i++) {
@@ -44,11 +41,9 @@ function parseArgs(argv) {
     else if (a === '--host' && argv[i + 1]) out.host = argv[++i]
     else if (a === '--port' && argv[i + 1]) out.port = Number(argv[++i])
     else if (a === '--no-legacy') out.legacy = false
-    else if (a === '--studio-preview') out.studioPreview = true
     else if (a === '--viewing-room') out.viewingRoom = true
     else if (a === '--viewing-room-config' && argv[i + 1]) out.viewingRoomConfig = argv[++i]
     else if (a === '--max-image-width' && argv[i + 1]) out.maxImageWidth = argv[++i]
-    else if (a === '--extra-agent' && argv[i + 1]) out.extraAgentSpecs.push(argv[++i])
     else if (a === GESTATION_PREVIEW_FLAG) out.allowGestationPreview = true
   }
   return out
@@ -98,29 +93,6 @@ const viewingRoom = createViewingRoomRegistry({
 const explicitPackDir = args.legacyPackDir ?? process.env.SOLWORLD_PACK ?? process.env.SOLWORLD_PACK_DIR ?? ''
 const explicitLayoutPath = args.spatialLayoutPath ?? process.env.SOLWORLD_SPATIAL_LAYOUT ?? ''
 
-// Optional local loopback multi-agent switching via `--extra-agent <id>:<recordOrMonographPath>`
-const extraAgents = {}
-if (isLoopbackOnly) {
-  for (const spec of args.extraAgentSpecs) {
-    const sepIdx = spec.indexOf(':')
-    if (sepIdx <= 0) continue
-    const id = spec.slice(0, sepIdx).trim().toLowerCase()
-    const targetPath = resolve(spec.slice(sepIdx + 1).trim())
-    if (!id || !targetPath) continue
-    const src = targetPath.endsWith('.json')
-      ? createExtraAgentSource(id, { monographPath: targetPath })
-      : createExtraAgentSource(id, { recordDir: targetPath })
-    if (!src.isAvailable()) continue
-    // The pack handler re-checks every request; this only reports the state at start.
-    if (readShelteredGestation(src.recordDir) && !args.allowGestationPreview) {
-      console.warn(`[sol27] extra agent "${id}" is in sheltered gestation and will not be served (${GESTATION_PREVIEW_FLAG} to preview).`)
-    }
-    extraAgents[id] = src
-  }
-}
-
-const studioPreviewMode = isLoopbackOnly && (Boolean(args.studioPreview) || Object.keys(extraAgents).length > 0)
-
 const parseMaxImageWidth = (raw) => {
   if (raw === undefined || raw === null || raw === '') return undefined
   const s = String(raw).trim().toLowerCase()
@@ -150,9 +122,7 @@ const { server, source } = createSpatialPackServer({
   mountPrefix: args.mountPrefix ?? process.env.MOUNT_PREFIX ?? '',
   enableLegacyRoutes,
   publicOnly: !enableLegacyRoutes,
-  studioPreviewMode,
   viewingRoom,
-  extraAgents,
   allowGestationPreview: Boolean(args.allowGestationPreview),
   maxPublicWidth: explicitMaxWidth !== undefined
     ? explicitMaxWidth

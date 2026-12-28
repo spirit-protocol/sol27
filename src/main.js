@@ -40,7 +40,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
 const bootUrl = getInitialUrlSnapshot()
 const $ = (id) => document.getElementById(id)
 const veil = $('veil'), bootStatus = $('boot-status'), nameEl = $('name'), hintEl = $('hint'), nav = $('places')
-const hud = $('hud'), hudAgent = $('hud-agent'), hudPlace = $('hud-place'), hudStudioBadge = $('hud-studio-badge')
+const hud = $('hud'), hudAgent = $('hud-agent'), hudPlace = $('hud-place')
 const campusAxisBar = $('campus-axis-bar'), screeningDock = $('screeningdock')
 const epLegend = $('ep-legend'), pillarBar = $('pillar-bar'), reticleLabel = $('reticle-label')
 const timebar = $('timebar'), tbDate = $('tb-date'), tbSummary = $('tb-summary'), tbStops = $('tb-stops'), tbClear = $('tb-clear')
@@ -51,7 +51,7 @@ const btnGuide = $('btn-guide'), btnWelcome = $('btn-welcome'), guideBar = $('gu
 const btnEncounter = $('btn-encounter'), encounterModal = $('encountermodal')
 const btnCard = $('btn-card'), btnCurator = $('btn-curator'), btnNetwork = $('btn-network')
 const btnThreads = $('btn-threads'), btnPack = $('btn-pack'), btnArchive = $('btn-archive')
-const btnFlat = $('btn-flat'), btnShare = $('btn-share'), btnSource = $('btn-source'), btnAgent = $('btn-agent')
+const btnFlat = $('btn-flat'), btnShare = $('btn-share'), btnSource = $('btn-source')
 
 function shortRailTitle(pRec, fallback) {
   if (typeof pRec?.shortRailTitle === 'string' && pRec.shortRailTitle.trim()) return pRec.shortRailTitle.trim()
@@ -196,10 +196,6 @@ else if (packInfo?.staticBundle) {
   })
 }
 
-if (hudStudioBadge) {
-  hudStudioBadge.style.display = packInfo?.studioPreviewMode === true ? '' : 'none'
-}
-
 const VALID_CAMPUS_AXES = new Set(['body', 'exhibition', 'chronology', 'relationship', 'modality'])
 const AXIS_LABELS = {
   body: 'Rooms',
@@ -211,9 +207,7 @@ const AXIS_LABELS = {
 let campusAxis = VALID_CAMPUS_AXES.has(bootUrl.axis) ? bootUrl.axis : 'body'
 
 const primaryAgentId = packInfo?.drivers?.gitRecord?.agentId ?? 'artist'
-let activeRecordId = bootUrl.agent || primaryAgentId
 let sourceMode = 'git-record'
-const activeGenSummary = () => (activeRecordId === primaryAgentId ? genSummary : { available: false })
 let stewardsMode = bootUrl.stewards
 let store = null
 let activeDate = null
@@ -509,9 +503,7 @@ urlRouter = createUrlRouter({
   getSourceMode: () => sourceMode,
   isLegacyAllowed: () => legacyAllowed,
   hasGitRecord: () => Boolean(packInfo?.drivers?.gitRecord?.available),
-  getActiveRecordId: () => activeRecordId,
-  getPrimaryAgentId: () => primaryAgentId,
-  getActiveGenSummary: () => activeGenSummary(),
+  getActiveGenSummary: () => genSummary,
   fetchJsonSafe,
   isCardSurface: () => viewCoordinator.getSurface() === 'card',
   getPrefer2D: () => viewCoordinator.getPrefer2D(),
@@ -577,7 +569,7 @@ function syncGuideButton(mode = guidedTour?.getMode?.() ?? 'off') {
 
 cardView = createCardView($('cardview'), {
   getStore: () => store,
-  getGenSummary: () => activeGenSummary(),
+  getGenSummary: () => genSummary,
   getGuideMode: () => guidedTour?.getMode?.() ?? 'off',
   onToggleGuide: () => guidedTour?.cycleMode?.(),
   onSelectRoom: (placeId) => viewCoordinator.navigateToPlace(placeId, { push: true }),
@@ -600,7 +592,7 @@ guidedTour = createGuidedTour({
   getStore: () => store,
   getVisiblePlaces: () => {
     const base = railNames.map((id) => store?.get('place', id)).filter(Boolean)
-    if (activeGenSummary()?.available && !base.some((p) => p.id === 'archive-vault')) {
+    if (genSummary?.available && !base.some((p) => p.id === 'archive-vault')) {
       const vault = store?.get('place', 'archive-vault')
       if (vault && !vault.unlisted) base.push(vault)
     }
@@ -755,7 +747,7 @@ function normalizeCampusAxes() {
   const raw = Array.isArray(fromRoom) && fromRoom.length
     ? fromRoom
     : typeof campusLayout.availableAxes === 'function'
-      ? campusLayout.availableAxes(store.raw, { genSummary: activeGenSummary(), campusZones })
+      ? campusLayout.availableAxes(store.raw, { genSummary, campusZones })
       : ['body']
   if (!Array.isArray(raw)) return []
   const metaMap = campusLayout.AXIS_META ?? null
@@ -850,9 +842,9 @@ function handleCampusRoomSelect(placeId, pav = null) {
       })
       if (listedVr) { enterPlace(listedVr); return }
       if (names.includes('body-forecasts')) { enterPlace('body-forecasts'); return }
-      if (activeGenSummary()?.available) { viewCoordinator.openModal('archive', { modality: 'motion' }); return }
+      if (genSummary?.available) { viewCoordinator.openModal('archive', { modality: 'motion' }); return }
     }
-    if (pav.archiveModality && activeGenSummary()?.available) {
+    if (pav.archiveModality && genSummary?.available) {
       viewCoordinator.openModal('archive', { modality: pav.archiveModality })
       return
     }
@@ -900,7 +892,7 @@ function handleCampusRoomSelect(placeId, pav = null) {
     enterPlace(target)
     return
   }
-  if (pav?.archiveModality && activeGenSummary()?.available) {
+  if (pav?.archiveModality && genSummary?.available) {
     viewCoordinator.openModal('archive', { modality: pav.archiveModality })
     return
   }
@@ -931,7 +923,7 @@ function handleCampusRoomSelect(placeId, pav = null) {
 
 campusMap = createCampusMap($('campusmap'), {
   getStore: () => store,
-  getGenSummary: () => activeGenSummary(),
+  getGenSummary: () => genSummary,
   getActivePlaceId: () => (here === '__campus__' ? lastNonCampusPlace : here),
   getAxis: () => campusAxis,
   onAxisChange: (nextAxis) => {
@@ -1052,7 +1044,6 @@ flatView = createFlatView($('flatview'), {
       walkToEntity(kind, id, false)
     }
   },
-  onSwitchAgent: () => {},
   onToggleStewards: () => setStewards(!stewardsMode),
   onClose: () => {
     viewCoordinator.notifyModalClosed('flat')
@@ -1063,7 +1054,7 @@ flatView = createFlatView($('flatview'), {
 packDrawer = { open() {}, close() {}, isOpen: () => false }
 
 archiveDrawer = createArchiveDrawer($('archivedrawer'), {
-  getSummary: () => activeGenSummary(),
+  getSummary: () => genSummary,
   onClose: () => {
     viewCoordinator.notifyModalClosed('archive')
     lastInput = performance.now()
@@ -1223,7 +1214,7 @@ async function load(name) {
     const { buildCampusGrounds3D } = await import('./campus-grounds-3d.js')
     const room = buildCampusGrounds3D(store, {
       axis: campusAxis,
-      genSummary: activeGenSummary(),
+      genSummary,
       previousPlaceId: lastNonCampusPlace,
       onEnterRoom: (placeId, pav) => handleCampusRoomSelect(placeId, pav),
     })
@@ -1284,7 +1275,7 @@ async function load(name) {
       room = buildPracticeHall(store, placeRec, doorOpts)
     } else if (placeRec.kind === 'archive-vault') {
       const { buildArchiveVault } = await import('./archive-vault.js')
-      room = buildArchiveVault(store, placeRec, activeGenSummary(), doorOpts)
+      room = buildArchiveVault(store, placeRec, genSummary, doorOpts)
     } else {
       room = buildRecordRoomFn(store, placeRec, doorOpts)
     }
@@ -1743,7 +1734,7 @@ async function walkToEntity(kind, id, openInspectorAfter = true) {
 async function setStewards(on) {
   stewardsMode = Boolean(on)
   const wasFlatOpen = flatView.isOpen()
-  await bootRecord(activeRecordId, here)
+  await bootRecord(primaryAgentId, here)
   if (wasFlatOpen) viewCoordinator.openModal('flat')
 }
 
@@ -1766,7 +1757,6 @@ async function bootRecord(recordId, targetPlace = null) {
   here = null
 
   try {
-    activeRecordId = recordId
     if (bootStatus) bootStatus.textContent = 'Loading record…'
     store = await loadRecord(recordId, packGraph, { stewards: stewardsMode, source: sourceMode })
     applySkin(store.raw.skin)
@@ -1775,18 +1765,6 @@ async function bootRecord(recordId, targetPlace = null) {
 
     document.title = `${store.raw.agent?.displayName || store.raw.agent?.name || recordId.toUpperCase()}`
 
-    const extraAgentsList = Array.isArray(packInfo?.availableAgents) ? packInfo.availableAgents : []
-    const multiAgentLocal = packInfo?.studioPreviewMode === true && extraAgentsList.length > 1
-    if (btnAgent) {
-      if (multiAgentLocal) {
-        const nextAgent = extraAgentsList[(extraAgentsList.indexOf(recordId) + 1) % extraAgentsList.length] ?? primaryAgentId
-        btnAgent.style.display = ''
-        btnAgent.textContent = `Agent: ${nextAgent.toUpperCase()}`
-        btnAgent.title = `Switch Cultural Agent (${extraAgentsList.join(' / ')})`
-      } else {
-        btnAgent.style.display = 'none'
-      }
-    }
     if (btnSource) {
       btnSource.style.display = 'none'
     }
@@ -1816,7 +1794,7 @@ async function bootRecord(recordId, targetPlace = null) {
 
     liveEncounter.syncHudButton()
     if (btnPack) btnPack.style.display = 'none'
-    const archiveAvail = Boolean(activeGenSummary()?.available)
+    const archiveAvail = Boolean(genSummary?.available)
     if (btnArchive) btnArchive.style.display = archiveAvail ? '' : 'none'
     if (btnMoreArchive) btnMoreArchive.style.display = archiveAvail ? '' : 'none'
     syncHudButtonLabels()
@@ -1897,16 +1875,6 @@ async function bootRecord(recordId, targetPlace = null) {
   }
 }
 
-async function switchAgent(nextId) {
-  sourceMode = 'git-record'
-  const u = new URL(location.href)
-  if (nextId && nextId !== primaryAgentId) u.searchParams.set('agent', nextId)
-  else u.searchParams.delete('agent')
-  u.searchParams.delete('room')
-  history.replaceState({}, '', u.pathname + u.search)
-  await bootRecord(nextId, null)
-}
-
 async function setSourceMode() {
   const recId = packInfo?.drivers?.gitRecord?.agentId ?? primaryAgentId
   const wasFlatOpen = flatView.isOpen()
@@ -1969,14 +1937,6 @@ btnSource?.addEventListener('click', () => {
   viewCoordinator.setMoreMenuOpen(false)
   setSourceMode(sourceMode === 'git-record' ? 'legacy' : 'git-record')
 })
-btnAgent?.addEventListener('click', () => {
-  viewCoordinator.setMoreMenuOpen(false)
-  const list = Array.isArray(packInfo?.availableAgents) ? packInfo.availableAgents : []
-  if (packInfo?.studioPreviewMode === true && list.length > 1) {
-    const next = list[(list.indexOf(activeRecordId) + 1) % list.length] ?? primaryAgentId
-    switchAgent(next)
-  }
-})
 
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return
@@ -2009,7 +1969,7 @@ addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyF') { e.preventDefault(); viewCoordinator.toggleModal('flat'); return }
   if (e.code === 'KeyM') { e.preventDefault(); viewCoordinator.toggleModal('network'); return }
-  if (e.code === 'KeyV' && activeGenSummary()?.available) { e.preventDefault(); viewCoordinator.toggleModal('archive'); return }
+  if (e.code === 'KeyV' && genSummary?.available) { e.preventDefault(); viewCoordinator.toggleModal('archive'); return }
   if (e.code === 'KeyP' && sourceMode === 'legacy' && legacyAllowed && packSummary?.available && !curatorMode) { e.preventDefault(); viewCoordinator.toggleModal('pack'); return }
   if (e.code === 'KeyG' && legacyAllowed && (legacyRequested || sourceMode === 'legacy') && packInfo?.drivers?.gitRecord?.available && !curatorMode) {
     e.preventDefault()
@@ -2293,7 +2253,7 @@ window.__palace = {
     Object.assign(me, { x, z, yaw, pitch, lookYaw: yaw, lookPitch: pitch, vx: 0, vz: 0 })
     lastInput = performance.now()
   },
-  setDate, setThreads, setMutedPillar, setCuratorMode, setStewards, setSourceMode, switchAgent, setCampusAxis,
+  setDate, setThreads, setMutedPillar, setCuratorMode, setStewards, setSourceMode, setCampusAxis,
   get campusAxis() { return campusAxis },
   openFlat: (k, id) => viewCoordinator.openModal('flat', [k, id]),
   closeFlat: () => viewCoordinator.closeModal('flat'),
@@ -2343,7 +2303,7 @@ window.__palace = {
 
 // ── Boot Sequence with Snapshotted Deep Links & ~2.5s Welcome Reveal ─────────
 try {
-  await bootRecord(activeRecordId, bootUrl.requestedPlace)
+  await bootRecord(primaryAgentId, bootUrl.requestedPlace)
   const deepLinked = await urlRouter.applyBootDeepLink()
   const welcomeScheduled = !deepLinked && Boolean(guidedTour?.maybeShowWelcome?.())
 

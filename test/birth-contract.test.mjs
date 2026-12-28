@@ -20,7 +20,6 @@ import { validateAgainstSchema, validateRecordDir } from '../record/validate.mjs
 import { labelsFor, resolveVocabulary, VOCABULARY_KEYS, VOCABULARY_PRESETS } from '../src/vocabulary.js'
 import { isShelteredGestation } from '../tools/record/gestation.mjs'
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
-import { createExtraAgentSource } from '../tools/monograph-adapter.mjs'
 import { born } from './helpers/being.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -552,24 +551,6 @@ test('gestation: the pack server refuses a sheltered record on every route, per 
     assert.equal(res.status, 200)
     assert.equal(res.headers.get('x-robots-tag'), 'noai, noimageai')
     assert.equal('gestationPreview' in (await res.json()), false)
-  })
-})
-
-test('gestation: a sheltered extra agent is not served unless previewed', async () => {
-  const extraDir = copyFixture()
-  const extraAgents = () => ({ 'sim-field-acoustics': createExtraAgentSource('sim-field-acoustics', { recordDir: extraDir }) })
-  await withPackServer({ recordDir: EXAMPLE_RECORD, extraAgents: extraAgents() }, async (base) => {
-    assert.deepEqual(await (await fetch(`${base}/records.json`)).json(), ['clara-voss'])
-    // The primary source answers unknown ids with its own record (existing behaviour); the sheltered one is absent.
-    const asked = await fetch(`${base}/record/sim-field-acoustics.json`)
-    assert.notEqual(asked.status === 200 ? (await asked.json()).agent?.id : null, 'sim-field-acoustics')
-    assert.equal((await fetch(`${base}/record/clara-voss.json`)).status, 200)
-  })
-  await withPackServer({ recordDir: EXAMPLE_RECORD, extraAgents: extraAgents(), allowGestationPreview: true }, async (base) => {
-    const res = await fetch(`${base}/record/sim-field-acoustics.json`)
-    assert.equal(res.status, 200)
-    assert.equal((await res.json()).agent?.id, 'sim-field-acoustics')
-    assert.match(res.headers.get('x-robots-tag') ?? '', /noindex, nofollow/)
   })
 })
 

@@ -84,7 +84,7 @@ function matchPublicFields(obj, q) {
   return false
 }
 
-export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onSwitchAgent, onToggleStewards, onClose }) {
+export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onToggleStewards, onClose }) {
   let tab = 'portfolio'
   let search = ''
   let statusFilter = 'all'
@@ -497,7 +497,6 @@ export function createFlatView(el, { getStore, getDate, onWalkTo, onInspect, onS
       `
       el.querySelector('#fv-close')?.addEventListener('click', () => close())
       el.querySelector('#fv-print')?.addEventListener('click', () => window.print())
-      el.querySelector('#fv-switch-agent')?.addEventListener('click', () => onSwitchAgent?.())
       el.querySelector('#fv-toggle-stewards')?.addEventListener('click', () => onToggleStewards?.())
       el.querySelector('#fv-search')?.addEventListener('input', (e) => { search = e.target.value; render() })
       el.querySelector('#fv-status')?.addEventListener('change', (e) => { statusFilter = e.target.value; render() })
