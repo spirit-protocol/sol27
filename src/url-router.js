@@ -5,7 +5,7 @@
 //      runs, preventing initial room normalization from wiping #/work/..., #/text/..., or #/archive/...
 //   2. Enforce a single canonical URL contract:
 //        - Rooms: ?room=<slug> (plus &view=card on desktop 2D, &axis=<axis> ONLY when room=campus
-//          and axis !== 'body', &quiet=1, &legacy=1 when active) with EMPTY hash ''.
+//          and axis !== 'body', &quiet=1) with EMPTY hash ''.
 //        - Delete stale walk, step, at, source, mode, and non-campus axis params.
 //        - Accept legacy inbound #/room/<slug>, #/walk/<slug>, and ?at=<slug>, normalizing to
 //          canonical query params via replaceState.
@@ -124,9 +124,6 @@ const INITIAL_SNAPSHOT = Object.freeze({
   stewards: initialQuery.get('stewards') === '1',
   dpr: initialQuery.get('dpr'),
   record: String(initialQuery.get('record') ?? '').trim().toLowerCase(),
-  legacyParam:
-    initialQuery.get('legacy') === '1' ||
-    initialQuery.get('source') === 'legacy',
 })
 
 export function getInitialUrlSnapshot() {
@@ -141,9 +138,6 @@ export function createUrlRouter({
   isValidCampusAxis,
   setCampusAxisState,
   isCuratorMode,
-  getSourceMode,
-  isLegacyAllowed,
-  hasGitRecord,
   getActiveGenSummary,
   fetchJsonSafe,
   isCardSurface,
@@ -213,12 +207,7 @@ export function createUrlRouter({
     params.delete('step')
     params.delete('mode')
 
-    if (getSourceMode?.() === 'legacy' && isLegacyAllowed?.() && hasGitRecord?.()) {
-      params.set('legacy', '1')
-    } else {
-      params.delete('legacy')
-    }
-
+    params.delete('legacy')
     params.delete('agent')
 
     params.set('room', slug)

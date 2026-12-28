@@ -148,7 +148,6 @@ export function createSpatialPackHandler(rawOptions = {}) {
   const staticRecordDir = enableLegacyRoutes ? join(palaceRoot, 'record') : ''
   const roots = [
     ['/three/', join(palaceRoot, 'node_modules/three/')],
-    ['/spark/', join(palaceRoot, 'node_modules/@sparkjsdev/spark/dist/')],
     ['/src/', join(palaceRoot, 'src/')],
   ]
 

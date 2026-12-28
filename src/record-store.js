@@ -1,18 +1,17 @@
 // Pure data & time-state engine for Cultural Agent Museum Records (solworld.record/v1).
 // Builds a rich bidirectional graph across places, bodies, works,
-// exhibitions, texts, rulings, events, people, corrections — and hydrates extra sourced
-// edges from var/solworld-pack/people/graph.json when available locally.
+// exhibitions, texts, rulings, events, people and corrections.
 import { VOCABULARY_PRESETS, labelsFor } from './vocabulary.js'
 import { textsForPlace } from './text-rooms.js'
 
-export async function loadRecord(id = 'artist', packGraph = null, { stewards = false } = {}) {
+export async function loadRecord(id = 'artist', { stewards = false } = {}) {
   const params = new URLSearchParams()
   if (stewards) params.set('stewards', '1')
   const qs = params.toString() ? `?${params.toString()}` : ''
   const res = await fetch(`./record/${encodeURIComponent(id)}.json${qs}`, { cache: 'no-cache' })
   if (!res.ok) throw new Error(`Record '${id}' not found (${res.status})`)
   const rec = await res.json()
-  return indexRecord(rec, packGraph)
+  return indexRecord(rec)
 }
 
 export const esc = (s) =>
@@ -102,7 +101,7 @@ export function resolveAgentPortalUrl(rawUrl, record = null) {
   return s
 }
 
-export function indexRecord(rec, packGraph = null) {
+export function indexRecord(rec) {
   const witnessList = Array.isArray(rec.witness) ? rec.witness : []
   const forecastList = Array.isArray(rec.forecastIssues) ? rec.forecastIssues : []
   const maps = {
@@ -253,7 +252,7 @@ export function indexRecord(rec, packGraph = null) {
       const list = correctionsByTarget.get(targetId) ?? []
       return asOfDate ? list.filter((c) => c.date > asOfDate) : []
     },
-    network: buildNetwork(rec, maps, packGraph),
+    network: buildNetwork(rec, maps),
   }
 }
 
@@ -275,7 +274,7 @@ export function applySkin(skin) {
   r.setProperty('--c-corr', skin.room.correction)
 }
 
-export function buildNetwork(rec, maps, packGraph = null) {
+export function buildNetwork(rec, maps) {
   const nodes = []
   const edges = []
   const seen = new Set()
@@ -300,7 +299,7 @@ export function buildNetwork(rec, maps, packGraph = null) {
 
   // 1. Places
   for (const p of rec.places) {
-    addNode('place', p.id, p.title, p.kind === 'splat' ? 'palace room' : p.kind)
+    addNode('place', p.id, p.title, p.kind)
   }
 
   // 2. People, Bodies, Exhibitions, Works, Texts, Rulings, Corrections
@@ -350,47 +349,12 @@ export function buildNetwork(rec, maps, packGraph = null) {
   // Connect rooms/places to exhibitions and hung items
   for (const p of rec.places) {
     if (p.exhibitionId && maps.exhibition.has(p.exhibitionId)) addEdge(`place:${p.id}`, `exhibition:${p.exhibitionId}`, 'stages')
-    if (p.kind === 'splat') addEdge(`place:${p.id}`, agentKey, 'memory palace room')
-    if (p.kind === 'splat' && p.id !== 'ground' && seen.has('place:ground')) addEdge('place:ground', `place:${p.id}`, 'settlement contains')
     if (p.kind === 'reading-room') {
       addEdge(`place:${p.id}`, agentKey, 'context window of')
       for (const r of rec.rulings) addEdge(`place:${p.id}`, `ruling:${r.id}`, 'loads ruling')
     }
     for (const it of p.items ?? []) {
       if (it.entityKind !== 'evidence-photo') addEdge(`place:${p.id}`, `${it.entityKind}:${it.entityId}`, `hangs (${it.epistemicSource})`)
-    }
-  }
-
-  // 3. Hydrate extra sourced edges when provided
-  if (packGraph?.nodes && packGraph?.edges) {
-    const mapId = (rawId) => {
-      if (rawId === rec.agent.id) return `person:${rec.agent.id}`
-      if (rawId.startsWith('show:')) return 'exhibition:' + rawId.slice(5)
-      if (rawId.startsWith('body:')) return 'body:' + rawId.slice(5)
-      if (rawId.startsWith('work:')) return 'work:' + rawId.slice(5)
-      if (rawId.startsWith('person:') || rawId.startsWith('press:') || rawId.startsWith('org:') || rawId.startsWith('venue:')) {
-        const slug = rawId.split(':')[1]
-        if (seen.has(`person:${slug}`)) return `person:${slug}`
-        return `person:${rawId.replace(':', '-')}`
-      }
-      return null
-    }
-    const packNodeById = new Map(packGraph.nodes.map((n) => [n.id, n]))
-    for (const e of packGraph.edges) {
-      const a = mapId(e.source_node), b = mapId(e.target_node)
-      if (!a || !b) continue
-      // Only pull in new people/press/venue nodes when they directly connect to an existing record node (keeps map crisp!)
-      const aHas = seen.has(a), bHas = seen.has(b)
-      if (!aHas && !bHas) continue
-      if (!aHas && a.startsWith('person:')) {
-        const n = packNodeById.get(e.source_node)
-        if (n) addNode('person', a.slice(7), n.label, n.kind ?? 'pack graph')
-      }
-      if (!bHas && b.startsWith('person:')) {
-        const n = packNodeById.get(e.target_node)
-        if (n) addNode('person', b.slice(7), n.label, n.kind ?? 'pack graph')
-      }
-      addEdge(a, b, e.relation ?? 'linked', e.evidence ?? '')
     }
   }
 

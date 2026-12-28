@@ -139,9 +139,6 @@ export function createViewCoordinator({
     if (exceptId !== 'flat' && v.flatView?.isOpen?.()) {
       v.flatView.close()
     }
-    if (exceptId !== 'pack' && v.packDrawer?.isOpen?.()) {
-      v.packDrawer.close()
-    }
     if (exceptId !== 'search' && v.searchOverlay?.isOpen?.()) {
       unbindSearchVisualViewport()
       v.searchOverlay.close()
@@ -197,7 +194,6 @@ export function createViewCoordinator({
     else if (modalId === 'flat') v.flatView?.open(
       ...(Array.isArray(openArg) ? openArg : (openArg !== undefined ? [openArg] : [])),
     )
-    else if (modalId === 'pack') v.packDrawer?.open(openArg)
     else if (modalId === 'search') v.searchOverlay?.open(openArg)
     else if (modalId === 'encounter') {
       return v.liveEncounter?.openLiveEncounter?.(
@@ -227,7 +223,6 @@ export function createViewCoordinator({
       archive: () => v.archiveDrawer?.isOpen?.(),
       network: () => v.network?.isOpen?.(),
       flat: () => v.flatView?.isOpen?.(),
-      pack: () => v.packDrawer?.isOpen?.(),
       search: () => v.searchOverlay?.isOpen?.(),
       encounter: () => v.liveEncounter?.isOpen?.(),
     }[modalId]
@@ -249,7 +244,6 @@ export function createViewCoordinator({
     else if (modalId === 'archive' && v.archiveDrawer?.isOpen?.()) v.archiveDrawer.close()
     else if (modalId === 'network' && v.network?.isOpen?.()) v.network.close()
     else if (modalId === 'flat' && v.flatView?.isOpen?.()) v.flatView.close()
-    else if (modalId === 'pack' && v.packDrawer?.isOpen?.()) v.packDrawer.close()
     else if (modalId === 'search' && v.searchOverlay?.isOpen?.()) v.searchOverlay.close()
     notifyModalClosed(modalId, { fromPopstate })
   }
@@ -265,7 +259,6 @@ export function createViewCoordinator({
     if (v.archiveDrawer?.isOpen?.()) v.archiveDrawer.close()
     if (v.network?.isOpen?.()) v.network.close()
     if (v.flatView?.isOpen?.()) v.flatView.close()
-    if (v.packDrawer?.isOpen?.()) v.packDrawer.close()
     if (v.searchOverlay?.isOpen?.()) v.searchOverlay.close()
     if (v.inspector?.isOpen?.()) {
       v.inspector.close()
@@ -316,7 +309,6 @@ export function createViewCoordinator({
       (v.archiveDrawer?.isOpen?.() && 'archive') ||
       (v.network?.isOpen?.() && 'network') ||
       (v.flatView?.isOpen?.() && 'flat') ||
-      (v.packDrawer?.isOpen?.() && 'pack') ||
       (v.searchOverlay?.isOpen?.() && 'search') ||
       null
 
@@ -384,10 +376,6 @@ export function createViewCoordinator({
       closeModal('flat')
       return true
     }
-    if (v.packDrawer?.isOpen?.()) {
-      closeModal('pack')
-      return true
-    }
     // 7. 2D Viewing Room theater back to 3D Screening Room if WebGL renderer is active
     if (surface === 'viewing-2d' && v.viewingRoomView?.isOpen?.() && hasRenderer?.() && !prefer2D) {
       onExitViewing2DTo3D?.()
@@ -450,7 +438,6 @@ export function createViewCoordinator({
       v.searchOverlay?.isOpen?.() ||
       v.network?.isOpen?.() ||
       v.flatView?.isOpen?.() ||
-      v.packDrawer?.isOpen?.() ||
       v.archiveDrawer?.isOpen?.()
     )
   }

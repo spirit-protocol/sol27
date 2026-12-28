@@ -1,7 +1,7 @@
 // sol27 Spatial Museum: One Plain-Git Record, Multiple Renderings (2D Mobile/QR Card + Walkable 3D Rooms + Flat Catalogue).
 // Architecture:
 //   - Canonical plain-Git record (`git-record`) is compiled on demand with strict public/private scope fencing.
-//   - Three.js (412 KB), 3D room builders, and Spark (3 MB) are dynamically imported ONLY when
+//   - Three.js (412 KB) and the 3D room builders are dynamically imported ONLY when
 //     entering 3D mode — phones landing on 2D QR Cards download zero Three.js or WebGL code.
 //   - Off-screen 3D rooms are disposed on switch to bound GPU/RAM usage.
 //   - URL routing (url-router.js), surface/modal/media coordination (view-coordinator.js),
@@ -42,7 +42,7 @@ const $ = (id) => document.getElementById(id)
 const veil = $('veil'), bootStatus = $('boot-status'), nameEl = $('name'), hintEl = $('hint'), nav = $('places')
 const hud = $('hud'), hudAgent = $('hud-agent'), hudPlace = $('hud-place')
 const campusAxisBar = $('campus-axis-bar'), screeningDock = $('screeningdock')
-const epLegend = $('ep-legend'), pillarBar = $('pillar-bar'), reticleLabel = $('reticle-label')
+const pillarBar = $('pillar-bar'), reticleLabel = $('reticle-label')
 const timebar = $('timebar'), tbDate = $('tb-date'), tbSummary = $('tb-summary'), tbStops = $('tb-stops'), tbClear = $('tb-clear')
 const btnDateFilter = $('btn-date-filter')
 const btnMap = $('btn-map'), btnSearch = $('btn-search'), btnMore = $('btn-more'), hudMoreMenu = $('hud-more-menu')
@@ -50,8 +50,8 @@ const btnMoreSearch = $('btn-more-search'), btnMoreArchive = $('btn-more-archive
 const btnGuide = $('btn-guide'), btnWelcome = $('btn-welcome'), guideBar = $('guide-bar'), welcomeCardEl = $('welcome-card')
 const btnEncounter = $('btn-encounter'), encounterModal = $('encountermodal')
 const btnCard = $('btn-card'), btnCurator = $('btn-curator'), btnNetwork = $('btn-network')
-const btnThreads = $('btn-threads'), btnPack = $('btn-pack'), btnArchive = $('btn-archive')
-const btnFlat = $('btn-flat'), btnShare = $('btn-share'), btnSource = $('btn-source')
+const btnThreads = $('btn-threads'), btnArchive = $('btn-archive')
+const btnFlat = $('btn-flat'), btnShare = $('btn-share')
 
 function shortRailTitle(pRec, fallback) {
   if (typeof pRec?.shortRailTitle === 'string' && pRec.shortRailTitle.trim()) return pRec.shortRailTitle.trim()
@@ -117,8 +117,6 @@ let camera = null
 let raycaster = null
 let pointerNDC = null
 let pointerMoved = false
-let sparkModule = null
-let sparkRendererAttached = false
 const DPR = Math.min(devicePixelRatio, Number(bootUrl.dpr ?? 1.5))
 
 async function ensure3DRuntime() {
@@ -157,7 +155,7 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight)
 })
 
-// ── Boot Data Fetches (Parallelized; Legacy Gated on legacyRoutesEnabled!) ────
+// ── Boot Data Fetches ────
 async function fetchJsonSafe(url, fallback = null) {
   try {
     const r = await fetch(url, { cache: 'no-cache' })
@@ -171,11 +169,6 @@ const [packInfo, genSummary] = await Promise.all([
   fetchJsonSafe('./api/pack-info.json', null),
   fetchJsonSafe('./api/generations/summary.json', { available: false }),
 ])
-const legacyAllowed = false
-const legacyRequested = false
-const have = {}
-const packSummary = { available: false }
-const packGraph = null
 
 const frameworkUrl = packInfo?.frameworkUrl || 'https://github.com/spirit-protocol/sol27'
 const frameworkLabel = packInfo?.frameworkLabel || 'Made with sol27. Raise your own.'
@@ -207,7 +200,6 @@ const AXIS_LABELS = {
 let campusAxis = VALID_CAMPUS_AXES.has(bootUrl.axis) ? bootUrl.axis : 'body'
 
 const primaryAgentId = packInfo?.drivers?.gitRecord?.agentId ?? 'artist'
-let sourceMode = 'git-record'
 let stewardsMode = bootUrl.stewards
 let store = null
 let activeDate = null
@@ -233,8 +225,7 @@ let nameTimer = null, hintShowTimer = null, hintHideTimer = null
 const initialPrefer2D =
   (Boolean(bootUrl.requestedWalkSlug) || innerWidth <= 760 || bootUrl.wantsCardParam) &&
   !bootUrl.wants3DParam &&
-  !tour &&
-  !legacyRequested
+  !tour
 
 function formatHumanDate(iso) {
   const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(String(iso ?? '').trim())
@@ -352,7 +343,6 @@ let inspector = null
 let network = null
 let campusMap = null
 let flatView = null
-let packDrawer = null
 let archiveDrawer = null
 let searchOverlay = null
 let touchHud = null
@@ -381,7 +371,6 @@ const viewCoordinator = createViewCoordinator({
     network,
     campusMap,
     flatView,
-    packDrawer,
     archiveDrawer,
     searchOverlay,
     touchHud,
@@ -500,9 +489,6 @@ urlRouter = createUrlRouter({
     campusMap?.setAxis?.(campusAxis)
   },
   isCuratorMode: () => curatorMode,
-  getSourceMode: () => sourceMode,
-  isLegacyAllowed: () => legacyAllowed,
-  hasGitRecord: () => Boolean(packInfo?.drivers?.gitRecord?.available),
   getActiveGenSummary: () => genSummary,
   fetchJsonSafe,
   isCardSurface: () => viewCoordinator.getSurface() === 'card',
@@ -668,7 +654,6 @@ async function openViewingRoom(placeId, { push = false, filmId = null, currentTi
   viewCoordinator.setSurface('viewing-2d')
   urlRouter.syncRoomUrl(placeId, { push })
   hudPlace.textContent = placeRec.title
-  epLegend.classList.remove('on')
   timebar.classList.remove('on')
   syncPlaceRail(placeId)
   vr.open(placeRec, { filmId, currentTime, autoPlay })
@@ -1051,8 +1036,6 @@ flatView = createFlatView($('flatview'), {
   },
 })
 
-packDrawer = { open() {}, close() {}, isOpen: () => false }
-
 archiveDrawer = createArchiveDrawer($('archivedrawer'), {
   getSummary: () => genSummary,
   onClose: () => {
@@ -1156,15 +1139,6 @@ touchHud = createTouchHud({
 })
 
 // ── 3D Room Loader & GPU Teardown ────────────────────────────────────────────
-function proud(material) {
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
-      mvPosition.xyz -= normalize(mvPosition.xyz) * min(0.14, length(mvPosition.xyz) * 0.3);
-      gl_Position = projectionMatrix * mvPosition;`)
-  }
-  material.needsUpdate = true
-}
-
 function disposeMaterial(mat) {
   if (!mat) return
   if (Array.isArray(mat)) { mat.forEach(disposeMaterial); return }
@@ -1176,15 +1150,6 @@ function disposeMaterial(mat) {
 
 function disposeEntry(e) {
   e.room?.dispose?.()
-  e.splats?.dispose?.()
-  e.sky?.geometry?.dispose?.()
-  disposeMaterial(e.sky?.material)
-  e.overlay?.traverse((o) => {
-    if (o.isMesh || o.isLine || o.isLineSegments) {
-      o.geometry?.dispose?.()
-      disposeMaterial(o.material)
-    }
-  })
   e.room?.root?.traverse((o) => {
     if (o.isMesh || o.isLine || o.isLineSegments) {
       o.geometry?.dispose?.()
@@ -1287,49 +1252,7 @@ async function load(name) {
     return entry
   }
 
-  // Lazy-import Spark (3 MB) + GLTFLoader ONLY for legacy Atlas splat rooms!
-  if (!sparkModule) sparkModule = await import('@sparkjsdev/spark')
-  if (!sparkRendererAttached && camera && renderer) {
-    camera.add(new sparkModule.SparkRenderer({ renderer }))
-    sparkRendererAttached = true
-  }
-  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')
-
-  const p = PLACES[name], info = have[name]
-  const splats = new sparkModule.SplatMesh({ url: `./data/${name}/${info.splats}` })
-  splats.position.set(info.origin[0], 0, info.origin[1])
-  const jobs = [splats.initialized]
-  let overlay = null
-  if (info.overlay) jobs.push(new GLTFLoader().loadAsync(`./data/${name}/overlay.glb`).then((g) => {
-    overlay = g.scene
-    overlay.traverse((o) => {
-      if (!o.isMesh) return
-      if (!o.material.map) { o.visible = false; return }
-      const size = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3())
-      if (size.y < 0.06 && size.x * size.z > 2) { o.visible = false; return }
-      if (size.y > 1.5 && Math.max(size.x, size.z) < 1.2 && Math.min(size.x, size.z) < 0.2) { o.visible = false; return }
-      o.material.map.anisotropy = 8
-      o.material.color.set(p.ink)
-      o.material.toneMapped = false
-      if (o.material.transparent) { o.renderOrder = 5; o.material.depthWrite = false }
-      proud(o.material)
-    })
-  }).catch(() => {}))
-  if (p.fromCameras) jobs.push(fetch(`./data/${name}/capture/cameras.json`).then((r) => r.json()).then((c) => p.fromCameras(c)))
-  await Promise.all(jobs)
-  let sky = null
-  if (p.sky) {
-    sky = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { top: { value: new THREE.Color(p.sky.top) }, horizon: { value: new THREE.Color(p.sky.horizon) } },
-      vertexShader: 'varying float h; void main() { h = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform vec3 top; uniform vec3 horizon; varying float h; void main() { float t = pow(clamp(h, 0.0, 1.0), 0.55); gl_FragColor = vec4(mix(horizon, top, t), 1.0); }',
-    }))
-    sky.renderOrder = -10
-  }
-  const entry = { splats, overlay, sky }
-  loaded.set(name, entry)
-  return entry
+  throw new Error(`No room of kind "${placeRec?.kind ?? 'unknown'}" to build for "${name}"`)
 }
 
 // ── Time Control & Contributor Pillars ───────────────────────────────────────
@@ -1631,15 +1554,9 @@ async function go(name, first = false, { push = false, quickCrossfade = false } 
     // Guarantee no two 3D rooms remain mounted in scene simultaneously
     for (const [k, old] of loaded) {
       if (k === name) continue
-      if (old.splats) scene.remove(old.splats)
-      if (old.overlay) scene.remove(old.overlay)
-      if (old.sky) scene.remove(old.sky)
       if (old.room?.root) scene.remove(old.room.root)
     }
-    if (entry.splats) scene.add(entry.splats)
-    if (entry.sky) scene.add(entry.sky)
-    if (entry.overlay) scene.add(entry.overlay)
-    if (entry.room) scene.add(entry.room.root)
+    scene.add(entry.room.root)
     scene.background = new THREE.Color(p.bg)
     scene.fog = isCustom ? new THREE.FogExp2(p.bg, name === '__campus__' ? 0.0055 : 0.018) : null
     canvas.style.transition = 'none'; canvas.style.filter = p.grade; void canvas.offsetWidth; canvas.style.transition = ''
@@ -1673,7 +1590,6 @@ async function go(name, first = false, { push = false, quickCrossfade = false } 
     urlRouter.syncRoomUrl(name, { push })
     hudPlace.textContent = p.title
     hudPlace.title = p.title
-    epLegend.classList.toggle('on', placeRec?.kind === 'restaged-room' && sourceMode === 'legacy')
     renderCampusAxisBar()
     if (placeRec?.kind === 'viewing-room' && entry.room?.getState) {
       renderScreeningDock(entry.room, entry.room.getState())
@@ -1746,9 +1662,6 @@ async function bootRecord(recordId, targetPlace = null) {
 
   for (const [, e] of loaded) {
     if (scene) {
-      if (e.splats) scene.remove(e.splats)
-      if (e.overlay) scene.remove(e.overlay)
-      if (e.sky) scene.remove(e.sky)
       if (e.room) scene.remove(e.room.root)
     }
     disposeEntry(e)
@@ -1758,24 +1671,19 @@ async function bootRecord(recordId, targetPlace = null) {
 
   try {
     if (bootStatus) bootStatus.textContent = 'Loading record…'
-    store = await loadRecord(recordId, packGraph, { stewards: stewardsMode, source: sourceMode })
+    store = await loadRecord(recordId, { stewards: stewardsMode })
     applySkin(store.raw.skin)
     activeDate = store.raw.timeline.at(-1).date
     hudAgent.textContent = store.raw.agent.name
 
     document.title = `${store.raw.agent?.displayName || store.raw.agent?.name || recordId.toUpperCase()}`
 
-    if (btnSource) {
-      btnSource.style.display = 'none'
-    }
     renderTimebar()
 
     ORDER.length = 0
     names = []
     for (const p of store.raw.places) {
-      if (p.kind === 'splat' && have[p.palaceKey ?? p.id]) {
-        ORDER.push(p.id); names.push(p.id)
-      } else if (
+      if (
         p.kind === 'restaged-room' ||
         p.kind === 'reading-room' ||
         p.kind === 'practice-hall' ||
@@ -1793,7 +1701,6 @@ async function bootRecord(recordId, targetPlace = null) {
     }
 
     liveEncounter.syncHudButton()
-    if (btnPack) btnPack.style.display = 'none'
     const archiveAvail = Boolean(genSummary?.available)
     if (btnArchive) btnArchive.style.display = archiveAvail ? '' : 'none'
     if (btnMoreArchive) btnMoreArchive.style.display = archiveAvail ? '' : 'none'
@@ -1875,13 +1782,6 @@ async function bootRecord(recordId, targetPlace = null) {
   }
 }
 
-async function setSourceMode() {
-  const recId = packInfo?.drivers?.gitRecord?.agentId ?? primaryAgentId
-  const wasFlatOpen = flatView.isOpen()
-  await bootRecord(recId)
-  if (wasFlatOpen) viewCoordinator.openModal('flat')
-}
-
 // ── Inputs & Exclusive Shortcuts ─────────────────────────────────────────────
 urlRouter.bindPopstate()
 
@@ -1925,7 +1825,6 @@ btnThreads?.addEventListener('click', () => {
   viewCoordinator.setMoreMenuOpen(false)
   setThreads(!threadsOn)
 })
-btnPack?.addEventListener('click', () => viewCoordinator.toggleModal('pack'))
 btnArchive?.addEventListener('click', () => viewCoordinator.toggleModal('archive'))
 btnMoreArchive?.addEventListener('click', () => viewCoordinator.toggleModal('archive'))
 btnFlat?.addEventListener('click', () => viewCoordinator.toggleModal('flat'))
@@ -1933,11 +1832,6 @@ btnShare?.addEventListener('click', () => {
   urlRouter.copyDeepLink(btnShare)
   setTimeout(() => viewCoordinator.setMoreMenuOpen(false), 700)
 })
-btnSource?.addEventListener('click', () => {
-  viewCoordinator.setMoreMenuOpen(false)
-  setSourceMode(sourceMode === 'git-record' ? 'legacy' : 'git-record')
-})
-
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return
   if (e.code === 'Escape' || e.key === 'Escape') {
@@ -1970,12 +1864,6 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') { e.preventDefault(); viewCoordinator.toggleModal('flat'); return }
   if (e.code === 'KeyM') { e.preventDefault(); viewCoordinator.toggleModal('network'); return }
   if (e.code === 'KeyV' && genSummary?.available) { e.preventDefault(); viewCoordinator.toggleModal('archive'); return }
-  if (e.code === 'KeyP' && sourceMode === 'legacy' && legacyAllowed && packSummary?.available && !curatorMode) { e.preventDefault(); viewCoordinator.toggleModal('pack'); return }
-  if (e.code === 'KeyG' && legacyAllowed && (legacyRequested || sourceMode === 'legacy') && packInfo?.drivers?.gitRecord?.available && !curatorMode) {
-    e.preventDefault()
-    setSourceMode(sourceMode === 'git-record' ? 'legacy' : 'git-record')
-    return
-  }
   if (e.code === 'KeyL' && !curatorMode) { e.preventDefault(); setThreads(!threadsOn); return }
   if (e.code === 'KeyI' && hoveredHit) {
     e.preventDefault()
@@ -2253,12 +2141,10 @@ window.__palace = {
     Object.assign(me, { x, z, yaw, pitch, lookYaw: yaw, lookPitch: pitch, vx: 0, vz: 0 })
     lastInput = performance.now()
   },
-  setDate, setThreads, setMutedPillar, setCuratorMode, setStewards, setSourceMode, setCampusAxis,
+  setDate, setThreads, setMutedPillar, setCuratorMode, setStewards, setCampusAxis,
   get campusAxis() { return campusAxis },
   openFlat: (k, id) => viewCoordinator.openModal('flat', [k, id]),
   closeFlat: () => viewCoordinator.closeModal('flat'),
-  openPack: (t) => viewCoordinator.openModal('pack', t),
-  closePack: () => viewCoordinator.closeModal('pack'),
   openArchive: (opts) => viewCoordinator.openModal('archive', opts),
   closeArchive: () => viewCoordinator.closeModal('archive'),
   openSearch: (q = null) => viewCoordinator.openModal('search', q),
@@ -2298,7 +2184,6 @@ window.__palace = {
     t.sort((a, b) => a - b)
     return { medianMs: +t[n >> 1].toFixed(2), p95Ms: +t[Math.floor(n * 0.95)].toFixed(2) }
   },
-  splats: () => loaded.get(here)?.splats?.numSplats ?? null,
 }
 
 // ── Boot Sequence with Snapshotted Deep Links & ~2.5s Welcome Reveal ─────────
