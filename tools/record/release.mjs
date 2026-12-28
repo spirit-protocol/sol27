@@ -71,7 +71,7 @@ export function readRelease(root) {
 // Only catalogue fields, on entities the normal compiler already published.
 // In particular no raw markup, media URLs, approval flags or asset pointers.
 const columns = {
-  works: 'sitterCredit sitterCountry subtitle date dateMade dateLabel dateVerified firstShownDate dateDue forecastStatus physicalSpec physical_size_cm counterpart_physical_size_cm aspectRatio wallCaption seriesContext created curatorNote companionExhibition onViewNow',
+  works: 'sitterCredit sitterCountry subtitle date dateMade dateLabel dateVerified firstShownDate dateDue forecastStatus physicalSpec physical_size_cm counterpart_physical_size_cm aspectRatio wallCaption seriesContext created curatorNote companionExhibition onViewNow tone',
   texts: 'title status publishedDate date dateLabel dateVerified order',
   bodies: 'line dates venue',
   people: 'roles',
@@ -110,6 +110,7 @@ export function applyLabels(labels, tables, clean) {
         }
         if (key === 'dateVerified') requireField(typeof v === 'boolean', key)
         else if (key === 'status') requireField(v === 'unverified', key)
+        else if (key === 'tone') requireField(['black-and-white','color'].includes(v), key)
         else if (key === 'order') requireField(Number.isSafeInteger(v) && v > 0, key)
         else if (key === 'byPersonId') requireField(tables.people.some(p => p.id === v), key)
         else if (dates.has(key)) requireField((v === null && (key === 'dateDue' || values.dateVerified === false)) ||

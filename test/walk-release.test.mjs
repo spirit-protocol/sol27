@@ -19,7 +19,7 @@ const edition = {
   ...root, rows: ['shale','chalk','paper'], images: ['leaf','shell'], conversation: 'link',
   samples: { '2026-03': ['shell','leaf'] },
   labels: {
-    works: { chalk: { dateMade: date, physicalSpec: { widthCm: 12, heightCm: 8 },
+    works: { chalk: { dateMade: date, tone: 'black-and-white', physicalSpec: { widthCm: 12, heightCm: 8 },
       created: { value: 'March', date, source: {kind:'record',label:'Inventory'}, status:'checked' } } },
     texts: { paper: { publishedDate:null, date:null, dateLabel:'Date unknown', dateVerified:false } },
   },
@@ -73,6 +73,7 @@ test('published hanging and supplied tour use selected record objects and labels
   const chalk = s.getEntity('work','chalk').entity
   assert.equal(chalk.created.source.label,'Inventory')
   assert.equal(chalk.physicalSpec.widthCm,12)
+  assert.equal(chalk.tone,'black-and-white')
   assert.equal(chalk.dateMade,date)
   assert.deepEqual(s.generations.getSummary().months[0].samples.map(i=>i.id),['shell','leaf'])
 })
@@ -118,6 +119,7 @@ test('a release cannot grant access, add assets, or silently substitute rows, st
     {walks:[{slug:'bad',title:'Bad',stops:[{kind:'work',id:'canary'}]}]},
     {rooms:[{...edition.rooms[0],plan:{...plan,frames:[]}}]},
     {labels:{works:{chalk:{image:'ignored'}}}}, {labels:{works:{chalk:{dateMade:'2026-02-30'}}}},
+    {labels:{works:{chalk:{tone:'sepia'}}}},
   ]) assert.throws(()=>open({...edition,...bad}).getRecord(), /release|public/, JSON.stringify(bad))
 })
 
