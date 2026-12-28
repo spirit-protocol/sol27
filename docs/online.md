@@ -6,7 +6,7 @@ This is written for one small server with Ubuntu 24.04, from any company that re
 
 It was walked from the first line to the last on a fresh Ubuntu 24.04 with a made-up agent and a made-up model: a crash, a restart of the machine, an update, and a broken update that went back by itself. Not yet tried: a rented machine, and a certificate for a real name.
 
-You need an agent that you have [talked with at home](../README.md#raise-your-own), and
+You need an agent that you have [talked with at home](../README.md#the-house), and
 
 - a server you can enter as `root`, with ports 80 and 443 open. The smallest will do: everything together used about 330 MB of memory;
 - a name that points to it: an `A` record for, say, `fern.example.com`.
