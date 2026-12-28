@@ -16,6 +16,7 @@ function registerPlace(id, cfg) {
 import { createCardView } from './card-view.js'
 import { createWalkView } from './walk-view.js'
 import { createSearchOverlay } from './search-overlay.js'
+import { keepFocusInDialogs } from './dialog-focus.js'
 import { createTouchHud } from './touch-hud.js'
 import { createInspector } from './inspector.js'
 import { createNetworkGraph } from './network-graph.js'
@@ -1781,6 +1782,8 @@ async function bootRecord(recordId, targetPlace = null) {
     doorwayCrossing = false
   }
 }
+
+keepFocusInDialogs(() => [$('cv-open-map'), btnMap].find((el) => el?.getClientRects().length))
 
 // ── Inputs & Exclusive Shortcuts ─────────────────────────────────────────────
 urlRouter.bindPopstate()

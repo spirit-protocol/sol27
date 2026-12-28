@@ -361,6 +361,8 @@ export function createLiveEncounter({
       const notice = buildExternalDialogueNotice(record)
       const disclosure = document.createElement('div')
       disclosure.className = 'enc-disclosure'
+      disclosure.id = 'enc-disclosure'
+      ext.setAttribute('aria-describedby', disclosure.id)
       const leadText = notice.customNotice ? `${notice.baseText} ${notice.customNotice}` : notice.baseText
       if (notice.privacyUrl) {
         const privacyLink = document.createElement('a')
