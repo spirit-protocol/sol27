@@ -1050,7 +1050,7 @@ function projectRelationshipAxis(rec, lookup) {
     }
   }
 
-  // 6. Public witness / readings entries (if present in spirit-record/1.0 monograph projections)
+  // 6. Public witness / readings entries (if present in the record)
   for (const wit of rec?.witness ?? []) {
     if (!isPublicRelation(wit)) continue
     const name = wit.by ?? wit.author ?? wit.displayName ?? wit.name

@@ -54,7 +54,8 @@ artworks and a public essay:
   use `publishedDate: null`, `dateVerified: false` and an explicit `dateLabel`.
   The wire format uses the catalogue's 0000-00-00 placeholder. Dated statements
   carry value, source (kind and label), date and status. Corrections still come
-  from public superseding claims. Use `pressRoles` to identify additional
+  from public superseding claims. A work's `tone`, `black-and-white` or `color`, shows it and
+  its counterpart that way; the files stay as they are. Use `pressRoles` to identify additional
   publication roles in public relations.
 
 Freeze the input record and media together. Run

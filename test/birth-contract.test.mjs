@@ -20,7 +20,6 @@ import { validateAgainstSchema, validateRecordDir } from '../record/validate.mjs
 import { labelsFor, resolveVocabulary, VOCABULARY_KEYS, VOCABULARY_PRESETS } from '../src/vocabulary.js'
 import { isShelteredGestation } from '../tools/record/gestation.mjs'
 import { createSpatialPackServer } from '../src/pack-handler.mjs'
-import { createExtraAgentSource } from '../tools/monograph-adapter.mjs'
 import { born } from './helpers/being.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -490,30 +489,6 @@ test('gestation: example-record static bundle carries no preview marker', () => 
   assert.ok(existsSync(join(out, 'llms.txt')))
 })
 
-test('gestation: cloud snapshot of a gestating record is refused before writing; the override marks a preview', () => {
-  const refusedOut = join(makeTemp(), 'snap')
-  const refused = runNode([join(ROOT, 'tools/export-cloud-snapshot.mjs'), '--record-dir', copyFixture(), '--out', refusedOut, '--clean', '--skip-manifesto-cache'])
-  assert.notEqual(refused.code, 0, refused.out)
-  assert.match(refused.out, /gestation/i)
-  assert.match(refused.out, /--allow-gestation-preview/)
-  assert.equal(existsSync(refusedOut), false, 'refused snapshot must not create its output directory')
-
-  const previewOut = join(makeTemp(), 'snap')
-  const preview = runNode([
-    join(ROOT, 'tools/export-cloud-snapshot.mjs'), '--record-dir', copyFixture(), '--out', previewOut, '--clean', '--skip-manifesto-cache',
-    '--allow-gestation-preview',
-  ])
-  assert.equal(preview.code, 0, preview.out)
-  assert.equal(JSON.parse(readFileSync(join(previewOut, 'CLOUD-SNAPSHOT-MANIFEST.json'), 'utf8')).gestationPreview, true)
-  // The shelter travels with the snapshot, so a server running it still refuses without the override.
-  assert.equal(isShelteredGestation(JSON.parse(readFileSync(join(previewOut, 'record', 'agent.json'), 'utf8'))), true)
-
-  const exampleOut = join(makeTemp(), 'snap')
-  const example = runNode([join(ROOT, 'tools/export-cloud-snapshot.mjs'), '--record-dir', EXAMPLE_RECORD, '--out', exampleOut, '--clean', '--skip-manifesto-cache'])
-  assert.equal(example.code, 0, example.out)
-  assert.equal('gestationPreview' in JSON.parse(readFileSync(join(exampleOut, 'CLOUD-SNAPSHOT-MANIFEST.json'), 'utf8')), false)
-})
-
 async function withPackServer(options, fn) {
   const { server } = createSpatialPackServer({ palaceRoot: ROOT, enableLegacyRoutes: false, publicOnly: true, authorizeStewards: () => false, ...options })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -552,24 +527,6 @@ test('gestation: the pack server refuses a sheltered record on every route, per 
     assert.equal(res.status, 200)
     assert.equal(res.headers.get('x-robots-tag'), 'noai, noimageai')
     assert.equal('gestationPreview' in (await res.json()), false)
-  })
-})
-
-test('gestation: a sheltered extra agent is not served unless previewed', async () => {
-  const extraDir = copyFixture()
-  const extraAgents = () => ({ 'sim-field-acoustics': createExtraAgentSource('sim-field-acoustics', { recordDir: extraDir }) })
-  await withPackServer({ recordDir: EXAMPLE_RECORD, extraAgents: extraAgents() }, async (base) => {
-    assert.deepEqual(await (await fetch(`${base}/records.json`)).json(), ['clara-voss'])
-    // The primary source answers unknown ids with its own record (existing behaviour); the sheltered one is absent.
-    const asked = await fetch(`${base}/record/sim-field-acoustics.json`)
-    assert.notEqual(asked.status === 200 ? (await asked.json()).agent?.id : null, 'sim-field-acoustics')
-    assert.equal((await fetch(`${base}/record/clara-voss.json`)).status, 200)
-  })
-  await withPackServer({ recordDir: EXAMPLE_RECORD, extraAgents: extraAgents(), allowGestationPreview: true }, async (base) => {
-    const res = await fetch(`${base}/record/sim-field-acoustics.json`)
-    assert.equal(res.status, 200)
-    assert.equal((await res.json()).agent?.id, 'sim-field-acoustics')
-    assert.match(res.headers.get('x-robots-tag') ?? '', /noindex, nofollow/)
   })
 })
 

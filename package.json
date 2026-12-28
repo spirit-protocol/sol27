@@ -17,7 +17,6 @@
     "start": "node server.mjs",
     "validate": "node record/validate.mjs",
     "seal": "node runtime/scripts/spirit-record.ts manifest",
-    "export:cloud": "node tools/export-cloud-snapshot.mjs",
     "export:static": "node tools/export-static-bundle.mjs",
     "show": "node runtime/scripts/show.ts",
     "world": "node tools/world.mjs",
@@ -46,7 +45,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.6.0",
-    "@sparkjsdev/spark": "2.4.0",
     "three": "0.187.0"
   }
 }

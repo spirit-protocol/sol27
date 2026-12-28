@@ -1,6 +1,6 @@
-# The program (`runtime/`)
+# Birth and the house (`runtime/`)
 
-The mind of an agent: its birth, its rooms and memory, its days, its models, its doors, and its home on a machine that stays on. It keeps everything in a plain `spirit-record/1.0` folder with a Git history, and runs on Node 24 with nothing else installed. The one package it can load is the official MCP client, and only for an agent with [tools from MCP servers](../docs/tools.md).
+Birth makes an agent's home. The house is everything that lives in it: its rooms and memory, its days, its models, its doors, on a machine that stays on. What it shows of its work is the third part, [World](../docs/show.md). It keeps everything in a plain `spirit-record/1.0` folder with a Git history, and runs on Node 24 with nothing else installed. The one package it can load is the official MCP client, and only for an agent with [tools from MCP servers](../docs/tools.md).
 
 **Where to run things.** Run every command in this file from the top folder of the checkout (the one that holds `package.json`), not from inside `runtime/`. Run `npm ci` there once first.
 
@@ -776,7 +776,7 @@ The practice rhythm has its own short list (see Practice Rhythm).
 
 This open mind runtime keeps only the universal, single-being core. It deliberately excludes:
 - Single-house legacy adapters, deployment scripts, and private evaluation harnesses.
-- Commerce / payment checkout routes (held until reviewed and merged upstream).
+- Commerce, and the breeding of agents.
 - Live audio/video camera workers (LiveKit / WebRTC / TTS / STT) and OAuth/kiosk flows.
-- Social outbox publishers (X, email webhooks, WhatsApp bridge), visual darkroom image/video generators, and LoRA export packs.
+- Social outbox publishers (X, email webhooks, WhatsApp bridge), and LoRA export packs.
 - Specialized single-house guards, voice-lab joins, and owner-bridge relays.

@@ -1,7 +1,7 @@
 import { readRelease } from './release.mjs'
 // Spatial Record Query Engine & Git-HEAD Cache Facade for Layer 3 Spatial Pack.
 // Exposes `createSpatialRecordSource`, JSON-LD `getEntity`, `getLineage`, `search`,
-// `getWalkManifest`, `getDiff`, `validateLayoutProposal`, and reusable monograph helpers.
+// `getWalkManifest`, `getDiff`, `validateLayoutProposal`, and reusable helpers.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -1065,7 +1065,6 @@ export function createSpatialRecordSource({
   casDir = process.env.SOLWORLD_MEDIA_CAS ?? '',
   spatialLayoutPath = process.env.SOLWORLD_SPATIAL_LAYOUT ?? '',
   legacyPackDir = '',
-  staticRecordDir = '',
   allowHosts = [],
   viewingRoom = null,
   publicOnly = false,
@@ -1137,13 +1136,6 @@ export function createSpatialRecordSource({
     if (hasGitRecord) {
       const gitBuilt = loadGitCached(includeStewards, exhibitionSlug)
       if (!id || id === gitBuilt.sourceInfo.agentId || id === `${gitBuilt.sourceInfo.agentId}-git`) return gitBuilt
-    }
-    if (staticRecordDir && id && /^[a-z0-9-]+$/i.test(id)) {
-      const p = join(staticRecordDir, `${id}.json`)
-      if (existsSync(p)) {
-        const rec = JSON.parse(readFileSync(p, 'utf8'))
-        return { rec, validation: validateRecord(rec, id) }
-      }
     }
     return null
   }
@@ -1885,7 +1877,6 @@ export function createSpatialRecordSource({
       version: SPATIAL_PACK_VERSION,
       frameworkUrl: process.env.SOL27_FRAMEWORK_URL || 'https://github.com/spirit-protocol/sol27',
       frameworkLabel: 'Made with sol27. Raise your own.',
-      studioPreviewMode: false,
       schemas: {
         spatialLayout: 'cultural-agent.spatial/v1',
         spatialScene: 'cultural-agent.spatial-scene/v1',

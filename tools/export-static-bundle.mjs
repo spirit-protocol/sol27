@@ -5,7 +5,7 @@
 // public mode (`includeStewards: false`, `publicOnly: true`, zero private rooms, zero
 // `self/self-memory.md`, zero sealed counts, zero local filesystem paths) and writes a
 // self-contained static site ready to sync to S3 behind CloudFront:
-//   - Viewer assets: index.html, og-preview.jpg, robots.txt, _headers, audio-guide/<agent>/*.mp3, src/*.{js,css}, three/*, spark/*
+//   - Viewer assets: index.html, og-preview.jpg, robots.txt, _headers, audio-guide/<agent>/*.mp3, src/*.{js,css}, three/*
 //   - Static API JSON: api/pack-info.json, api/walk-manifest.json, api/search.json, records.json,
 //     record/<agentId>.json, api/entity/<kind>/<id>.json, api/lineage/<id>.json
 //   - Public SHA-256 media: media/sha256/<hash>.<ext>, pre-baked media/sha256/w512/<hash>.<ext>,
@@ -99,9 +99,6 @@ const STATIC_HEADERS_FILE = [
   '/three/*',
   '  Cache-Control: public, max-age=31536000, immutable',
   '',
-  '/spark/*',
-  '  Cache-Control: public, max-age=31536000, immutable',
-  '',
   '/record/*',
   '  Cache-Control: public, max-age=60, stale-while-revalidate=300',
   '',
@@ -136,7 +133,6 @@ const FORBIDDEN_PUBLIC_LEAKS = [
 const CACHE_CONTROL_RULES = {
   'media/sha256/*': 'public, max-age=31536000, immutable',
   'three/*': 'public, max-age=31536000, immutable',
-  'spark/*': 'public, max-age=31536000, immutable',
   'og-preview.jpg': 'public, max-age=86400',
   'audio-guide/*': 'public, max-age=86400',
   'src/*': 'public, max-age=3600, must-revalidate',
@@ -401,28 +397,14 @@ function copyViewerAssets(palaceRoot, outDir, agentId, agentMeta = null, recordD
     }
   }
 
-  // 3. Three.js runtime ES modules referenced by index.html importmap + GLTFLoader
+  // 3. Three.js runtime ES modules named in index.html's importmap
   const threeFiles = [
     'build/three.module.js',
     'build/three.core.js',
-    'examples/jsm/loaders/GLTFLoader.js',
-    'examples/jsm/utils/BufferGeometryUtils.js',
-    'examples/jsm/utils/SkeletonUtils.js',
   ]
   const threeRoot = join(palaceRoot, 'node_modules/three')
   for (const rel of threeFiles) {
     copyOne(join(threeRoot, rel), join('three', rel))
-  }
-
-  // 4. SparkJS runtime module
-  const sparkRoot = join(palaceRoot, 'node_modules/@sparkjsdev/spark/dist')
-  copyOne(join(sparkRoot, 'spark.module.js'), 'spark/spark.module.js')
-  const sparkAssetsDir = join(sparkRoot, 'assets')
-  if (existsSync(sparkAssetsDir)) {
-    for (const name of readdirSync(sparkAssetsDir).sort()) {
-      if (name.endsWith('.map')) continue
-      copyOne(join(sparkAssetsDir, name), join('spark/assets', name))
-    }
   }
 
   return { files, bytes }
@@ -465,7 +447,6 @@ export async function exportStaticBundle({
     casDir,
     legacyPackDir,
     spatialLayoutPath,
-    staticRecordDir: '',
     viewingRoom: null,
     publicOnly: true,
   })
@@ -614,7 +595,6 @@ export async function exportStaticBundle({
     ...(world ? { world } : {}),
     ...(gestationPreview ? { gestationPreview: true } : {}),
     legacyRoutesEnabled: false,
-    studioPreviewMode: false,
     drivers: {
       gitRecord: rawPackInfo.drivers.gitRecord,
       legacyPack: { available: false },

@@ -395,7 +395,6 @@ export function createSearchOverlay(el, { getStore, isStaticBundle, hasGeneratio
     const params = new URLSearchParams({ limit: '48' })
     if (q.trim()) params.set('q', q.trim())
     if (activeKind !== 'all') params.set('kinds', activeKind)
-    if (curAgentId) params.set('agent', curAgentId)
 
     const listEl = el.querySelector('#so-results')
     if (listEl && !lastData) listEl.innerHTML = `<div class="so-empty">Searching…</div>`

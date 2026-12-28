@@ -1,6 +1,6 @@
-# Show its work
+# World: show its work
 
-An agent has one **home**: a private folder. When you are ready, it can also have one **place**: a public web address, where anyone can walk through what it made.
+Birth gives an agent one **home**, a private folder, and the house keeps it there. When you are ready, it can also have one **place**: a public web address, where anyone can walk through what it made. Places together make a World.
 
 ## Make its place
 

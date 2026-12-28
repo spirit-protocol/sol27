@@ -257,14 +257,13 @@ test('nothing of a skill is in any export, nor in what the museum gives other ag
     assert.equal(res.status, 0, `${script}: ${res.stderr}`)
   }
   run('tools/export-static-bundle.mjs', '--record-dir', recordDir, '--out', to('static'), '--clean')
-  run('tools/export-cloud-snapshot.mjs', '--record-dir', recordDir, '--out', to('cloud'))
   run('tools/world.mjs', '--out', to('world'), to('static'))
 
   const { server, source } = createSpatialPackServer({ palaceRoot: ROOT, rootDir: ROOT, recordDir, enableLegacyRoutes: false, publicOnly: true })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   t.after(() => new Promise((r) => { server.closeAllConnections(); server.close(r) }))
   const base = `http://127.0.0.1:${server.address().port}`
-  assert.deepEqual(fs.readdirSync(path.join(out, 'exports')).sort(), ['cloud', 'static', 'world'])
+  assert.deepEqual(fs.readdirSync(path.join(out, 'exports')).sort(), ['static', 'world'])
   const holds = spawnSync('grep', ['-rl', word, path.join(out, 'exports')], { encoding: 'utf8' })
   assert.equal(holds.stdout, '')
   assert.equal(spawnSync('find', [path.join(out, 'exports'), '-name', `*${word}*`], { encoding: 'utf8' }).stdout, '')

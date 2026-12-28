@@ -178,27 +178,6 @@ summary:focus-visible,
   border: 1px solid var(--border);
   color: var(--muted);
 }
-.hud-studio-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  font: 600 9.5px/1 var(--font-mono);
-  letter-spacing: .12em;
-  text-transform: uppercase;
-  color: var(--c-inferred);
-  background: color-mix(in srgb, var(--c-inferred) 12%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--c-inferred) 52%, transparent);
-  white-space: nowrap;
-}
-.hud-studio-badge::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--c-inferred);
-  flex-shrink: 0;
-}
 #hud button {
   all: unset;
   cursor: pointer;
@@ -362,30 +341,9 @@ summary:focus-visible,
 .enc-frame-wrap iframe { width: 100%; height: 100%; border: 0; display: block; background: #060709; }
 body.encounter-seated-active #reticle-label { display: none !important; }
 
-/* ── 3D Room Chrome (#ep-legend, #pillar-bar, #reticle-label, #timebar, #places) ── */
-#ep-legend {
-  position: fixed;
-  top: 54px;
-  left: 16px;
-  z-index: var(--z-room-meta);
-  display: none;
-  gap: 12px;
-  align-items: center;
-  padding: 6px 10px;
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  border: 1px solid var(--border);
-  font: 400 10px/1 var(--font-mono);
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-#ep-legend.on { display: flex; }
-#ep-legend span { display: inline-flex; align-items: center; gap: 5px; }
-#ep-legend .dot { width: 8px; height: 8px; display: inline-block; border: 1px solid rgba(255, 255, 255, .35); }
-.dot.photo { background: var(--c-photo); }
-.dot.plan { background: var(--c-plan); }
-.dot.inferred { background: var(--c-inferred); }
-.dot.corr { background: var(--c-corr); }
+[role="dialog"]:focus { outline: none; }
+
+/* ── 3D Room Chrome (#pillar-bar, #reticle-label, #timebar, #places) ── */
 
 #pillar-bar {
   position: fixed;
@@ -592,7 +550,6 @@ body.overlay-2d-active #btn-date-filter,
 body.overlay-2d-active #name,
 body.overlay-2d-active #hint,
 body.overlay-2d-active #reticle-label,
-body.overlay-2d-active #ep-legend,
 body.overlay-2d-active #pillar-bar {
   display: none !important;
 }
@@ -857,7 +814,7 @@ body.touch-3d-active #campus-axis-bar {
 }
 #inspector.open { display: flex; }
 /* Float #inspector cleanly above full modals when opened from Map / Catalogue / Network Graph */
-body:has(#campusmap.open, #archivedrawer.open, #network.open, #flatview.open, #packdrawer.open) #inspector.open {
+body:has(#campusmap.open, #archivedrawer.open, #network.open, #flatview.open) #inspector.open {
   z-index: calc(var(--z-modal-catalogue) + 2);
 }
 body:has(#inspector.open) #hint,
@@ -1312,8 +1269,8 @@ button.primary { background: var(--accent) !important; color: var(--bg) !importa
 .myc-legend-left { display: inline-flex; align-items: center; gap: 8px; }
 .myc-legend-cnt { color: var(--muted); font-size: 10px; }
 
-/* ── Full Catalogue (#flatview) & Local Pack Drawer (#packdrawer) ─────────── */
-#flatview, #packdrawer {
+/* ── Full Catalogue (#flatview) ─────────── */
+#flatview {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal-catalogue);
@@ -1324,7 +1281,7 @@ button.primary { background: var(--accent) !important; color: var(--bg) !importa
   user-select: text;
   -webkit-user-select: text;
 }
-#flatview.open, #packdrawer.open { display: block; }
+#flatview.open { display: block; }
 .pk-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
 .pk-photo { margin: 0; border: 1px solid var(--border); background: var(--surface); cursor: pointer; }
 .pk-photo img { width: 100%; height: 145px; object-fit: cover; display: block; }
@@ -1431,11 +1388,8 @@ button.primary { background: var(--accent) !important; color: var(--bg) !importa
 .sw-retired-list { font: 400 11px/1.45 var(--font-mono); color: var(--c-corr); margin-top: 4px; }
 .sw-retired-list del { text-decoration: line-through; opacity: .9; }
 
-/* Curator / Quiet Monograph Mode [C] */
+/* Curator / Quiet Mode [C] */
 body.curator-mode #btn-threads,
-body.curator-mode #btn-pack,
-body.curator-mode #btn-agent,
-body.curator-mode #ep-legend,
 body.curator-mode #pillar-bar,
 body.curator-mode #timebar { display: none !important; }
 body.curator-mode #hud-agent { letter-spacing: .26em; }
@@ -2678,7 +2632,7 @@ body:has(#cardview.open) #guide-bar {
 
 /* Suppress #guide-bar ONLY when full modals, theater, walk view, or seated Encounter are active */
 body.encounter-seated-active #guide-bar,
-body:has(#screeningroom.open, #walkview.open, #campusmap.open, #archivedrawer.open, #flatview.open, #network.open, #searchoverlay.open, #packdrawer.open) #guide-bar {
+body:has(#screeningroom.open, #walkview.open, #campusmap.open, #archivedrawer.open, #flatview.open, #network.open, #searchoverlay.open) #guide-bar {
   display: none !important;
 }
 body:has(#screeningdock.on) #guide-bar {
@@ -2891,10 +2845,8 @@ body:has(#timebar.on) #guide-bar {
     min-width: 0;
   }
   #hud-place,
-  #hud-studio-badge,
   #btn-search,
-  #btn-archive,
-  #btn-agent {
+  #btn-archive {
     display: none !important;
   }
   #hud button,
@@ -3078,7 +3030,7 @@ body:has(#timebar.on) #guide-bar {
 }
 
 @media print {
-  canvas, #hud, #ep-legend, #timebar, #places, #inspector, #network, #veil, #name, #hint, #reticle-label, #archivedrawer, #guide-bar, #welcome-card, .thud-root {
+  canvas, #hud, #timebar, #places, #inspector, #network, #veil, #name, #hint, #reticle-label, #archivedrawer, #guide-bar, #welcome-card, .thud-root {
     display: none !important;
   }
   #flatview { position: static; display: block !important; background: #fff !important; color: #111 !important; overflow: visible !important; }

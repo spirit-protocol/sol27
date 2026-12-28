@@ -19,7 +19,7 @@ const edition = {
   ...root, rows: ['shale','chalk','paper'], images: ['leaf','shell'], conversation: 'link',
   samples: { '2026-03': ['shell','leaf'] },
   labels: {
-    works: { chalk: { dateMade: date, physicalSpec: { widthCm: 12, heightCm: 8 },
+    works: { chalk: { dateMade: date, tone: 'black-and-white', physicalSpec: { widthCm: 12, heightCm: 8 },
       created: { value: 'March', date, source: {kind:'record',label:'Inventory'}, status:'checked' } } },
     texts: { paper: { publishedDate:null, date:null, dateLabel:'Date unknown', dateVerified:false } },
   },
@@ -73,6 +73,7 @@ test('published hanging and supplied tour use selected record objects and labels
   const chalk = s.getEntity('work','chalk').entity
   assert.equal(chalk.created.source.label,'Inventory')
   assert.equal(chalk.physicalSpec.widthCm,12)
+  assert.equal(chalk.tone,'black-and-white')
   assert.equal(chalk.dateMade,date)
   assert.deepEqual(s.generations.getSummary().months[0].samples.map(i=>i.id),['shell','leaf'])
 })
@@ -118,6 +119,7 @@ test('a release cannot grant access, add assets, or silently substitute rows, st
     {walks:[{slug:'bad',title:'Bad',stops:[{kind:'work',id:'canary'}]}]},
     {rooms:[{...edition.rooms[0],plan:{...plan,frames:[]}}]},
     {labels:{works:{chalk:{image:'ignored'}}}}, {labels:{works:{chalk:{dateMade:'2026-02-30'}}}},
+    {labels:{works:{chalk:{tone:'sepia'}}}},
   ]) assert.throws(()=>open({...edition,...bad}).getRecord(), /release|public/, JSON.stringify(bad))
 })
 
@@ -291,18 +293,4 @@ test('nearby archive images wait for the first visible frame and never start aft
   disposed = true
   b.onBeforeRender()
   assert.deepEqual(starts, ['first'])
-})
-
-test('a site served from the cloud snapshot shows the rooms, tours and labels its owner arranged', t => {
-  const at = fixture(t, {archive:false})
-  const {images, samples, ...hung} = edition
-  const arranged = at(hung).getRecord().rec
-  const out = join(at.recordDir, '..', `${at.recordDir.split('/').at(-1)}-cloud`)
-  t.after(() => rmSync(out, {recursive:true,force:true}))
-  execFileSync(process.execPath, ['tools/export-cloud-snapshot.mjs', '--record-dir', at.recordDir, '--out', out, '--clean'], {cwd: join(import.meta.dirname, '..'), stdio:'pipe'})
-  const served = createSpatialRecordSource({recordDir:join(out,'record'),publicOnly:true}).getRecord().rec
-  assert.deepEqual(served.walks, arranged.walks)
-  assert.equal(served.walks[0].stops[0].caption, 'Look up')
-  assert.deepEqual(served.places.map(p=>[p.id,p.title,p.items.map(i=>i.entityId)]), arranged.places.map(p=>[p.id,p.title,p.items.map(i=>i.entityId)]))
-  assert.equal(served.works.find(w=>w.id==='chalk').dateMade, date)
 })
