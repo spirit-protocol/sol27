@@ -20,6 +20,7 @@ import {
 } from '../runtime/src/kernel/house-install.ts'
 import { loopbackGet } from '../runtime/src/kernel/house-loopback.ts'
 import { acquireFileLockSync } from '../runtime/src/kernel/file-lock.ts'
+import { buildRecordManifest } from '../runtime/src/kernel/spirit-record.ts'
 import { stayOffline } from './helpers/offline.mjs'
 
 // No test in this file may reach a real model provider, or any host but loopback.
@@ -237,6 +238,25 @@ async function houseOnGood(t) {
   assert.equal(res.code, 0, lines.join('\n'))
   return { ...h, k, keeper, firstLines: lines }
 }
+
+test('a record with a visitor\'s sealed file and one person in both places is ok before an install and after it', async (t) => {
+  const { dir, record } = await newHouse(t)
+  const k = kitSource()
+  for (const people of [path.join(dir, 'sealed', 'people'), path.join(record, 'people')]) {
+    fs.mkdirSync(people, { recursive: true })
+    fs.writeFileSync(path.join(people, 'nell.enc'), '{}')
+  }
+  fs.writeFileSync(path.join(dir, 'sealed', 'people', `${'ef'.repeat(32)}.enc`), '{}')
+  assert.equal(buildRecordManifest({ recordDir: record, sealedDir: path.join(dir, 'sealed') }).counts.sealed_people, 3)
+  git(record, ['add', '-A'])
+  git(record, ['commit', '--quiet', '-m', 'sealed people'])
+  const keeper = brainKeeper(t, dir)
+  for (const commit of [k.good, k.good2]) {
+    const { deps: d, lines } = deps(keeper)
+    assert.equal((await installRelease(dir, { source: k.dir, commit, by: 'keeper' }, d)).outcome, 'installed', lines.join('\n'))
+  }
+  assert.equal((await health(dir)).body.record.verify.ok, true)
+})
 
 // ── 1 ──
 test('a good install: the walk passes, /health reports the new release, settings are byte-identical, the log says started then installed', async (t) => {

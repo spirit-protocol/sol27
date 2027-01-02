@@ -470,6 +470,34 @@ export function countSealedPeople(recordDir: string, sealedDir?: string): number
   return count
 }
 
+export const STAYS_RECEIPT = 'sealed_stays_receipt'
+
+/**
+ * The people a move left sealed where they were (`move-in --sealed-stays`), as the last whole receipt says. Nothing here
+ * lowers that number. A receipt that says too little never means "nobody": `badIn` names its file.
+ */
+export function sealedElsewhere(recordDir: string): { people: number; words: string; badIn: string | null } {
+  const found = { people: 0, words: '', badIn: null as string | null }
+  const dir = path.join(recordDir, 'receipts')
+  for (const day of fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort() : []) {
+    for (const line of fs.readFileSync(path.join(dir, day), 'utf8').split('\n').filter((l) => l.includes(STAYS_RECEIPT))) {
+      let row: Record<string, unknown> | null = null
+      try {
+        row = JSON.parse(line)
+      } catch {
+        // Cut short: a bad line.
+      }
+      if (row && row.kind !== STAYS_RECEIPT) continue
+      const { sealed_people: people, kept_at: where, said_by: by, time } = row ?? {}
+      if (Number.isInteger(people) && Number(people) > 0 && [where, by, time].every((v) => typeof v === 'string' && v.trim())) {
+        found.people = Number(people)
+        found.words = `${people} ${people === 1 ? 'person is' : 'people are'} sealed elsewhere: "${where}". ${by} said so on ${String(time).slice(0, 10)}; nobody checked.`
+      } else found.badIn = `receipts/${day}`
+    }
+  }
+  return found
+}
+
 const COUNTED_PATH_RE =
   /^(?:works\/(?:works\.jsonl|.+\.md)|rulings\/register\.jsonl|spine\/spine\.jsonl|claims\/claims\.jsonl|readings\/readings\.jsonl|(?:relations|memory)\/relations\.jsonl|attestations\/[^/]+\.ots)$/
 
@@ -547,7 +575,7 @@ export function buildRecordManifest(opts: {
   const { counts, works } = countRecordFacts(Object.keys(files), (rel) => fs.readFileSync(path.join(recordDir, rel), 'utf8'))
   // Sealed people live outside the record. When their folder was not given, keep the last number known.
   const sealedPeople = Math.max(
-    countSealedPeople(recordDir, opts.sealedDir),
+    countSealedPeople(recordDir, opts.sealedDir) + sealedElsewhere(recordDir).people,
     opts.sealedDir ? 0 : Number(prev.counts?.sealed_people) || 0
   )
 
@@ -591,9 +619,12 @@ function manifestCountProblems(manifest: Record<string, unknown>, recordDir: str
   // Sealed people are kept in a folder outside the record, so they are checked only when it is given.
   // One more there than the manifest says is a person sealed since the last commit; one fewer is a loss.
   // Not every program that writes this format counts them.
-  if (typeof said.sealed_people === 'number' && sealedDir && countSealedPeople(recordDir, sealedDir) < said.sealed_people) {
-    problems.push(`sealed_people says ${said.sealed_people}, the sealed folder holds ${countSealedPeople(recordDir, sealedDir)}`)
+  const away = sealedElsewhere(recordDir)
+  if (typeof said.sealed_people === 'number' && sealedDir && countSealedPeople(recordDir, sealedDir) + away.people < said.sealed_people) {
+    problems.push(`sealed_people says ${said.sealed_people}, the sealed folder holds ${countSealedPeople(recordDir, sealedDir)}${away.people ? `. ${away.words}` : ''}`)
   }
+  if (away.people > 0 && !(Number(said.sealed_people) >= away.people)) problems.push(`sealed_people says ${said.sealed_people}. ${away.words}`)
+  if (away.badIn) problems.push(`a line in ${away.badIn} about people sealed elsewhere says too little: mend it by hand`)
   const listed = Array.isArray(manifest.works) ? manifest.works.map((w) => String((w as { file?: unknown })?.file)) : []
   if (listed.sort().join('\n') !== works.map((w) => w.file).join('\n')) {
     problems.push(`works lists ${listed.length} verbatim files, the record holds ${works.length}`)
@@ -676,7 +707,7 @@ export function verifySpiritRecord(opts: {
     add(
       'counts',
       countProblems.length === 0,
-      countProblems.length ? `${countProblems.join('; ')} (npm run seal writes them again)` : 'counts match the files'
+      countProblems.length ? `${countProblems.join('; ')} (npm run seal writes them again)` : ['counts match the files', sealedElsewhere(recordDir).words].filter(Boolean).join('. ')
     )
   }
 
