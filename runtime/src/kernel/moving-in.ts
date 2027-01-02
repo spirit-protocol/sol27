@@ -16,8 +16,8 @@ import { getStudioRoomIds, loadAgentManifest, ORIGIN_LETTER, roomHasCapability, 
 import { gitCommitRecord } from './record-io.ts'
 import { runRestoreDrill } from './restore-drill.ts'
 import { folder, openShown, pictureFile } from './shown.ts'
-import { buildRecordManifest, countSealedPeople, hashRecordFiles } from './spirit-record.ts'
-import { draftIdOf } from './tools.ts'
+import { buildRecordManifest, countSealedPeople, hashRecordFiles, sealedElsewhere, STAYS_RECEIPT } from './spirit-record.ts'
+import { appendReceipt, draftIdOf } from './tools.ts'
 
 type Row = Record<string, unknown>
 
@@ -313,7 +313,7 @@ function withoutAKey(house: string): string[] {
  * along, unopened, in a place of their own: among the people sealed here they would count as damage. The key of one
  * who withdrew does not come.
  */
-function setVisitorsApart(source: string, house: string): string[] {
+function setVisitorsApart(source: string, house: string, withKeys: boolean): string[] {
   const [sealed, keys] = [path.join(house, 'sealed'), path.join(house, 'keys')]
   const isVisitors = (name: string) => /^(?:[a-f0-9]{64}\.(?:enc|key)|withdrawn\.jsonl|\w+-sub-map\.json)$/.test(name)
   let any = false
@@ -336,7 +336,7 @@ function setVisitorsApart(source: string, house: string): string[] {
   }
   const cached = path.join(source, '.cache', 'person-keys')
   const theirKeys = path.join(keys, 'visitors')
-  if (fs.existsSync(cached)) fs.cpSync(cached, theirKeys, { recursive: true })
+  if (withKeys && fs.existsSync(cached)) fs.cpSync(cached, theirKeys, { recursive: true })
   const withdrew = visitorsWhoWithdrew(house)
   const dropped = list(theirKeys).filter((f) => withdrew.has(f.name.slice(0, 64).toLowerCase()))
   for (const f of dropped) fs.rmSync(path.join(theirKeys, f.name))
@@ -362,11 +362,17 @@ function cutLooseFromTheOldHome(recordDir: string, agent: AgentManifest): string
   return had.some((k) => /^remote\./.test(k)) ? 'Its copy no longer knows the address its old record was sent to, so nothing from here can reach it.' : null
 }
 
-export function moveIn(opts: { from: string; sealed?: string; keys?: string; house: string; by: string }): MovedIn {
+export function moveIn(opts: { from: string; sealed?: string; keys?: string; sealedStays?: string; house: string; by: string }): MovedIn {
   const house = typedPath(opts.house)
   const source = typedPath(opts.from)
   const by = opts.by.trim()
   if (!by || by.length > 120 || /[\u0000-\u001f\u007f]/.test(by)) throw new Error('Say who is moving it, on one line, with --by="<name>". Nothing was moved.')
+  const stays = opts.sealedStays?.trim()
+  const named = opts.sealed !== undefined || opts.keys !== undefined
+  if (stays !== undefined && named) throw new Error('The sealed people stay (--sealed-stays) or they come (--sealed, --keys), not both. Nothing was moved.')
+  if (stays === '' || (stays && (stays.length > 200 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(opts.sealedStays ?? '')))) {
+    throw new Error('Say where the sealed people stay, on one line, with --sealed-stays="<where>". Nothing was moved.')
+  }
   if (fs.existsSync(path.join(source, HOUSE_FILE))) throw new Error(`${source} is a home of this program already. Stop its brain, copy the whole folder, and start it there. Nothing was moved.`)
   const problem = recordProblem(source)
   if (problem) throw new Error(`There is ${problem}. Nothing was moved.`)
@@ -383,10 +389,23 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
     opts[what] ? typedPath(opts[what]) : ([`${source}-${what}`, path.join(path.dirname(source), what)].find((d) => fs.existsSync(d)) ?? null)
   const folders = { sealed: beside('sealed'), keys: beside('keys') }
   for (const dir of Object.values(folders)) if (dir && !fs.existsSync(dir)) throw new Error(`There is no folder ${dir}. Nothing was moved.`)
+  const people = Number((readJson(path.join(source, 'MANIFEST.json'))?.counts as Row | undefined)?.sealed_people) || 0
+  const away = sealedElsewhere(source)
+  if (away.bad && away.people === 0) throw new Error(`In its record, ${away.bad} first. Nothing was moved.`)
+  if (away.people > 0) {
+    if (stays || named) throw new Error(`${away.words} They cannot be brought in yet, nor be said to be in another place. Move it without --sealed, --keys and --sealed-stays: they stay where they are. Nothing was moved.`)
+    if (!folders.sealed) throw new Error(`The sealed/ folder of its home is not beside it, and somebody sealed there would be left behind. Copy that folder to ${source}-sealed and its keys/ to ${source}-keys first, or back its home up and restore it into a new one. Nothing was moved.`)
+    const here = countSealedPeople(source, folders.sealed)
+    if (here + away.people < people) throw new Error(`Its record counts ${people} sealed, and only ${here} would come. ${away.words} Nothing was moved.`)
+  }
+  if (stays) {
+    const near = folders.sealed ?? folders.keys ?? (countSealedPeople(source) > 0 ? path.join(source, 'people') : null)
+    if (near) throw new Error(`${near} is there. --sealed-stays is only for sealed files and keys that do not lie with the record: put them where they stay first. Nothing was moved.`)
+    if (!Number.isInteger(people) || people < 1) throw new Error('Its record counts nobody who is sealed, so nobody can stay. Move it without --sealed-stays. Nothing was moved.')
+  }
   const link = [source, folders.sealed, folders.keys].map((dir) => dir && linkIn(dir, new Set([path.join(source, '.cache')]))).find(Boolean)
   if (link) throw new Error(`${link} is a link to another place. Put the file itself there first. Nothing was moved.`)
-  const people = Number((readJson(path.join(source, 'MANIFEST.json'))?.counts as Row | undefined)?.sealed_people) || 0
-  if (people > 0 && countSealedPeople(source, folders.sealed ?? undefined) === 0) {
+  if (!stays && away.people === 0 && people > 0 && countSealedPeople(source, folders.sealed ?? undefined) === 0) {
     throw new Error(`Its record says that ${people} ${people === 1 ? 'person is' : 'people are'} sealed outside it. Say where they are, with --sealed=<folder> and --keys=<folder>. Nothing was moved.`)
   }
 
@@ -409,7 +428,12 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
     if (!same(theirs, hashRecordFiles(recordDir)) || fs.readFileSync(agentFile, 'utf8') !== agentText || Object.entries(folders).some(([what, dir]) => dir && !same(hashRecordFiles(dir), hashRecordFiles(path.join(house, what))))) {
       throw new Error(WRITTEN_MEANWHILE)
     }
-    changed.push(...setVisitorsApart(source, house))
+    if (stays) appendReceipt(recordDir, { kind: STAYS_RECEIPT, status: 'ran', sealed_people: people, kept_at: stays, said_by: by, files_moved: false, keys_moved: false })
+    if (stays || away.people > 0) {
+      changed.push(`${sealedElsewhere(recordDir).words} Neither their files nor their keys were moved, and they cannot be brought in later yet.${stays ? '' : ' What its record says about them came along as it was.'}`)
+      if (folders.sealed && countSealedPeople(folders.sealed) > 0) changed.push(`Those sealed in the old home itself came along, from ${folders.sealed}.`)
+    }
+    changed.push(...setVisitorsApart(source, house, !stays))
     for (const f of ['sealed', 'keys'].flatMap((d) => fs.readdirSync(path.join(house, d), { recursive: true, withFileTypes: true }))) {
       fs.chmodSync(path.join(f.parentPath, f.name), f.isDirectory() ? 0o700 : 0o600)
     }
@@ -464,7 +488,7 @@ export function moveIn(opts: { from: string; sealed?: string; keys?: string; hou
     const moved = {
       name: agent.displayName,
       house,
-      sealedFrom: folders.sealed,
+      sealedFrom: away.people > 0 ? null : folders.sealed,
       changed,
       left: fs.readdirSync(path.dirname(source)).filter((n) => /^[.-]/.test(n.slice(name.length)) && n.startsWith(name) && !taken.has(n)),
       failed: drill.verifyResult.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`),

@@ -3,7 +3,7 @@
  * House CLI (`npm run house -- <command> --house=<dir>`).
  *
  *   init    [--record=<path>]           lay out a new house (never creates a record)
- *   move-in --from=<its record> --by=<name> [--sealed=<dir> --keys=<dir>]
+ *   move-in --from=<its record> --by=<name> [--sealed=<dir> --keys=<dir> | --sealed-stays="<where>"]
  *                                       bring an agent that already lives into this new home; its old one is only read
  *   set     <field> <value> --by=<name>  change one host fact in house.json (--unset removes one)
  *   status                              layout, code links, host facts, secret NAMES, missing secrets,
@@ -48,6 +48,7 @@ import {
 import { isShelteredGestation } from '../src/kernel/gestation.ts'
 import { loopbackGet } from '../src/kernel/house-loopback.ts'
 import { loadAgentManifest, loadPracticeManifest } from '../src/kernel/protocol.ts'
+import { sealedElsewhere } from '../src/kernel/spirit-record.ts'
 import { dayOfMoney } from '../src/kernel/money.ts'
 import { isStopped } from '../src/kernel/stop.ts'
 import { TOOL_DEFINITIONS } from '../src/kernel/tool-schemas.ts'
@@ -88,7 +89,7 @@ const COMMANDS = ['init', 'move-in', 'set', 'status', 'unit', 'install', 'rollba
 const USAGE =
   'Usage: npm run house -- <init|move-in|set|status|unit|install|rollback|check|backup|restore> --house=<dir>\n' +
   '  init     [--record=<path>]\n' +
-  '  move-in  --from=<its record> --by=<name> [--sealed=<dir> --keys=<dir>]\n' +
+  '  move-in  --from=<its record> --by=<name> [--sealed=<dir> --keys=<dir> | --sealed-stays="<where>"]\n' +
   '  set      <field> <value> --by=<name>    (or: set <field> --unset --by=<name>)\n' +
   '  status\n' +
   '  unit     [--backup]\n' +
@@ -111,7 +112,7 @@ function getOpt(argv: readonly string[], flag: string): string | undefined {
 
 /** Positional words, skipping `--flag=value` and `--flag value` pairs for the flags this CLI takes. */
 function positionals(argv: readonly string[]): string[] {
-  const valued = new Set(['--record', '--by', '--commit', '--unit', '--wait', '--to', '--keep', '--from', '--sealed', '--keys'])
+  const valued = new Set(['--record', '--by', '--commit', '--unit', '--wait', '--to', '--keep', '--from', '--sealed', '--keys', '--sealed-stays'])
   const out: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -227,6 +228,8 @@ function status(dir: string, io: Out): number {
   else io.out(`Record: ${problem}. Nothing in this house will start until it is there.`)
   if (hasRecord) io.out(`  public door: ${isShelteredGestation(loadAgentManifest(recordDir)) ? 'closed' : 'open; whoever reaches the brain is answered (npm run door -- close)'}`)
   if (hasRecord) io.out(isStopped(recordDir) ? '  stopped: it does nothing until npm run resume' : '  not stopped. A pause it had in another program does not count here: if it should rest, npm run stop')
+  const away = hasRecord ? sealedElsewhere(recordDir) : null
+  for (const line of [away?.words, away?.bad]) if (line) io.out(`  ${line}`)
   const money = hasRecord ? dayOfMoney(recordDir, Number(house.facts.dailyMaxDollars) || null) : null
   if (money) io.out(`  money today (UTC): about $${money.spent.toFixed(2)} of $${money.ceiling}${money.spent >= money.ceiling ? '; it rests until tomorrow' : ''}`)
   const unknown = hasRecord ? unknownCapabilities(recordDir) : []
@@ -360,7 +363,8 @@ export async function runHouseCli(argv: readonly string[], io: Out = defaultIo):
         return 2
       }
       const { moveIn } = await import('../src/kernel/moving-in.ts')
-      const moved = moveIn({ from, sealed: getOpt(rest, '--sealed'), keys: getOpt(rest, '--keys'), house: dir, by: getOpt(rest, '--by') ?? '' })
+      const given = (flag: string) => getOpt(rest, flag) ?? (rest.includes(flag) ? '' : undefined)
+      const moved = moveIn({ from, sealed: given('--sealed'), keys: given('--keys'), sealedStays: given('--sealed-stays'), house: dir, by: getOpt(rest, '--by') ?? '' })
       io.out(`${moved.name} has moved in at ${moved.house}. The old home was only read. Never run both.`)
       if (moved.sealedFrom) io.out(`The people it has sealed came from ${moved.sealedFrom}.`)
       for (const line of moved.changed) io.out(`- ${line}`)

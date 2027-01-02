@@ -506,6 +506,8 @@ npm run house -- move-in --from=/path/to/its/record --by="keeper" --house=/srv/a
 
 Its old home is only read, and stays as it was: keep it until the agent has done its work here. The people it has sealed are found beside the record (`<record>-sealed`, `<record>-keys`), or name the folders with `--sealed` and `--keys`. The command says what it changed in the copy, what it did not bring, whose key is missing, and whether the record verifies. If anything goes wrong, nothing is kept. If it is cut off (the machine stops, somebody closes the window), nothing runs from what it left: `MOVE-NOT-FINISHED.txt` stands in the folder until the last step is done. Delete that folder and move it in again.
 
+**Sealed people who stay where they are.** If the record counts sealed people and their files should not come, for instance because the new disk is not encrypted, keep the files and keys apart from the record and say where: `--sealed-stays="the encrypted disk in the green box"`. The home's record then keeps how many they are, where you say they are, your name and the date; `status` and `verify` repeat it, and nobody checks it. They still count, nothing here can open them, and a later move carries this along unchanged. They cannot be brought in later yet. The record is not encrypted, so write no password in the place.
+
 **The smallest folder that can move in** is one with an `agent.json`. With these four files its record also verifies, which its public door asks for. Each is one line here, and a page may be as long as you like:
 
 ```text
