@@ -167,11 +167,87 @@ test('a receipt that says too little is never nobody: the last whole one stands,
   }
   // With no whole one left, nothing moves on.
   fs.writeFileSync(file, `${bad[0]}\n`)
-  await refused(moveIn(dirs.recordDir, homes[1]), homes[1], /says too little\. Mend it by hand first/)
+  await refused(moveIn(dirs.recordDir, homes[1]), homes[1], /^In its record, a line in .* says too little: mend it by hand first\./)
   // Another line that only mentions it is no receipt.
   fs.writeFileSync(file, `${whole}{"kind":"note","text":"sealed_stays_receipt"}\n`)
   buildRecordManifest(dirs)
   assert.equal(counts(dirs).ok, true)
+})
+
+test('a later move says that sealed people came only when files did, and that it means those of the old home', async (t) => {
+  const { dirs, homes } = await away(t)
+  const none = await moveIn(dirs.recordDir, homes[1])
+  assert.equal(none.code, 0, none.said)
+  assert.doesNotMatch(none.said, /sealed came from|came along, from/)
+  const second = homeDirs(homes[1])
+  sealPersonRecord({ ...second, personId: 'ines', record: sealed('a boathouse') })
+  const one = await moveIn(second.recordDir, homes[2])
+  assert.doesNotMatch(one.said, /The people it has sealed came from/)
+  assert.ok(one.said.includes(`- Those sealed in the old home itself came along, from ${second.sealedDir}.`), one.said)
+})
+
+test('verify says of a leak check that those elsewhere were not looked at, with keys and without', async (t) => {
+  const { dirs } = await away(t)
+  const { recordDir, sealedDir } = dirs
+  const noLeak = (opts) => verifySpiritRecord(opts).checks.find((c) => c.name === 'no-leak').detail
+  assert.equal(noLeak(dirs), '0 of 0 sealed person records opened and checked; 0 leaks; the 2 sealed elsewhere were not looked at')
+  sealPersonRecord({ ...dirs, personId: 'ines', record: sealed('a boathouse') })
+  assert.equal(noLeak({ recordDir, sealedDir, allowPublicKeyless: true }), 'public marker fence clean (sealed keys offline); the 2 sealed elsewhere were not looked at')
+})
+
+test('status names the file of a damaged receipt line', async (t) => {
+  const { dirs: { recordDir }, homes } = await away(t)
+  const bad = `a line in receipts/${today()}.jsonl about people sealed elsewhere says too little: mend it by hand`
+  assert.ok(!(await house('status', `--house=${homes[0]}`)).said.includes(bad))
+  fs.appendFileSync(receiptsFile(recordDir), '{"kind":"sealed_stays_receipt", cut off\n')
+  const { said } = await house('status', `--house=${homes[0]}`)
+  assert.ok(said.includes(bad), said)
+  assert.match(said, /2 people are sealed elsewhere/)
+})
+
+test('verify does not say that sealing mends a receipt line, and says so when the number is missing', async (t) => {
+  const { dirs } = await away(t)
+  mendCounts(dirs.recordDir, (c) => delete c.sealed_people)
+  assert.match(counts(dirs).detail, /^sealed_people is missing\. 2 people are sealed elsewhere: .* \(npm run seal writes them again\)$/)
+  fs.appendFileSync(receiptsFile(dirs.recordDir), '{"kind":"sealed_stays_receipt", cut off\n')
+  buildRecordManifest(dirs)
+  assert.equal(counts(dirs).ok, false)
+  assert.equal(counts(dirs).detail, `a line in receipts/${today()}.jsonl about people sealed elsewhere says too little: mend it by hand`)
+})
+
+test('the refusal to bring them in says that they, not others, stay where they are', async (t) => {
+  const { dirs, homes, named } = await away(t)
+  await refused(moveIn(dirs.recordDir, homes[1], ...named), homes[1], /--sealed-stays: they stay where they are\./)
+})
+
+test('a record kept outside its home: the refusal names two ways, and both work', async (t) => {
+  const { top, dirs, homes } = await away(t)
+  const [receipt] = receipts(dirs.recordDir)
+  sealPersonRecord({ ...dirs, personId: 'ines', record: sealed('a boathouse') })
+  commit(dirs.recordDir)
+  const outside = path.join(top, 'apart', 'reed')
+  fs.mkdirSync(path.dirname(outside))
+  fs.renameSync(dirs.recordDir, outside)
+  const facts = path.join(homes[0], 'house.json')
+  fs.writeFileSync(facts, JSON.stringify({ ...JSON.parse(fs.readFileSync(facts, 'utf8')), record: outside }))
+  const { said } = await moveIn(outside, homes[1])
+  assert.ok(said.includes(`Copy that folder to ${outside}-sealed and its keys/ to ${outside}-keys first, or back its home up and restore it into a new one.`), said)
+  assert.ok(!fs.existsSync(homes[1]))
+
+  const backup = await house('backup', `--to=${path.join(top, 'backups')}`, '--by=Clara Voss', `--house=${homes[0]}`)
+  assert.equal(backup.code, 0, backup.said)
+  const sets = path.join(top, 'backups', 'reed')
+  const restored = await house('restore', `--from=${path.join(sets, fs.readFileSync(path.join(sets, 'LATEST'), 'utf8').trim())}`, '--by=Clara Voss', `--house=${homes[2]}`)
+  assert.equal(restored.code, 0, restored.said)
+  fs.cpSync(dirs.keysDir, homeDirs(homes[2]).keysDir, { recursive: true }) // a backup never holds keys
+  nobodyMissing(homes[2], 1, receipt)
+
+  fs.cpSync(dirs.sealedDir, `${outside}-sealed`, { recursive: true })
+  fs.cpSync(dirs.keysDir, `${outside}-keys`, { recursive: true })
+  const moved = await moveIn(outside, homes[1])
+  assert.equal(moved.code, 0, moved.said)
+  nobodyMissing(homes[1], 1, receipt)
+  assert.ok(fs.existsSync(path.join(homeDirs(homes[1]).keysDir, 'ines.key')))
 })
 
 test('no room is told of them or where they are', async (t) => {
